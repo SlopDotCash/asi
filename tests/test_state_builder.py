@@ -364,6 +364,22 @@ def test_finite_product_matvec_rescues_cancelling_overflowed_pairwise_products()
     np.testing.assert_allclose(np.asarray(compiled), expected, rtol=1e-6)
 
 
+@pytest.mark.parametrize("order", [(0, 1, 2), (0, 2, 1), (2, 0, 1)])
+def test_finite_product_matvec_preserves_small_remainder_across_reduction_orders(
+    order: tuple[int, int, int],
+) -> None:
+    matrix = jnp.asarray([[2.0e25, -2.0e25, 3.0e18]], dtype=jnp.float32)
+    vector = jnp.asarray([2.0e20, 2.0e20, 4.0e18], dtype=jnp.float32)
+    indices = jnp.asarray(order)
+    matrix = matrix[:, indices]
+    vector = vector[indices]
+    expected = np.asarray([1.2e37], dtype=np.float32)
+    np.testing.assert_allclose(_finite_product_matvec(matrix, vector), expected, rtol=1e-6)
+    np.testing.assert_allclose(
+        jax.jit(_finite_product_matvec)(matrix, vector), expected, rtol=1e-6
+    )
+
+
 def test_finite_product_matvec_handles_batched_matrices() -> None:
     """Leading batch dimensions keep one exponent per row."""
 
