@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `SECURITY.md`: the repository's security policy pointing at GitHub private
+  vulnerability reporting (`https://github.com/SlopDotCash/asi/security/advisories/new`),
+  which the registry lists as the project's security contact and which is enabled for
+  read-only contributors. `README.md` and `CONTRIBUTING.md` link to it so suspected
+  vulnerabilities are reported privately instead of in a public issue or pull request.
 - Added a unit test that re-derives the stored
   `outputs/ipmnist_screening/summary.json` campaign record from the shards on
   disk, matching its sibling retention tests for `frontier_results.json` and
