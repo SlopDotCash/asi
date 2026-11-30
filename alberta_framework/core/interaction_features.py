@@ -2291,7 +2291,7 @@ class FixedBudgetInteractionLearner:
             )
         mutate_left, mutate_right = self._canonicalize(mutate_left, mutate_right)
 
-        top_two = jnp.argsort(jnp.abs(observation))[-2:]
+        top_two = jnp.argsort(jnp.abs(observation))[-2:].astype(jnp.int32)
         imprint_left, imprint_right = self._canonicalize(top_two[0], top_two[1])
 
         def random_branch() -> tuple[Array, Array, Array, Array, Array]:
