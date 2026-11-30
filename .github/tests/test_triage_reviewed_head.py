@@ -68,16 +68,23 @@ gh() {
       "$CHECK_PATH  ") cat "$WORKDIR/checks-response.json" ;;
       "repos/$REPO/pulls/$PR_NUMBER --jq .base.ref") printf '%s\n' "$LIVE_BASE_REF" ;;
       "repos/$REPO/branches/main --jq .commit.sha") printf '%s\n' "$LIVE_BASE_SHA" ;;
+      "repos/$REPO/collaborators/fixture-author/permission --jq .permission")
+        if [ "$AUTHOR_PERMISSION" = error ]; then return 1; fi
+        printf '%s\n' "$AUTHOR_PERMISSION" ;;
       *) return 97 ;;
     esac
   elif [ "$1 $2" = "pr edit" ]; then
     printf '%s\n' "$*" >> "$WORKDIR/edit-calls"
+  elif [ "$1 $2" = "pr comment" ]; then
+    printf '%s\n' "$*" >> "$WORKDIR/comment-calls"
   elif [ "$1 $2" = "pr review" ]; then
     printf '%s\n' "$*" >> "$WORKDIR/review-calls"
   else
     return 97
   fi
 }
+# The workflow backs off between retries; the stubs fail or succeed at once.
+sleep() { :; }
 """
 
 
@@ -95,7 +102,7 @@ class TriageHeadTests(unittest.TestCase):
         live_base_sha=BASE_SHA, check_runs=(CI_CHECK,), triage_outcome="success",
         triage_conclusion="success", research_outcome="success", research_conclusion="success",
         triage_verdict='{"verdict":"auto_merge"}', research_verdict='{"verdict":"merge"}',
-        review="fixture review\n",
+        review="fixture review\n", author_permission="write", author_write=True,
     ):
         bash = os.environ.get("TRIAGE_TEST_BASH") or shutil.which("bash")
         jq = os.environ.get("TRIAGE_TEST_JQ") or shutil.which("jq")
@@ -133,6 +140,8 @@ class TriageHeadTests(unittest.TestCase):
                 "RESEARCH_OUTCOME": research_outcome,
                 "RESEARCH_CONCLUSION": research_conclusion,
                 "PROTECTED_PATHS": "true" if protected else "false",
+                "AUTHOR_PERMISSION": author_permission,
+                "AUTHOR_WRITE": "true" if author_write else "false",
                 "PR_NUMBER": "1", "REPO": "fixture/repo", "MSYS_NO_PATHCONV": "1",
             })
             if reviewed is not None:
@@ -162,6 +171,27 @@ class TriageHeadTests(unittest.TestCase):
         self.assertEqual(files["changed_files.txt"], "README.md\n")
         self.assertEqual(files["diff.patch"], "fixture diff\n")
         self.assertIn("protected=false", files["github-output"])
+        self.assertIn("author_write=true", files["github-output"])
+        self.assertIn("repos/fixture/repo/collaborators/fixture-author/permission",
+                      files["api-paths"])
+
+    def test_fetch_reports_author_write_access(self):
+        for permission, expected in (("admin", "true"), ("read", "false"),
+                                      ("none", "false"), ("error", "false")):
+            with self.subTest(permission=permission):
+                run, files = self.run_step(FETCH_STEP, author_permission=permission)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn(f"author_write={expected}\n", files["github-output"])
+
+    def test_auto_merge_never_bypasses_the_merge_gates(self):
+        for step, text in (("Downgrade blocked auto-merge to human review", "never auto-merged"),
+                           ("Downgrade outside-author auto-merge to human review",
+                            "never merged without a maintainer")):
+            with self.subTest(step=step):
+                run, files = self.run_step(step)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("--add-label needs-human-review", files["edit-calls"])
+                self.assertIn(text, files["comment-calls"])
 
     def test_fetch_flags_protected_paths(self):
         for path in (
@@ -258,7 +288,7 @@ class TriageHeadTests(unittest.TestCase):
                 self.assertIn("--add-label needs-human-review", files["edit-calls"])
 
     def test_research_needs_valid_verdict_and_unprotected_paths(self):
-        for opts in ({}, {"protected": True}, {"research_verdict": "[]"}):
+        for opts in ({}, {"protected": True}, {"research_verdict": "[]"}, {"author_write": False}):
             with self.subTest(opts=opts):
                 run, files = self.run_step(RESEARCH_STEP, **opts)
                 self.assertEqual(run.returncode, 0, run.stderr)
@@ -266,6 +296,7 @@ class TriageHeadTests(unittest.TestCase):
                 self.assertEqual(files["github-output"],
                                  "verdict=manual_review\n" if opts else "verdict=merge\n")
                 self.assertEqual("edit-calls" in files, bool(opts))
+                self.assertNotIn("comment-calls", files)
 
 
 if __name__ == "__main__":
