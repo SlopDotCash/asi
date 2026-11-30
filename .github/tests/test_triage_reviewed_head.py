@@ -360,6 +360,24 @@ class TriageHeadTests(unittest.TestCase):
                 self.assertEqual(output.splitlines().count("research_body_eof"), 1)
                 self.assertLessEqual(len(body.encode()), 60000)
 
+    def test_research_first_line_bound_is_59942_bytes(self):
+        # The step states the bound it uses: a first line of 59,942 bytes
+        # passes (60,000 minus the 56-byte marker with its newline and the
+        # line end), 59,943 bytes yields no body and fails with that number.
+        for size, accepted in ((59942, True), (59943, False)):
+            with self.subTest(size=size):
+                run, files = self.run_step(RESEARCH_PARSE_STEP, review="x" * size)
+                if accepted:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(
+                        files["github-output"],
+                        "verdict=merge\nbody<<research_body_eof\n" + "x" * size + "\n"
+                        "research_body_eof\n",
+                    )
+                else:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn("first line exceeds 59,942 bytes", run.stdout + run.stderr)
+
     def test_incomplete_review_is_flagged_for_a_human(self):
         for result in ("failure", "cancelled", "skipped"):
             with self.subTest(result=result):

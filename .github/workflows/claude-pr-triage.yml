@@ -269,11 +269,12 @@ jobs:
           # The delimiter must stand alone on the last line, which `head -c`
           # cannot promise: a review without a final newline, or one cut
           # mid-line, glues the delimiter to the last text line and the
-          # runner rejects the whole output. Keep whole lines under 60,000
-          # bytes (counted in bytes) and always end the body with a newline.
-          # A cut text ends with a marker line whose bytes are reserved from
-          # the same bound. A text whose first line alone exceeds the bound,
-          # or a blank one, yields no body: GitHub rejects a blank review
+          # runner rejects the whole output. Keep whole lines at or below
+          # 59,942 bytes (60,000 minus the 56-byte cut marker with its newline
+          # and the line end, counted in bytes) and always end the body with a
+          # newline. A cut text ends with a marker line whose bytes are
+          # reserved from the same bound. A text whose first line alone is
+          # over 59,942 bytes, or a blank one, yields no body: GitHub rejects a blank review
           # body, so `act` would fail there before labeling. Fail here instead,
           # so the PR takes the incomplete-review path with its label and note.
           MARKER=$'\n*(Automated review text cut at the 60,000-byte bound.)*'
@@ -284,7 +285,7 @@ jobs:
             printf '%s\n' "$MARKER" >> "$WORKDIR/review-body.md"
           fi
           if ! grep -q '[^[:space:]]' "$WORKDIR/review-body.md"; then
-            echo "::error::Research review text is blank or its first line exceeds 60,000 bytes"
+            echo "::error::Research review text is blank or its first line exceeds 59,942 bytes"
             exit 1
           fi
           {

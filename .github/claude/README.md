@@ -53,7 +53,8 @@ reopened, updated, or ready-for-review pull request (and on demand via
 - Both reviews require a successful action step and a successful Claude
   execution. An invalid classification verdict requests research. A
   failed research execution, an invalid research verdict, or research text
-  that is blank or starts with a line over 60,000 bytes leaves the pull
+  that is blank or starts with a line over 59,942 bytes (60,000 minus the
+  56-byte cut marker with its newline and the line end) leaves the pull
   request for manual review with its label and a fixed note. A text cut at
   that bound is posted with a marker line.
 - A gate independent of the model blocks automated merges for `.github/`,
