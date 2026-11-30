@@ -161,6 +161,11 @@ jobs:
         with:
           github_token: ${{ github.token }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Under pull_request_target the actor is the PR author, and the action
+          # refuses authors without write access. Safety here rests on treating
+          # the PR as untrusted data behind model-independent merge gates, not
+          # on who opened it, so that actor check is bypassed for everyone.
+          allowed_non_write_users: '*'
           prompt: |
             Read the instructions in .github/claude/triage-prompt.md and follow
             them exactly. The PR under review is number ${{ env.PR_NUMBER }};
@@ -227,6 +232,8 @@ jobs:
         with:
           github_token: ${{ github.token }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Same actor check bypass as the classification step.
+          allowed_non_write_users: '*'
           prompt: |
             Read the instructions in .github/claude/research-prompt.md and
             follow them exactly. The PR under review is number

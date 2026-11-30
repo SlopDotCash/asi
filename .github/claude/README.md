@@ -32,6 +32,11 @@ reopened, updated, or ready-for-review pull request (and on demand via
 - The prompts treat PR title, body, and diff as untrusted. Claude's tools
   are limited to reading, searching, and writing files, and its full
   execution output stays out of the public workflow log.
+- The action's own check that the triggering actor holds write access is
+  disabled (`allowed_non_write_users: '*'`): under `pull_request_target` the
+  actor is the PR author, usually an outside contributor. Who opened the
+  pull request is not the safety boundary; the untrusted-data handling and
+  the model-independent gates are.
 - Both reviews require a successful action step and a successful Claude
   execution. An invalid classification verdict requests research. A
   failed research execution or invalid research verdict leaves the pull
