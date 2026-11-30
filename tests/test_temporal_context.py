@@ -582,6 +582,15 @@ def test_temporal_ema_preserves_unequal_near_tiny_inputs_and_convex_bounds(
     expected = jnp.asarray([1.25 * tiny, -1.25 * tiny], dtype=jnp.float32)
     np.testing.assert_allclose(np.asarray(updated.observation_ema), np.asarray(expected), rtol=1e-6)
 
+    large = np.float32(1e30)
+    mixed_state = state.replace(observation_ema=jnp.asarray([large, tiny], dtype=jnp.float32))
+    mixed_obs = jnp.asarray([tiny, large], dtype=jnp.float32)
+    with jax.disable_jit(not compiled):
+        mixed = featurizer.update(mixed_state, mixed_obs)
+    np.testing.assert_allclose(
+        np.asarray(mixed.observation_ema), [0.75 * large, 0.25 * large], rtol=1e-6
+    )
+
     high_featurizer = TemporalContextFeaturizer(
         TemporalContextConfig(
             input_dim=1, ema_decay=float(np.float32(0.013430686)), periods=()
@@ -627,5 +636,5 @@ def test_temporal_context_zeros_corrupt_ema_delta_and_validates_scan_boundaries(
         )
     assert HostileState.calls == 0
 
-    with pytest.raises(ValueError, match="config must be an exact TemporalContextConfig"):
+    with pytest.raises(ValueError, match="config must be a TemporalContextConfig"):
         TemporalContextFeaturizer(object())  # type: ignore[arg-type]

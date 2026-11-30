@@ -422,8 +422,8 @@ def _require_observation_batch_metadata(value: object, *, input_dim: int) -> Arr
 
 
 def _validate_config(config: TemporalContextConfig) -> None:
-    if type(config) is not TemporalContextConfig:
-        raise ValueError("config must be an exact TemporalContextConfig")
+    if not isinstance(config, TemporalContextConfig):
+        raise ValueError("config must be a TemporalContextConfig")
     input_dim = _require_int(
         "input_dim", config.input_dim, minimum=1, maximum=_INT32_MAX
     )
@@ -602,7 +602,9 @@ class TemporalContextFeaturizer:
             ((decay != 0.0) & (state.observation_ema != 0.0) & (decayed_ema == 0.0))
             | ((one_minus_decay != 0.0) & (obs != 0.0) & (weighted_obs == 0.0))
         )
-        proposed_ema = jnp.where(underflowed, rescaled_ema, direct_ema)
+        # The other term may exceed float32 range after scaling by 2**64.
+        recoverable = underflowed & jnp.isfinite(rescaled_ema)
+        proposed_ema = jnp.where(recoverable, rescaled_ema, direct_ema)
         ema_finite = jnp.isfinite(state.observation_ema)
         low_bound = jnp.minimum(state.observation_ema, obs)
         high_bound = jnp.maximum(state.observation_ema, obs)
@@ -674,8 +676,6 @@ def transform_temporal_context_arrays(
         ValueError: If ``observations`` length is not an exact integer in
             ``[1, 10_000]``.
     """
-    if type(featurizer) is not TemporalContextFeaturizer:
-        raise ValueError("featurizer must be an exact TemporalContextFeaturizer")
     observations = _require_observation_batch_metadata(
         observations,
         input_dim=featurizer.config.input_dim,
