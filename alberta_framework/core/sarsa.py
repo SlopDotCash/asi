@@ -1129,12 +1129,22 @@ class SARSAAgent:
         # Epsilon decay
         cfg = self._sarsa_config
         new_step_count = jnp.minimum(state.step_count, _INT32_MAX - 1) + 1
+        # Pin the decay arithmetic to float32: the step counter is int32 and
+        # the schedule entries are host floats, so under x64 the unpinned
+        # product promotes to float64 and no longer matches the float32
+        # ``state.epsilon`` branch of the transaction ``lax.cond``.
+        decayed_step_count = jnp.asarray(new_step_count, dtype=jnp.float32)
         new_epsilon = jax.lax.cond(
             cfg.epsilon_decay_steps > 0,
-            lambda: jnp.maximum(
-                cfg.epsilon_end,
-                cfg.epsilon_start
-                - (cfg.epsilon_start - cfg.epsilon_end) * new_step_count / cfg.epsilon_decay_steps,
+            lambda: jnp.asarray(
+                jnp.maximum(
+                    cfg.epsilon_end,
+                    cfg.epsilon_start
+                    - (cfg.epsilon_start - cfg.epsilon_end)
+                    * decayed_step_count
+                    / cfg.epsilon_decay_steps,
+                ),
+                dtype=jnp.float32,
             ),
             lambda: state.epsilon,
         )
