@@ -56,7 +56,6 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-      id-token: write  # claude-code-action exchanges OIDC for its app token
       actions: read
       checks: read
     env:
@@ -146,12 +145,21 @@ jobs:
           fi
           # Only this step can set these outputs. The review action can write
           # its reports, so its copies of the metadata and paths are untrusted.
+          # A permission lookup that fails leaves the author without write
+          # access, which only removes the automated merge.
+          AUTHOR=$(jq -r '.author.login' "$WORKDIR/metadata.json")
+          AUTHOR_PERMISSION=$(fetch_with_retry gh api \
+            "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.permission' || echo none)
+          AUTHOR_WRITE=false
+          case "$AUTHOR_PERMISSION" in admin|write) AUTHOR_WRITE=true ;; esac
+          echo "PR author permission: $AUTHOR_PERMISSION"
           {
             echo "reviewed_head=$REVIEWED_HEAD"
             echo "reviewed_base_ref=$BASE_BRANCH"
             echo "reviewed_base_sha=$BASE_SHA"
             echo "protected=$PROTECTED"
-            echo "author=$(jq -r '.author.login' "$WORKDIR/metadata.json")"
+            echo "author=$AUTHOR"
+            echo "author_write=$AUTHOR_WRITE"
           } >> "$GITHUB_OUTPUT"
 
       - name: Claude triage classification
@@ -161,11 +169,15 @@ jobs:
         with:
           github_token: ${{ github.token }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Under pull_request_target the actor is the PR author, and the action
-          # refuses authors without write access. Safety here rests on treating
-          # the PR as untrusted data behind model-independent merge gates, not
-          # on who opened it, so that actor check is bypassed for everyone.
+          # Under pull_request_target the actor is the PR author, usually an
+          # outside contributor on a fork. The action refuses both unless
+          # allowed here; safety rests on treating the PR as untrusted data
+          # behind model-independent merge gates, not on who opened it. For
+          # authors without write access the action still denies checkout-
+          # running commands, disables git hooks, restores Claude's settings
+          # from the default branch, and isolates tool subprocesses.
           allowed_non_write_users: '*'
+          allow_fork_prs: true
           prompt: |
             Read the instructions in .github/claude/triage-prompt.md and follow
             them exactly. The PR under review is number ${{ env.PR_NUMBER }};
@@ -223,6 +235,13 @@ jobs:
           gh pr comment "$PR_NUMBER" --repo "$REPO" --body \
             "Automated review judged this PR correct, but it touches protected paths (workflows, pinned evidence outputs, or packaging), which are never auto-merged. Leaving for a maintainer."
 
+      - name: Downgrade outside-author auto-merge to human review
+        if: steps.verdict.outputs.verdict == 'auto_merge' && steps.review_data.outputs.author_write != 'true'
+        run: |
+          gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --body \
+            "Automated review judged this PR correct, but its author has no write access to this repository, so it is never merged without a maintainer."
+
       # ----------------------------------------------------------- research
       - name: Claude research review
         id: claude_research
@@ -232,8 +251,9 @@ jobs:
         with:
           github_token: ${{ github.token }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Same actor check bypass as the classification step.
+          # Same actor and fork allowances as the classification step.
           allowed_non_write_users: '*'
+          allow_fork_prs: true
           prompt: |
             Read the instructions in .github/claude/research-prompt.md and
             follow them exactly. The PR under review is number
@@ -251,6 +271,7 @@ jobs:
         if: steps.verdict.outputs.verdict == 'needs_research'
         env:
           PROTECTED_PATHS: ${{ steps.review_data.outputs.protected }}
+          AUTHOR_WRITE: ${{ steps.review_data.outputs.author_write }}
           RESEARCH_OUTCOME: ${{ steps.claude_research.outcome }}
           RESEARCH_CONCLUSION: ${{ fromJSON(toJSON(steps.claude_research.outputs)).conclusion }}
         run: |
@@ -266,7 +287,8 @@ jobs:
             case "$V" in merge|manual_review) FINAL="$V" ;; esac
           fi
           gh pr review "$PR_NUMBER" --repo "$REPO" --comment --body-file "$WORKDIR/review.md"
-          if [ "$FINAL" != merge ] || [ "$PROTECTED_PATHS" != false ]; then
+          if [ "$FINAL" != merge ] || [ "$PROTECTED_PATHS" != false ] \
+            || [ "$AUTHOR_WRITE" != true ]; then
             FINAL="manual_review"
             gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review
           fi
@@ -275,6 +297,7 @@ jobs:
       - name: Merge the reviewed PR
         if: >-
           steps.review_data.outputs.protected == 'false' &&
+          steps.review_data.outputs.author_write == 'true' &&
           (steps.verdict.outputs.verdict == 'auto_merge' ||
            steps.research_verdict.outputs.verdict == 'merge')
         env:
