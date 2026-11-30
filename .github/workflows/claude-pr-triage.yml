@@ -23,6 +23,11 @@
 #   - GitHub atomically matches the reviewed head. The base ref and named
 #     branch tip are checked immediately before the direct merge.
 #   - A missing or unparseable verdict fails safe to needs-human-review.
+#   - The model never runs with a token that can change anything. Claude runs
+#     only in the read-only `review` job; the separate `act` job performs
+#     every label, comment, review, close, block, and merge from the
+#     deterministic steps' outputs, after re-checking the author's write
+#     access with the token that would merge.
 #
 # Required secrets:
 #   CLAUDE_CODE_OAUTH_TOKEN (required) subscription OAuth token for the
@@ -49,15 +54,28 @@ concurrency:
 permissions: {}
 
 jobs:
-  triage:
+
+  # Read-only job: fetch the data, run the model, parse its verdict. Nothing
+  # here holds a write token, so nothing the model writes under /tmp/pr-triage
+  # can mutate the repository. PR code is never checked out in either job.
+  review:
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
     permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-      actions: read
+      contents: read
+      pull-requests: read
+      issues: read
       checks: read
+    outputs:
+      reviewed_head: ${{ steps.review_data.outputs.reviewed_head }}
+      reviewed_base_ref: ${{ steps.review_data.outputs.reviewed_base_ref }}
+      reviewed_base_sha: ${{ steps.review_data.outputs.reviewed_base_sha }}
+      protected: ${{ steps.review_data.outputs.protected }}
+      author: ${{ steps.review_data.outputs.author }}
+      verdict: ${{ steps.verdict.outputs.verdict }}
+      reasons: ${{ steps.verdict.outputs.reasons }}
+      research_verdict: ${{ steps.research_verdict.outputs.verdict }}
+      review_body: ${{ steps.research_verdict.outputs.body }}
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -70,11 +88,6 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
-
-      - name: Ensure triage labels exist
-        run: |
-          gh label create flagged-malicious    --repo "$REPO" --color B60205 --description "Claude triage: flagged as malicious" || true
-          gh label create needs-human-review   --repo "$REPO" --color FBCA04 --description "Claude triage: controversial, needs a human" || true
 
       - name: Fetch PR data (as data, not code)
         id: review_data
@@ -106,7 +119,6 @@ jobs:
           REVIEWED_HEAD=$(jq -er '.headRefOid | select(type == "string" and length == 40 and test("^[0-9a-f]{40}$"))' "$WORKDIR/metadata.json")
           BASE_BRANCH=$(jq -er '.baseRefName' "$WORKDIR/metadata.json")
           if [ "$BASE_BRANCH" != "$DEFAULT_BRANCH" ]; then
-            gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review
             echo "::error::Automated review requires the default branch as its base"
             exit 1
           fi
@@ -134,7 +146,6 @@ jobs:
           git diff --no-ext-diff --no-textconv --no-renames \
             "$BASE_SHA...$REVIEWED_HEAD" > "$WORKDIR/diff.patch"
           if [ "$(wc -c < "$WORKDIR/diff.patch")" -gt 400000 ]; then
-            gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review
             echo "::error::Diff exceeds the automated review size limit"
             exit 1
           fi
@@ -145,21 +156,15 @@ jobs:
           fi
           # Only this step can set these outputs. The review action can write
           # its reports, so its copies of the metadata and paths are untrusted.
-          # A permission lookup that fails leaves the author without write
-          # access, which only removes the automated merge.
+          # The author's write access is checked by `act` at mutation time,
+          # with the token that would perform the mutation.
           AUTHOR=$(jq -r '.author.login' "$WORKDIR/metadata.json")
-          AUTHOR_PERMISSION=$(fetch_with_retry gh api \
-            "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.permission' || echo none)
-          AUTHOR_WRITE=false
-          case "$AUTHOR_PERMISSION" in admin|write) AUTHOR_WRITE=true ;; esac
-          echo "PR author permission: $AUTHOR_PERMISSION"
           {
             echo "reviewed_head=$REVIEWED_HEAD"
             echo "reviewed_base_ref=$BASE_BRANCH"
             echo "reviewed_base_sha=$BASE_SHA"
             echo "protected=$PROTECTED"
             echo "author=$AUTHOR"
-            echo "author_write=$AUTHOR_WRITE"
           } >> "$GITHUB_OUTPUT"
 
       - name: Claude triage classification
@@ -205,42 +210,13 @@ jobs:
             echo "::warning::Triage did not complete with a valid verdict; requesting research"
           fi
           echo "verdict=$VERDICT" >> "$GITHUB_OUTPUT"
+          # The model's reasons reach `act` as one bounded single-line output;
+          # the job that can write never reads a model-written file.
+          REASONS=$(jq -r 'select(type == "object") | (.reasons? // "")
+            | if type == "array" then join(" ") else tostring end
+            | gsub("[\\r\\n]+"; " ") | .[0:800]' "$WORKDIR/verdict.json" 2>/dev/null || true)
+          echo "reasons=$REASONS" >> "$GITHUB_OUTPUT"
           echo "Triage verdict: $VERDICT"
-
-      # ---------------------------------------------------------- malicious
-      - name: Close malicious PR and block author
-        if: steps.verdict.outputs.verdict == 'malicious'
-        env:
-          ADMIN_TOKEN: ${{ secrets.PR_TRIAGE_ADMIN_TOKEN }}
-          AUTHOR: ${{ steps.review_data.outputs.author }}
-        run: |
-          REASON=$(jq -r '.reasons // "Automated review flagged this pull request as malicious."' "$WORKDIR/verdict.json" 2>/dev/null || echo "Automated review flagged this pull request as malicious.")
-          gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label flagged-malicious || true
-          gh pr close "$PR_NUMBER" --repo "$REPO" --comment \
-            "This pull request was closed by automated review, which flagged it as malicious. Summary of concern: $REASON — If you believe this is a mistake, contact the maintainers."
-          ORG="${REPO%%/*}"
-          if [ -n "$ADMIN_TOKEN" ]; then
-            GH_TOKEN="$ADMIN_TOKEN" gh api -X PUT "/orgs/$ORG/blocks/$AUTHOR" \
-              && echo "Blocked $AUTHOR from $ORG" \
-              || echo "::warning::Failed to block $AUTHOR (token lacks admin:org?)"
-          else
-            echo "::warning::PR_TRIAGE_ADMIN_TOKEN not set; cannot block $AUTHOR. PR closed and labeled flagged-malicious — block the user manually."
-          fi
-
-      # --------------------------------------------------------- auto merge
-      - name: Downgrade blocked auto-merge to human review
-        if: steps.verdict.outputs.verdict == 'auto_merge' && steps.review_data.outputs.protected == 'true'
-        run: |
-          gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review
-          gh pr comment "$PR_NUMBER" --repo "$REPO" --body \
-            "Automated review judged this PR correct, but it touches protected paths (workflows, pinned evidence outputs, or packaging), which are never auto-merged. Leaving for a maintainer."
-
-      - name: Downgrade outside-author auto-merge to human review
-        if: steps.verdict.outputs.verdict == 'auto_merge' && steps.review_data.outputs.author_write != 'true'
-        run: |
-          gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review
-          gh pr comment "$PR_NUMBER" --repo "$REPO" --body \
-            "Automated review judged this PR correct, but its author has no write access to this repository, so it is never merged without a maintainer."
 
       # ----------------------------------------------------------- research
       - name: Claude research review
@@ -266,19 +242,20 @@ jobs:
             --allowedTools "Read,Grep,Glob,Write"
             --max-turns 60
 
-      - name: Post review and parse research verdict
+      - name: Parse research verdict
         id: research_verdict
         if: steps.verdict.outputs.verdict == 'needs_research'
         env:
-          PROTECTED_PATHS: ${{ steps.review_data.outputs.protected }}
-          AUTHOR_WRITE: ${{ steps.review_data.outputs.author_write }}
           RESEARCH_OUTCOME: ${{ steps.claude_research.outcome }}
           RESEARCH_CONCLUSION: ${{ fromJSON(toJSON(steps.claude_research.outputs)).conclusion }}
         run: |
           if [ "$RESEARCH_OUTCOME" != success ] || [ "$RESEARCH_CONCLUSION" != success ] \
             || [ ! -s "$WORKDIR/review.md" ]; then
-            gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review
             echo "::error::No completed automated research review"
+            exit 1
+          fi
+          if grep -qx research_body_eof "$WORKDIR/review.md"; then
+            echo "::error::Research review contains the output delimiter"
             exit 1
           fi
 
@@ -286,24 +263,153 @@ jobs:
           if V=$(jq -er 'select(type == "object") | .verdict | strings' "$WORKDIR/research_verdict.json" 2>/dev/null); then
             case "$V" in merge|manual_review) FINAL="$V" ;; esac
           fi
+          # The protected-path and author gates are applied by `act`, which
+          # owns the merge; this job only reports the model's verdict and text,
+          # bounded well under GitHub's job-output and review-body limits.
+          {
+            echo "verdict=$FINAL"
+            echo "body<<research_body_eof"
+            head -c 60000 "$WORKDIR/review.md"
+            echo "research_body_eof"
+          } >> "$GITHUB_OUTPUT"
+          echo "Research verdict: $FINAL"
+
+  # Write job: the only one that can change anything. It reads no
+  # model-written file; it acts on the outputs above and re-checks the
+  # author's write access with the same token that would merge. It runs after
+  # a failed review so the PR is labeled for a human, but never after a
+  # cancelled one: the superseding run owns the PR then.
+  act:
+    needs: review
+    runs-on: ubuntu-latest
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft)
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+      WORKDIR: /tmp/pr-triage
+    steps:
+      - name: Ensure triage labels exist
+        run: |
+          gh label create flagged-malicious    --repo "$REPO" --color B60205 --description "Claude triage: flagged as malicious" || true
+          gh label create needs-human-review   --repo "$REPO" --color FBCA04 --description "Claude triage: controversial, needs a human" || true
+
+      - name: Flag an incomplete review for human review
+        if: needs.review.result != 'success'
+        env:
+          REVIEW_RESULT: ${{ needs.review.result }}
+        run: |
+          gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review || true
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --body \
+            "Automated triage did not complete for this pull request (review job result: $REVIEW_RESULT), so a maintainer must review it. See the Claude PR triage workflow log for the reason." || true
+          echo "::error::Review job finished with $REVIEW_RESULT; the PR needs a human"
+          exit 1
+
+      - name: Check author write access
+        id: author_access
+        env:
+          AUTHOR: ${{ needs.review.outputs.author }}
+        run: |
+          AUTHOR=${AUTHOR:?Missing PR author}
+          # Retry a bounded number of times with linear backoff, like the
+          # fetches: one transient GitHub API 5xx must not leave a healthy PR
+          # with a failing check until a manual re-trigger.
+          lookup_permission() {
+            local attempt
+            for attempt in 1 2 3; do
+              if PERMISSION=$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.permission'); then
+                return 0
+              fi
+              echo "warning: attempt $attempt/3: permission lookup for $AUTHOR failed" >&2
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+            done
+            return 1
+          }
+          # A lookup that fails leaves the author without write access, which
+          # only removes the automated merge.
+          PERMISSION=none
+          lookup_permission || PERMISSION=none
+          AUTHOR_WRITE=false
+          case "$PERMISSION" in admin|write) AUTHOR_WRITE=true ;; esac
+          echo "PR author permission: $PERMISSION"
+          echo "author_write=$AUTHOR_WRITE" >> "$GITHUB_OUTPUT"
+
+      # ---------------------------------------------------------- malicious
+      - name: Close malicious PR and block author
+        if: needs.review.outputs.verdict == 'malicious'
+        env:
+          ADMIN_TOKEN: ${{ secrets.PR_TRIAGE_ADMIN_TOKEN }}
+          AUTHOR: ${{ needs.review.outputs.author }}
+          REASONS: ${{ needs.review.outputs.reasons }}
+        run: |
+          REASON="${REASONS:-Automated review flagged this pull request as malicious.}"
+          gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label flagged-malicious || true
+          gh pr close "$PR_NUMBER" --repo "$REPO" --comment \
+            "This pull request was closed by automated review, which flagged it as malicious. Summary of concern: $REASON — If you believe this is a mistake, contact the maintainers."
+          ORG="${REPO%%/*}"
+          if [ -n "$ADMIN_TOKEN" ]; then
+            GH_TOKEN="$ADMIN_TOKEN" gh api -X PUT "/orgs/$ORG/blocks/$AUTHOR" \
+              && echo "Blocked $AUTHOR from $ORG" \
+              || echo "::warning::Failed to block $AUTHOR (token lacks admin:org?)"
+          else
+            echo "::warning::PR_TRIAGE_ADMIN_TOKEN not set; cannot block $AUTHOR. PR closed and labeled flagged-malicious — block the user manually."
+          fi
+
+      # --------------------------------------------------------- auto merge
+      # Both merge gates downgrade the same way, so one step handles either;
+      # `Merge the reviewed PR` below repeats the gates in its own condition.
+      - name: Downgrade gated auto-merge to human review
+        if: >-
+          (needs.review.outputs.verdict == 'auto_merge' ||
+           needs.review.outputs.research_verdict == 'merge') &&
+          (needs.review.outputs.protected != 'false' ||
+           steps.author_access.outputs.author_write != 'true')
+        env:
+          PROTECTED_PATHS: ${{ needs.review.outputs.protected }}
+          AUTHOR_WRITE: ${{ steps.author_access.outputs.author_write }}
+        run: |
+          gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review
+          if [ "$PROTECTED_PATHS" != false ]; then
+            gh pr comment "$PR_NUMBER" --repo "$REPO" --body \
+              "Automated review judged this PR correct, but it touches protected paths (workflows, pinned evidence outputs, or packaging), which are never auto-merged. Leaving for a maintainer."
+          fi
+          if [ "$AUTHOR_WRITE" != true ]; then
+            gh pr comment "$PR_NUMBER" --repo "$REPO" --body \
+              "Automated review judged this PR correct, but its author has no write access to this repository, so it is never merged without a maintainer."
+          fi
+
+      # ----------------------------------------------------------- research
+      - name: Post research review and label manual review
+        if: needs.review.outputs.research_verdict == 'merge' || needs.review.outputs.research_verdict == 'manual_review'
+        env:
+          RESEARCH_VERDICT: ${{ needs.review.outputs.research_verdict }}
+          REVIEW_BODY: ${{ needs.review.outputs.review_body }}
+        run: |
+          mkdir -p "$WORKDIR"
+          printf '%s' "$REVIEW_BODY" > "$WORKDIR/review.md"
           gh pr review "$PR_NUMBER" --repo "$REPO" --comment --body-file "$WORKDIR/review.md"
-          if [ "$FINAL" != merge ] || [ "$PROTECTED_PATHS" != false ] \
-            || [ "$AUTHOR_WRITE" != true ]; then
-            FINAL="manual_review"
+          if [ "$RESEARCH_VERDICT" != merge ]; then
             gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label needs-human-review
           fi
-          echo "verdict=$FINAL" >> "$GITHUB_OUTPUT"
 
       - name: Merge the reviewed PR
         if: >-
-          steps.review_data.outputs.protected == 'false' &&
-          steps.review_data.outputs.author_write == 'true' &&
-          (steps.verdict.outputs.verdict == 'auto_merge' ||
-           steps.research_verdict.outputs.verdict == 'merge')
+          needs.review.outputs.protected == 'false' &&
+          steps.author_access.outputs.author_write == 'true' &&
+          (needs.review.outputs.verdict == 'auto_merge' ||
+           needs.review.outputs.research_verdict == 'merge')
         env:
-          REVIEWED_HEAD: ${{ steps.review_data.outputs.reviewed_head }}
-          REVIEWED_BASE_REF: ${{ steps.review_data.outputs.reviewed_base_ref }}
-          REVIEWED_BASE_SHA: ${{ steps.review_data.outputs.reviewed_base_sha }}
+          REVIEWED_HEAD: ${{ needs.review.outputs.reviewed_head }}
+          REVIEWED_BASE_REF: ${{ needs.review.outputs.reviewed_base_ref }}
+          REVIEWED_BASE_SHA: ${{ needs.review.outputs.reviewed_base_sha }}
         run: |
           REVIEWED_HEAD=${REVIEWED_HEAD:?Missing reviewed PR head}
           REVIEWED_BASE_REF=${REVIEWED_BASE_REF:?Missing reviewed base ref}
