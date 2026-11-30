@@ -91,6 +91,8 @@ gh() {
     printf '%s\n' "$*" >> "$WORKDIR/comment-calls"
   elif [ "$1 $2" = "pr review" ]; then
     printf '%s\n' "$*" >> "$WORKDIR/review-calls"
+    # GitHub rejects a blank review body (HTTP 422), as the real client does.
+    grep -q '[^[:space:]]' "${*: -1}" || return 1
   else
     return 97
   fi
@@ -323,6 +325,7 @@ class TriageHeadTests(unittest.TestCase):
             {"research_outcome": "failure"}, {"research_conclusion": "failure"},
             {"research_conclusion": ""}, {"review": ""},
             {"review": "fixture review\nresearch_body_eof\n"},
+            {"review": "x" * 70000}, {"review": " \n\t\n"},
         ):
             with self.subTest(opts=opts):
                 run, files = self.run_step(RESEARCH_PARSE_STEP, **opts)
@@ -330,18 +333,23 @@ class TriageHeadTests(unittest.TestCase):
                 self.assertNotIn("github-output", files)
 
     def test_research_parse_reports_verdict_and_bounded_body(self):
-        # The body is cut at a line boundary under 60,000 bytes (21 bytes per
-        # line: 2,857 lines fit, 2,858 do not) and always ends in a newline,
-        # so the delimiter stands alone on the last line of the job output.
-        # A file without a final newline keeps its last line; a single line
-        # over the bound yields an empty body, never a runner error.
+        # The body is cut at a line boundary under 60,000 bytes and always
+        # ends in a newline, so the delimiter stands alone on the last line
+        # of the job output. A file without a final newline keeps its last
+        # line. A cut body ends with a marker whose 56 bytes (57 with its
+        # newline) come out of the same bound: (60,000 - 57) // 21 = 2,854
+        # lines fit, 2,855 do not. A line over the bound cuts the text there.
+        marker = "\n*(Automated review text cut at the 60,000-byte bound.)*" + "\n"
         line = "x" * 20 + "\n"
         for opts, body in (({}, "fixture review\n"),
                            ({"research_verdict": "[]"}, "fixture review\n"),
                            ({"research_verdict": '{"verdict":"other"}'}, "fixture review\n"),
                            ({"review": "fixture review"}, "fixture review\n"),
-                           ({"review": line * 3000}, line * 2857),
-                           ({"review": "x" * 70000}, "")):
+                           ({"review": line * 2854}, line * 2854),
+                           ({"review": line * 2855}, line * 2854 + marker),
+                           ({"review": line * 3000}, line * 2854 + marker),
+                           ({"review": "first line\n" + "y" * 70000},
+                            "first line\n" + marker)):
             with self.subTest(opts=list(opts)):
                 run, files = self.run_step(RESEARCH_PARSE_STEP, **opts)
                 self.assertEqual(run.returncode, 0, run.stderr)
@@ -392,6 +400,19 @@ class TriageHeadTests(unittest.TestCase):
         self.assertIn("--comment --body-file", files["review-calls"])
         self.assertIn("--add-label needs-human-review", files["edit-calls"])
         self.assertNotIn("merge-calls", files)
+
+    def test_blank_posted_body_fails_before_labeling_so_review_fails_closed(self):
+        # GitHub rejects a blank review body, so `act` cannot post or label it.
+        # This is why `review` fails closed on a blank or oversized text above
+        # and the PR takes the incomplete-review path instead.
+        for verdict in ("merge", "manual_review"):
+            with self.subTest(verdict=verdict):
+                run, files = self.run_step(POST_STEP, posted_verdict=verdict, research_body="")
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("--comment --body-file", files["review-calls"])
+                self.assertNotIn("edit-calls", files)
+                self.assertNotIn("comment-calls", files)
+                self.assertNotIn("merge-calls", files)
 
     def test_model_runs_only_in_the_read_only_job(self):
         text = WORKFLOW.read_text(encoding="utf-8")

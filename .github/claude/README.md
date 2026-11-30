@@ -52,8 +52,10 @@ reopened, updated, or ready-for-review pull request (and on demand via
   `auto_merge` and research `merge` verdicts become `needs-human-review`.
 - Both reviews require a successful action step and a successful Claude
   execution. An invalid classification verdict requests research. A
-  failed research execution or invalid research verdict leaves the pull
-  request for manual review.
+  failed research execution, an invalid research verdict, or research text
+  that is blank or starts with a line over 60,000 bytes leaves the pull
+  request for manual review with its label and a fixed note. A text cut at
+  that bound is posted with a marker line.
 - A gate independent of the model blocks automated merges for `.github/`,
   `outputs/`, `.claude/`, `.husky/`, `.mcp.json`, `.claude.json`,
   `.gitmodules`, `.gitattributes`, `.ripgreprc`, `CLAUDE.md`,
