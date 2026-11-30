@@ -1121,14 +1121,17 @@ def _select_action_epsilon_greedy_from_q_masked(
     noisy = centered_q + _GUMBEL_TIE_BREAK_SCALE * jr.gumbel(noise_key, (n_actions,))
     masked_noisy = jnp.where(action_mask, noisy, -jnp.inf)
     greedy = jnp.argmax(masked_noisy).astype(jnp.int32)
-    eligible_count = jnp.sum(action_mask.astype(jnp.int32))
+    # Pin the integer dtypes: under x64 the unpinned reductions and
+    # ``jnp.nonzero`` return int64, which would promote the selected action
+    # and then the STOMP state leaves that store it.
+    eligible_count = jnp.sum(action_mask, dtype=jnp.int32)
     safe_count = jnp.maximum(eligible_count, jnp.asarray(1, dtype=jnp.int32))
     random_rank = jr.randint(explore_key, (), 0, safe_count).astype(jnp.int32)
     eligible_indices = jnp.nonzero(
         action_mask,
         size=n_actions,
         fill_value=0,
-    )[0]
+    )[0].astype(jnp.int32)
     random_action = eligible_indices[random_rank]
     explore = jr.uniform(key) < jnp.asarray(epsilon, dtype=jnp.float32)
     action = jnp.where(explore, random_action, greedy)
