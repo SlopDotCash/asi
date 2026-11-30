@@ -2418,3 +2418,58 @@ def test_env_runner_refuses_to_dispatch_rejected_next_action(runner_name: str) -
 
     assert len(env.actions) == 1
     assert env.actions[0] >= 0
+
+
+def test_epsilon_decay_keeps_float32_state_leaves_under_x64() -> None:
+    """The decaying-epsilon branch must not promote SARSA's state leaves under x64.
+
+    With ``epsilon_decay_steps > 0`` the decayed epsilon is computed from the
+    int32 step counter. Under x64 the unpinned Python-float ``*`` int32 product
+    is float64, which mismatches the float32 ``state.epsilon`` branch of the
+    ``lax.cond`` transaction and raises while tracing, before any step runs.
+    """
+
+    def run() -> SARSAState:
+        agent = _make_agent(
+            n_actions=2,
+            hidden_sizes=(),
+            epsilon_start=0.5,
+            epsilon_decay_steps=10,
+        )
+        state = agent.init(feature_dim=2, key=jr.key(3))
+        observation = jnp.zeros(2, dtype=jnp.float32)
+        action, key = agent.select_action(state, observation)
+        state = state.replace(  # type: ignore[attr-defined]
+            last_action=action, last_observation=observation, rng_key=key
+        )
+        result = agent.update(
+            state,
+            reward=jnp.asarray(0.0, dtype=jnp.float32),
+            observation=jnp.ones(2, dtype=jnp.float32),
+            terminated=jnp.asarray(0.0, dtype=jnp.float32),
+            next_action=jnp.asarray(1, dtype=jnp.int32),
+        )
+        assert bool(result.update_applied)
+        return result.state
+
+    expected = run()
+    with jax.enable_x64():
+        actual = run()
+
+    # ``birth_timestamp`` is host-only static PyTree metadata (a weak-typed host
+    # float), so only strongly typed leaves are pinned to the int32/float32 contract.
+    for leaf in jax.tree.leaves(actual):
+        if getattr(leaf, "weak_type", False):
+            continue
+        if jnp.issubdtype(leaf.dtype, jnp.floating):
+            assert leaf.dtype == jnp.float32
+        elif jnp.issubdtype(leaf.dtype, jnp.signedinteger):
+            assert leaf.dtype == jnp.int32
+    assert actual.epsilon.dtype == jnp.float32
+    assert actual.step_count.dtype == jnp.int32
+    assert actual.last_action.dtype == jnp.int32
+    assert int(actual.step_count) == 1
+    assert 0.01 < float(actual.epsilon) < 0.5
+    # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
+    np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
+    np.testing.assert_array_equal(actual.step_count, expected.step_count)
