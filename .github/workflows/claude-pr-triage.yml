@@ -266,10 +266,17 @@ jobs:
           # The protected-path and author gates are applied by `act`, which
           # owns the merge; this job only reports the model's verdict and text,
           # bounded well under GitHub's job-output and review-body limits.
+          # The delimiter must stand alone on the last line, which `head -c`
+          # cannot promise: a review without a final newline, or one cut
+          # mid-line, glues the delimiter to the last text line and the
+          # runner rejects the whole output. Keep whole lines under 60,000
+          # bytes (counted in bytes) and always end the body with a newline.
+          LC_ALL=C awk '{ if (n + length($0) + 1 > 60000) exit; print; n += length($0) + 1 }' \
+            "$WORKDIR/review.md" > "$WORKDIR/review-body.md"
           {
             echo "verdict=$FINAL"
             echo "body<<research_body_eof"
-            head -c 60000 "$WORKDIR/review.md"
+            cat "$WORKDIR/review-body.md"
             echo "research_body_eof"
           } >> "$GITHUB_OUTPUT"
           echo "Research verdict: $FINAL"

@@ -330,16 +330,27 @@ class TriageHeadTests(unittest.TestCase):
                 self.assertNotIn("github-output", files)
 
     def test_research_parse_reports_verdict_and_bounded_body(self):
-        for opts in ({}, {"research_verdict": "[]"}, {"research_verdict": '{"verdict":"other"}'},
-                     {"review": "x" * 70000}):
+        # The body is cut at a line boundary under 60,000 bytes (21 bytes per
+        # line: 2,857 lines fit, 2,858 do not) and always ends in a newline,
+        # so the delimiter stands alone on the last line of the job output.
+        # A file without a final newline keeps its last line; a single line
+        # over the bound yields an empty body, never a runner error.
+        line = "x" * 20 + "\n"
+        for opts, body in (({}, "fixture review\n"),
+                           ({"research_verdict": "[]"}, "fixture review\n"),
+                           ({"research_verdict": '{"verdict":"other"}'}, "fixture review\n"),
+                           ({"review": "fixture review"}, "fixture review\n"),
+                           ({"review": line * 3000}, line * 2857),
+                           ({"review": "x" * 70000}, "")):
             with self.subTest(opts=list(opts)):
                 run, files = self.run_step(RESEARCH_PARSE_STEP, **opts)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 verdict = "manual_review" if "research_verdict" in opts else "merge"
-                body = opts.get("review", "fixture review\n")[:60000]
-                self.assertEqual(files["github-output"],
-                                 f"verdict={verdict}\nbody<<research_body_eof\n{body}"
-                                 "research_body_eof\n")
+                output = files["github-output"]
+                self.assertEqual(output, f"verdict={verdict}\nbody<<research_body_eof\n{body}"
+                                           "research_body_eof\n")
+                self.assertEqual(output.splitlines().count("research_body_eof"), 1)
+                self.assertLessEqual(len(body.encode()), 60000)
 
     def test_incomplete_review_is_flagged_for_a_human(self):
         for result in ("failure", "cancelled", "skipped"):

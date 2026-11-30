@@ -40,6 +40,13 @@ reopened, updated, or ready-for-review pull request (and on demand via
   the untrusted-data handling and the model-independent gates are. For
   authors without write access the action still denies checkout-running
   commands and restores Claude's settings from the default branch.
+- The workflow has two jobs. `review` runs the model with read-only
+  permissions (`contents`, `pull-requests`, `issues`, `checks`: read) and
+  only reports its verdicts; its model-written files stay in its own
+  runner. `act` is the only job that can write (`contents`, `pull-requests`,
+  `issues`: write); it reads no model-written file, acts only on the
+  `review` job's outputs, re-checks the author's write access with the
+  token that would merge, and owns every merge gate.
 - An author without write access never receives an automated merge, even
   when both reviews approve. The permission lookup fails closed, and
   `auto_merge` and research `merge` verdicts become `needs-human-review`.
