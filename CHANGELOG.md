@@ -87,6 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `asi-l2er-matched-development --help` now prints the usage and exits 0 like
+  the other console scripts. The CLI parsed its arguments after the v3
+  execution gate, so the seed-consumption block was raised before argparse
+  could handle `--help`. The gate still precedes output reservation and every
+  execution path; `--help` and argument errors execute nothing.
 - The average-reward Horde actor uses centered temperature-scaled logits so
   compiled softmax stays finite for extreme logits. Subnormal temperatures
   are rescaled before device division to preserve the configured policy scale.
