@@ -18,6 +18,7 @@ from alberta_framework import (
     normalizer_from_config,
     normalizer_state_nbytes_formula,
 )
+from alberta_framework.core.normalizers import AnyNormalizerState
 
 
 @pytest.mark.parametrize(
@@ -1124,3 +1125,60 @@ def test_streaming_batch_finite_weighted_variance_before_square(compiled, moment
     )
     assert bool(jnp.all(jnp.isfinite(result.normalized)))
 
+
+
+@pytest.mark.parametrize(
+    "normalizer",
+    [
+        EMANormalizer(epsilon=1e-6, decay=0.9),
+        WelfordNormalizer(epsilon=1e-6),
+        StreamingBatchNormalizer(epsilon=1e-4, momentum=0.9),
+    ],
+    ids=["ema", "welford", "streaming"],
+)
+@pytest.mark.parametrize(
+    "entry_point",
+    ["normalize", "normalize_with_diagnostics", "normalize_only", "update_only"],
+)
+@pytest.mark.parametrize("compiled", [False, True])
+def test_default_dtype_observation_keeps_float32_compute(
+    normalizer: EMANormalizer | WelfordNormalizer | StreamingBatchNormalizer,
+    entry_point: str,
+    compiled: bool,
+) -> None:
+    """A default-dtype observation must not promote the float32 update graph.
+
+    Under ``JAX_ENABLE_X64=1`` a caller array built without an explicit dtype
+    (``jnp.array([1.0, 2.0])``, NumPy features) is float64. Mixing it with the
+    float32 state must not crash the committed/refused ``lax.cond`` with
+    mismatched branch types, and must give exactly the float32-observation
+    result rather than silently widening the persisted state.
+    """
+    import jax
+
+    method = getattr(normalizer, entry_point)
+    state = normalizer.init(2)
+    assert state.mean.dtype == jnp.float32
+    default_dtype_observation = jnp.array([1.0, -2.0])
+    float32_observation = jnp.asarray([1.0, -2.0], dtype=jnp.float32)
+    assert default_dtype_observation.dtype == jnp.zeros(1).dtype
+
+    def split(result: object) -> tuple[jax.Array | None, AnyNormalizerState]:
+        if isinstance(result, jnp.ndarray):
+            return result, state  # normalize_only
+        if isinstance(result, tuple):
+            return result  # normalize
+        state_types = (EMANormalizerState, WelfordNormalizerState, StreamingBatchNormalizerState)
+        if isinstance(result, state_types):
+            return None, result  # update_only
+        return result.normalized, result.state  # normalize_with_diagnostics
+
+    update = jax.jit(method) if compiled else method
+    expected_normalized, expected_state = split(update(state, float32_observation))
+    normalized, new_state = split(update(state, default_dtype_observation))
+
+    if normalized is not None:
+        assert normalized.dtype == jnp.float32
+        chex.assert_trees_all_close(normalized, expected_normalized, rtol=0, atol=0)
+    chex.assert_trees_all_equal_dtypes(new_state, state)
+    chex.assert_trees_all_close(new_state, expected_state, rtol=0, atol=0)

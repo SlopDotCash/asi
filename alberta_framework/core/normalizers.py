@@ -271,6 +271,22 @@ def _require_feature_shapes(
         raise ValueError("observation shape must match normalizer state mean shape")
 
 
+def _float32_observation(observation: Array) -> Array:
+    """Pin a caller observation to the float32 compute dtype of the state.
+
+    Under ``JAX_ENABLE_X64=1`` a default-dtype caller array (``jnp.ones(n)``,
+    ``jnp.array(1.0)``, NumPy-generated features) is float64. The states built
+    by ``init`` are float32, so subtracting ``state.mean`` from such an
+    observation promotes the accepted candidate state and the refused
+    normalized output to float64 while the refused ``state`` stays float32,
+    and the bare ``jax.lax.cond`` in ``normalize_with_diagnostics`` then
+    raises ``cond branches must have equal output types`` instead of
+    committing. Pinning the observation keeps the whole update graph float32
+    instead of silently changing the persisted-state dtype.
+    """
+    return jnp.asarray(observation, dtype=jnp.float32)
+
+
 @chex.dataclass(frozen=True)
 class NormalizerCounterStatus:
     """Read-only preflight status for one normalizer update transaction."""
@@ -459,6 +475,7 @@ class Normalizer[
             Normalized observation
         """
         _require_feature_shapes(state, observation)
+        observation = _float32_observation(observation)
         std = jnp.sqrt(state.var)
         normalized = (observation - state.mean) / (std + self._epsilon)
         # Inf observation minus an inf mean is inf-inf = NaN. Zero only
@@ -584,6 +601,7 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
         """
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _float32_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         zero_decay = state.decay == jnp.asarray(0.0, dtype=jnp.float32)
         checked_state = EMANormalizerState(
@@ -744,6 +762,7 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
         """
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _float32_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         source_state_finite = _floating_tree_is_finite(state)
         update_available = (
@@ -872,6 +891,7 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
         """Normalize and conditionally commit BatchNorm-style moments."""
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _float32_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         zero_momentum = state.momentum == jnp.asarray(0.0, dtype=jnp.float32)
         checked_state = StreamingBatchNormalizerState(
