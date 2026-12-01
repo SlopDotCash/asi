@@ -87,6 +87,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `alberta_framework.core.optimizers` pins caller inputs (`error`, `observation`,
+  `gradient`, `td_error`, `next_observation`, `gamma`) to the float32 compute dtype
+  at every LMS/IDBD/Autostep/AutostepGTDLambda/ObGD/TDIDBD/AutoTDIDBD update
+  entry point. Under `JAX_ENABLE_X64=1` a default-dtype float64 input promoted the
+  candidate state to float64 while the refused state stayed float32, so
+  `select_transaction`'s `lax.cond` raised `TypeError` instead of committing
+  (22 failures in `tests/test_optimizers.py`).
 - The average-reward Horde actor uses centered temperature-scaled logits so
   compiled softmax stays finite for extreme logits. Subnormal temperatures
   are rescaled before device division to preserve the configured policy scale.
