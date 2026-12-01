@@ -1252,6 +1252,7 @@ class MultiHeadMLPLearner:
         Returns:
             Array of shape ``(n_heads,)`` with one prediction per head
         """
+        observation = jnp.asarray(observation, dtype=jnp.float32)
         obs = observation
         if self._normalizer is not None and state.normalizer_state is not None:
             obs = self._normalizer.normalize_only(state.normalizer_state, observation)
@@ -1313,6 +1314,7 @@ class MultiHeadMLPLearner:
         are outside that bit-exact contract.
         """
         n_heads = self._n_heads
+        observation = jnp.asarray(observation, dtype=jnp.float32)
         targets = jnp.asarray(targets, dtype=jnp.float32)
         if targets.shape != (n_heads,):
             raise ValueError(
