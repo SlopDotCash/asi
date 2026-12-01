@@ -2396,14 +2396,18 @@ class DifferentialSARSAAgent:
         q_values = self.q_values(state, safe_observation)
         policy_valid = input_valid & jnp.all(jnp.isfinite(q_values))
         maximum = jnp.max(q_values)
+        # Pin the tie-break, exploration, and random-action draws to float32/int32:
+        # unpinned draws use float64/int64 under x64, so the same key would select
+        # a different action than the default-mode trajectory. The default-mode
+        # draws already have these dtypes, so the explicit dtype is a no-op there.
         tie_noise = jnp.where(
             q_values == maximum,
-            jr.gumbel(noise_key, shape=q_values.shape),
+            jr.gumbel(noise_key, shape=q_values.shape, dtype=jnp.float32),
             -jnp.inf,
         )
         greedy_action = jnp.argmax(tie_noise).astype(jnp.int32)
-        random_action = jr.randint(random_key, (), 0, self._config.n_actions).astype(jnp.int32)
-        explore = jr.uniform(explore_key) < state.epsilon
+        random_action = jr.randint(random_key, (), 0, self._config.n_actions, dtype=jnp.int32)
+        explore = jr.uniform(explore_key, dtype=jnp.float32) < state.epsilon
         action = jax.lax.select(explore, random_action, greedy_action)
         return (
             jnp.where(policy_valid, action, jnp.asarray(-1, dtype=jnp.int32)),
