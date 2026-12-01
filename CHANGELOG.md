@@ -87,6 +87,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `behavior_model.clipped_importance_ratios` now validates the target
+  distribution at the float32 compute dtype used for the ratio instead of the
+  caller's dtype. Under `JAX_ENABLE_X64=1` a float64 target entry that
+  overflows to infinity at float32 was accepted as finite and then rejected
+  with `must sum to one` rather than `must be finite and non-negative`, so the
+  rejection reason depended on the x64 flag; default-mode behavior is
+  unchanged.
 - The average-reward Horde actor uses centered temperature-scaled logits so
   compiled softmax stays finite for extreme logits. Subnormal temperatures
   are rescaled before device division to preserve the configured policy scale.

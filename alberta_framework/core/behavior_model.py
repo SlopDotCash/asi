@@ -388,7 +388,13 @@ def action_log_likelihoods(
 
 
 def _require_target_distribution(target_probabilities: Array, n_actions: int) -> None:
-    """Reject a target policy that is not a distribution over ``n_actions``."""
+    """Reject a target policy that is not a distribution over ``n_actions``.
+
+    Entries are validated at the float32 compute dtype used by
+    :func:`selected_action_probabilities`, so the rejection reason does not
+    depend on ``jax_enable_x64`` and an accepted distribution is exactly the
+    one the ratio is computed from.
+    """
     target = jnp.asarray(target_probabilities)
     if not jnp.issubdtype(target.dtype, jnp.floating):
         raise ValueError("target_probabilities must have a real floating dtype")
@@ -396,7 +402,7 @@ def _require_target_distribution(target_probabilities: Array, n_actions: int) ->
         raise ValueError(f"target_probabilities must have {n_actions} actions on the last axis")
     if isinstance(target, jax.core.Tracer):
         return
-    probabilities = np.asarray(target, dtype=np.float64)
+    probabilities = np.asarray(target, dtype=np.float32).astype(np.float64)
     if not bool(np.all(np.isfinite(probabilities))) or bool(np.any(probabilities < 0.0)):
         raise ValueError("target_probabilities must be finite and non-negative")
     totals = np.sum(probabilities, axis=-1)
