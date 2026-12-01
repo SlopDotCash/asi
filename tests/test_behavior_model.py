@@ -819,6 +819,30 @@ def test_importance_ratio_rejects_invalid_target_distribution(
         )
 
 
+def test_importance_ratio_rejects_target_overflow_at_the_compute_dtype_under_x64() -> None:
+    """The rejection reason must not depend on ``jax_enable_x64``.
+
+    The ratio is computed at float32, so a float64 target entry that overflows
+    to ``inf`` at that dtype is rejected as non-finite in both modes rather than
+    being accepted as finite and then failing the sum-to-one check.
+    """
+    target = np.array([1e300, 0.0], dtype=np.float64)
+    observation = jnp.ones(2, dtype=jnp.float32)
+    action = jnp.array(0, dtype=jnp.int32)
+
+    def rejected_message() -> str:
+        model = BehaviorModel(BehaviorModelConfig(n_actions=2))
+        state = model.init(feature_dim=2, key=jax.random.key(0))
+        with pytest.raises(ValueError) as info:
+            model.importance_ratio(state, observation, action, target)
+        return str(info.value)
+
+    default_message = rejected_message()
+    assert "finite" in default_message
+    with jax.enable_x64():
+        assert rejected_message() == default_message
+
+
 def test_clipped_importance_ratios_rejects_one_invalid_batch_row() -> None:
     target = jnp.array([[0.5, 0.5], [0.5, 0.2]], dtype=jnp.float32)
     behavior = jnp.full((2, 2), 0.5, dtype=jnp.float32)
