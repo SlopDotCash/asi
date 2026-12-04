@@ -1693,3 +1693,66 @@ def test_ttest_paired_scaling_preserves_residuals_after_extreme_ties() -> None:
     assert result.statistic == pytest.approx(expected.statistic)
     assert result.p_value == pytest.approx(expected.p_value)
     assert result.effect_size == pytest.approx(expected.effect_size)
+
+
+class TestSpreadBesideLargeOffset:
+    """std/sem must keep a small spread beside a large common offset.
+
+    Scaling the raw values by their max magnitude first quantizes the
+    spread to the offset's ulp grid: 99 samples at 1e16 plus one at
+    1e16+2 reported std 1.12 instead of the true 0.2 on main.
+    """
+
+    def test_std_keeps_small_spread_beside_large_positive_offset(self) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            summary = compute_statistics([1e16, 1e16 + 2, 1e16 + 4])
+
+        assert summary.std == pytest.approx(2.0, rel=1e-12)
+        assert summary.sem == pytest.approx(2.0 / np.sqrt(3), rel=1e-12)
+
+    def test_std_keeps_small_spread_beside_large_negative_offset(self) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            summary = compute_statistics([-1e16 - 4, -1e16 - 2, -1e16])
+
+        assert summary.std == pytest.approx(2.0, rel=1e-12)
+
+    def test_std_does_not_inflate_one_outlier_beside_large_offset(self) -> None:
+        values = [1e16] * 99 + [1e16 + 2]
+        expected = float(np.std([0.0] * 99 + [2.0], ddof=1))
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            summary = compute_statistics(values)
+
+        assert summary.std == pytest.approx(expected, rel=1e-12)
+
+    def test_timeseries_sem_keeps_small_spread_beside_large_offset(self) -> None:
+        from scipy import stats
+
+        # Offset 1e15 keeps the CI width resolvable: at 1e16 the 2.0 ulp
+        # grid swamps the width itself, so the bound is checked there
+        # only through the scalar summary tests above.
+        arr = np.asarray(
+            [[1e15, 1e15], [1e15 + 0.25, 1e15 + 0.25], [1e15 + 0.5, 1e15 + 0.5]],
+            dtype=np.float64,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mean, lo, hi = compute_timeseries_statistics(arr)
+
+        expected_width = 2 * float(stats.t.ppf(0.975, 2)) * 0.25 / np.sqrt(3)
+        assert mean == pytest.approx([1e15 + 0.25, 1e15 + 0.25], rel=1e-12)
+        assert hi - lo == pytest.approx([expected_width, expected_width], rel=1e-2)
+
+    def test_ordinary_and_extreme_spreads_unchanged(self) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ordinary = compute_statistics([1.0, 2.0, 3.0, 4.0])
+            mixed = compute_statistics([-1e16, 1e16, 1e16 + 2])
+
+        assert ordinary.std == pytest.approx(float(np.std([1.0, 2.0, 3.0, 4.0], ddof=1)))
+        assert mixed.std == pytest.approx(
+            float(np.std([-1e16, 1e16, 1e16 + 2], ddof=1)), rel=1e-12
+        )
