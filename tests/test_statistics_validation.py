@@ -791,6 +791,19 @@ class TestExactIntegerStatistics:
             assert lo[step] == pytest.approx(s.ci_lower)
             assert hi[step] == pytest.approx(s.ci_upper)
 
+    def test_iqr_stays_exact_when_quartiles_round_to_the_same_float(self) -> None:
+        # Slopbot review on #3864: the quartiles are converted to float
+        # before the IQR subtraction, so two distinct exact quartiles that
+        # round to the same float64 report IQR 0.0. Here q25 = 2**53 + 1/4
+        # and q75 = 2**53 + 1, both of which float to 2**53, while the
+        # true IQR is 0.75.
+        values = np.array(
+            [2**53 - 1, 2**53, 2**53 + 1, 2**53 + 1, 2**53 + 1, 2**53 + 2],
+            dtype=np.int64,
+        )
+        s = compute_statistics(values)
+        assert s.iqr == pytest.approx(0.75)
+
     def test_bootstrap_mean_point_is_exact_for_int64(self) -> None:
         values = np.array([2**53 + 1, 2**53 + 3, 2**53 + 5], dtype=np.int64)
         point, lo, hi = bootstrap_ci(values, statistic="mean", n_bootstrap=200, seed=42)

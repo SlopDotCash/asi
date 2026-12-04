@@ -318,6 +318,22 @@ def _exact_integer_centered(values: NDArray[np.integer]) -> tuple[Fraction, NDAr
     return exact_mean, centered
 
 
+def _exact_integer_quartile_fraction(sorted_integers: list[int], quarter: int) -> Fraction:
+    """Interpolate a quartile of sorted exact integers, staying exact.
+
+    Mirrors _summary_quartile's interpolation points, but the endpoints stay
+    exact integers, so a quartile between two neighbours above 2**53 is not
+    rounded before it is averaged. Keep the result exact: two distinct
+    quartiles can round to the same float64, which would erase a real IQR.
+    """
+    index, remainder = divmod((len(sorted_integers) - 1) * quarter, 4)
+    lower = Fraction(sorted_integers[index])
+    if remainder == 0:
+        return lower
+    upper = Fraction(sorted_integers[index + 1])
+    return lower + (upper - lower) * Fraction(remainder, 4)
+
+
 def _exact_integer_quartile(sorted_integers: list[int], quarter: int) -> float:
     """Interpolate a quartile of sorted exact integers with Fraction weights.
 
@@ -325,12 +341,7 @@ def _exact_integer_quartile(sorted_integers: list[int], quarter: int) -> float:
     exact integers until the final conversion, so a median between two
     neighbours above 2**53 is not rounded before it is averaged.
     """
-    index, remainder = divmod((len(sorted_integers) - 1) * quarter, 4)
-    lower = Fraction(sorted_integers[index])
-    if remainder == 0:
-        return float(lower)
-    upper = Fraction(sorted_integers[index + 1])
-    return float(lower + (upper - lower) * Fraction(remainder, 4))
+    return float(_exact_integer_quartile_fraction(sorted_integers, quarter))
 
 
 def _bootstrap_exact_integer_means(
@@ -526,9 +537,12 @@ def compute_statistics(
         sem = std / np.sqrt(n) if n > 1 else 0.0
         ordered_integers = sorted(int(value) for value in arr)
         median = _exact_integer_quartile(ordered_integers, 2)
-        q25 = _exact_integer_quartile(ordered_integers, 1)
-        q75 = _exact_integer_quartile(ordered_integers, 3)
-        iqr = q75 - q25
+        # Subtract the exact quartiles before converting: two distinct exact
+        # quartiles can round to the same float64, which would report an
+        # IQR of 0.0 for a real spread.
+        q25_exact = _exact_integer_quartile_fraction(ordered_integers, 1)
+        q75_exact = _exact_integer_quartile_fraction(ordered_integers, 3)
+        iqr = float(q75_exact - q25_exact)
     else:
         work = np.asarray(arr, dtype=np.float64)
         scaled, scale_array = _scaled_float64_values(arr, name="values", axis=None)
