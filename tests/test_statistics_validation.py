@@ -1733,9 +1733,12 @@ class TestSpreadBesideLargeOffset:
 
         # Offset 1e15 keeps the CI width resolvable: at 1e16 the 2.0 ulp
         # grid swamps the width itself, so the bound is checked there
-        # only through the scalar summary tests above.
+        # only through the scalar summary tests above. The second column
+        # is ordinary [1, 2, 3]: it pins the per-column offset — a single
+        # global offset (axis=None) would leave the first column on the
+        # 1e15 grid and report its base width of 1.5 instead of 1.25.
         arr = np.asarray(
-            [[1e15, 1e15], [1e15 + 0.25, 1e15 + 0.25], [1e15 + 0.5, 1e15 + 0.5]],
+            [[1e15, 1], [1e15 + 0.25, 2], [1e15 + 0.5, 3]],
             dtype=np.float64,
         )
         with warnings.catch_warnings():
@@ -1743,8 +1746,9 @@ class TestSpreadBesideLargeOffset:
             mean, lo, hi = compute_timeseries_statistics(arr)
 
         expected_width = 2 * float(stats.t.ppf(0.975, 2)) * 0.25 / np.sqrt(3)
-        assert mean == pytest.approx([1e15 + 0.25, 1e15 + 0.25], rel=1e-12)
-        assert hi - lo == pytest.approx([expected_width, expected_width], rel=1e-2)
+        ordinary_width = 2 * float(stats.t.ppf(0.975, 2)) * 1.0 / np.sqrt(3)
+        assert mean == pytest.approx([1e15 + 0.25, 2.0], rel=1e-12)
+        assert hi - lo == pytest.approx([expected_width, ordinary_width], rel=1e-2)
 
     def test_ordinary_and_extreme_spreads_unchanged(self) -> None:
         with warnings.catch_warnings():
