@@ -738,6 +738,72 @@ class TestBootstrapCI:
                 )
 
 
+class TestExactIntegerStatistics:
+    """Integer samples above float64's exact-integer range stay exact.
+
+    Converting int64/uint64 samples to float64 first rounds them, so a
+    mean/std/median computed from the rounded values can be wrong by more
+    than a unit in the last place — a uint64 sample with a genuine spread
+    can even report std 0.0. Integer inputs take the exact path (Fraction
+    sums, exactly-centered deviations), the same pattern cohens_d uses.
+    """
+
+    def test_int64_samples_above_2_to_53_keep_unit_differences(self) -> None:
+        values = np.array([2**53 + 1, 2**53 + 3, 2**53 + 5], dtype=np.int64)
+        s = compute_statistics(values)
+        # The true mean/median (2**53 + 3) is not representable in float64;
+        # the correctly rounded double is float(2**53 + 3).
+        assert s.mean == float(2**53 + 3)
+        assert s.std == 2.0
+        assert s.median == float(2**53 + 3)
+        assert s.iqr == 2.0
+
+    def test_uint64_spread_is_not_erased(self) -> None:
+        values = np.array([2**63 + 1, 2**63 + 3, 2**63 + 5], dtype=np.uint64)
+        s = compute_statistics(values)
+        assert s.mean == float(2**63 + 3)
+        assert s.std == 2.0
+        assert s.median == float(2**63 + 3)
+
+    def test_plain_int_list_hits_the_same_path(self) -> None:
+        s = compute_statistics([2**53 + 1, 2**53 + 3, 2**53 + 5])
+        assert s.mean == float(2**53 + 3)
+        assert s.std == 2.0
+
+    def test_small_integers_match_the_float_fixture(self) -> None:
+        s = compute_statistics(np.array([1, 2, 3, 4, 5], dtype=np.int64))
+        assert s.mean == pytest.approx(3.0)
+        assert s.std == pytest.approx(np.sqrt(2.5))
+        assert s.median == pytest.approx(3.0)
+        assert s.iqr == pytest.approx(2.0)
+
+    def test_timeseries_integer_columns_keep_unit_differences(self) -> None:
+        mat = np.array(
+            [[2**53 + 1, 2**53 + 3], [2**53 + 3, 2**53 + 5], [2**53 + 5, 2**53 + 7]],
+            dtype=np.int64,
+        )
+        mean, lo, hi = compute_timeseries_statistics(mat)
+        assert mean[0] == float(2**53 + 3)
+        assert mean[1] == float(2**53 + 5)
+        for step in range(2):
+            s = compute_statistics(mat[:, step])
+            assert mean[step] == pytest.approx(s.mean)
+            assert lo[step] == pytest.approx(s.ci_lower)
+            assert hi[step] == pytest.approx(s.ci_upper)
+
+    def test_bootstrap_mean_point_is_exact_for_int64(self) -> None:
+        values = np.array([2**53 + 1, 2**53 + 3, 2**53 + 5], dtype=np.int64)
+        point, lo, hi = bootstrap_ci(values, statistic="mean", n_bootstrap=200, seed=42)
+        assert point == float(2**53 + 3)
+        assert lo <= point <= hi
+
+    def test_bootstrap_median_point_is_exact_for_int64(self) -> None:
+        values = np.array([2**53 + 1, 2**53 + 3, 2**53 + 5], dtype=np.int64)
+        point, lo, hi = bootstrap_ci(values, statistic="median", n_bootstrap=200, seed=42)
+        assert point == float(2**53 + 3)
+        assert lo <= point <= hi
+
+
 # ---------------------------------------------------------------------------
 # 2. Paired significance tests: null calibration + power
 # ---------------------------------------------------------------------------

@@ -303,6 +303,63 @@ def _compensated_mean_along_axis(
     return np.reshape(means, source.shape[1:])
 
 
+def _exact_integer_centered(values: NDArray[np.integer]) -> tuple[Fraction, NDArray[np.float64]]:
+    """Exact mean and exactly-centered deviations of integer samples.
+
+    Integer counters can retain unit differences far above float64's
+    exact-integer range, so center exactly before estimating their spread
+    (same pattern as cohens_d's integer branch).
+    """
+    integers = [int(value) for value in values]
+    exact_mean = Fraction(sum(integers), len(integers))
+    centered = np.asarray(
+        [float(Fraction(value) - exact_mean) for value in integers], dtype=np.float64
+    )
+    return exact_mean, centered
+
+
+def _exact_integer_quartile(sorted_integers: list[int], quarter: int) -> float:
+    """Interpolate a quartile of sorted exact integers with Fraction weights.
+
+    Mirrors _summary_quartile's interpolation points, but the endpoints stay
+    exact integers until the final conversion, so a median between two
+    neighbours above 2**53 is not rounded before it is averaged.
+    """
+    index, remainder = divmod((len(sorted_integers) - 1) * quarter, 4)
+    lower = Fraction(sorted_integers[index])
+    if remainder == 0:
+        return float(lower)
+    upper = Fraction(sorted_integers[index + 1])
+    return float(lower + (upper - lower) * Fraction(remainder, 4))
+
+
+def _bootstrap_exact_integer_means(
+    integers: list[int],
+    rng: np.random.Generator,
+    n_bootstrap: int,
+) -> NDArray[np.float64]:
+    """Mean of each bootstrap replicate, computed from exact integer sums.
+
+    Draws the same index stream as _bootstrap_compensated_means (identical
+    rng.integers calls and chunking), so a seeded run draws the same
+    replicates; only each replicate's mean is exact instead of float64-rounded.
+    """
+    n = len(integers)
+    chunk_rows = max(1, _BOOTSTRAP_DRAW_CHUNK_ELEMS // n)
+    parts: list[NDArray[np.float64]] = []
+    remaining = n_bootstrap
+    while remaining > 0:
+        rows = min(chunk_rows, remaining)
+        draws = rng.integers(0, n, size=(rows, n))
+        means = np.asarray(
+            [float(Fraction(sum(integers[index] for index in row), n)) for row in draws],
+            dtype=np.float64,
+        )
+        parts.append(means)
+        remaining -= rows
+    return np.concatenate(parts)
+
+
 def _bootstrap_compensated_means(
     work: NDArray[np.float64],
     rng: np.random.Generator,
@@ -457,19 +514,35 @@ def compute_statistics(
     _require_finite_values(arr, name="values")
     confidence_level = _validate_confidence_level(confidence_level)
 
-    work = np.asarray(arr, dtype=np.float64)
-    scaled, scale_array = _scaled_float64_values(arr, name="values", axis=None)
-    scale = float(scale_array.item())
-    ordered = np.sort(work)
-    with np.errstate(over="ignore", invalid="ignore"):
-        # Scaling first can erase a small residual beside cancelling large seeds.
-        mean = _compensated_mean(work, name="values")
-        std = float(np.std(scaled, ddof=1) * scale) if n > 1 else 0.0
+    if arr.dtype.kind in "iu":
+        # Integer counters can retain unit differences far above float64's
+        # exact-integer range; converting to float64 first rounds them, so a
+        # uint64 sample with a genuine spread can even report std 0.0.
+        # Center exactly before estimating the spread (same pattern as
+        # cohens_d's integer branch).
+        exact_mean, centered = _exact_integer_centered(cast(NDArray[np.integer], arr))
+        mean = float(exact_mean)
+        std = float(np.std(centered, ddof=1)) if n > 1 else 0.0
         sem = std / np.sqrt(n) if n > 1 else 0.0
-        median = _summary_quartile(ordered, 2)
-        q25 = _summary_quartile(ordered, 1)
-        q75 = _summary_quartile(ordered, 3)
+        ordered_integers = sorted(int(value) for value in arr)
+        median = _exact_integer_quartile(ordered_integers, 2)
+        q25 = _exact_integer_quartile(ordered_integers, 1)
+        q75 = _exact_integer_quartile(ordered_integers, 3)
         iqr = q75 - q25
+    else:
+        work = np.asarray(arr, dtype=np.float64)
+        scaled, scale_array = _scaled_float64_values(arr, name="values", axis=None)
+        scale = float(scale_array.item())
+        ordered = np.sort(work)
+        with np.errstate(over="ignore", invalid="ignore"):
+            # Scaling first can erase a small residual beside cancelling large seeds.
+            mean = _compensated_mean(work, name="values")
+            std = float(np.std(scaled, ddof=1) * scale) if n > 1 else 0.0
+            sem = std / np.sqrt(n) if n > 1 else 0.0
+            median = _summary_quartile(ordered, 2)
+            q25 = _summary_quartile(ordered, 1)
+            q75 = _summary_quartile(ordered, 3)
+            iqr = q75 - q25
 
     # Compute confidence interval
     try:
@@ -536,20 +609,47 @@ def compute_timeseries_statistics(
         raise ValueError("metric_array must contain at least one time step")
     _require_finite_values(metric_array, name="metric_array")
     confidence_level = _validate_confidence_level(confidence_level)
-    work = np.asarray(metric_array, dtype=np.float64)
-    scaled, scales = _scaled_float64_values(metric_array, name="metric_array", axis=0)
-    scale = scales[0]
-    mean = _compensated_mean_along_axis(work, axis=0, name="metric_array")
+    if metric_array.dtype.kind in "iu":
+        # Integer counters can retain unit differences far above float64's
+        # exact-integer range; converting to float64 first rounds them.
+        # Center each column exactly before estimating its spread (same
+        # pattern as cohens_d's integer branch).
+        n_steps = metric_array.shape[1]
+        exact_means = [
+            Fraction(sum(int(value) for value in metric_array[:, step]), n_seeds)
+            for step in range(n_steps)
+        ]
+        mean = np.asarray([float(exact) for exact in exact_means], dtype=np.float64)
+        if n_seeds == 1:
+            # One seed has no between-seed spread estimate; return the
+            # degenerate point interval, matching compute_statistics([x]).
+            return mean, mean.copy(), mean.copy()
+        centered = np.column_stack(
+            [
+                np.asarray(
+                    [float(Fraction(int(value)) - exact) for value in metric_array[:, step]],
+                    dtype=np.float64,
+                )
+                for step, exact in enumerate(exact_means)
+            ]
+        )
+        with np.errstate(over="ignore", invalid="ignore"):
+            sem = np.std(centered, axis=0, ddof=1) / np.sqrt(n_seeds)
+    else:
+        work = np.asarray(metric_array, dtype=np.float64)
+        scaled, scales = _scaled_float64_values(metric_array, name="metric_array", axis=0)
+        scale = scales[0]
+        mean = _compensated_mean_along_axis(work, axis=0, name="metric_array")
 
-    if n_seeds == 1:
-        # One seed has no between-seed spread estimate; return the degenerate
-        # point interval, matching compute_statistics([x]). The ddof=1 /
-        # Student-t path below would produce all-NaN bounds (df=0).
-        return mean, mean.copy(), mean.copy()
+        if n_seeds == 1:
+            # One seed has no between-seed spread estimate; return the degenerate
+            # point interval, matching compute_statistics([x]). The ddof=1 /
+            # Student-t path below would produce all-NaN bounds (df=0).
+            return mean, mean.copy(), mean.copy()
 
-    with np.errstate(over="ignore", invalid="ignore"):
-        # A finite confidence interval need not have a representable sample SD.
-        sem = (np.std(scaled, axis=0, ddof=1) / np.sqrt(n_seeds)) * scale
+        with np.errstate(over="ignore", invalid="ignore"):
+            # A finite confidence interval need not have a representable sample SD.
+            sem = (np.std(scaled, axis=0, ddof=1) / np.sqrt(n_seeds)) * scale
 
     try:
         from scipy import stats
@@ -1475,23 +1575,42 @@ def bootstrap_ci(
     rng = np.random.default_rng(_require_bootstrap_seed(seed))
 
     stat_func = np.mean if statistic == "mean" else np.median
-    work = np.asarray(arr, dtype=np.float64)
-    scaled, scale_array = _scaled_float64_values(arr, name="values", axis=None)
-    scale = float(scale_array.item())
-    if statistic == "mean":
-        point_estimate = _compensated_mean(work, name="values")
-        bootstrap_stats = _bootstrap_compensated_means(
-            work, rng, n_bootstrap, name="values"
-        )
+    if arr.dtype.kind in "iu":
+        # Integer counters can retain unit differences far above float64's
+        # exact-integer range; converting to float64 first rounds them, so a
+        # uint64 sample with a genuine spread can even report std 0.0.
+        integers = [int(value) for value in arr]
+        if statistic == "mean":
+            point_estimate = float(Fraction(sum(integers), len(integers)))
+            bootstrap_stats = _bootstrap_exact_integer_means(integers, rng, n_bootstrap)
+        else:
+            ordered_integers = sorted(integers)
+            point_estimate = _exact_integer_quartile(ordered_integers, 2)
+            bootstrap_stats_list: list[float] = []
+            for _ in range(n_bootstrap):
+                sample = rng.choice(arr, size=len(arr), replace=True)
+                sample_integers = sorted(int(value) for value in sample)
+                bootstrap_stats_list.append(_exact_integer_quartile(sample_integers, 2))
+            bootstrap_stats = np.asarray(bootstrap_stats_list, dtype=np.float64)
         restore = 1.0
     else:
-        point_estimate = float(stat_func(scaled) * scale)
-        bootstrap_stats_list: list[float] = []
-        for _ in range(n_bootstrap):
-            sample = rng.choice(scaled, size=len(scaled), replace=True)
-            bootstrap_stats_list.append(float(stat_func(sample)))
-        bootstrap_stats = np.asarray(bootstrap_stats_list, dtype=np.float64)
-        restore = scale
+        work = np.asarray(arr, dtype=np.float64)
+        scaled, scale_array = _scaled_float64_values(arr, name="values", axis=None)
+        scale = float(scale_array.item())
+        if statistic == "mean":
+            point_estimate = _compensated_mean(work, name="values")
+            bootstrap_stats = _bootstrap_compensated_means(
+                work, rng, n_bootstrap, name="values"
+            )
+            restore = 1.0
+        else:
+            point_estimate = float(stat_func(scaled) * scale)
+            bootstrap_stats_list = []
+            for _ in range(n_bootstrap):
+                sample = rng.choice(scaled, size=len(scaled), replace=True)
+                bootstrap_stats_list.append(float(stat_func(sample)))
+            bootstrap_stats = np.asarray(bootstrap_stats_list, dtype=np.float64)
+            restore = scale
 
     # Percentile method
     lower_percentile = (1 - confidence_level) / 2 * 100
