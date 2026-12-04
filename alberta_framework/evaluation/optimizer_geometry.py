@@ -200,7 +200,7 @@ def spectral_matrix_sign_transaction(matrix: Array, *, steps: int = 5) -> tuple[
     work = value.astype(jnp.float32) if value.dtype.itemsize < 4 else value
     norm = jnp.linalg.norm(work)
     # A divisor can only recover a direction the backend still holds. Subnormal
-    # float32 operands are flushed, so `jnp.max(jnp.abs(value))` is exactly zero
+    # float32 operands are flushed, so `jnp.max(jnp.abs(work))` is exactly zero
     # for a full-rank matrix whose entries are all subnormal, and every later step
     # then agrees it is the zero matrix: the function would certify a rank-0
     # answer for a rank-2 input. Comparing that against the bitwise witness is
@@ -208,8 +208,11 @@ def spectral_matrix_sign_transaction(matrix: Array, *, steps: int = 5) -> tuple[
     # and `x > 0.0` are both False for such an entry. Overflow at the other end of
     # the range is already reported invalid rather than laundered, and a magnitude
     # the arithmetic has entirely lost gets the same disposition. Entries that are
-    # merely small keep a nonzero maximum and are untouched here.
-    destroyed = _nonzero_magnitude_bits(value) & (jnp.max(jnp.abs(value)) == 0.0)
+    # merely small keep a nonzero maximum and are untouched here. The witness runs
+    # on the widened copy, not the input dtype: the gate must see the same
+    # magnitudes the rescaling below sees, so a narrow-dtype matrix the widening
+    # rescues is not condemned by a flushing reduction over the original dtype.
+    destroyed = _nonzero_magnitude_bits(value) & (jnp.max(jnp.abs(work)) == 0.0)
     valid = (
         jnp.all(jnp.isfinite(value)) & jnp.isfinite(norm) & jnp.logical_not(destroyed)
     )
