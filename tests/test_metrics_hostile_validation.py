@@ -86,6 +86,22 @@ def test_rejects_hostile_int_change_points() -> None:
         compute_recovery_lengths([0.1, 0.9, 0.9], [_HostileInt(0)], 0.8, window_size=1)
 
 
+def test_rejects_out_of_int64_range_index_vectors() -> None:
+    with pytest.raises(ValueError, match="change_points"):
+        compute_recovery_lengths([0.1, 0.9, 0.9], [2**63], 0.8, window_size=1)
+    with pytest.raises(ValueError, match="change_points"):
+        compute_recovery_lengths([0.1, 0.9, 0.9], [-(2**63) - 1], 0.8, window_size=1)
+    with pytest.raises(ValueError, match="change_points"):
+        compute_recovery_lengths([0.1, 0.9, 0.9], [np.uint64(2**64 - 1)], 0.8, window_size=1)
+    with pytest.raises(ValueError, match="first_exposure"):
+        compute_per_task_forgetting([[0.1, 0.2], [0.3, 0.4]], [2**70, 1])
+
+
+def test_int64_boundary_change_point_converts_before_index_check() -> None:
+    with pytest.raises(ValueError, match="change_points must index"):
+        compute_recovery_lengths([0.1, 0.9, 0.9], [2**63 - 1], 0.8, window_size=1)
+
+
 def test_rejects_bool_threshold() -> None:
     with pytest.raises(ValueError, match="threshold"):
         compute_recovery_lengths([0.1, 0.9], [0], True, window_size=1)
