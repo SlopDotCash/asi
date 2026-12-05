@@ -1540,6 +1540,14 @@ _NON_REAL_SAMPLES = [
     pytest.param(_REAL_SAMPLES + 1j, id="complex"),
     pytest.param(np.array(["2020-01-01"] * 5, dtype="datetime64[D]"), id="datetime"),
     pytest.param(np.array([1, 2, 3, 4, 5], dtype="timedelta64[s]"), id="timedelta"),
+    pytest.param(np.array([True, False, True, False, True]), id="bool"),
+    pytest.param(np.array(["1", "2", "3", "4", "5"]), id="str"),
+    pytest.param(np.array([b"1", b"2", b"3", b"4", b"5"]), id="bytes"),
+    pytest.param(np.array([1.0, 2.0, 3.0, 4.0, 5.0], dtype=object), id="object"),
+    pytest.param(
+        np.array([(1.0,), (2.0,), (3.0,), (4.0,), (5.0,)], dtype=[("value", "f8")]),
+        id="void",
+    ),
 ]
 
 
@@ -1565,6 +1573,12 @@ def test_non_real_samples_are_rejected(summarize: Any, samples: np.ndarray) -> N
     """A real-valued summary must not drop an imaginary part or read a date as a number."""
     with pytest.raises(ValueError, match="must be real numeric samples"):
         summarize(samples)
+
+
+def test_mixed_boolean_samples_are_rejected() -> None:
+    """A boolean mixed into numeric samples must not silently become 0/1."""
+    with pytest.raises(ValueError, match="must be real numeric samples"):
+        compute_statistics([1.0, True, 2.0])  # type: ignore[list-item]
 
 
 @pytest.mark.parametrize("samples", _NON_REAL_SAMPLES)
