@@ -921,6 +921,35 @@ class TestBayesReference:
         ):
             assert actual.dtype == np.int32
             np.testing.assert_array_equal(actual, expected)
+
+    def test_bayes_predict_keeps_subnormal_sigma_exact(self):
+        # Synthetic numerical inputs, not a benchmark or scientific evaluation.
+        # A float32-subnormal scale must still whiten exactly: jnp.frexp
+        # flushes it to (0, 0) in float32, which poisoned every distance
+        # and silently selected class 0 for any observation.
+        means = jnp.asarray([[[0.0, 0.0]], [[0.0, 1.0]]], dtype=jnp.float32)
+        sigma = jnp.asarray([1.0, 1e-40], dtype=jnp.float32)
+        observations = jnp.asarray([[0.0, 1.0]], dtype=jnp.float32)
+        assert float(jnp.frexp(sigma)[0][1]) == 0.0
+
+        for actual in (
+            np.asarray(bayes_predict(means, sigma, observations)),
+            np.asarray(jax.jit(bayes_predict)(means, sigma, observations)),
+        ):
+            assert actual.dtype == np.int32
+            np.testing.assert_array_equal(actual, np.asarray([1], dtype=np.int32))
+
+    def test_bayes_predict_rejects_zero_sigma(self):
+        # A zero scale is a degenerate Gaussian: whitening divides by zero,
+        # which used to poison every distance and silently select class 0.
+        means = jnp.asarray([[[0.0, 0.0]], [[0.0, 1.0]]], dtype=jnp.float32)
+        sigma = jnp.asarray([1.0, 0.0], dtype=jnp.float32)
+        observations = jnp.asarray([[0.0, 1.0]], dtype=jnp.float32)
+        with pytest.raises(
+            ValueError, match="dim_sigma must be finite and strictly positive"
+        ):
+            bayes_predict(means, sigma, observations)
+
     def test_bayes_predict_keeps_nearer_class_when_squared_distances_overflow(self):
         """A finite overflow of both squared distances must not select class 0."""
 
