@@ -1306,6 +1306,7 @@ def pairwise_comparisons(
         raise ValueError(f"Unknown correction: {correction}")
     alpha_value = _require_alpha(alpha)
     window = _require_positive_int("window", window)
+    host_metric = _require_exact_str("metric", metric)
 
     names = list(results.keys())
     n = len(names)
@@ -1316,7 +1317,11 @@ def pairwise_comparisons(
     for name, agg in results.items():
         if not isinstance(agg, AggregatedResults):
             raise TypeError(f"Expected AggregatedResults, got {type(agg)}")
-        arr = agg.metric_arrays[metric]
+        if host_metric not in agg.metric_arrays:
+            raise ValueError(
+                f"AggregatedResults '{name}' does not contain metric '{host_metric}'"
+            )
+        arr = agg.metric_arrays[host_metric]
         _require_exact_str("name", name)
         if len(set(agg.seeds)) != len(agg.seeds):
             raise ValueError(f"AggregatedResults '{name}' contains duplicate seeds")
