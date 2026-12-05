@@ -348,6 +348,18 @@ def _require_json_safe_metadata(metadata: dict[str, Any]) -> None:
         raise ValueError("checkpoint metadata must be JSON-safe and finite") from exc
     if len(serialized.encode("utf-8")) > _JSON_MAX_BYTES:
         raise ValueError("checkpoint metadata exceeds the JSON byte limit")
+    # ``json.dumps`` alone accepts metadata this module's own load preflight
+    # rejects: lone surrogates (escaped by dumps, invalid Unicode on load),
+    # nested non-string keys that stringify into duplicate JSON keys, and
+    # tuple nesting the exact-container walk above does not count. Re-run the
+    # load-side gates on the serialized form so save fails fast instead of
+    # writing a checkpoint its own load cannot read.
+    require_json_text_nesting(
+        serialized,
+        max_depth=_JSON_MAX_DEPTH,
+        name="checkpoint metadata",
+    )
+    load_strict_json_object_from_text(serialized, label="checkpoint metadata")
 
 
 def save_checkpoint(
