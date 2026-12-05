@@ -665,8 +665,11 @@ def get_metric_timeseries(
         Tuple of ``(mean, mean - sample_std, mean + sample_std)`` arrays. A
         one-seed aggregate has zero spread and therefore a point band.
     """
-    arr = results.metric_arrays[metric]
-    _require_finite_metric_array(arr, metric)
+    host_metric = _require_exact_str("metric", metric)
+    if host_metric not in results.metric_arrays:
+        raise ValueError(f"metric '{host_metric}' is not present in the aggregated results")
+    arr = results.metric_arrays[host_metric]
+    _require_finite_metric_array(arr, host_metric)
     mean = _scaled_mean(arr, axis=0)
     std = np.zeros_like(mean) if arr.shape[0] == 1 else _scaled_std(arr, axis=0)
     return mean, mean - std, mean + std
@@ -703,12 +706,13 @@ def get_final_performance(
         raise ValueError("window must be a positive built-in integer")
     if window <= 0:
         raise ValueError(f"window must be positive (got {window})")
+    host_metric = _require_exact_str("metric", metric)
 
     metric_arrays: dict[str, NDArray[np.float64]] = {}
     common_seeds: tuple[int, ...] | None = None
-    for name, agg in results.items():
+        for name, agg in results.items():
         host_name = _require_exact_str("name", name)
-        host_metric_inner = _require_exact_str("metric", metric)
+        host_metric_inner = host_metric
         seeds = require_unique_jax_seeds(
             agg.seeds,
             name=f"AggregatedResults '{host_name}' seeds",
@@ -719,7 +723,11 @@ def get_final_performance(
             raise ValueError(
                 "every AggregatedResults comparison must use the same ordered seed schedule"
             )
-        arr = agg.metric_arrays[metric]
+        if host_metric not in agg.metric_arrays:
+            raise ValueError(
+                f"AggregatedResults '{host_name}' does not contain metric '{host_metric}'"
+            )
+        arr = agg.metric_arrays[host_metric]
         if arr.shape[1] == 0:
             raise ValueError(
                 f"AggregatedResults '{host_name}' must contain at least one metric step "
