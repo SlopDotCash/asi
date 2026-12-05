@@ -31,6 +31,15 @@ def test_selected_file_counts_rejects_empty_collection() -> None:
         planner.selected_file_counts(("no tests ran", "tests/test_a.py"))
 
 
+def test_selected_file_counts_rejects_nodes_outside_tests() -> None:
+    planner = _load_planner()
+
+    with pytest.raises(ValueError, match="outside tests/"):
+        planner.selected_file_counts(
+            ("tests/test_a.py::test_one", ".github/tests/test_b.py::test_two")
+        )
+
+
 def test_balancing_is_deterministic_and_exhaustive() -> None:
     planner = _load_planner()
     counts = Counter({"tests/test_a.py": 8, "tests/test_b.py": 5, "tests/test_c.py": 3})
