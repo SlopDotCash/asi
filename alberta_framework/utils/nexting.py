@@ -306,7 +306,14 @@ def _scaled_rmse_terms(
         jnp.max(jnp.abs(predictions), axis=0),
         jnp.max(jnp.abs(forward_returns), axis=0),
     )
-    input_shift = jnp.where(input_scale > 1.0e38, jnp.int32(1), jnp.int32(0))
+    # Halve before subtracting only when an opposite-sign difference could
+    # overflow this dtype: above half the finite maximum.  A fixed float32
+    # threshold (1e38) never triggers for float16, whose difference of two
+    # finite 40000 values overflows even though the RMSE is representable.
+    overflow_threshold = float(jnp.finfo(predictions.dtype).max) / 2.0
+    input_shift = jnp.where(
+        input_scale > overflow_threshold, jnp.int32(1), jnp.int32(0)
+    )
     errors = jnp.ldexp(predictions, -input_shift) - jnp.ldexp(
         forward_returns, -input_shift
     )
