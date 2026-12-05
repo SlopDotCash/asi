@@ -52,6 +52,25 @@ def test_array_identity_rejects_non_arrays(value: object) -> None:
         array_identity(value)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "array",
+    [
+        np.array(["2026-01-02", "2026-01-03"], dtype="datetime64[D]"),
+        np.array([3, 5], dtype="timedelta64[ms]"),
+    ],
+    ids=["datetime64", "timedelta64"],
+)
+def test_array_identity_binds_datetime_and_timedelta_arrays(
+    array: np.ndarray,
+) -> None:
+    identity = array_identity(array)
+    assert identity == {
+        "shape": [2],
+        "dtype": array.dtype.str,
+        "sha256": hashlib.sha256(array.tobytes(order="C")).hexdigest(),
+    }
+
+
 def test_array_identity_keeps_c_order_bytes_for_fortran_layout() -> None:
     values = np.arange(6, dtype=np.int32).reshape(2, 3)
     identity = array_identity(np.asfortranarray(values))
