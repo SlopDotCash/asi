@@ -710,7 +710,7 @@ def get_final_performance(
 
     metric_arrays: dict[str, NDArray[np.float64]] = {}
     common_seeds: tuple[int, ...] | None = None
-        for name, agg in results.items():
+    for name, agg in results.items():
         host_name = _require_exact_str("name", name)
         host_metric_inner = host_metric
         seeds = require_unique_jax_seeds(
