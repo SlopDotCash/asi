@@ -143,3 +143,12 @@ def test_collect_development_identity_rejects_distinct_modules_sharing_a_name(
     assert dict(identity.dependency_source_sha256)["dup_dep"] == hashlib.sha256(
         first_path.read_bytes()
     ).hexdigest()
+    impostor = ModuleType(provenance.__name__)
+    impostor.__file__ = str(first_path)
+    with pytest.raises(ValueError, match="distinct modules with the same name"):
+        provenance.collect_development_identity(
+            lane_module=provenance,
+            dependency_modules=(impostor,),
+            workload_registry=(),
+            paper_registry=(),
+        )
