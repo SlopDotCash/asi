@@ -8199,6 +8199,14 @@ def load_prototype_checkpoint(
             "prototype_feature_lifecycle is unsupported by legacy v1/v2 "
             "PrototypeAgent checkpoints"
         )
+    if (
+        template_state is not None
+        and checkpoint_prng_impl is not None
+        and _prototype_state_prng_impl(template_state) != checkpoint_prng_impl
+    ):
+        raise ValueError(
+            "template_state PRNG implementation does not match checkpoint metadata"
+        )
     if checkpoint_prng_impl is None:
         key = jr.key(0) if template_key is None else template_key
     elif template_key is None:
