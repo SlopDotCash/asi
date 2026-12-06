@@ -596,19 +596,24 @@ def create_obgd_state(
 
 
 def finite_float32_log(value: float) -> Array:
-    """Return ``log(value)`` as a float32 scalar, finite for a positive float32 subnormal.
+    """Return ``log(value)`` as a float32 scalar, finite whenever the true log fits.
 
     ``jnp.log`` on a float32 subnormal flushes the input to zero and returns
     ``-inf`` even though the true log (about -87 to -103) fits in float32.
+    A positive host value can also narrow to float32 zero or infinity
+    (for example ``1e-50`` or ``1e300``) while its true log still fits.
     Ordinary values take the direct ``jnp.log`` path bit for bit; only a
     non-finite direct result with a finite true log is replaced.
     """
     direct = jnp.log(jnp.asarray(value, dtype=jnp.float32))
-    narrowed = float(np.float32(value))
-    if narrowed > 0.0:
+    with np.errstate(over="ignore", under="ignore"):
+        narrowed = float(np.float32(value))
+    if 0.0 < narrowed < math.inf:
         stable = jnp.asarray(math.log(narrowed), dtype=jnp.float32)
         use_stable = jnp.isfinite(stable) & ~jnp.isfinite(direct)
         return jnp.where(use_stable, stable, direct)
+    if math.isfinite(value) and value > 0.0:
+        return jnp.asarray(math.log(value), dtype=jnp.float32)
     return direct
 
 
