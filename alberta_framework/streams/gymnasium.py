@@ -81,6 +81,16 @@ def _require_mode(mode: object) -> PredictionMode:
     return mode
 
 
+def _reset_seed(seed: int, reset_count: int) -> int:
+    """Return the sequential reset seed inside the validated uint32 domain.
+
+    ``seed`` is validated to ``[0, 2**32 - 1]``; adding the reset count
+    without wrapping leaves that domain at the maximum seed, so the second
+    reset would be seeded with ``2**32`` instead of wrapping to ``0``.
+    """
+    return (seed + reset_count) % 2**32
+
+
 class PredictionMode(Enum):
     """Mode for what the stream predicts.
 
@@ -545,7 +555,7 @@ def collect_trajectory(
     targets = []
 
     reset_count = 0
-    raw_obs, _ = env.reset(seed=seed + reset_count)
+    raw_obs, _ = env.reset(seed=_reset_seed(seed, reset_count))
     reset_count += 1
     current_obs = _flatten_observation(raw_obs, env.observation_space)
 
@@ -587,7 +597,7 @@ def collect_trajectory(
             if reset_obs is not None:
                 current_obs = reset_obs
             else:
-                raw_obs, _ = env.reset(seed=seed + reset_count)
+                raw_obs, _ = env.reset(seed=_reset_seed(seed, reset_count))
                 reset_count += 1
                 current_obs = _flatten_observation(raw_obs, env.observation_space)
         else:
@@ -830,7 +840,7 @@ class GymnasiumStream:
 
     def _get_reset_seed(self) -> int:
         """Get the seed for the next environment reset."""
-        seed = self._seed + self._reset_count
+        seed = _reset_seed(self._seed, self._reset_count)
         self._reset_count += 1
         return seed
 
@@ -993,7 +1003,7 @@ class TDStream:
 
     def _get_reset_seed(self) -> int:
         """Get the seed for the next environment reset."""
-        seed = self._seed + self._reset_count
+        seed = _reset_seed(self._seed, self._reset_count)
         self._reset_count += 1
         return seed
 

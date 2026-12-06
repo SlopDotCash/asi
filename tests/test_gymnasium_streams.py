@@ -204,6 +204,36 @@ def test_seed_contracts_reject_aliases_and_spoofs_without_shrinking_uint32_domai
         env.close()
 
 
+def test_reset_seeds_wrap_inside_uint32_domain_at_maximum_seed() -> None:
+    """Sequential reset seeds stay in the validated uint32 seed domain."""
+    maximum = 2**32 - 1
+
+    class BoundaryEnv:
+        def __init__(self) -> None:
+            self.observation_space = gymnasium.spaces.Box(
+                -1.0, 1.0, shape=(1,), dtype=np.float32
+            )
+            self.action_space = gymnasium.spaces.Discrete(2)
+            self.seeds: list[int | None] = []
+
+        def reset(self, *, seed=None, options=None):
+            self.seeds.append(seed)
+            return np.asarray([0.0], dtype=np.float32), {}
+
+        def step(self, action):
+            return np.asarray([0.0], dtype=np.float32), 0.0, True, False, {}
+
+    collected = BoundaryEnv()
+    collect_trajectory(collected, lambda _obs: 0, 3, seed=maximum)  # type: ignore[arg-type]
+    assert collected.seeds == [maximum, 0, 1, 2]
+
+    for stream_type in (GymnasiumStream, TDStream):
+        env = BoundaryEnv()
+        stream = stream_type(env, policy=lambda _obs: 0, seed=maximum)  # type: ignore[arg-type]
+        [next(stream) for _ in range(3)]
+        assert env.seeds == [maximum, 0, 1]
+
+
 def test_random_policy_respects_nonzero_and_multiaxis_discrete_starts() -> None:
     class StubEnv:
         def __init__(self, action_space: object):
