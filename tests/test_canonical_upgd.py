@@ -867,6 +867,100 @@ def test_official_experiment_local_all_zero_uses_torch_normalize_floor() -> None
     chex.assert_tree_all_finite(result.params)
 
 
+def test_paper_local_literal_all_zero_is_finite() -> None:
+    """paper_local_literal divides by the raw-EMA row norm with no floor.
+
+    An all-zero utility row is 0/0, which used to poison the gate and the
+    parameters with NaN. The global source profiles pin that NaN as
+    explicitly undefined, but no test pins it for the literal local profile,
+    and its sibling local profiles both stay finite here (official code via
+    the 1e-12 floor, safe_extended via epsilon). A zero row carries no
+    utility signal, so it normalizes to 0 and gates at 0.5.
+    """
+
+    optimizer = CanonicalUPGD(
+        CanonicalUPGDConfig(
+            utility_decay=0.0,
+            noise_std=0.0,
+            profile="paper_local_literal",
+            normalization="local",
+        )
+    )
+    params = {"w": jnp.ones(2, dtype=jnp.float32)}
+    gradients = {"w": jnp.zeros(2, dtype=jnp.float32)}
+    result = optimizer.update(
+        optimizer.init(params),
+        params,
+        gradients,
+        jr.key(0),
+    )
+    chex.assert_trees_all_close(
+        result.scaled_utility["w"],
+        jnp.full(2, 0.5, dtype=jnp.float32),
+    )
+    chex.assert_tree_all_finite(result.params)
+
+    scalar = optimizer.update(
+        optimizer.init({"w": jnp.asarray(1.0, dtype=jnp.float32)}),
+        {"w": jnp.asarray(1.0, dtype=jnp.float32)},
+        {"w": jnp.asarray(0.0, dtype=jnp.float32)},
+        jr.key(1),
+    )
+    assert float(scalar.scaled_utility["w"]) == pytest.approx(0.5)
+    chex.assert_tree_all_finite(scalar.params)
+
+    matrix_params = {"w": jnp.ones((2, 2), dtype=jnp.float32)}
+    matrix_gradients = {
+        "w": jnp.asarray([[-3.0, -4.0], [0.0, 0.0]], dtype=jnp.float32)
+    }
+    matrix = optimizer.update(
+        optimizer.init(matrix_params),
+        matrix_params,
+        matrix_gradients,
+        jr.key(2),
+    )
+    chex.assert_trees_all_close(
+        matrix.scaled_utility["w"],
+        jax.nn.sigmoid(
+            jnp.asarray([[0.6, 0.8], [0.0, 0.0]], dtype=jnp.float32)
+        ),
+    )
+    chex.assert_tree_all_finite(matrix.params)
+
+
+@pytest.mark.parametrize("disable_jit", [True, False])
+def test_local_normalize_zero_denominator_without_epsilon_stays_finite(
+    disable_jit: bool,
+) -> None:
+    """A zero denominator with epsilon=None must not poison gradients.
+
+    Same shape as test_local_normalization_zero_utility_row_gradients_stay_finite
+    but for the literal profile's no-floor call: the all-zero row normalizes
+    to 0 instead of 0/0, and the operand-gated division keeps reverse-mode
+    gradients finite. The numerator row is zero here, matching the only
+    reachable call: the literal profile divides the corrected utility by the
+    raw-EMA norm, a positive rescale, so a zero denominator implies a zero
+    numerator.
+    """
+
+    numerator = jnp.array([[1.0, -2.0], [0.0, 0.0]], dtype=jnp.float32)
+    denominator_utility = jnp.array([[3.0, 4.0], [0.0, 0.0]], dtype=jnp.float32)
+    active = jnp.ones_like(denominator_utility, dtype=bool)
+
+    def loss(numerator_input: jax.Array) -> jax.Array:
+        return jnp.sum(_local_normalize(numerator_input, denominator_utility, active, None))
+
+    with jax.disable_jit(disable_jit):
+        forward = _local_normalize(numerator, denominator_utility, active, None)
+        gradients = jax.grad(loss)(numerator)
+    chex.assert_trees_all_close(
+        forward,
+        jnp.asarray([[0.2, -0.4], [0.0, 0.0]], dtype=jnp.float32),
+    )
+    chex.assert_tree_all_finite(forward)
+    chex.assert_tree_all_finite(gradients)
+
+
 def test_sigma_zero_nonprotecting_is_exact_sgdw() -> None:
     params = {"w": jnp.array([1.5, -0.5], dtype=jnp.float32)}
     gradients = {"w": jnp.array([0.2, -0.4], dtype=jnp.float32)}
