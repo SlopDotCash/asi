@@ -153,7 +153,13 @@ def _canonical_json_bytes(payload: object) -> bytes:
 def _payload_digest(payload: object) -> str:
     """Return a SHA-256 digest for one canonical JSON payload."""
 
-    return hashlib.sha256(_canonical_json_bytes(payload)).hexdigest()
+    try:
+        canonical = _canonical_json_bytes(payload)
+    except (TypeError, RecursionError) as error:
+        raise ValueError(
+            "partner-fusion checkpoint payload must be JSON-serializable"
+        ) from error
+    return hashlib.sha256(canonical).hexdigest()
 
 
 def _saturating_increment(value: Array, cap: int) -> Array:

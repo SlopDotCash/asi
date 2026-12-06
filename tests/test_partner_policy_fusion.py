@@ -958,6 +958,32 @@ def test_checkpoint_rejects_float_payloads_that_change_on_float32_restore(
         PartnerPolicyFusion.from_checkpoint_payload(payload)
 
 
+def test_checkpoint_rejects_non_serializable_digest_payload_as_value_error() -> None:
+    fusion = _fusion()
+    payload = fusion.checkpoint_payload(fusion.init())
+
+    cast(dict[str, Any], payload["fusion"])["max_partners"] = b"3"
+
+    with pytest.raises(ValueError, match="JSON-serializable"):
+        PartnerPolicyFusion.from_checkpoint_payload(payload)
+
+
+def test_checkpoint_rejects_deeply_nested_digest_payload_as_value_error() -> None:
+    fusion = _fusion()
+    payload = fusion.checkpoint_payload(fusion.init())
+
+    deep: list[Any] = []
+    cursor = deep
+    for _ in range(20000):
+        nested: list[Any] = []
+        cursor.append(nested)
+        cursor = nested
+    cast(dict[str, Any], payload["state"])["reliability_weights"] = deep
+
+    with pytest.raises(ValueError, match="JSON-serializable"):
+        PartnerPolicyFusion.from_checkpoint_payload(payload)
+
+
 def test_state_tamper_and_static_shape_mismatch_fail_strict_validation() -> None:
     fusion = _fusion()
     with pytest.raises(ValueError):
