@@ -669,6 +669,21 @@ class TestAutostepGTDLambda:
         assert state.tau == pytest.approx(10000.0)
         assert state.trace_decay == pytest.approx(0.0)
 
+    @pytest.mark.parametrize(
+        "trace_decay",
+        [
+            float("nan"),
+            float("inf"),
+            -0.1,
+            1.1,
+            True,
+            pytest.param(10**400, id="huge-int"),
+        ],
+    )
+    def test_rejects_illegal_trace_decay(self, trace_decay: object) -> None:
+        with pytest.raises(ValueError, match="trace_decay"):
+            AutostepGTDLambda(trace_decay=trace_decay)  # type: ignore[arg-type]
+
     def test_update_returns_correct_shapes_and_finite(self, sample_observation):
         """update should return correctly shaped, finite deltas across multiple steps."""
         optimizer = AutostepGTDLambda()
@@ -1073,6 +1088,27 @@ class TestObGD:
         )
         assert float(scale) == 1.0
         chex.assert_trees_all_close(bounded[0], steps[0])
+
+    @pytest.mark.parametrize(
+        "kappa", [float("nan"), float("inf"), -0.1, True, pytest.param(10**400, id="huge-int")]
+    )
+    def test_obgd_bounding_rejects_illegal_kappa(self, kappa: object) -> None:
+        with pytest.raises(ValueError, match="kappa"):
+            ObGDBounding(kappa=kappa)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "kappa", [float("nan"), float("inf"), -0.1, True, pytest.param(10**400, id="huge-int")]
+    )
+    def test_adaptive_obgd_bounding_rejects_illegal_kappa(self, kappa: object) -> None:
+        with pytest.raises(ValueError, match="kappa"):
+            AdaptiveObGDBounding(kappa=kappa)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "eps", [float("nan"), float("inf"), -0.1, True, pytest.param(10**400, id="huge-int")]
+    )
+    def test_adaptive_obgd_bounding_rejects_illegal_eps(self, eps: object) -> None:
+        with pytest.raises(ValueError, match="eps"):
+            AdaptiveObGDBounding(eps=eps)  # type: ignore[arg-type]
 
 
 class TestAdaptiveObGDBounding:
