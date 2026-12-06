@@ -780,6 +780,128 @@ def test_importance_ratio_and_epsilon_greedy_helpers() -> None:
 
 
 @pytest.mark.parametrize(
+    "epsilon",
+    [2.0, -0.5, float("nan"), float("inf"), 1e300],
+    ids=["above-one", "negative", "nan", "inf", "float32-overflow"],
+)
+def test_epsilon_greedy_probabilities_rejects_out_of_domain_epsilon(epsilon: float) -> None:
+    q_values = jnp.array([1.0, 3.0, 3.0, 0.0], dtype=jnp.float32)
+    with pytest.raises(ValueError, match="epsilon must be"):
+        epsilon_greedy_probabilities(q_values, jnp.asarray(epsilon, dtype=jnp.float32))
+
+
+def test_epsilon_greedy_probabilities_rejects_array_epsilon() -> None:
+    q_values = jnp.array([1.0, 3.0, 3.0, 0.0], dtype=jnp.float32)
+    with pytest.raises(ValueError, match="epsilon must be"):
+        epsilon_greedy_probabilities(
+            q_values, jnp.asarray(2.0, dtype=jnp.float32)
+        )
+
+
+@pytest.mark.parametrize("epsilon", [0.0, 1.0])
+def test_epsilon_greedy_probabilities_accepts_boundary_epsilons(epsilon: float) -> None:
+    q_values = jnp.array([1.0, 3.0, 3.0, 0.0], dtype=jnp.float32)
+    probs = epsilon_greedy_probabilities(q_values, jnp.asarray(epsilon, dtype=jnp.float32))
+    chex.assert_trees_all_close(jnp.sum(probs), 1.0, atol=1e-6)
+    assert bool(jnp.all(probs >= 0.0))
+    if epsilon == 0.0:
+        chex.assert_trees_all_close(
+            probs, jnp.array([0.0, 0.5, 0.5, 0.0], dtype=jnp.float32)
+        )
+    else:
+        chex.assert_trees_all_close(
+            probs, jnp.full(4, 0.25, dtype=jnp.float32)
+        )
+
+
+@pytest.mark.parametrize(
+    "min_probability",
+    [-0.1, float("nan"), float("inf")],
+    ids=["negative", "nan", "inf"],
+)
+def test_floor_and_renormalize_probabilities_rejects_invalid_floor(
+    min_probability: float,
+) -> None:
+    probs = jnp.array([0.01, 0.49, 0.5], dtype=jnp.float32)
+    with pytest.raises(ValueError, match="min_probability must be"):
+        floor_and_renormalize_probabilities(probs, min_probability=min_probability)
+
+
+def test_floor_and_renormalize_probabilities_keeps_large_floor_uniform() -> None:
+    # The documented >= 1/n_actions uniform fallback is unchanged.
+    probs = jnp.array([0.7, 0.2, 0.1], dtype=jnp.float32)
+    floored = floor_and_renormalize_probabilities(probs, min_probability=2.0)
+    chex.assert_trees_all_close(
+        floored, jnp.full(3, 1.0 / 3.0, dtype=jnp.float32), atol=1e-6
+    )
+
+
+@pytest.mark.parametrize(
+    "min_probability",
+    [-0.1, float("nan"), float("inf"), 2.0],
+    ids=["negative", "nan", "inf", "above-one"],
+)
+def test_selected_action_probabilities_rejects_invalid_floor(
+    min_probability: float,
+) -> None:
+    probs = jnp.array([0.2, 0.8], dtype=jnp.float32)
+    with pytest.raises(ValueError, match="min_probability must be"):
+        selected_action_probabilities(
+            probs, jnp.asarray(0, dtype=jnp.int32), min_probability=min_probability
+        )
+
+
+def test_action_log_likelihoods_rejects_invalid_floor() -> None:
+    probs = jnp.array([0.2, 0.8], dtype=jnp.float32)
+    with pytest.raises(ValueError, match="min_probability must be"):
+        action_log_likelihoods(
+            probs, jnp.asarray(0, dtype=jnp.int32), min_probability=float("nan")
+        )
+
+
+@pytest.mark.parametrize(
+    "clip",
+    [-1.0, 0.0, float("nan"), float("inf")],
+    ids=["negative", "zero", "nan", "inf"],
+)
+def test_clipped_importance_ratios_rejects_invalid_clip(clip: float) -> None:
+    target = jnp.array([0.5, 0.5], dtype=jnp.float32)
+    behavior = jnp.array([0.5, 0.5], dtype=jnp.float32)
+    with pytest.raises(ValueError, match="clip must be"):
+        clipped_importance_ratios(
+            target, behavior, jnp.asarray(0, dtype=jnp.int32), clip=clip
+        )
+
+
+def test_clipped_importance_ratios_accepts_no_clip() -> None:
+    target = jnp.array([0.8, 0.2], dtype=jnp.float32)
+    behavior = jnp.array([0.4, 0.6], dtype=jnp.float32)
+    ratios = clipped_importance_ratios(
+        target, behavior, jnp.asarray(0, dtype=jnp.int32), clip=None
+    )
+    chex.assert_trees_all_close(ratios, jnp.asarray(2.0, dtype=jnp.float32))
+
+
+@pytest.mark.parametrize(
+    "min_behavior_probability",
+    [-1.0, float("nan"), 2.0],
+    ids=["negative", "nan", "above-one"],
+)
+def test_clipped_importance_ratios_rejects_invalid_behavior_floor(
+    min_behavior_probability: float,
+) -> None:
+    target = jnp.array([0.5, 0.5], dtype=jnp.float32)
+    behavior = jnp.array([0.5, 0.5], dtype=jnp.float32)
+    with pytest.raises(ValueError, match="min_behavior_probability must be"):
+        clipped_importance_ratios(
+            target,
+            behavior,
+            jnp.asarray(0, dtype=jnp.int32),
+            min_behavior_probability=min_behavior_probability,
+        )
+
+
+@pytest.mark.parametrize(
     ("target", "message"),
     [
         (np.array([2.0, -1.0], dtype=np.float32), "non-negative"),

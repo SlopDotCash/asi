@@ -63,6 +63,32 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     return validated_float32_scalar(name, value, **bounds)
 
 
+def _validated_epsilon(epsilon: Array) -> Array:
+    """Return ``epsilon`` as a float32 array, rejecting out-of-domain concrete values.
+
+    An epsilon outside ``[0, 1]`` (or non-finite) makes
+    :func:`epsilon_greedy_probabilities` return negative probabilities or NaN
+    instead of a distribution, so concrete values fail closed here. Traced
+    epsilons cannot be checked at trace time and keep the existing
+    computation, matching the module's tracer handling in
+    :func:`_require_target_distribution`.
+    """
+    try:
+        eps = jnp.asarray(epsilon, dtype=jnp.float32)
+    except (TypeError, ValueError) as error:
+        raise ValueError("epsilon must be a finite scalar in [0, 1]") from error
+    if not isinstance(eps, jax.core.Tracer):
+        host = np.asarray(eps, dtype=np.float64)
+        if (
+            host.size == 0
+            or not bool(np.all(np.isfinite(host)))
+            or bool(np.any(host < 0.0))
+            or bool(np.any(host > 1.0))
+        ):
+            raise ValueError("epsilon must be a finite scalar in [0, 1]")
+    return eps
+
+
 def _resource_counts(n_actions: int, feature_dim: int) -> tuple[int, int]:
     """Return exact trainable scalars and bytes, rejecting unsafe derived counts."""
     trainable = n_actions * feature_dim + n_actions
@@ -332,7 +358,15 @@ def floor_and_renormalize_probabilities(
     whose entries are at least ``min_probability``. Importance-ratio denominators
     should use :func:`selected_action_probabilities`, which floors only the
     selected action probability and does not change other actions.
+
+    Raises:
+        ValueError: If ``min_probability`` is not a finite real scalar of at
+            least zero. A negative or non-finite floor can return negative or
+            NaN entries instead of a simplex.
     """
+    min_probability = _validated_config_float(
+        "min_probability", min_probability, lower=0.0
+    )
     probs = jnp.asarray(probabilities, dtype=jnp.float32)
     n_actions = probabilities.shape[-1]
     if min_probability * n_actions >= 1.0:
@@ -359,7 +393,16 @@ def selected_action_probabilities(
     ``probabilities`` may be a single action distribution with shape
     ``(n_actions,)`` or a batch with actions on the last axis. ``actions`` must
     broadcast to ``probabilities.shape[:-1]``.
+
+    Raises:
+        ValueError: If ``min_probability`` is not a finite real scalar in
+            ``[0, 1]``. A non-finite floor makes the returned probability NaN;
+            a floor above one returns a value above one instead of a
+            probability.
     """
+    min_probability = _validated_config_float(
+        "min_probability", min_probability, lower=0.0, upper=1.0
+    )
     probs = jnp.asarray(probabilities, dtype=jnp.float32)
     action_ids, actions_valid = _integer_action_ids(
         actions,
@@ -439,8 +482,18 @@ def clipped_importance_ratios(
     Raises:
         ValueError: If ``target_probabilities`` is not real floating with the
             same shape as ``behavior_probabilities`` or, when concrete, is not a
-            finite non-negative distribution along its last axis.
+            finite non-negative distribution along its last axis. Also if
+            ``clip`` is not a finite positive real or
+            ``min_behavior_probability`` is not a finite real scalar in
+            ``[0, 1]``: a non-positive or non-finite clip returns negative or
+            NaN ratios, and a non-finite or above-one behavior floor deflates
+            or NaNs the ratio.
     """
+    if clip is not None:
+        clip = _validated_config_float("clip", clip, positive=True)
+    min_behavior_probability = _validated_config_float(
+        "min_behavior_probability", min_behavior_probability, lower=0.0, upper=1.0
+    )
     _require_target_distribution(
         target_probabilities,
         tuple(jnp.shape(behavior_probabilities)),
@@ -470,10 +523,15 @@ def epsilon_greedy_probabilities(
 
     This mirrors the SARSA/Q-learning policy surface: exploration is uniform
     over all actions and exploitation is uniform over maximal actions.
+
+    Raises:
+        ValueError: If ``epsilon`` is not a finite scalar (or array of
+            scalars) in ``[0, 1]``. An epsilon outside that range returns
+            negative probabilities or NaN instead of a distribution.
     """
     q = jnp.asarray(q_values, dtype=jnp.float32)
     n_actions = q.shape[-1]
-    eps = jnp.asarray(epsilon, dtype=jnp.float32)
+    eps = _validated_epsilon(epsilon)
     max_q = jnp.max(q, axis=-1, keepdims=True)
     greedy_mask = jnp.isclose(q, max_q, atol=tie_tolerance, rtol=0.0).astype(jnp.float32)
     n_greedy = jnp.sum(greedy_mask, axis=-1, keepdims=True)
