@@ -23,12 +23,16 @@ import pytest
 
 from alberta_framework._seed_validation import JAX_KEY_SEED_MAX
 from alberta_framework.evaluation.scale_robust_feature import (
+    CONDITION_LEGACY,
+    CONDITION_NO_RETENTION,
     CONDITION_PRIMARY,
     DEVELOPMENT_SEEDS,
     EVIDENCE_SEEDS,
+    FROZEN_CONDITION_CONFIGURATIONS,
     ConditionSeedRecord,
     PhaseWindowRecord,
     ScaleRobustFeatureReport,
+    make_condition_learner,
     run_scale_robust_feature_evaluation,
 )
 from alberta_framework.evaluation.scale_robust_feature_artifact import _phase_payload
@@ -283,3 +287,23 @@ def test_seed_and_timing_maps_reject_aliases_before_container_hooks() -> None:
             },
             wall_time_seconds_by_condition={},
         )
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        pytest.param(CONDITION_PRIMARY, id="scale_robust_retained"),
+        pytest.param(CONDITION_LEGACY, id="legacy_retained"),
+        pytest.param(CONDITION_NO_RETENTION, id="scale_robust_no_retention"),
+    ],
+)
+def test_make_condition_learner_matches_frozen_v2_configuration(condition: str) -> None:
+    """Every frozen arm must construct: the guard inside make_condition_learner
+    compares the learner's full to_config() against the frozen dict, so a stale
+    frozen config raises RuntimeError before the protocol can run at all."""
+
+    learner = make_condition_learner(condition)
+    assert learner.to_config() == {
+        "type": "FixedBudgetInteractionLearner",
+        **FROZEN_CONDITION_CONFIGURATIONS[condition],
+    }
