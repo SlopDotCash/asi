@@ -4131,14 +4131,14 @@ class TestShiftNorm:
         past ``shift_refractory``; mature features are unaffected."""
         state = EMANormState(
             mean=jnp.zeros(2, jnp.float32),
-            var=jnp.full((2,), 1e-6),
-            count=jnp.array([5.0, 500.0]),
+            var=jnp.full((2,), 1e-6, dtype=jnp.float32),
+            count=jnp.array([5.0, 500.0], dtype=jnp.float32),
         )
-        fast = jnp.full((2,), 3.0)  # both features far from the slow mean
+        fast = jnp.full((2,), 3.0, dtype=jnp.float32)  # both features far from the slow mean
         _, new_state, _, mask = shift_adaptive_normalize(
             state,
             fast,
-            jnp.full((2,), 3.0),
+            jnp.full((2,), 3.0, dtype=jnp.float32),
             decay=0.99,
             fast_decay=0.9,
             epsilon=1e-8,
