@@ -289,6 +289,20 @@ def _normalizer_source_state_is_valid(state: AnyNormalizerState) -> Bool[Array, 
     return valid
 
 
+def _compute_observation(observation: Array) -> Array:
+    """Coerce an observation to the float32 compute dtype of the statistics.
+
+    Under ``jax_enable_x64`` a float64 observation (for example ``jnp.ones(n)``)
+    would otherwise promote the committed ``mean``/``var``/``p`` leaves to
+    float64 inside the accepted branch while the refused branch returns the
+    float32 ``state``. That dtype mismatch makes ``jnp.lax.cond`` raise instead
+    of committing or refusing. Values that overflow to infinity under the
+    coercion are refused by the caller's finite-input check.
+    """
+
+    return jnp.asarray(observation, dtype=jnp.float32)
+
+
 @chex.dataclass(frozen=True)
 class NormalizerCounterStatus:
     """Read-only preflight status for one normalizer update transaction."""
@@ -477,6 +491,7 @@ class Normalizer[
             Normalized observation
         """
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         std = jnp.sqrt(state.var)
         normalized = (observation - state.mean) / (std + self._epsilon)
         # Inf observation minus an inf mean is inf-inf = NaN. Zero only
@@ -602,6 +617,7 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
         """
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         zero_decay = state.decay == jnp.asarray(0.0, dtype=jnp.float32)
         checked_state = EMANormalizerState(
@@ -673,7 +689,7 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
             lambda: state,
         )
         normalized = jnp.where(
-            update_applied | (observation_valid & source_state_valid),
+            update_applied | (observation_valid & _normalizer_source_state_is_valid(state)),
             candidate_normalized,
             jnp.zeros_like(candidate_normalized),
         )
@@ -762,6 +778,7 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
         """
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         source_state_valid = _normalizer_source_state_is_valid(state)
         update_available = (
@@ -890,6 +907,7 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
         """Normalize and conditionally commit BatchNorm-style moments."""
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         zero_momentum = state.momentum == jnp.asarray(0.0, dtype=jnp.float32)
         checked_state = StreamingBatchNormalizerState(
@@ -958,7 +976,7 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
             lambda: state,
         )
         normalized = jnp.where(
-            update_applied | (observation_valid & source_state_valid),
+            update_applied | (observation_valid & _normalizer_source_state_is_valid(state)),
             candidate_normalized,
             jnp.zeros_like(candidate_normalized),
         )
