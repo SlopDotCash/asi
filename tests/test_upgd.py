@@ -2620,6 +2620,53 @@ def test_update_preserves_finite_step_mse_reductions(disable_jit: bool) -> None:
     assert bool(jnp.isfinite(result.state.loss_slow_ema))
 
 
+def test_float64_observation_keeps_float32_predictions_under_x64() -> None:
+    """A float64 observation must not widen the float32 predictions under x64."""
+
+    learner = UPGDLearner.step2_default(n_heads=3)
+    with jax.enable_x64():
+        state = learner.init(feature_dim=5, key=jr.key(0))
+        observation = jnp.array([0.25, -0.5, 1.0, 0.0, -1.0], dtype=jnp.float32)
+        expected = learner.predict(state, observation)
+        actual = learner.predict(state, observation.astype(jnp.float64))
+
+    assert expected.dtype == jnp.float32
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    chex.assert_trees_all_close(actual, expected)
+
+
+def test_float64_observation_update_matches_float32_observation_under_x64() -> None:
+    """A float64 observation must not promote the float32 learner state under x64.
+
+    Under ``jax_enable_x64`` an un-coerced float64 observation promotes the head
+    leaves inside the accepted update branch of the safety guard while the
+    rejected branch returns the float32 ``state`` unchanged, so ``jnp.lax.cond``
+    raises instead of either accepting or rejecting the step. Pinning the
+    observation at the learner entry keeps every branch float32 and makes the
+    step identical to the float32-observation step.
+    """
+
+    learner = UPGDLearner.step2_default(n_heads=3)
+    targets = jnp.array([1.0, 0.0, 0.0], dtype=jnp.float32)
+    with jax.enable_x64():
+        state = learner.init(feature_dim=5, key=jr.key(0))
+        observation = jnp.array([0.25, -0.5, 1.0, 0.0, -1.0], dtype=jnp.float32)
+        expected = learner.update(state, observation, targets).state
+        actual = learner.update(state, observation.astype(jnp.float64), targets).state
+
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    # ``chex.assert_trees_all_close`` cannot compare PRNG key leaves directly.
+    def strip_keys(tree: chex.ArrayTree) -> chex.ArrayTree:
+        return jax.tree.map(
+            lambda leaf: jr.key_data(leaf)
+            if jnp.issubdtype(leaf.dtype, jax.dtypes.prng_key)
+            else leaf,
+            tree,
+        )
+
+    chex.assert_trees_all_close(strip_keys(actual), strip_keys(expected))
+
+
 def test_trunk_forward_and_update_preserve_layer_norm_on_overflow() -> None:
     learner = UPGDLearner(
         n_heads=1,

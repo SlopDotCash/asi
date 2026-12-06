@@ -1124,3 +1124,37 @@ def test_streaming_batch_finite_weighted_variance_before_square(compiled, moment
     )
     assert bool(jnp.all(jnp.isfinite(result.normalized)))
 
+
+
+@pytest.mark.parametrize(
+    "normalizer",
+    [EMANormalizer(), WelfordNormalizer(), StreamingBatchNormalizer()],
+    ids=["ema", "welford", "streaming_batch"],
+)
+def test_float64_observation_under_x64_keeps_float32_compute_dtype(normalizer) -> None:
+    """A float64 observation must not promote the float32 statistics under x64.
+
+    Under ``jax_enable_x64`` an un-coerced float64 observation promotes the
+    committed ``mean``/``var``/``p`` leaves inside the accepted branch while
+    the refused branch returns the float32 ``state``, so ``jnp.lax.cond``
+    raises instead of committing or refusing.
+    """
+    import jax
+
+    def run(observation):
+        state = normalizer.init(3)
+        result = normalizer.normalize_with_diagnostics(state, observation)
+        return result, normalizer.normalize_only(result.state, observation)
+
+    values = [0.5, -1.25, 2.0]
+    expected = run(jnp.asarray(values, dtype=jnp.float32))
+    with jax.enable_x64():
+        float64_observation = jnp.asarray(values, dtype=jnp.float64)
+        assert float64_observation.dtype == jnp.float64
+        result = run(float64_observation)
+
+    chex.assert_trees_all_equal_dtypes(result, expected)
+    chex.assert_trees_all_equal(result, expected)
+    for leaf in jax.tree.leaves(result):
+        if isinstance(leaf, jnp.ndarray) and jnp.issubdtype(leaf.dtype, jnp.floating):
+            assert leaf.dtype == jnp.float32
