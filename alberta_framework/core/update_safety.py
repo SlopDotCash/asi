@@ -149,6 +149,15 @@ def safe_discrete_action(
     if float_code is not None:
         return float_code
     source = jnp.asarray(action)
+    if np.dtype(source.dtype).kind == "c":
+        # A complex code has no discrete-action identity. Casting it to
+        # float32 below would silently discard the imaginary part and
+        # validate e.g. 1 + 100j as action 1.
+        fallback = -1 if allow_unset else 0
+        return (
+            jnp.asarray(fallback, dtype=jnp.int32),
+            jnp.asarray(False, dtype=jnp.bool_),
+        )
     # Preserve a supported wide device dtype while promoting half precision
     # to a type that can represent the int32 range endpoints.
     dtype = jnp.promote_types(source.dtype, jnp.float32)
