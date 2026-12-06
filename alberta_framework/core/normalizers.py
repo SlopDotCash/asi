@@ -1115,6 +1115,8 @@ def normalizer_from_config(config: dict[str, Any]) -> Normalizer[Any]:
     if type(config) is not dict:
         raise ValueError("normalizer config must be an exact dict")
     config = dict(config)
+    if "type" not in config:
+        raise ValueError("normalizer config must include a type")
     type_name = config.pop("type")
     host_type_name = _require_exact_str("type_name", type_name)
     versioned_state_schema_declared = "state_schema" in config
