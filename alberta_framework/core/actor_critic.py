@@ -1053,7 +1053,7 @@ def run_actor_critic_from_arrays(
     next_observations: Float[Array, "num_steps feature_dim"],
     actions: Int[Array, " num_steps"] | None = None,
     discounts: Float[Array, " num_steps"] | None = None,
-    truncated: Float[Array, " num_steps"] | None = None,
+    truncated: Bool[Array, " num_steps"] | Float[Array, " num_steps"] | None = None,
 ) -> ActorCriticArrayResult:
     """Run actor-critic updates over arrays with ``jax.lax.scan``.
 
@@ -1996,7 +1996,7 @@ def run_continuous_actor_critic_from_arrays(
     next_observations: Float[Array, "num_steps feature_dim"],
     actions: Float[Array, "num_steps action_dim"] | None = None,
     discounts: Float[Array, " num_steps"] | None = None,
-    truncated: Float[Array, " num_steps"] | None = None,
+    truncated: Bool[Array, " num_steps"] | Float[Array, " num_steps"] | None = None,
 ) -> ContinuousActorCriticArrayResult:
     """Run continuous actor-critic updates over arrays with ``jax.lax.scan``.
 
