@@ -204,7 +204,6 @@ def test_seed_contracts_reject_aliases_and_spoofs_without_shrinking_uint32_domai
         env.close()
 
 
-
 def test_reset_seeds_wrap_inside_uint32_domain_at_maximum_seed() -> None:
     """Sequential reset seeds stay in the validated uint32 seed domain."""
     maximum = 2**32 - 1
