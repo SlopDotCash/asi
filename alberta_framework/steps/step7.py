@@ -120,9 +120,9 @@ class Step7DynaConfig:
     planning_strategy: Step7PlanningStrategy = "random"
     planning_importance_ratio_clip: float = 10.0
     planning_apply_importance_correction: bool = True
-    planning_update_average_reward: bool = False
     planning_priority_propagation: float = 1.0
     planning_utility_step_size: float = 0.2
+    planning_update_average_reward: bool = False
 
     def __post_init__(self) -> None:
         """Reject illegal planning dimensions and scalars, then canonicalize."""
@@ -144,20 +144,24 @@ class Step7DynaConfig:
 
     @classmethod
     def from_dict(cls, payload: dict[str, object]) -> Step7DynaConfig:
-        """Reconstruct from :meth:`to_dict` output."""
+        """Reconstruct from :meth:`to_dict` output.
+
+        Legacy payloads retain their original average-reward planning updates.
+        """
         if cls is not Step7DynaConfig:
             raise ValueError("cls must be Step7DynaConfig")
         if type(payload) is not dict:
             raise ValueError("payload must be an actual dict")
         if any(type(key) is not str for key in payload):
             raise ValueError("payload keys must be exact strings")
-        if payload.keys() != _STEP7_CONFIG_FIELDS:
-            raise ValueError("payload must contain the exact Step7DynaConfig fields")
-        if type(payload["control"]) is not dict:
-            raise ValueError("control payload must be an actual dict")
-        if type(payload["world_model"]) is not dict:
-            raise ValueError("world_model payload must be an actual dict")
         data = dict(payload)
+        data.setdefault("planning_update_average_reward", True)
+        if data.keys() != _STEP7_CONFIG_FIELDS:
+            raise ValueError("payload must contain the exact Step7DynaConfig fields")
+        if type(data["control"]) is not dict:
+            raise ValueError("control payload must be an actual dict")
+        if type(data["world_model"]) is not dict:
+            raise ValueError("world_model payload must be an actual dict")
         data["control"] = Step6DifferentialSARSAConfig.from_dict(
             cast(dict[str, object], data["control"])
         )
