@@ -164,6 +164,22 @@ def test_code_revision_requires_credential_free_url_and_full_commit() -> None:
         ExternalCodeRevision("https://github.com/org/repo.git", "A" * 40)
 
 
+@pytest.mark.parametrize(
+    "repository",
+    [
+        "https://github.com/org/repo?x=.git",
+        "https://github.com/org/repo#/.git",
+        "https://github.com/org/repo.git?access_token=x&x=.git",
+        "https://github.com/.git",
+        "https://github.com/org/.git",
+        "https://github.com/org/repo/extra.git",
+    ],
+)
+def test_code_revision_requires_canonical_owner_repo_clone_url(repository: str) -> None:
+    with pytest.raises(ValueError, match="credential-free"):
+        ExternalCodeRevision(repository, "a" * 40)
+
+
 def test_completed_gates_must_be_known_and_unique() -> None:
     with pytest.raises(ValueError, match="subset"):
         ExternalQualificationPlan(1, "lane", ("paper",), (), ("known",), ("unknown",))
