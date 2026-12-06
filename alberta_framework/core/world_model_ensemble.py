@@ -795,6 +795,35 @@ def _zero_signals() -> TypedLearningSignals:
     )
 
 
+def _logical_leaf_array(leaf: Any) -> Array:
+    """Return a state leaf as the array the resource accounting counts.
+
+    Python scalars (``bool``, ``int``, ``float``) carry no dtype of their own, so
+    ``jnp.asarray`` resolves them against the global x64 flag: a Python float
+    lifecycle field is a float32 scalar under the default configuration but a
+    float64 scalar under ``JAX_ENABLE_X64=1``. The same happens when a
+    ``jax.jit`` boundary materializes the scalar as a weakly typed leaf. The
+    recorded budgets and static signatures count every such logical scalar as
+    its 4-byte dtype, so the accounting must not depend on the runtime flag.
+    Explicitly typed arrays (including float64) are counted as they are.
+    """
+    if isinstance(leaf, bool):
+        return jnp.asarray(leaf, dtype=jnp.bool_)
+    if isinstance(leaf, int):
+        return jnp.asarray(leaf, dtype=jnp.int32)
+    if isinstance(leaf, float):
+        return jnp.asarray(leaf, dtype=jnp.float32)
+    array = jnp.asarray(leaf)
+    if jnp.issubdtype(array.dtype, jax.dtypes.prng_key):
+        return jr.key_data(leaf)
+    if getattr(leaf, "weak_type", False):
+        if jnp.issubdtype(array.dtype, jnp.floating):
+            return jnp.asarray(leaf, dtype=jnp.float32)
+        if jnp.issubdtype(array.dtype, jnp.integer):
+            return jnp.asarray(leaf, dtype=jnp.int32)
+    return array
+
+
 def _logical_tree_accounting(tree: Any) -> _LogicalTreeAccounting:
     """Count canonical numeric PyTree leaves without counting runtime buffers."""
     counts = {
@@ -806,14 +835,7 @@ def _logical_tree_accounting(tree: Any) -> _LogicalTreeAccounting:
         "bool": 0,
     }
     for leaf in jax.tree_util.tree_leaves(tree):
-        dtype = getattr(leaf, "dtype", None)
-        if dtype is not None and jnp.issubdtype(
-            dtype,
-            jax.dtypes.prng_key,
-        ):
-            array = jr.key_data(leaf)
-        else:
-            array = jnp.asarray(leaf)
+        array = _logical_leaf_array(leaf)
         size = int(array.size)
         if array.dtype == jnp.dtype(jnp.float32):
             counts["float32"] += size
@@ -877,7 +899,9 @@ def _action_scalar(value: Any, *, name: str) -> Array:
 
 def _tree_static_signature(tree: Any) -> tuple[Any, tuple[tuple[tuple[int, ...], Any], ...]]:
     leaves, structure = jax.tree_util.tree_flatten(tree)
-    specifications = tuple((jnp.asarray(leaf).shape, jnp.asarray(leaf).dtype) for leaf in leaves)
+    specifications = tuple(
+        (_logical_leaf_array(leaf).shape, _logical_leaf_array(leaf).dtype) for leaf in leaves
+    )
     return structure, specifications
 
 
@@ -896,7 +920,7 @@ def _validate_tree_static_signature(
     for index, (leaf, (shape, dtype)) in enumerate(
         zip(leaves, expected_specifications, strict=True)
     ):
-        array = jnp.asarray(leaf)
+        array = _logical_leaf_array(leaf)
         if array.shape != shape or array.dtype != dtype:
             raise ValueError(f"{name} leaf {index} must have shape {shape} and dtype {dtype}")
 

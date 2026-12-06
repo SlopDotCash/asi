@@ -226,6 +226,20 @@ def _zero_if_disabled(configured_scale: float, scale: Array, value: Array) -> Ar
     return value
 
 
+def _float32_compute_input(value: Array) -> Array:
+    """Pin a caller input to the float32 compute dtype of the optimizer state.
+
+    Under ``JAX_ENABLE_X64=1`` a default-dtype caller array (``jnp.ones(n)``,
+    ``jnp.array(1.0)``, NumPy-generated observations) is float64. Mixed with the
+    float32 ``init``/``init_for_shape`` state it promotes the candidate moments
+    to float64 while the refused ``select_transaction`` branch returns the
+    float32 ``state``, so the ``jnp.lax.cond`` raises instead of committing.
+    Coercing at the compute entry keeps the x64 graph identical to the default
+    float32 graph instead of silently changing the persisted-state dtype.
+    """
+    return jnp.asarray(value, dtype=jnp.float32)
+
+
 def _finite_mean(value: Array) -> Array:
     """Preserve the ordinary mean unless only its reduction overflowed."""
     ordinary = jnp.mean(value)
@@ -457,6 +471,8 @@ class AdaGain(Optimizer[Any]):
         observation: Array,
     ) -> OptimizerUpdate:
         """Compute one AdaGain linear update."""
+        error = _float32_compute_input(error)
+        observation = _float32_compute_input(observation)
         error_scalar = jnp.squeeze(error)
         gradient = error_scalar * observation
         bias_gradient = error_scalar
@@ -786,6 +802,11 @@ class Adam(Optimizer[Any]):
         if self._weight_decay != 0.0 and param is None:
             raise ValueError("nonzero weight_decay requires passing param")
 
+        gradient = _float32_compute_input(gradient)
+        if error is not None:
+            error = _float32_compute_input(error)
+        if param is not None:
+            param = _float32_compute_input(param)
         if error is not None:
             g = -jnp.squeeze(error) * gradient
         else:
@@ -870,6 +891,8 @@ class Adam(Optimizer[Any]):
         Returns:
             ``OptimizerUpdate`` with weight and bias deltas and updated state
         """
+        error = _float32_compute_input(error)
+        observation = _float32_compute_input(observation)
         error_scalar = jnp.squeeze(error)
         # Loss gradient: -error * observation, -error
         g = -error_scalar * observation
@@ -1085,7 +1108,9 @@ class RMSprop(Optimizer[Any]):
             ``(step, new_state)`` -- step has the same shape as gradient
         """
         _require_matching_shape("gradient", gradient, tuple(state.v.shape))
+        gradient = _float32_compute_input(gradient)
         if error is not None:
+            error = _float32_compute_input(error)
             g = -jnp.squeeze(error) * gradient
         else:
             g = gradient
@@ -1146,6 +1171,8 @@ class RMSprop(Optimizer[Any]):
         Returns:
             ``OptimizerUpdate`` with weight and bias deltas and updated state
         """
+        error = _float32_compute_input(error)
+        observation = _float32_compute_input(observation)
         error_scalar = jnp.squeeze(error)
         g = -error_scalar * observation
         g_b = -error_scalar
@@ -1314,6 +1341,8 @@ class NADALINE(Optimizer[Any]):
             ``OptimizerUpdate`` with normalized weight delta and unnormalized
             bias delta.
         """
+        error = _float32_compute_input(error)
+        observation = _float32_compute_input(observation)
         error_scalar = jnp.squeeze(error)
         new_second_moment = _skip_zero_scale(
             self._decay, state.decay, state.feature_second_moment

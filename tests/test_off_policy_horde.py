@@ -1253,3 +1253,46 @@ def test_off_policy_horde_ratio_clip_scalars_reject_booleans_and_nans() -> None:
     assert learner._ratio_clip == 2.0
     assert learner._trace_ratio_clip == 1.0
     assert learner._min_behavior_probability == 1e-6
+
+
+def test_float64_observation_keeps_float32_predictions_under_x64() -> None:
+    """A float64 observation must not widen the float32 predictions under x64."""
+
+    learner = OffPolicyHordeLearner(_spec(), hidden_sizes=(8,))
+    with jax.enable_x64():
+        state = learner.init(feature_dim=2, key=jax.random.key(271))
+        observation = jnp.array([0.25, -0.5], dtype=jnp.float32)
+        expected = learner.predict(state, observation)
+        actual = learner.predict(state, observation.astype(jnp.float64))
+
+    assert expected.dtype == jnp.float32
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    chex.assert_trees_all_close(actual, expected)
+
+
+def test_float64_caller_inputs_match_float32_inputs_under_x64() -> None:
+    """Float64 caller arrays must not promote the float32 learner state under x64.
+
+    Under ``jax_enable_x64`` un-coerced float64 observation, cumulant, and
+    next-observation arrays promote the head and trunk leaves inside the
+    committed transaction branch of ``update_with_ratios_and_discounts`` while
+    the refused branch returns the float32 ``state`` unchanged, so
+    ``jnp.lax.cond`` raises instead of either committing or refusing the step.
+    Pinning the caller arrays at the learner entry keeps every branch float32
+    and makes the step identical to the float32-input step.
+    """
+    float32_inputs = (
+        jnp.array([0.25, -0.5], dtype=jnp.float32),
+        jnp.array([1.0, 0.5], dtype=jnp.float32),
+        jnp.array([-0.75, 0.125], dtype=jnp.float32),
+        jnp.array([0.9, 0.8], dtype=jnp.float32),
+    )
+    learner = OffPolicyHordeLearner(_spec(), hidden_sizes=(8,))
+    with jax.enable_x64():
+        state = learner.init(feature_dim=2, key=jax.random.key(271))
+        expected = learner.update_with_ratios(state, *float32_inputs).state
+        float64_inputs = jax.tree.map(lambda leaf: leaf.astype(jnp.float64), float32_inputs)
+        actual = learner.update_with_ratios(state, *float64_inputs).state
+
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    chex.assert_trees_all_close(actual, expected)

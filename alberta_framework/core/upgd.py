@@ -2081,6 +2081,9 @@ class UPGDLearner:
         Returns:
             Array of shape ``(n_heads,)`` with one prediction per head.
         """
+        # Pin the caller array so a float64 observation cannot widen the float32
+        # head outputs under ``jax_enable_x64``.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
         logits = self._full_forward(
             state.trunk_params.weights,
             state.trunk_params.biases,
@@ -2157,6 +2160,11 @@ class UPGDLearner:
         targets = jnp.asarray(targets, dtype=jnp.float32)
         if targets.shape != (self._n_heads,):
             raise ValueError(f"targets must have shape ({self._n_heads},), got {targets.shape}")
+        # Pin the observation as well: under ``jax_enable_x64`` a float64
+        # observation promotes the trunk and head leaves inside the accepted
+        # safety-guard branch while the rejected branch returns ``state`` as is,
+        # so the guard ``cond`` raises instead of accepting or rejecting the step.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
         slope = self._leaky_relu_slope
         ln = self._use_layer_norm
         sigma = jnp.array(self._perturbation_sigma, dtype=jnp.float32)

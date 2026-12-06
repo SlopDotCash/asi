@@ -383,6 +383,84 @@ class TestSARSAUpdate:
         chex.assert_trees_all_equal(actual, expected)
         assert float(result.td_error) == 0.0
 
+    def test_gamma_zero_lambda_rejected_horde_rolls_back(self):
+        """A Horde rejection must roll back even at gamma=0, lamda>0.
+
+        The commit gate's zero-decay recovery exists only to repair
+        poisoned eligibility traces (see
+        test_zero_gamma_does_not_decay_inf_inactive_traces); it must not
+        rescue a genuine Horde rejection on a healthy state. Here an
+        overflowing candidate from a huge finite reward rejects the Horde
+        update, so the step must roll back instead of advancing while no
+        head learned the transition. The gamma > 0 regime already rolls
+        back the identical input.
+        """
+        agent = _make_agent(
+            n_actions=2,
+            hidden_sizes=(8,),
+            gamma=0.0,
+            epsilon_start=0.0,
+            lamda=0.9,
+        )
+        state = agent.init(feature_dim=3, key=jr.key(0))
+        state = state.replace(  # type: ignore[attr-defined]
+            last_action=jnp.array(1, dtype=jnp.int32),
+            last_observation=jnp.zeros(3, dtype=jnp.float32),
+        )
+
+        result = agent.update(
+            state,
+            reward=jnp.array(3e38, dtype=jnp.float32),
+            observation=jnp.ones(3, dtype=jnp.float32),
+            terminated=jnp.array(0.0),
+            next_action=jnp.array(0, dtype=jnp.int32),
+        )
+
+        assert int(result.state.step_count) == 0
+        assert int(result.state.last_action) == 1
+        chex.assert_trees_all_close(
+            result.state.learner_state.head_params.weights,
+            state.learner_state.head_params.weights,
+            atol=0.0,
+        )
+        chex.assert_trees_all_close(
+            result.state.learner_state.head_params.biases,
+            state.learner_state.head_params.biases,
+            atol=0.0,
+        )
+
+    def test_gamma_zero_lambda_finite_reward_still_commits(self):
+        """Removing the recovery must not stop ordinary gamma=0 learning."""
+        agent = _make_agent(
+            n_actions=2,
+            hidden_sizes=(8,),
+            gamma=0.0,
+            epsilon_start=0.0,
+            lamda=0.9,
+        )
+        state = agent.init(feature_dim=3, key=jr.key(0))
+        state = state.replace(  # type: ignore[attr-defined]
+            last_action=jnp.array(1, dtype=jnp.int32),
+            last_observation=jnp.zeros(3, dtype=jnp.float32),
+        )
+
+        result = agent.update(
+            state,
+            reward=jnp.array(1.0, dtype=jnp.float32),
+            observation=jnp.ones(3, dtype=jnp.float32),
+            terminated=jnp.array(0.0),
+            next_action=jnp.array(0, dtype=jnp.int32),
+        )
+
+        assert int(result.state.step_count) == 1
+        assert int(result.state.last_action) == 0
+        assert not bool(
+            jnp.array_equal(
+                result.state.learner_state.head_params.biases[1],
+                state.learner_state.head_params.biases[1],
+            )
+        )
+
     def test_terminated_no_bootstrap(self):
         """At terminal state, target = r (no bootstrapping)."""
         agent = _make_agent(n_actions=2, gamma=0.99, epsilon_start=0.0)
@@ -1772,6 +1850,75 @@ class TestSARSALambdaTraces:
         assert delta[0] != 0.0
         np.testing.assert_array_equal(delta[1:], 0.0)
 
+    def test_truncated_episode_does_not_leak_prediction_demon_traces(self):
+        """A truncation also ends prediction-demon traces, like a terminal does.
+
+        ``update`` clears prediction-demon traces at a terminal transition,
+        but ``run_sarsa_episode`` ends a truncated episode through
+        ``reset_control_traces``, which clears only control heads. The
+        prediction trace then survives the boundary, and the next episode's
+        first TD error credits the dead episode's features.
+        """
+        from alberta_framework import run_sarsa_episode
+
+        class _TruncatingCorridor:
+            """One-hot three-state corridor that truncates after three steps."""
+
+            def __init__(self) -> None:
+                self._t = 0
+
+            def reset(self):
+                self._t = 0
+                return np.eye(3, dtype=np.float32)[0], {}
+
+            def step(self, action: int):
+                self._t += 1
+                obs = np.eye(3, dtype=np.float32)[min(self._t, 2)]
+                return obs, 1.0, False, self._t >= 3, {}
+
+        pred_demons = [
+            GVFSpec(
+                name="pred_0",
+                demon_type=DemonType.PREDICTION,
+                gamma=0.9,
+                lamda=0.9,
+                cumulant_index=0,
+            ),
+        ]
+        agent = _make_agent(
+            n_actions=1,
+            prediction_demons=pred_demons,
+            hidden_sizes=(),
+            gamma=0.9,
+            epsilon_start=0.0,
+            lamda=0.8,
+        )
+        state = agent.init(feature_dim=3, key=jr.key(3))
+        # Build a nonzero prediction trace with a direct update: the episode
+        # runner itself never forwards prediction cumulants.
+        obs = jnp.ones(3, dtype=jnp.float32)
+        state = state.replace(  # type: ignore[attr-defined]
+            last_action=jnp.array(0, dtype=jnp.int32),
+            last_observation=obs,
+        )
+        state = agent.update(
+            state,
+            jnp.array(1.0),
+            jnp.full(3, 0.5, dtype=jnp.float32),
+            jnp.array(0.0),
+            jnp.array(0, dtype=jnp.int32),
+            prediction_cumulants=jnp.array([1.0], dtype=jnp.float32),
+        ).state
+        pred_w_trace, _ = state.learner_state.head_traces[1]
+        assert float(jnp.max(jnp.abs(pred_w_trace))) > 0.0
+
+        result = run_sarsa_episode(agent, state, _TruncatingCorridor(), max_steps=10)
+        assert result.num_steps == 3
+
+        w_trace, b_trace = result.state.learner_state.head_traces[1]
+        assert jnp.allclose(w_trace, 0.0), "prediction-demon w-trace leaked across truncation"
+        assert jnp.allclose(b_trace, 0.0), "prediction-demon b-trace leaked across truncation"
+
     def test_max_steps_cutoff_does_not_leak_traces_into_the_next(self):
         """Running out of ``max_steps`` also ends the episode, so traces must not survive it.
 
@@ -2445,3 +2592,58 @@ def test_sarsa_epsilon_greedy_draws_do_not_depend_on_x64() -> None:
     assert sorted(set(expected)) == [0, 1, 2, 3]
     with jax.enable_x64():
         assert actions() == expected
+
+
+def test_epsilon_decay_keeps_float32_state_leaves_under_x64() -> None:
+    """The decaying-epsilon branch must not promote SARSA's state leaves under x64.
+
+    With ``epsilon_decay_steps > 0`` the decayed epsilon is computed from the
+    int32 step counter. Under x64 the unpinned Python-float ``*`` int32 product
+    is float64, which mismatches the float32 ``state.epsilon`` branch of the
+    ``lax.cond`` transaction and raises while tracing, before any step runs.
+    """
+
+    def run() -> SARSAState:
+        agent = _make_agent(
+            n_actions=2,
+            hidden_sizes=(),
+            epsilon_start=0.5,
+            epsilon_decay_steps=10,
+        )
+        state = agent.init(feature_dim=2, key=jr.key(3))
+        observation = jnp.zeros(2, dtype=jnp.float32)
+        action, key = agent.select_action(state, observation)
+        state = state.replace(  # type: ignore[attr-defined]
+            last_action=action, last_observation=observation, rng_key=key
+        )
+        result = agent.update(
+            state,
+            reward=jnp.asarray(0.0, dtype=jnp.float32),
+            observation=jnp.ones(2, dtype=jnp.float32),
+            terminated=jnp.asarray(0.0, dtype=jnp.float32),
+            next_action=jnp.asarray(1, dtype=jnp.int32),
+        )
+        assert bool(result.update_applied)
+        return result.state
+
+    expected = run()
+    with jax.enable_x64():
+        actual = run()
+
+    # ``birth_timestamp`` is host-only static PyTree metadata (a weak-typed host
+    # float), so only strongly typed leaves are pinned to the int32/float32 contract.
+    for leaf in jax.tree.leaves(actual):
+        if getattr(leaf, "weak_type", False):
+            continue
+        if jnp.issubdtype(leaf.dtype, jnp.floating):
+            assert leaf.dtype == jnp.float32
+        elif jnp.issubdtype(leaf.dtype, jnp.signedinteger):
+            assert leaf.dtype == jnp.int32
+    assert actual.epsilon.dtype == jnp.float32
+    assert actual.step_count.dtype == jnp.int32
+    assert actual.last_action.dtype == jnp.int32
+    assert int(actual.step_count) == 1
+    assert 0.01 < float(actual.epsilon) < 0.5
+    # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
+    np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
+    np.testing.assert_array_equal(actual.step_count, expected.step_count)

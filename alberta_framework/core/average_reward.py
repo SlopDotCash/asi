@@ -2641,12 +2641,22 @@ class DifferentialSARSAAgent:
         traces = trace_continuation * state.q_trace_weights + grad_weights
         bias_traces = trace_continuation * state.q_trace_bias + grad_bias
         new_step_count = _saturating_int32_increment(state.step_count)
+        # Pin the decay arithmetic to float32: the step counter is int32 and the
+        # schedule entries are host floats, so under x64 the unpinned product
+        # promotes to float64 and no longer matches the float32 ``state.epsilon``
+        # branch of the transaction ``lax.cond``.
+        decayed_step_count = jnp.asarray(new_step_count, dtype=jnp.float32)
         new_epsilon = jax.lax.cond(
             cfg.epsilon_decay_steps > 0,
-            lambda: jnp.maximum(
-                cfg.epsilon_end,
-                cfg.epsilon_start
-                - (cfg.epsilon_start - cfg.epsilon_end) * new_step_count / cfg.epsilon_decay_steps,
+            lambda: jnp.asarray(
+                jnp.maximum(
+                    cfg.epsilon_end,
+                    cfg.epsilon_start
+                    - (cfg.epsilon_start - cfg.epsilon_end)
+                    * decayed_step_count
+                    / cfg.epsilon_decay_steps,
+                ),
+                dtype=jnp.float32,
             ),
             lambda: state.epsilon,
         )
