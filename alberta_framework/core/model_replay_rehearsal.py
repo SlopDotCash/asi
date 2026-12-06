@@ -71,6 +71,7 @@ from alberta_framework.core.world_model_ensemble import (
     WorldModelEnsemblePrediction,
     WorldModelEnsembleState,
     _ensemble_state_resource_counts,
+    _logical_leaf_array,
 )
 
 MODEL_REPLAY_REHEARSAL_SCHEMA = "alberta.model_replay_rehearsal.v1"
@@ -508,7 +509,15 @@ def _materialize_key(value: Any) -> Any:
 
 
 def _logical_tree_size(tree: object) -> tuple[int, int]:
-    arrays = [jnp.asarray(_materialize_key(leaf)) for leaf in jax.tree.leaves(tree)]
+    """Count the canonical numeric leaves the recorded byte budgets charge.
+
+    Python scalars and weakly typed leaves resolve against the global x64 flag
+    through ``jnp.asarray``, so a fresh template or a committed state would count
+    as 8-byte float64/int64 values under ``JAX_ENABLE_X64=1`` while the child
+    ensembles report 4-byte canonical scalars.  The same 4-byte accounting as the
+    ensemble keeps the composer budget independent of the runtime flag.
+    """
+    arrays = [jnp.asarray(_logical_leaf_array(leaf)) for leaf in jax.tree.leaves(tree)]
     return (
         sum(int(array.size) for array in arrays),
         sum(int(array.nbytes) for array in arrays),
@@ -566,6 +575,24 @@ def _config_digest(payload: dict[str, Any]) -> str:
         sort_keys=True,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _exact_json_equal(left: object, right: object) -> bool:
+    """Compare JSON trees without Python's bool/int or int/float aliases."""
+    if type(left) is not type(right):
+        return False
+    if type(left) is dict:
+        right_dict = cast(dict[str, object], right)
+        return left.keys() == right_dict.keys() and all(
+            _exact_json_equal(value, right_dict[key]) for key, value in left.items()
+        )
+    if type(left) is list:
+        right_list = cast(list[object], right)
+        return len(left) == len(right_list) and all(
+            _exact_json_equal(item, other)
+            for item, other in zip(left, right_list, strict=True)
+        )
+    return left == right
 
 
 def _saturating_increment(value: Array) -> Array:
@@ -1050,7 +1077,9 @@ class ModelReplayRehearsal:
             real_update.state,
             rehearsed_ensemble_state,
         )
-        applied_count = jnp.sum(model_updates_applied.astype(jnp.int32))
+        # Pin the reduction dtype: under JAX_ENABLE_X64 ``jnp.sum`` of int32 counters
+        # would promote to int64 and desynchronize the ``lax.cond`` branches.
+        applied_count = jnp.sum(model_updates_applied, dtype=jnp.int32)
         padding_count = jnp.asarray(self._config.replay_quota, jnp.int32) - applied_count
         accepted_candidate = ModelReplayRehearsalState(
             ensemble_state=rehearsed_ensemble_state,
@@ -1262,7 +1291,7 @@ def load_model_replay_rehearsal_checkpoint(
     if type(digest) is not str or digest != _config_digest(config):
         raise ValueError("model replay rehearsal config digest does not match")
     composer = ModelReplayRehearsal.from_config(config)
-    if composer.to_config() != config:
+    if not _exact_json_equal(composer.to_config(), config):
         raise ValueError("model replay rehearsal checkpoint config is not canonical")
     key = (
         jr.key(0, impl=_MODEL_REPLAY_PRNG_IMPLEMENTATION)
@@ -1272,7 +1301,9 @@ def load_model_replay_rehearsal_checkpoint(
     template = composer.init(key)
     expected_budget = composer.resource_budget(template).to_config()
     resource_budget = metadata.get("resource_budget")
-    if type(resource_budget) is not dict or resource_budget != expected_budget:
+    if type(resource_budget) is not dict or not _exact_json_equal(
+        resource_budget, expected_budget
+    ):
         raise ValueError("model replay rehearsal resource budget does not match config")
     expected_metadata_fields = {
         "schema",
@@ -1285,7 +1316,7 @@ def load_model_replay_rehearsal_checkpoint(
     if set(metadata) != expected_metadata_fields:
         raise ValueError("model replay rehearsal checkpoint metadata fields do not match v1")
     restored, restored_metadata = load_checkpoint(template, path)
-    if restored_metadata != metadata:
+    if not _exact_json_equal(restored_metadata, metadata):
         raise ValueError("model replay rehearsal checkpoint metadata changed between reads")
     state = cast(ModelReplayRehearsalState, restored)
     composer.validate_state(state)

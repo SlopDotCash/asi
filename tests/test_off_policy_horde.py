@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from alberta_framework.core import off_policy_horde as off_policy_horde_module
+from alberta_framework.core.baseline_optimizers import Adam
 from alberta_framework.core.checkpoints import load_checkpoint, save_checkpoint
 from alberta_framework.core.multi_head_learner import (
     MultiHeadMLPState,
@@ -147,6 +148,38 @@ def test_ratio_zero_blocks_that_demon_update() -> None:
     assert float(jnp.linalg.norm(result.state.head_params.weights[1] - before_w1)) > 0.0
     assert float(result.clipped_rhos[0]) == pytest.approx(0.0)
     assert float(result.clipped_rhos[1]) == pytest.approx(2.0)
+
+
+def test_all_nan_cumulants_leave_trunk_unchanged_with_stateful_optimizer() -> None:
+    """A step with no active demon must not move the shared trunk under Adam.
+
+    MultiHeadMLPLearner freezes its trunk on all-NaN targets (#3725). The
+    off-policy Horde has its own update rule, so a stateful trunk optimizer
+    would otherwise step on stale momentum. LMS hides this because a zero
+    gradient gives a zero step, so one active update warms Adam up first.
+    """
+    learner = OffPolicyHordeLearner(
+        _spec(),
+        hidden_sizes=(16,),
+        sparsity=0.0,
+        optimizer=Adam(step_size=0.01),
+    )
+    state = learner.init(5, jax.random.key(42))
+    obs = jnp.ones(5, dtype=jnp.float32)
+    rhos = jnp.ones(2, dtype=jnp.float32)
+    warmed = learner.update_with_ratios(
+        state, obs, jnp.array([1.0, -1.0], dtype=jnp.float32), obs, rhos
+    ).state
+
+    result = learner.update_with_ratios(
+        warmed, obs, jnp.array([jnp.nan, jnp.nan], dtype=jnp.float32), obs, rhos
+    )
+
+    assert bool(result.update_applied)
+    assert not bool(jnp.any(result.head_updates_applied))
+    chex.assert_trees_all_equal(result.state.trunk_params, warmed.trunk_params)
+    chex.assert_trees_all_equal(result.state.trunk_optimizer_states, warmed.trunk_optimizer_states)
+    chex.assert_trees_all_equal(result.state.trunk_traces, warmed.trunk_traces)
 
 
 def test_infinite_cumulant_with_obgd_does_not_poison_head() -> None:
@@ -649,7 +682,7 @@ def test_history_bytes_are_preflighted_before_wrapped_initialization(
     monkeypatch.setattr(
         off_policy_horde_module,
         "_multi_head_update_working_set_bytes",
-        lambda *args: 2**31 - 20,
+        lambda *args, **kwargs: 2**31 - 20,
     )
 
     def forbidden(*args: object) -> None:
@@ -1220,3 +1253,46 @@ def test_off_policy_horde_ratio_clip_scalars_reject_booleans_and_nans() -> None:
     assert learner._ratio_clip == 2.0
     assert learner._trace_ratio_clip == 1.0
     assert learner._min_behavior_probability == 1e-6
+
+
+def test_float64_observation_keeps_float32_predictions_under_x64() -> None:
+    """A float64 observation must not widen the float32 predictions under x64."""
+
+    learner = OffPolicyHordeLearner(_spec(), hidden_sizes=(8,))
+    with jax.enable_x64():
+        state = learner.init(feature_dim=2, key=jax.random.key(271))
+        observation = jnp.array([0.25, -0.5], dtype=jnp.float32)
+        expected = learner.predict(state, observation)
+        actual = learner.predict(state, observation.astype(jnp.float64))
+
+    assert expected.dtype == jnp.float32
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    chex.assert_trees_all_close(actual, expected)
+
+
+def test_float64_caller_inputs_match_float32_inputs_under_x64() -> None:
+    """Float64 caller arrays must not promote the float32 learner state under x64.
+
+    Under ``jax_enable_x64`` un-coerced float64 observation, cumulant, and
+    next-observation arrays promote the head and trunk leaves inside the
+    committed transaction branch of ``update_with_ratios_and_discounts`` while
+    the refused branch returns the float32 ``state`` unchanged, so
+    ``jnp.lax.cond`` raises instead of either committing or refusing the step.
+    Pinning the caller arrays at the learner entry keeps every branch float32
+    and makes the step identical to the float32-input step.
+    """
+    float32_inputs = (
+        jnp.array([0.25, -0.5], dtype=jnp.float32),
+        jnp.array([1.0, 0.5], dtype=jnp.float32),
+        jnp.array([-0.75, 0.125], dtype=jnp.float32),
+        jnp.array([0.9, 0.8], dtype=jnp.float32),
+    )
+    learner = OffPolicyHordeLearner(_spec(), hidden_sizes=(8,))
+    with jax.enable_x64():
+        state = learner.init(feature_dim=2, key=jax.random.key(271))
+        expected = learner.update_with_ratios(state, *float32_inputs).state
+        float64_inputs = jax.tree.map(lambda leaf: leaf.astype(jnp.float64), float32_inputs)
+        actual = learner.update_with_ratios(state, *float64_inputs).state
+
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    chex.assert_trees_all_close(actual, expected)

@@ -207,6 +207,31 @@ def _reduction_safe_l2_norm(value: Array) -> Array:
     return jnp.where(reduction_only_overflow, stable, direct)
 
 
+@jax.custom_jvp
+def _half_square(error: Array) -> Array:
+    """Return ``0.5 * error**2`` when that half-square is representable.
+
+    A finite square keeps the direct product. The mantissa split applies the
+    one-half before the overflowed square. The derivative stays ``error`` on
+    both paths, so a finite behavior gradient is not dropped with the loss.
+    """
+    half = jnp.asarray(0.5, dtype=error.dtype)
+    direct = half * (error * error)
+    mantissa, exponent = jnp.frexp(error)
+    recovered = jnp.ldexp(half * (mantissa * mantissa), exponent + exponent)
+    return jnp.where(jnp.isfinite(direct) | ~jnp.isfinite(recovered), direct, recovered)
+
+
+@_half_square.defjvp
+def _half_square_jvp(
+    primals: tuple[Array, ...],
+    tangents: tuple[Array, ...],
+) -> tuple[Array, Array]:
+    (error,) = primals
+    (error_tangent,) = tangents
+    return _half_square(error), error * error_tangent
+
+
 def feature_to_subtask_specs(
     oak_state: OaKState,
     *,
@@ -525,7 +550,10 @@ def _finite_product_matvec(matrix: Array, vector: Array) -> Array:
     direct = matrix @ vector
     gap = jnp.abs(direct - stable)
     limit = jnp.maximum(jnp.abs(stable), jnp.asarray(1.0, dtype=jnp.float32))
-    use_stable = jnp.isfinite(stable) & (gap > limit * jnp.asarray(1024.0, dtype=jnp.float32))
+    use_stable = jnp.isfinite(stable) & (
+        ~jnp.isfinite(direct)
+        | ((gap / jnp.asarray(1024.0, dtype=jnp.float32)) > limit)
+    )
     return jnp.where(use_stable, stable, direct)
 
 
@@ -545,10 +573,13 @@ def _gru_step(
     r = jax.nn.sigmoid(
         _finite_product_matvec(gru.W_r, obs) + _finite_product_matvec(gru.U_r, h) + gru.b_r
     )
+    gated_h = jnp.where(r == 0.0, jnp.zeros_like(h), r * h)
     h_tilde = jnp.tanh(
-        _finite_product_matvec(gru.W_h, obs) + _finite_product_matvec(gru.U_h, r * h) + gru.b_h
+        _finite_product_matvec(gru.W_h, obs) + _finite_product_matvec(gru.U_h, gated_h) + gru.b_h
     )
-    new_h = (1.0 - z) * h + z * h_tilde
+    keep_term = jnp.where(z == 1.0, jnp.zeros_like(h), (1.0 - z) * h)
+    update_term = jnp.where(z == 0.0, jnp.zeros_like(h_tilde), z * h_tilde)
+    new_h = keep_term + update_term
     new_gru = cast(GRUPerceptionState, gru.replace(hidden=new_h))
     return new_gru, jnp.concatenate([obs, new_h], axis=0)
 
@@ -3898,7 +3929,7 @@ class PrototypeAgent:
                     representation,
                 )[action]
                 error = target - prediction
-                return jnp.asarray(0.5, dtype=jnp.float32) * jnp.square(error), prediction
+                return _half_square(error), prediction
 
             (loss, prediction), gradient = jax.value_and_grad(
                 loss_fn,
@@ -3973,7 +4004,7 @@ class PrototypeAgent:
             def loss_fn(representation: Array) -> tuple[Array, Array]:
                 prediction = q_weights[action] @ representation
                 error = target - prediction
-                return jnp.asarray(0.5, dtype=jnp.float32) * jnp.square(error), prediction
+                return _half_square(error), prediction
 
             (loss, prediction), gradient = jax.value_and_grad(
                 loss_fn,
@@ -7053,7 +7084,18 @@ class PrototypeAgent:
                 bootstrap_obs,
                 horde_discounts,
             )
-            new_horde_state = horde_result.state
+            # The learner keeps the demon's configured trace decay so a zero
+            # bootstrap can still be separated from eligibility. A stored
+            # zero-discount trace would otherwise enter the next episode.
+            # A truncation, or an explicit positive GVF discount at a
+            # terminal, keeps its bootstrap above but still restarts the
+            # episode at ``next_decision_observation``, so it ends the
+            # stored trace as well.
+            new_horde_state = self._horde.drop_eligibility_after_zero_discount(
+                horde_result.state,
+                jnp.where(execution_boundary, 0.0, horde_discounts),
+                horde_result.update_applied,
+            )
             horde_tderrs = horde_result.td_errors
 
         # -- Step 12: IA update -----------------------------------------------

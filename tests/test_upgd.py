@@ -2487,6 +2487,37 @@ class TestLoops:
         result = run_upgd_loop(learner, stream, num_steps=50, key=jr.key(0))
         chex.assert_shape(result.metrics, (50, 4))
 
+    @pytest.mark.parametrize("stream_runner", [False, True])
+    def test_loops_preserve_exact_host_clocks(self, stream_runner: bool) -> None:
+        """lax.scan must not narrow the host-only clocks to float32."""
+        from alberta_framework.streams.synthetic import RandomWalkStream
+
+        birth = 1700000000.125
+        learner = UPGDLearner(
+            n_heads=1, hidden_sizes=(4,), sparsity=0.0, perturbation_sigma=0.0
+        )
+        state = learner.init(feature_dim=3, key=jr.key(0))
+        state = state.replace(birth_timestamp=birth, uptime_s=3.25)
+        if stream_runner:
+            result = run_upgd_loop(
+                learner,
+                RandomWalkStream(feature_dim=3),
+                num_steps=4,
+                key=jr.key(271),
+                learner_state=state,
+            )
+        else:
+            result = run_upgd_arrays(
+                learner,
+                state,
+                jnp.ones((4, 3), dtype=jnp.float32),
+                jnp.zeros((4, 1), dtype=jnp.float32),
+            )
+        assert result.state.birth_timestamp == birth
+        assert type(result.state.birth_timestamp) is float
+        assert type(result.state.uptime_s) is float
+        assert result.state.uptime_s >= 3.25
+
 
 class TestGradientAlignmentScaleInvariance:
     """Tests that gradient alignment and tuple norms are invariant to magnitude and scale-free."""
@@ -2587,3 +2618,50 @@ def test_update_preserves_finite_step_mse_reductions(disable_jit: bool) -> None:
     assert int(result.state.step_count) == 1
     assert bool(jnp.isfinite(result.state.loss_fast_ema))
     assert bool(jnp.isfinite(result.state.loss_slow_ema))
+
+
+def test_float64_observation_keeps_float32_predictions_under_x64() -> None:
+    """A float64 observation must not widen the float32 predictions under x64."""
+
+    learner = UPGDLearner.step2_default(n_heads=3)
+    with jax.enable_x64():
+        state = learner.init(feature_dim=5, key=jr.key(0))
+        observation = jnp.array([0.25, -0.5, 1.0, 0.0, -1.0], dtype=jnp.float32)
+        expected = learner.predict(state, observation)
+        actual = learner.predict(state, observation.astype(jnp.float64))
+
+    assert expected.dtype == jnp.float32
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    chex.assert_trees_all_close(actual, expected)
+
+
+def test_float64_observation_update_matches_float32_observation_under_x64() -> None:
+    """A float64 observation must not promote the float32 learner state under x64.
+
+    Under ``jax_enable_x64`` an un-coerced float64 observation promotes the head
+    leaves inside the accepted update branch of the safety guard while the
+    rejected branch returns the float32 ``state`` unchanged, so ``jnp.lax.cond``
+    raises instead of either accepting or rejecting the step. Pinning the
+    observation at the learner entry keeps every branch float32 and makes the
+    step identical to the float32-observation step.
+    """
+
+    learner = UPGDLearner.step2_default(n_heads=3)
+    targets = jnp.array([1.0, 0.0, 0.0], dtype=jnp.float32)
+    with jax.enable_x64():
+        state = learner.init(feature_dim=5, key=jr.key(0))
+        observation = jnp.array([0.25, -0.5, 1.0, 0.0, -1.0], dtype=jnp.float32)
+        expected = learner.update(state, observation, targets).state
+        actual = learner.update(state, observation.astype(jnp.float64), targets).state
+
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    # ``chex.assert_trees_all_close`` cannot compare PRNG key leaves directly.
+    def strip_keys(tree: chex.ArrayTree) -> chex.ArrayTree:
+        return jax.tree.map(
+            lambda leaf: jr.key_data(leaf)
+            if jnp.issubdtype(leaf.dtype, jax.dtypes.prng_key)
+            else leaf,
+            tree,
+        )
+
+    chex.assert_trees_all_close(strip_keys(actual), strip_keys(expected))

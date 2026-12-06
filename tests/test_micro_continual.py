@@ -859,6 +859,68 @@ class TestBayesReference:
 
         np.testing.assert_array_equal(predictions, np.asarray([2], dtype=np.int32))
 
+    @pytest.mark.parametrize("offset", [1_000_000.0, 10_000_000.0])
+    def test_bayes_nonunit_sigma_shared_offset(self, offset):
+        # Synthetic numerical inputs, not a benchmark or scientific evaluation.
+        means = np.asarray(
+            [[[offset, offset]], [[offset + 1.0, offset + 1.0]]],
+            dtype=np.float32,
+        )
+        sigma = np.asarray([3.0, 7.0], dtype=np.float32)
+        coordinates = np.linspace(-1.0, 2.0, 49, dtype=np.float32)
+        grid = np.stack(np.meshgrid(coordinates, coordinates), axis=-1).reshape(-1, 2)
+        observations = np.unique(np.float32(offset) + grid, axis=0)
+
+        # Promote stored float32 inputs before independent oracle arithmetic.
+        distances = np.sum(
+            (
+                (observations.astype(np.float64)[:, None, :]
+                 - means.astype(np.float64)[None, :, 0, :])
+                / sigma.astype(np.float64)
+            ) ** 2,
+            axis=2,
+        )
+        # Exclude ties and cases too close to a tie for a float32 comparison.
+        selected = np.abs(distances[:, 0] - distances[:, 1]) > 1e-5
+        expected = np.argmin(distances[selected], axis=1).astype(np.int32)
+        assert expected.size > 0
+        assert np.unique(expected).size == 2
+        inputs = (
+            jnp.asarray(means),
+            jnp.asarray(sigma),
+            jnp.asarray(observations[selected]),
+        )
+        for actual in (
+            np.asarray(bayes_predict(*inputs)),
+            np.asarray(jax.jit(bayes_predict)(*inputs)),
+        ):
+            assert actual.dtype == np.int32
+            np.testing.assert_array_equal(actual, expected)
+
+    @pytest.mark.parametrize("sigma_scale", [1e20, 1e-10])
+    def test_bayes_predict_handles_opposite_sign_overflow_after_sigma(self, sigma_scale):
+        # Synthetic numerical inputs, not a benchmark or scientific evaluation.
+        means = jnp.asarray([[[-3e38]], [[-1e38]]], dtype=jnp.float32)
+        sigma = jnp.asarray([sigma_scale], dtype=jnp.float32)
+        observations = jnp.asarray([[3e38]], dtype=jnp.float32)
+
+        # Promote stored float32 inputs before independent oracle arithmetic.
+        means64 = np.asarray(means, dtype=np.float64)
+        sigma64 = np.asarray(sigma, dtype=np.float64)
+        observations64 = np.asarray(observations, dtype=np.float64)
+        distances = np.sum(
+            ((observations64[:, None, :] - means64[None, :, 0, :]) / sigma64) ** 2,
+            axis=2,
+        )
+        expected = np.argmin(distances, axis=1).astype(np.int32)
+        np.testing.assert_array_equal(expected, np.asarray([1], dtype=np.int32))
+
+        for actual in (
+            np.asarray(bayes_predict(means, sigma, observations)),
+            np.asarray(jax.jit(bayes_predict)(means, sigma, observations)),
+        ):
+            assert actual.dtype == np.int32
+            np.testing.assert_array_equal(actual, expected)
     def test_bayes_predict_keeps_nearer_class_when_squared_distances_overflow(self):
         """A finite overflow of both squared distances must not select class 0."""
 
@@ -1611,6 +1673,13 @@ class TestShards:
         with pytest.raises(ValueError, match="environment must record"):
             load_micro_shard(path)
 
+    def test_one_seed_has_no_between_seed_standard_error(self, tmp_path: Path):
+        result = run_micro_arm(TINY, "sgd_raw", seed=0, hidden1=8, hidden2=6)
+        path = micro_shard_path(tmp_path, TINY.family, "sgd_raw", 0)
+        write_micro_shard(path, micro_shard_payload(result))
+        summary = merge_micro_shards([path], bayes_samples=1_000)
+        assert summary["results"][0]["average_online_accuracy_stderr"] is None
+
     def test_merge_ranks_and_pairs(self, tmp_path: Path):
         paths = []
         for arm in ("sgd_raw", "naive_bayes"):
@@ -1794,6 +1863,31 @@ class TestTransferValidation:
         ladder = _synthetic_ladder()
         del ladder["adamw"][1]
         with pytest.raises(ValueError, match="seed"):
+            transfer_validation(ladder)
+
+    @pytest.mark.parametrize(
+        "poison",
+        [float("nan"), float("inf"), -0.5, 1.5],
+        ids=["nan", "inf", "negative", "above_one"],
+    )
+    def test_out_of_domain_accuracy_rejected(self, poison: float):
+        ladder = _synthetic_ladder()
+        ladder["sgd_raw"][1] = ladder["sgd_raw"][1].copy()
+        ladder["sgd_raw"][1][3] = poison
+        with pytest.raises(ValueError, match="sgd_raw"):
+            transfer_validation(ladder)
+
+    @pytest.mark.parametrize(
+        "curve",
+        [np.zeros(0), np.float64(0.5), np.full((8, 2), 0.5)],
+        ids=["empty", "scalar", "matrix"],
+    )
+    def test_non_vector_curve_rejected(self, curve: np.ndarray):
+        ladder = _synthetic_ladder()
+        for arm in ladder:
+            ladder[arm][0] = curve
+            ladder[arm][1] = curve
+        with pytest.raises(ValueError, match="per-regime curve"):
             transfer_validation(ladder)
 
     def test_from_shards(self, tmp_path: Path):

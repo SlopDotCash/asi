@@ -271,6 +271,20 @@ def _require_feature_shapes(
         raise ValueError("observation shape must match normalizer state mean shape")
 
 
+def _compute_observation(observation: Array) -> Array:
+    """Coerce an observation to the float32 compute dtype of the statistics.
+
+    Under ``jax_enable_x64`` a float64 observation (for example ``jnp.ones(n)``)
+    would otherwise promote the committed ``mean``/``var``/``p`` leaves to
+    float64 inside the accepted branch while the refused branch returns the
+    float32 ``state``. That dtype mismatch makes ``jnp.lax.cond`` raise instead
+    of committing or refusing. Values that overflow to infinity under the
+    coercion are refused by the caller's finite-input check.
+    """
+
+    return jnp.asarray(observation, dtype=jnp.float32)
+
+
 @chex.dataclass(frozen=True)
 class NormalizerCounterStatus:
     """Read-only preflight status for one normalizer update transaction."""
@@ -459,6 +473,7 @@ class Normalizer[
             Normalized observation
         """
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         std = jnp.sqrt(state.var)
         normalized = (observation - state.mean) / (std + self._epsilon)
         # Inf observation minus an inf mean is inf-inf = NaN. Zero only
@@ -584,6 +599,7 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
         """
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         zero_decay = state.decay == jnp.asarray(0.0, dtype=jnp.float32)
         checked_state = EMANormalizerState(
@@ -744,6 +760,7 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
         """
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         source_state_finite = _floating_tree_is_finite(state)
         update_available = (
@@ -872,6 +889,7 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
         """Normalize and conditionally commit BatchNorm-style moments."""
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         zero_momentum = state.momentum == jnp.asarray(0.0, dtype=jnp.float32)
         checked_state = StreamingBatchNormalizerState(
@@ -1032,6 +1050,8 @@ def migrate_legacy_normalizer_state(
     value may represent that exact event or any number of later updates lost
     to float32 rounding.  Such states, as well as negative, non-finite, or
     fractional counts, are rejected rather than assigned invented history.
+    Statistics must be float32 arrays of one feature shape, finite, with
+    nonnegative variance terms and a persisted rate inside ``[0, 1]``.
     """
 
     classes: dict[str, type[AnyNormalizerState]] = {
@@ -1046,7 +1066,7 @@ def migrate_legacy_normalizer_state(
     fields = _legacy_state_mapping(legacy_state)
     current_names = {
         field.name
-        for field in dataclasses.fields(state_class)
+        for field in dataclasses.fields(state_class)  # type: ignore[arg-type]
     }
     legacy_names = current_names - {"sample_count_words"}
     supplied_names = set(fields)
@@ -1056,6 +1076,23 @@ def migrate_legacy_normalizer_state(
         raise ValueError(
             f"legacy normalizer field manifest is not exact; missing={missing}, extra={extra}"
         )
+    feature_shape = jnp.shape(fields["mean"])
+    if len(feature_shape) != 1:
+        raise TypeError("legacy normalizer mean must be rank one")
+    for name in sorted(legacy_names - {"sample_count"}):
+        statistic = jnp.asarray(fields[name])
+        is_rate = name in {"decay", "momentum"}
+        if statistic.shape != (() if is_rate else feature_shape):
+            raise TypeError(f"legacy normalizer {name} shape does not match its feature shape")
+        if statistic.dtype != jnp.dtype(jnp.float32):
+            raise TypeError(f"legacy normalizer {name} must have dtype float32")
+        if not bool(jnp.all(jnp.isfinite(statistic))):
+            raise ValueError(f"legacy normalizer {name} must be finite")
+        if bool(jnp.any(statistic < 0.0)) and name != "mean":
+            raise ValueError(f"legacy normalizer {name} must be nonnegative")
+        if is_rate and float(statistic) > 1.0:
+            raise ValueError(f"legacy normalizer {name} must be at most 1")
+        fields[name] = statistic
     count_array = jnp.asarray(fields["sample_count"])
     if count_array.shape != () or count_array.dtype != jnp.dtype(jnp.float32):
         raise TypeError("legacy normalizer sample_count must be scalar float32")
