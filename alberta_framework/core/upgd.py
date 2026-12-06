@@ -1975,14 +1975,9 @@ class UPGDLearner:
         # the true bound exceeds float32 max even though every input is
         # finite, which collapsed the scale to zero and silently discarded
         # the whole update. Compare the bound against the error unit in
-        # exponent space instead, then apply the exact scale to the steps in
-        # factored form -- with ``total_step = mantissa * 2**exponent`` the
-        # scale is ``ratio * 2**-exponent`` for
-        # ``ratio = error_unit / (kappa * mantissa)``, and rescaling each
-        # step by ``2**-exponent`` first keeps the product in normal range.
-        # The scale itself is subnormal exactly in this regime and flushes
-        # to zero under FTZ, so only the factored steps carry the fix; the
-        # reported scale stays zero there, as before.
+        # exponent space instead. Combine the scale and step mantissas and
+        # exponents before reconstructing the bounded step, so a subnormal
+        # scale or an overflowing intermediate product cannot erase it.
         kappa_nonneg = jnp.maximum(kappa, jnp.asarray(0.0, dtype=jnp.float32))
         total_mant, total_exp = jnp.frexp(total_step)
         kappa_mant, kappa_exp = jnp.frexp(kappa_nonneg)
@@ -2014,28 +2009,23 @@ class UPGDLearner:
         )
         nan_case = jnp.isnan(total_step) | jnp.isnan(kappa_nonneg)
         no_bound = ~bounding_needed & ~nan_case
-        ratio = error_unit / (kappa_nonneg * total_mant)
+        scale_mant = unit_mant / jnp.where(no_bound, 1.0, product_mant)
+        scale_exp = unit_exp - product_exp
         collapsed = jnp.isinf(total_step)
         scale = jnp.where(
             no_bound,
             jnp.asarray(1.0, dtype=jnp.float32),
             jnp.minimum(
-                jnp.ldexp(ratio, -total_exp), jnp.asarray(1.0, dtype=jnp.float32)
+                jnp.ldexp(scale_mant, scale_exp), jnp.asarray(1.0, dtype=jnp.float32)
             ),
         )
-        return (
-            tuple(
-                zero_if_collapsed_infinity(
-                    jnp.where(
-                        no_bound, step, jnp.ldexp(ratio * step, -total_exp)
-                    ),
-                    step,
-                    collapsed,
-                )
-                for step in steps
-            ),
-            scale,
-        )
+
+        def bound_step(step: Array) -> Array:
+            step_mant, step_exp = jnp.frexp(step)
+            bounded = jnp.ldexp(scale_mant * step_mant, scale_exp + step_exp)
+            return zero_if_collapsed_infinity(jnp.where(no_bound, step, bounded), step, collapsed)
+
+        return tuple(bound_step(step) for step in steps), scale
 
     def _bound_error_carrying_steps(
         self,
