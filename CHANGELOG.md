@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `SECURITY.md`: the repository's security policy pointing at GitHub private
+  vulnerability reporting (`https://github.com/SlopDotCash/asi/security/advisories/new`),
+  which the registry lists as the project's security contact and which is enabled for
+  read-only contributors. `README.md` and `CONTRIBUTING.md` link to it so suspected
+  vulnerabilities are reported privately instead of in a public issue or pull request.
 - Added a unit test that re-derives the stored
   `outputs/ipmnist_screening/summary.json` campaign record from the shards on
   disk, matching its sibling retention tests for `frontier_results.json` and
@@ -94,6 +99,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   candidate state to float64 while the refused state stayed float32, so
   `select_transaction`'s `lax.cond` raised `TypeError` instead of committing
   (22 failures in `tests/test_optimizers.py`).
+- `asi-l2er-matched-development --help` now prints the usage and exits 0 like
+  the other console scripts. The CLI parsed its arguments after the v3
+  execution gate, so the seed-consumption block was raised before argparse
+  could handle `--help`. The gate still precedes output reservation and every
+  execution path; `--help` and argument errors execute nothing.
 - The average-reward Horde actor uses centered temperature-scaled logits so
   compiled softmax stays finite for extreme logits. Subnormal temperatures
   are rescaled before device division to preserve the configured policy scale.
