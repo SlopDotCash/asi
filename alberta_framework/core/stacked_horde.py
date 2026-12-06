@@ -221,7 +221,10 @@ def _finite_cancelling_matvec(weights: Array, features: Array) -> Array:
     def _recover() -> Array:
         _, w_exp = jnp.frexp(weights)
         _, x_exp = jnp.frexp(features)
-        active = (weights != 0.0) & (features != 0.0)
+        magnitude_mask = jnp.uint32(0x7FFFFFFF)
+        weight_bits = jax.lax.bitcast_convert_type(weights, jnp.uint32)
+        feature_bits = jax.lax.bitcast_convert_type(features, jnp.uint32)
+        active = ((weight_bits & magnitude_mask) != 0) & ((feature_bits & magnitude_mask) != 0)
         pair_exp = jnp.where(
             active,
             w_exp.astype(jnp.int32) + x_exp[None, :].astype(jnp.int32),
@@ -234,14 +237,33 @@ def _finite_cancelling_matvec(weights: Array, features: Array) -> Array:
         rem_shift = total_shift - half_shift
         w_scaled = jnp.where(active, jnp.ldexp(weights, -half_shift), 0.0)
         x_scaled = jnp.where(active, jnp.ldexp(features[None, :], -rem_shift), 0.0)
-        total_scaled = jnp.sum(w_scaled * x_scaled, axis=1)
+        restored_weights = jax.lax.bitcast_convert_type(
+            jnp.ldexp(w_scaled, half_shift), jnp.uint32
+        )
+        restored_features = jax.lax.bitcast_convert_type(
+            jnp.ldexp(x_scaled, rem_shift), jnp.uint32
+        )
+        products = w_scaled * x_scaled
+        # Every accepted nonzero product must be a multiple of the smallest
+        # normal float32, even after cancellation in the scaled reduction.
+        product_magnitude = jax.lax.bitcast_convert_type(products, jnp.uint32) & magnitude_mask
+        exact_scaling = jnp.all(
+            ~active
+            | (
+                (restored_weights == weight_bits)
+                & (restored_features == feature_bits)
+                & (product_magnitude >= jnp.uint32(0x0C000000))
+            ),
+            axis=1,
+        )
+        total_scaled = jnp.sum(products, axis=1)
         shift_vec = total_shift[:, 0]
         step1 = jnp.clip(shift_vec, -126, 127)
         rem1 = shift_vec - step1
         step2 = jnp.clip(rem1, -126, 127)
         rem2 = rem1 - step2
         recovered = jnp.ldexp(jnp.ldexp(jnp.ldexp(total_scaled, step1), step2), rem2)
-        return jnp.where(can_recover, recovered, direct)
+        return jnp.where(can_recover & exact_scaling, recovered, direct)
 
     return cast(Array, jax.lax.cond(jnp.any(can_recover), _recover, lambda: direct))
 

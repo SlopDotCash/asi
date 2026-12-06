@@ -1123,6 +1123,30 @@ def test_stacked_horde_three_factor_step_and_zero_rho_overflow_trace_reset() -> 
     assert float(sub_res.state.weights[0, 0]) == pytest.approx(2.0 * minimum, rel=1e-6, abs=0.0)
 
 
+@pytest.mark.parametrize("weight, feature", [(2.0**-110, 2.0**110), (2.0**-40, 2.0**-40)])
+def test_stacked_horde_does_not_recover_after_losing_a_cancelling_term(
+    weight: float, feature: float
+) -> None:
+    horde = StackedLinearHorde(
+        StackedHordeConfig(
+            n_demons=1,
+            feature_dim=3,
+            gammas=(0.9,),
+            lamdas=(0.5,),
+            cumulant_indices=(0,),
+            step_size=0.1,
+        )
+    )
+    large = 2.0**100
+    state = horde.init().replace(
+        weights=jnp.asarray([[large, -large, weight]], dtype=jnp.float32)
+    )
+    features = jnp.asarray([large, large, feature], dtype=jnp.float32)
+    direct = jax.jit(lambda weights, inputs: weights @ inputs)(state.weights, features)
+    actual = jax.jit(horde.predict)(state, features)
+    np.testing.assert_array_equal(np.asarray(actual), np.asarray(direct))
+
+
 def test_stacked_horde_cancelling_matvec_and_negative_float64_rho_array() -> None:
     """Cancelling dot products stay finite and negative float64 rho arrays do not round to -0.0."""
     horde = StackedLinearHorde(
