@@ -430,7 +430,7 @@ def plot_hyperparameter_heatmap(
     if lower_is_better:
         cmap_to_use = cmap
     else:
-        cmap_to_use = cmap.replace("_r", "") if "_r" in cmap else f"{cmap}_r"
+        cmap_to_use = cmap.removesuffix("_r") if cmap.endswith("_r") else f"{cmap}_r"
 
     im = ax.imshow(data, cmap=cmap_to_use, aspect="auto")
     ax.set_xticks(np.arange(len(param2_values)))
