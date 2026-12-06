@@ -201,8 +201,9 @@ def _validate_confidence_level(confidence_level: object) -> float:
 
 def _require_finite_values(values: NDArray[np.floating], *, name: str) -> None:
     """Reject NaN/inf samples so summaries cannot gold-plate a poisoned seed."""
-    # float64 conversion would drop imaginary parts and read dates as day counts.
-    if values.dtype.kind in "cmM":
+    # Only real numeric kinds are samples: float64 conversion would otherwise
+    # drop imaginary parts, read dates as counts, parse text, or coerce bools.
+    if values.dtype.kind not in "fiu":
         raise ValueError(f"{name} must be real numeric samples, got dtype {values.dtype}")
     if not np.isfinite(values).all():
         raise ValueError(f"{name} must be finite")
@@ -352,6 +353,12 @@ def _require_sample_vector(values: object, *, name: str) -> NDArray[np.float64]:
     A ``(n_seeds, n_steps)`` matrix would otherwise be flattened by the
     spread estimators while ``n_seeds`` still reported the row count.
     """
+    # asarray would silently turn a boolean mixed into numeric samples into
+    # 0/1, erasing the boolean identity the dtype gate below rejects.
+    if isinstance(values, (list, tuple)) and any(
+        type(value) is bool or type(value) is np.bool_ for value in values
+    ):
+        raise ValueError(f"{name} must be real numeric samples, got boolean values")
     arr = np.asarray(values)
     if arr.ndim != 1:
         raise ValueError(
