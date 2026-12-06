@@ -288,3 +288,60 @@ def test_near_one_trace_decay_survives_cancelling_gradient(compiled):
 
     _, next_state = (jax.jit(update) if compiled else update)(state)
     np.testing.assert_array_equal(next_state.trace, jnp.asarray([-2.0**-7]))
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_update_rejects_vector_td_error(compiled):
+    """A vector td_error must not silently reshape the scalar clip state."""
+    weights = jnp.zeros(2, dtype=jnp.float32)
+    gradient = jnp.array([1.0, -1.0], dtype=jnp.float32)
+    config = IntentionalTDConfig()
+
+    def update(w, state):
+        return intentional_td_update(w, state, gradient, jnp.ones(2, dtype=jnp.float32), config)
+
+    step = jax.jit(update) if compiled else update
+    with pytest.raises(ValueError, match="td_error must be a scalar"):
+        step(weights, init_intentional_td(weights))
+
+
+@pytest.mark.parametrize("bad_error", [float("inf"), float("-inf"), float("nan")])
+def test_update_rejects_nonfinite_td_error(bad_error):
+    """A non-finite td_error poisons weights and the clip state in one step."""
+    weights = jnp.array([1.0, 2.0], dtype=jnp.float32)
+    gradient = jnp.array([0.1, -0.2], dtype=jnp.float32)
+    config = IntentionalTDConfig()
+    state = init_intentional_td(weights)
+
+    with pytest.raises(ValueError, match="td_error must contain only finite values"):
+        intentional_td_update(
+            weights, state, gradient, jnp.array(bad_error, dtype=jnp.float32), config
+        )
+
+    # The rejected call leaves the state untouched: the next valid update
+    # still learns instead of propagating poison.
+    changed, _ = intentional_td_update(
+        weights, state, gradient, jnp.array(1.0, dtype=jnp.float32), config
+    )
+    assert bool(jnp.all(jnp.isfinite(changed)))
+
+
+@pytest.mark.parametrize("bad_gradient", [float("inf"), float("-inf"), float("nan")])
+def test_update_rejects_nonfinite_gradient(bad_gradient):
+    """A non-finite gradient drives the weights to NaN in a single step."""
+    weights = jnp.array([1.0, 2.0], dtype=jnp.float32)
+    config = IntentionalTDConfig()
+    state = init_intentional_td(weights)
+    gradient = jnp.array([bad_gradient, 0.0], dtype=jnp.float32)
+
+    with pytest.raises(ValueError, match="gradient must contain only finite values"):
+        intentional_td_update(weights, state, gradient, jnp.array(1.0, dtype=jnp.float32), config)
+
+    changed, _ = intentional_td_update(
+        weights,
+        state,
+        jnp.array([0.1, -0.2], dtype=jnp.float32),
+        jnp.array(1.0, dtype=jnp.float32),
+        config,
+    )
+    assert bool(jnp.all(jnp.isfinite(changed)))
