@@ -223,7 +223,7 @@ def _require_discrete_scan_resources(
     """Preflight a backend-independent logical upper bound for the complete scan."""
     # State counts the typed key as its two physical uint32 words. Inputs count
     # both observation matrices and the materialized reward, terminal,
-    # discount, and action vectors. Outputs count action, policy, value,
+    # discount, truncation, and action vectors. Outputs count action, policy, value,
     # TD-error, and acceptance rows. The scan-body envelope is independent of
     # num_steps because lax.scan reuses it: eight additional state-sized
     # buffers cover updated/held/proposed/final states and full-tree predicates;
@@ -232,8 +232,8 @@ def _require_discrete_scan_resources(
     # as four bytes also upper-bounds int32, uint32, and bool predicates.
     state_scalars = 2 * n_actions * feature_dim + 3 * feature_dim + 2 * n_actions + 7
     state_bytes = 8 * n_actions * feature_dim + 12 * feature_dim + 8 * n_actions + 28
-    input_scalars = num_steps * (2 * feature_dim + 4)
-    input_bytes = num_steps * (8 * feature_dim + 13)
+    input_scalars = num_steps * (2 * feature_dim + 5)
+    input_bytes = num_steps * (8 * feature_dim + 14)
     output_scalars = num_steps * (n_actions + 4)
     output_bytes = num_steps * (4 * n_actions + 13)
     temporary_scalars = (
@@ -261,8 +261,8 @@ def _require_continuous_scan_resources(
     # the reusable workspace includes Gaussian-policy gradients and samples.
     state_scalars = 2 * action_dim * feature_dim + 6 * action_dim + 3 * feature_dim + 6
     state_bytes = 8 * action_dim * feature_dim + 24 * action_dim + 12 * feature_dim + 24
-    input_scalars = num_steps * (2 * feature_dim + action_dim + 3)
-    input_bytes = num_steps * (8 * feature_dim + 4 * action_dim + 9)
+    input_scalars = num_steps * (2 * feature_dim + action_dim + 4)
+    input_bytes = num_steps * (8 * feature_dim + 4 * action_dim + 10)
     output_scalars = num_steps * (3 * action_dim + 3)
     output_bytes = num_steps * (12 * action_dim + 9)
     temporary_scalars = (
