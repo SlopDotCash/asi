@@ -1120,7 +1120,7 @@ def test_stacked_horde_three_factor_step_and_zero_rho_overflow_trace_reset() -> 
         jnp.asarray([0.25], dtype=jnp.float32),
     )
     assert bool(sub_res.update_applied)
-    assert float(sub_res.state.weights[0, 0]) == pytest.approx(2.0 * minimum, rel=1e-6)
+    assert float(sub_res.state.weights[0, 0]) == pytest.approx(2.0 * minimum, rel=1e-6, abs=0.0)
 
 
 def test_stacked_horde_cancelling_matvec_and_negative_float64_rho_array() -> None:
