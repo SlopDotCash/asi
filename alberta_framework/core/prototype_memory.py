@@ -296,6 +296,40 @@ def _softmax(logits: Array) -> Array:
     return exp / jnp.maximum(jnp.sum(exp), 1e-12)
 
 
+def _weighted_square(scale: Array, value: Array) -> Array:
+    """Return ``scale * value**2`` when the weighted square is representable.
+
+    A finite square keeps the direct product. The mantissa split applies the
+    scale before the overflowed square, and only replaces that product.
+    """
+    direct = scale * (value * value)
+    value_mantissa, value_exponent = jnp.frexp(value)
+    scale_mantissa, scale_exponent = jnp.frexp(scale)
+    recovered = jnp.ldexp(
+        scale_mantissa * (value_mantissa * value_mantissa),
+        scale_exponent + value_exponent + value_exponent,
+    )
+    return jnp.where(jnp.isfinite(direct) | ~jnp.isfinite(recovered), direct, recovered)
+
+
+def _mean_squared_distance(diffs: Array, feature_dim: int) -> Array:
+    """Mean of squared components, including a representable scaled sum.
+
+    Finite squares keep ``jnp.mean``. A finite-component reduction that
+    overflows is divided by ``feature_dim`` first, as before. A component
+    square that overflows is scaled by ``1 / feature_dim`` on its mantissa
+    and replaces the mean only when that sum is finite.
+    """
+    squared = diffs * diffs
+    ordinary = jnp.mean(squared, axis=-1)
+    components_finite = jnp.all(jnp.isfinite(squared), axis=-1)
+    divided = jnp.sum(squared / feature_dim, axis=-1)
+    ordinary = jnp.where(components_finite & ~jnp.isfinite(ordinary), divided, ordinary)
+    scale = jnp.asarray(1.0, dtype=jnp.float32) / jnp.asarray(feature_dim, dtype=jnp.float32)
+    recovered = jnp.sum(_weighted_square(scale, diffs), axis=-1)
+    return jnp.where(jnp.isfinite(ordinary) | ~jnp.isfinite(recovered), ordinary, recovered)
+
+
 class PrototypeMemoryLearner:
     """Fixed-budget multi-prototype classifier.
 
@@ -406,14 +440,7 @@ class PrototypeMemoryLearner:
     ) -> Float[Array, " n_classes"]:
         x = jnp.asarray(observation)
         diffs = state.means - x[None, None, :]
-        squared_diffs = diffs * diffs
-        distances = jnp.mean(squared_diffs, axis=2)
-        # Recover sum overflow only when every squared component is finite.
-        distances = jnp.where(
-            jnp.all(jnp.isfinite(squared_diffs), axis=2) & ~jnp.isfinite(distances),
-            jnp.sum(squared_diffs / self._config.feature_dim, axis=2),
-            distances,
-        )
+        distances = _mean_squared_distance(diffs, self._config.feature_dim)
         slot_logits = -distances / jnp.asarray(self._config.bandwidth, dtype=jnp.float32)
         slot_logits = jnp.where(state.counts > 0.0, slot_logits, -jnp.inf)
         logits = jnp.max(slot_logits, axis=1)
@@ -444,7 +471,32 @@ class PrototypeMemoryLearner:
         state: PrototypeMemoryState,
         observation: Float[Array, " feature_dim"],
     ) -> Float[Array, " n_classes"]:
-        return _softmax(self._class_logits_jit(state, observation))
+        logits = self._class_logits_jit(state, observation)
+        ordinary = _softmax(logits)
+        x = jnp.asarray(observation)
+        inputs_valid = self._state_is_valid(state) & jnp.all(jnp.isfinite(x))
+        used = state.counts > 0
+        any_active = jnp.any(used)
+        raw_distances = _mean_squared_distance(
+            state.means - x[None, None, :],
+            self._config.feature_dim,
+        )
+        active_distances_finite = jnp.all(
+            jnp.where(used, jnp.isfinite(raw_distances), True)
+        )
+        all_logits_neg_inf = (
+            inputs_valid
+            & any_active
+            & active_distances_finite
+            & ~jnp.any(jnp.isfinite(logits))
+        )
+        class_dist = jnp.min(jnp.where(used, raw_distances, jnp.inf), axis=1)
+        min_class_dist = jnp.min(class_dist)
+        winners = (class_dist == min_class_dist).astype(jnp.float32)
+        saturated = winners / jnp.maximum(
+            jnp.sum(winners), jnp.asarray(1.0, dtype=jnp.float32)
+        )
+        return jnp.where(all_logits_neg_inf, saturated, ordinary)
 
     @staticmethod
     def valid_one_hot_target(target: Array) -> Array:
@@ -540,9 +592,9 @@ class PrototypeMemoryLearner:
             used = current.counts[head] > 0.0
             has_used = jnp.any(used)
             has_empty = jnp.any(~used)
-            distances = jnp.mean(
-                (current.means[head] - safe_observation[None, :]) ** 2,
-                axis=1,
+            distances = _mean_squared_distance(
+                current.means[head] - safe_observation[None, :],
+                self._config.feature_dim,
             )
             used_distances = jnp.where(used, distances, jnp.inf)
             nearest_slot = jnp.argmin(used_distances)
@@ -561,10 +613,17 @@ class PrototypeMemoryLearner:
             )
             old_mean = current.means[head, slot]
             eta = jnp.asarray(self._config.update_rate, dtype=jnp.float32)
+            raw_diff = safe_observation - old_mean
+            ema_mean = jnp.where(
+                jnp.isfinite(raw_diff),
+                old_mean + eta * raw_diff,
+                (jnp.asarray(1.0, dtype=jnp.float32) - eta) * old_mean
+                + eta * safe_observation,
+            )
             new_mean = jnp.where(
                 novel,
                 safe_observation,
-                old_mean + eta * (safe_observation - old_mean),
+                ema_mean,
             )
             new_count = jnp.where(
                 novel,

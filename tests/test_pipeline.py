@@ -2,6 +2,7 @@
 """Integrated Step 2-4 pipeline tests."""
 
 import json
+from dataclasses import replace
 from fractions import Fraction
 from types import SimpleNamespace
 
@@ -291,6 +292,52 @@ def test_pipeline_sarsa_control_contains_step3_prediction_demons() -> None:
     assert not jnp.allclose(old_prediction_head, new_prediction_head)
 
 
+def test_pipeline_rejects_transition_when_sarsa_control_rolls_back() -> None:
+    """A rolled-back SARSA update must not commit the rest of the transition.
+
+    A rejected ``SARSAAgent.update`` reports the prior action rather than -1
+    (#3726), so the action is no longer a signal that the update applied.
+    Unbounded LMS control with step size 1.0 diverges on a constant reward;
+    once SARSA starts rolling back, the pipeline must stop advancing too.
+    """
+    base = _small_pipeline_config()
+    config = replace(base, control=replace(base.control, bounder="none", step_size=1.0))
+    pipeline = make_alberta_pipeline(config)
+    observation = jnp.full((3,), 4.0, dtype=jnp.float32)
+    steps = 40
+    initial = pipeline.init(jr.key(0), observation)
+
+    result = pipeline.run_arrays(
+        initial,
+        jnp.broadcast_to(observation, (steps, 3)),
+        jnp.ones(steps, dtype=jnp.float32),
+        jnp.zeros(steps, dtype=jnp.float32),
+        jnp.zeros((steps, 2), dtype=jnp.float32),
+    )
+
+    control_steps = int(result.state.control_state.step_count)
+    assert 0 < control_steps < steps
+    assert int(result.state.step_count) == control_steps
+    assert bool(jnp.all(result.actions[:control_steps] >= 0))
+    assert bool(jnp.all(result.actions[control_steps:] == -1))
+
+    state = result.state
+    rejected = pipeline.update(
+        state,
+        observation,
+        jnp.asarray(1.0, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+    )
+    # ``update`` narrows the host-only clocks; compare the learned state.
+    chex.assert_trees_all_equal(
+        rejected.state.horde_state.replace(birth_timestamp=0.0, uptime_s=0.0),
+        state.horde_state.replace(birth_timestamp=0.0, uptime_s=0.0),
+    )
+    assert int(rejected.state.step_count) == int(state.step_count)
+    assert int(rejected.action) == -1
+
+
 def test_pipeline_scan_smoke_is_finite() -> None:
     config = _small_pipeline_config()
     result = run_pipeline_smoke(config, steps=8, seed=3)
@@ -517,6 +564,63 @@ def test_pipeline_horde_ac_honors_terminated_discount() -> None:
         np.asarray(non_terminal.horde_td_targets),
         np.asarray([0.34537804, -0.18965168], dtype=np.float32),
     )
+
+
+def test_pipeline_horde_ac_termination_clears_value_head_critic_trace() -> None:
+    """``terminated`` must also end the value head's critic eligibility.
+
+    With a value head that keeps a trace (lambda 0.8), the terminal transition
+    clears the actor trace and must clear the value head's critic trace too.
+    Otherwise the first update of the next episode moves the weight of a
+    feature that was only active in the finished episode.
+    """
+    config = AlbertaPipelineConfig(
+        features=Step2FeatureConfig.identity(observation_dim=3),
+        horde=Step3HordeConfig(
+            gammas=(0.0, 0.9),
+            lamdas=(0.0, 0.8),
+            hidden_sizes=(),
+            step_size=0.1,
+            use_obgd=False,
+            use_layer_norm=False,
+        ),
+        control=Step4SARSAConfig(n_actions=2, hidden_sizes=()),
+        horde_ac=HordeActorCriticPipelineConfig(
+            n_actions=2,
+            actor_step_size=0.02,
+            actor_lamda=0.8,
+            value_head_index=1,
+        ),
+        control_mode="horde_ac",
+    )
+    pipeline = make_alberta_pipeline(config)
+    cumulants = jnp.zeros(2, dtype=jnp.float32)
+    reward = jnp.asarray(1.0, dtype=jnp.float32)
+    state = pipeline.init(jr.key(0), jnp.asarray([1.0, 0.0, 0.0], dtype=jnp.float32))
+
+    # The finished episode's only state is feature 0; the next one starts at 1.
+    terminal = pipeline.update(
+        state,
+        jnp.asarray([0.0, 1.0, 0.0], dtype=jnp.float32),
+        reward,
+        jnp.asarray(1.0, dtype=jnp.float32),
+        cumulants,
+    )
+    w_trace, b_trace = terminal.state.horde_state.head_traces[1]
+    np.testing.assert_array_equal(w_trace, jnp.zeros_like(w_trace))
+    np.testing.assert_array_equal(b_trace, jnp.zeros_like(b_trace))
+    weight_before = terminal.state.horde_state.head_params.weights[1][0, 0]
+    assert float(weight_before) != 0.0
+
+    following = pipeline.update(
+        terminal.state,
+        jnp.asarray([0.0, 0.0, 1.0], dtype=jnp.float32),
+        reward,
+        jnp.asarray(0.0, dtype=jnp.float32),
+        cumulants,
+    )
+    assert int(following.state.step_count) == 2
+    assert float(following.state.horde_state.head_params.weights[1][0, 0]) == float(weight_before)
 
 
 def test_pipeline_with_associative_step2_smoke() -> None:
@@ -1371,3 +1475,43 @@ def test_pipeline_array_horde_clocks_preserve_initialized_host_values(
         assert type(current.horde_state.uptime_s) is float
         assert current.horde_state.uptime_s == uptime
     assert int(current.step_count) == 4
+
+
+@pytest.mark.parametrize(
+    "make_config",
+    [_small_pipeline_config, _small_upgd_config, _small_horde_ac_config],
+)
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+def test_pipeline_init_rejects_nonfinite_first_features(
+    make_config,
+    bad_value: float,
+) -> None:
+    config = make_config()
+    if config.step2 == "temporal_context":
+        config = replace(config, step2="identity")
+    pipeline = make_alberta_pipeline(config)
+    observation = jnp.full((config.features.observation_dim,), 0.5, dtype=jnp.float32)
+
+    with pytest.raises(ValueError, match="initial features must contain only finite"):
+        pipeline.init(jr.key(0), observation.at[0].set(bad_value))
+
+
+def test_pipeline_init_accepts_context_features_that_reject_a_nonfinite_observation() -> None:
+    config = AlbertaPipelineConfig(
+        features=Step2FeatureConfig(observation_dim=3),
+        horde=_small_pipeline_config().horde,
+        control=_small_pipeline_config().control,
+    )
+    pipeline = make_alberta_pipeline(config)
+    good = jnp.full((3,), 0.5, dtype=jnp.float32)
+
+    state = pipeline.init(jr.key(0), good.at[0].set(jnp.nan))
+    result = pipeline.update(
+        state,
+        good,
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+    )
+
+    assert int(result.action) >= 0
+    assert int(result.state.step_count) == 1

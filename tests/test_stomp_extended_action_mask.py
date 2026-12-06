@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import chex
+import jax
 import jax.numpy as jnp
 import jax.random as jr
 import pytest
@@ -202,3 +203,59 @@ def test_scan_threads_cold_option_masks_without_dispatch() -> None:
     assert bool(jnp.all(result.executing_options == -1))
     assert bool(jnp.all(result.primitive_actions < 2))
     assert int(result.state.executing_option) == -1
+
+
+def test_masked_selection_and_planning_keep_int32_leaves_under_x64() -> None:
+    """Masked exploration and the planning bootstrap must not promote STOMP's
+    int32 action leaves under x64.  The unpinned ``jnp.nonzero`` rank and
+    ``jnp.sum`` counts default to int64 there, which breaks the ``lax.cond``
+    transaction branches in the STOMP update.
+    """
+
+    def run() -> STOMPState:
+        agent = STOMPAgent(_config(epsilon=1.0, n_options=2, backups=1))
+        mask = jnp.asarray([True, True, True, False], dtype=jnp.bool_)
+        initial = _with_constant_head_values(
+            agent.init(jr.key(31)),
+            (0.25, 0.0, -1.0, 1.0e6),
+        )
+        started = agent.start_with_extended_action_mask(
+            initial,
+            jnp.zeros((2,), dtype=jnp.float32),
+            mask,
+        ).state
+        models = started.option_models
+        models = models.replace(
+            env_return_ema=models.env_return_ema.at[0].set(0.5),
+            duration_ema=models.duration_ema.at[0].set(1.0),
+            baseline_mass_ema=models.baseline_mass_ema.at[0].set(1.0),
+            discount_ema=models.discount_ema.at[0].set(0.8),
+            n_completions=models.n_completions.at[0].set(1),
+        )
+        started = started.replace(option_models=models)
+        length = 6
+        result = agent.scan(
+            started,
+            jnp.zeros((length,), dtype=jnp.float32),
+            jnp.zeros((length, 2), dtype=jnp.float32),
+            jnp.ones((length,), dtype=jnp.float32),
+            extended_action_masks=jnp.broadcast_to(mask, (length, 4)),
+        )
+        return result.state
+
+    expected = run()
+    with jax.enable_x64():
+        result = run()
+
+    def int_dtypes(tree: object) -> list[jnp.dtype]:
+        return [
+            leaf.dtype for leaf in jax.tree.leaves(tree) if jnp.issubdtype(leaf.dtype, jnp.integer)
+        ]
+
+    for name in ("base_last_action", "last_primitive_action", "executing_option"):
+        assert getattr(result, name).dtype == jnp.int32, name
+    assert int_dtypes(result) == int_dtypes(expected)
+    # The masked head stays undispatched in both modes (draws themselves may differ).
+    for state in (expected, result):
+        assert int(state.executing_option) < 2
+        assert int(state.last_primitive_action) < 2

@@ -14,7 +14,9 @@ Before starting, read the [research roadmap](docs/research/asi-roadmap.md),
 [current status](docs/status.md), [SOTA landscape](docs/research/sota-landscape.md),
 [evidence methodology](docs/evidence/methodology.md), and
 [negative-results ledger](docs/evidence/negative-results.md). For Forager work, also read
-[FORAGER_BENCHMARK.md](FORAGER_BENCHMARK.md).
+[FORAGER_BENCHMARK.md](FORAGER_BENCHMARK.md). Report suspected security defects only through
+the private channel in [SECURITY.md](SECURITY.md); security findings are never posted as a
+public issue, pull request, or comment.
 
 ## Choose an uphill contribution
 

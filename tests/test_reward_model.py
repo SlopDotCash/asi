@@ -302,6 +302,39 @@ def test_rls_overflowed_denominator_rejects_update_atomically() -> None:
     chex.assert_trees_all_equal(result.gain, jnp.zeros_like(result.gain))
 
 
+def test_rls_preserves_finite_cancelling_prediction() -> None:
+    """Finite cancelling products must not make prediction reject the update."""
+    model = RLSRewardModel(
+        RLSRewardModelConfig(feature_dim=4, forgetting=1.0, ridge=1.0)
+    )
+    large = jnp.ldexp(jnp.asarray(1.0, dtype=jnp.float32), 127)
+    almost_large = jnp.nextafter(large, jnp.asarray(0.0, dtype=jnp.float32))
+    expected = large - almost_large
+    weights = jnp.asarray([-large, -almost_large, large, large], dtype=jnp.float32)
+    state = model.init().replace(weights=weights)
+    features = jnp.ones((4,), dtype=jnp.float32)
+    reward = expected
+
+    assert float(model.predict(state, features)) == float(expected)
+
+    result = model.update(state, features, reward)
+
+    assert bool(result.update_applied)
+    assert float(result.prediction) == float(expected)
+    assert float(result.error) == 0.0
+    chex.assert_trees_all_equal(result.state.weights, weights)
+
+    silently_cancelled = jnp.asarray(
+        [large, -almost_large, large, -large], dtype=jnp.float32
+    )
+    assert float(model.predict(state.replace(weights=silently_cancelled), features)) == float(
+        expected
+    )
+
+    overflowing_state = state.replace(weights=jnp.full((4,), large, dtype=jnp.float32))
+    assert bool(jnp.isinf(model.predict(overflowing_state, features)))
+
+
 def test_zero_error_decay_does_not_multiply_inf_ema() -> None:
     """error_decay=0 times an infinite abs-error EMA is NaN."""
     model = RLSRewardModel(
@@ -525,3 +558,60 @@ def test_rls_reward_model_preserves_equal_covariance_entries(
     assert bool(result.update_applied)
     assert int(result.state.step_count) == 1
     np.testing.assert_array_equal(result.state.covariance, covariance)
+
+
+def test_rls_reward_model_rejects_nonpositive_innovation_denominator() -> None:
+    model = RLSRewardModel(RLSRewardModelConfig(feature_dim=2, forgetting=1.0, ridge=1.0))
+    # Use a finite indefinite covariance directly. Whether an initially
+    # positive covariance becomes indefinite through rounding depends on XLA.
+    covariance = jnp.array([[1.0, 2.0], [2.0, 1.0]], dtype=jnp.float32)
+    state = model.init().replace(covariance=covariance)
+    features = jnp.array([1.0, -1.0], dtype=jnp.float32)
+    assert float(1.0 + features @ (covariance @ features)) == -1.0
+
+    result = model.update(state, features, jnp.float32(1.0))
+
+    assert not bool(result.update_applied)
+    np.testing.assert_array_equal(result.gain, np.zeros(2, dtype=np.float32))
+    chex.assert_trees_all_equal(result.state, state)
+
+
+def test_rls_cancelling_dot_preserves_multiscale_and_low_mantissa_bits() -> None:
+    model = RLSRewardModel(RLSRewardModelConfig(feature_dim=3, forgetting=1.0, ridge=1.0))
+    disjoint_weights = jnp.array([1.0e-10, 3.0e38, 0.0], dtype=jnp.float32)
+    disjoint_features = jnp.array([1.0e10, 0.0, 3.0e38], dtype=jnp.float32)
+    state = model.init().replace(weights=disjoint_weights)
+    assert float(model.predict(state, disjoint_features)) == pytest.approx(1.0, rel=1e-6)
+
+    multiscale_weights = jnp.array([3.0e38, -3.0e38, 1.0e-10], dtype=jnp.float32)
+    multiscale_features = jnp.array([3.0e38, 3.0e38, 1.0e10], dtype=jnp.float32)
+    assert float(
+        model.predict(state.replace(weights=multiscale_weights), multiscale_features)
+    ) == pytest.approx(1.0, rel=1e-6)
+
+    model_2d = RLSRewardModel(
+        RLSRewardModelConfig(feature_dim=2, forgetting=1.0, ridge=1.0)
+    )
+    val = jnp.float32(3.0e20)
+    almost_val = jnp.nextafter(val, jnp.float32(0.0))
+    w_2d = jnp.array([val, -val], dtype=jnp.float32)
+    x_2d = jnp.array([val, almost_val], dtype=jnp.float32)
+    pred = model_2d.predict(model_2d.init().replace(weights=w_2d), x_2d)
+    expected = float(np.float64(val) * (np.float64(val) - np.float64(almost_val)))
+    assert float(pred) == pytest.approx(expected, rel=1e-6)
+
+
+def test_rls_update_preserves_finite_cancelling_covariance_matvec() -> None:
+    model = RLSRewardModel(RLSRewardModelConfig(feature_dim=2, forgetting=1.0, ridge=1.0))
+    diag = jnp.float32(2.0e34)
+    off = -jnp.nextafter(diag, jnp.float32(0.0))
+    covariance = jnp.array([[diag, off], [off, diag]], dtype=jnp.float32)
+    state = model.init().replace(covariance=covariance)
+    features = jnp.array([1.0e5, 1.0e5], dtype=jnp.float32)
+    assert not bool(jnp.all(jnp.isfinite(covariance @ features)))
+
+    result = model.update(state, features, jnp.float32(1.0))
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state.weights)
+    chex.assert_tree_all_finite(result.state.covariance)
+    chex.assert_tree_all_finite(result.gain)

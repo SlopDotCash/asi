@@ -1361,6 +1361,13 @@ class AlbertaPipeline:
             ).probabilities
         else:
             initial_features = initial_observation
+        # The first features are stored without a runtime gate: a non-finite
+        # value here would make every later update refuse the transition.
+        # Traced values pass through to the update-side gates.
+        if not isinstance(initial_features, jax.core.Tracer) and not bool(
+            jnp.all(jnp.isfinite(initial_features))
+        ):
+            raise ValueError("initial features must contain only finite values")
 
         horde_state = init_step3_state(
             self._horde,
@@ -1624,7 +1631,7 @@ class AlbertaPipeline:
             horde_predictions = horde_result.predictions
             horde_td_errors = horde_result.td_errors
             horde_td_targets = horde_result.td_targets
-            components_applied = horde_result.update_applied & (control_result.action >= 0)
+            components_applied = horde_result.update_applied & control_result.update_applied
 
         proposed_state = AlbertaPipelineState(
             feature_state=new_feature_state,
@@ -1887,7 +1894,7 @@ def run_pipeline_smoke(
 
     observation_dim = pipeline._observation_dim()  # noqa: SLF001
 
-    data_key, state_key = jr.split(jr.key(seed))
+    data_key, state_key = jr.split(jr.key(seed, impl="threefry2x32"))
     if cfg.step2 == "associative" and cfg.associative is not None:
         observations = jr.randint(
             data_key,
