@@ -12,6 +12,7 @@ import dataclasses
 import math
 
 import chex
+import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
@@ -19,6 +20,26 @@ from jax import Array
 from alberta_framework.core._float32_scalars import validated_float32_scalar
 
 _INT32_MAX = 2**31 - 1
+
+
+def _require_concrete_finite(name: str, array: Array) -> Array:
+    """Reject non-finite values at an eager public boundary.
+
+    Concrete inputs are checked through their host values, so closure-captured
+    constants are gated even when the update runs under ``jax.jit``; traced
+    inputs pass through and the caller owns validation there, matching the
+    ``_require_concrete_finite`` idiom in ``actor_critic``. A non-finite
+    value accepted here would poison the weights and the scalar clip state
+    in a single step, with no recovery on later finite inputs.
+    """
+    if isinstance(array, jax.core.Tracer):
+        return array
+    concrete = np.asarray(array)
+    if concrete.dtype == object:
+        return array
+    if not bool(np.all(np.isfinite(concrete))):
+        raise ValueError(f"{name} must contain only finite values")
+    return array
 
 
 def _stable_weighted_square_ema(previous: Array, value: Array, decay: float) -> Array:
@@ -131,6 +152,10 @@ def intentional_td_update(
     """
     if gradient.shape != weights.shape or gradient.dtype != weights.dtype:
         raise ValueError("gradient must match weights")
+    if jnp.shape(td_error) != ():
+        raise ValueError("td_error must be a scalar")
+    _require_concrete_finite("gradient", gradient)
+    _require_concrete_finite("td_error", td_error)
     decay = config.gamma * config.lamda
     if float(np.float32(decay)) == 1.0:
         decrement = (1.0 - decay) * state.trace
