@@ -150,6 +150,29 @@ def test_validator_rejects_promotion_and_counter_forgery() -> None:
         validate_result(dataclasses.asdict(result))
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("schema", None),
+        ("seed", float(FROZEN_SEEDS[0])),
+        ("n_classes", 10.0),
+        ("scientific_promotion_allowed", 0),
+        ("task_information_used_by_learner", 0),
+    ],
+)
+def test_result_rejects_noncanonical_identity_aliases(field: str, value: object) -> None:
+    images, labels = _fixture(10, (4, 4))
+    result = run_native_suite(
+        "split_mnist", images, labels, seed=FROZEN_SEEDS[0], examples_per_task=1
+    )
+    if field == "schema":
+        value = type("SchemaSubclass", (str,), {})(native_suite.SCHEMA)
+    with pytest.raises(ValueError):
+        validate_result(
+            dataclasses.replace(result, **{field: value})  # type: ignore[arg-type]
+        )
+
+
 def test_validator_rejects_forged_headline_accuracy() -> None:
     """The headline must reconstruct from the retained per-task accuracies."""
     images, labels = _fixture(10, (4, 4))
