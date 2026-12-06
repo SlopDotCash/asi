@@ -271,6 +271,24 @@ def _require_feature_shapes(
         raise ValueError("observation shape must match normalizer state mean shape")
 
 
+def _normalizer_source_state_is_valid(state: AnyNormalizerState) -> Bool[Array, ""]:
+    """Return whether a persisted normalizer state is finite and physical.
+
+    Variance terms and the Welford M2 accumulator are nonnegative by
+    construction, and the legacy migration already rejects a negative one.
+    Finiteness alone therefore does not prove a state is usable: a
+    finite-but-negative variance makes ``sqrt`` produce NaN in
+    ``normalize_only``, which the diagnostics path would then return as
+    the normalized output even though the update was refused.
+    """
+
+    valid = _floating_tree_is_finite(state)
+    valid = valid & jnp.all(state.var >= jnp.asarray(0.0, dtype=jnp.float32))
+    if isinstance(state, WelfordNormalizerState):
+        valid = valid & jnp.all(state.p >= jnp.asarray(0.0, dtype=jnp.float32))
+    return valid
+
+
 @chex.dataclass(frozen=True)
 class NormalizerCounterStatus:
     """Read-only preflight status for one normalizer update transaction."""
@@ -593,9 +611,9 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
             sample_count_words=state.sample_count_words,
             decay=state.decay,
         )
-        source_state_finite = _floating_tree_is_finite(checked_state)
+        source_state_valid = _normalizer_source_state_is_valid(checked_state)
         update_available = (
-            status.update_available & observation_valid & source_state_finite
+            status.update_available & observation_valid & source_state_valid
         )
 
         def accepted(_: None) -> tuple[Array, EMANormalizerState]:
@@ -655,7 +673,7 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
             lambda: state,
         )
         normalized = jnp.where(
-            update_applied | (observation_valid & source_state_finite),
+            update_applied | (observation_valid & source_state_valid),
             candidate_normalized,
             jnp.zeros_like(candidate_normalized),
         )
@@ -745,9 +763,9 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
-        source_state_finite = _floating_tree_is_finite(state)
+        source_state_valid = _normalizer_source_state_is_valid(state)
         update_available = (
-            status.update_available & observation_valid & source_state_finite
+            status.update_available & observation_valid & source_state_valid
         )
 
         def accepted(_: None) -> tuple[Array, WelfordNormalizerState]:
@@ -794,7 +812,7 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
             lambda: state,
         )
         normalized = jnp.where(
-            update_applied | (observation_valid & source_state_finite),
+            update_applied | (observation_valid & source_state_valid),
             candidate_normalized,
             jnp.zeros_like(candidate_normalized),
         )
@@ -881,9 +899,9 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
             sample_count_words=state.sample_count_words,
             momentum=state.momentum,
         )
-        source_state_finite = _floating_tree_is_finite(checked_state)
+        source_state_valid = _normalizer_source_state_is_valid(checked_state)
         update_available = (
-            status.update_available & observation_valid & source_state_finite
+            status.update_available & observation_valid & source_state_valid
         )
 
         def accepted(_: None) -> tuple[Array, StreamingBatchNormalizerState]:
@@ -940,7 +958,7 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
             lambda: state,
         )
         normalized = jnp.where(
-            update_applied | (observation_valid & source_state_finite),
+            update_applied | (observation_valid & source_state_valid),
             candidate_normalized,
             jnp.zeros_like(candidate_normalized),
         )
