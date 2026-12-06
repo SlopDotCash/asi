@@ -547,6 +547,9 @@ class OffPolicyHordeLearner:
     @functools.partial(jax.jit, static_argnums=(0,))
     def predict(self, state: MultiHeadMLPState, observation: Array) -> Array:
         """Predict all demon values for one observation."""
+        # Pin the caller array so a float64 observation cannot widen the float32
+        # head outputs under ``jax_enable_x64``.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
         return self._learner.predict(state, observation)  # type: ignore[no-any-return]
 
     def update(
@@ -640,6 +643,14 @@ class OffPolicyHordeLearner:
         replacing = self._trace_mode == TraceMode.REPLACING
         counter_status = self._learner._counter_status(state)
 
+        # Pin every caller array: under ``jax_enable_x64`` a float64 observation,
+        # cumulant, or next observation promotes the head and trunk leaves inside
+        # the committed branch while the refused branch returns ``state`` as is,
+        # so the transaction ``cond`` below raises instead of committing or
+        # refusing the step.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
+        cumulants = jnp.asarray(cumulants, dtype=jnp.float32)
+        next_observation = jnp.asarray(next_observation, dtype=jnp.float32)
         rhos = jnp.asarray(rhos, dtype=jnp.float32)
         discounts = jnp.asarray(discounts, dtype=jnp.float32)
         clipped_rhos = jnp.minimum(

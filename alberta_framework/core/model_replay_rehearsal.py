@@ -71,6 +71,7 @@ from alberta_framework.core.world_model_ensemble import (
     WorldModelEnsemblePrediction,
     WorldModelEnsembleState,
     _ensemble_state_resource_counts,
+    _logical_leaf_array,
 )
 
 MODEL_REPLAY_REHEARSAL_SCHEMA = "alberta.model_replay_rehearsal.v1"
@@ -508,7 +509,15 @@ def _materialize_key(value: Any) -> Any:
 
 
 def _logical_tree_size(tree: object) -> tuple[int, int]:
-    arrays = [jnp.asarray(_materialize_key(leaf)) for leaf in jax.tree.leaves(tree)]
+    """Count the canonical numeric leaves the recorded byte budgets charge.
+
+    Python scalars and weakly typed leaves resolve against the global x64 flag
+    through ``jnp.asarray``, so a fresh template or a committed state would count
+    as 8-byte float64/int64 values under ``JAX_ENABLE_X64=1`` while the child
+    ensembles report 4-byte canonical scalars.  The same 4-byte accounting as the
+    ensemble keeps the composer budget independent of the runtime flag.
+    """
+    arrays = [jnp.asarray(_logical_leaf_array(leaf)) for leaf in jax.tree.leaves(tree)]
     return (
         sum(int(array.size) for array in arrays),
         sum(int(array.nbytes) for array in arrays),
@@ -1068,7 +1077,9 @@ class ModelReplayRehearsal:
             real_update.state,
             rehearsed_ensemble_state,
         )
-        applied_count = jnp.sum(model_updates_applied.astype(jnp.int32))
+        # Pin the reduction dtype: under JAX_ENABLE_X64 ``jnp.sum`` of int32 counters
+        # would promote to int64 and desynchronize the ``lax.cond`` branches.
+        applied_count = jnp.sum(model_updates_applied, dtype=jnp.int32)
         padding_count = jnp.asarray(self._config.replay_quota, jnp.int32) - applied_count
         accepted_candidate = ModelReplayRehearsalState(
             ensemble_state=rehearsed_ensemble_state,

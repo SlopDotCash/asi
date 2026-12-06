@@ -470,3 +470,20 @@ def test_direct_publication_is_blocked_before_validation_or_write(
     )
     with pytest.raises(RuntimeError, match="planned seeds were already consumed"):
         matched._publish_report(-1, -1, "unused", {})
+
+
+def test_help_is_parsed_before_the_execution_gate(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Like the sibling gated `asi-bimu-matched-development` CLI, `--help` must
+    # print the usage and exit 0; only execution paths meet the block.
+    monkeypatch.setattr(
+        matched,
+        "_open_output_transaction",
+        lambda: pytest.fail("help must not reserve an output"),
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        matched.main(["--help"])
+    assert exit_info.value.code == 0
+    assert "--data-home" in capsys.readouterr().out

@@ -367,7 +367,7 @@ def selected_action_probabilities(
         expected_shape=tuple(probs.shape[:-1]),
     )
     one_hot = jax.nn.one_hot(action_ids, probs.shape[-1], dtype=jnp.float32)
-    selected = jnp.sum(probs * one_hot, axis=-1)
+    selected = jnp.sum(jnp.where(one_hot > 0.0, probs, 0.0), axis=-1)
     floor = jnp.asarray(min_probability, dtype=jnp.float32)
     return jnp.where(actions_valid, jnp.maximum(selected, floor), floor)
 
@@ -387,25 +387,37 @@ def action_log_likelihoods(
     )
 
 
-def _require_target_distribution(target_probabilities: Array, n_actions: int) -> None:
-    """Reject a target policy that is not a distribution over ``n_actions``.
+def _require_target_distribution(
+    target_probabilities: Array,
+    expected_shape: tuple[int, ...],
+) -> None:
+    """Reject a target policy that is not a distribution with ``expected_shape``.
 
-    Entries are validated at the float32 compute dtype used by
-    :func:`selected_action_probabilities`, so the rejection reason does not
-    depend on ``jax_enable_x64`` and an accepted distribution is exactly the
-    one the ratio is computed from.
+    Check the input's sign before narrowing, then validate the finiteness and
+    total probability of the float32 values consumed by the ratio.
     """
+    if not expected_shape:
+        raise ValueError("behavior_probabilities must have at least one axis")
+    n_actions = expected_shape[-1]
     target = jnp.asarray(target_probabilities)
     if not jnp.issubdtype(target.dtype, jnp.floating):
         raise ValueError("target_probabilities must have a real floating dtype")
     if target.ndim == 0 or target.shape[-1] != n_actions:
         raise ValueError(f"target_probabilities must have {n_actions} actions on the last axis")
+    if tuple(target.shape) != expected_shape:
+        raise ValueError(
+            f"target_probabilities must have shape {expected_shape}, got {tuple(target.shape)}"
+        )
     if isinstance(target, jax.core.Tracer):
         return
-    probabilities = np.asarray(target, dtype=np.float32).astype(np.float64)
+    probabilities = np.asarray(target, dtype=np.float64)
     if not bool(np.all(np.isfinite(probabilities))) or bool(np.any(probabilities < 0.0)):
         raise ValueError("target_probabilities must be finite and non-negative")
-    totals = np.sum(probabilities, axis=-1)
+    with np.errstate(over="ignore"):
+        compute_probabilities = probabilities.astype(np.float32)
+    if not bool(np.all(np.isfinite(compute_probabilities))):
+        raise ValueError("target_probabilities must be finite and non-negative")
+    totals = np.sum(compute_probabilities, axis=-1, dtype=np.float64)
     if bool(np.any(np.abs(totals - 1.0) > _TARGET_PROBABILITY_SUM_TOLERANCE)):
         raise ValueError("target_probabilities must sum to one")
 
@@ -433,11 +445,14 @@ def clipped_importance_ratios(
         Per-sample ratios with shape ``target_probabilities.shape[:-1]``.
 
     Raises:
-        ValueError: If ``target_probabilities`` is not real floating with one
-            entry per behavior action or, when concrete, is not a finite
-            non-negative distribution along its last axis.
+        ValueError: If ``target_probabilities`` is not real floating with the
+            same shape as ``behavior_probabilities`` or, when concrete, is not a
+            finite non-negative distribution along its last axis.
     """
-    _require_target_distribution(target_probabilities, jnp.shape(behavior_probabilities)[-1])
+    _require_target_distribution(
+        target_probabilities,
+        tuple(jnp.shape(behavior_probabilities)),
+    )
     target = selected_action_probabilities(
         target_probabilities,
         actions,

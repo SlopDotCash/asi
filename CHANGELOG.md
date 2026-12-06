@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `SECURITY.md`: the repository's security policy pointing at GitHub private
+  vulnerability reporting (`https://github.com/SlopDotCash/asi/security/advisories/new`),
+  which the registry lists as the project's security contact and which is enabled for
+  read-only contributors. `README.md` and `CONTRIBUTING.md` link to it so suspected
+  vulnerabilities are reported privately instead of in a public issue or pull request.
 - Added a unit test that re-derives the stored
   `outputs/ipmnist_screening/summary.json` campaign record from the shards on
   disk, matching its sibling retention tests for `frontier_results.json` and
@@ -88,12 +93,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `behavior_model.clipped_importance_ratios` now validates the target
-  distribution at the float32 compute dtype used for the ratio instead of the
-  caller's dtype. Under `JAX_ENABLE_X64=1` a float64 target entry that
-  overflows to infinity at float32 was accepted as finite and then rejected
-  with `must sum to one` rather than `must be finite and non-negative`, so the
-  rejection reason depended on the x64 flag; default-mode behavior is
-  unchanged.
+  distribution's total at the float32 compute dtype used for the ratio.
+  Nonfinite and negative inputs are rejected before narrowing, and float64
+  entries that overflow at float32 receive the nonfinite-input error.
+- `asi-l2er-matched-development --help` now prints the usage and exits 0 like
+  the other console scripts. The CLI parsed its arguments after the v3
+  execution gate, so the seed-consumption block was raised before argparse
+  could handle `--help`. The gate still precedes output reservation and every
+  execution path; `--help` and argument errors execute nothing.
 - The average-reward Horde actor uses centered temperature-scaled logits so
   compiled softmax stays finite for extreme logits. Subnormal temperatures
   are rescaled before device division to preserve the configured policy scale.
