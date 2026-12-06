@@ -292,3 +292,32 @@ def test_actor_critic_narrow_actions_match_int32_scan(dtype) -> None:
             if jax.dtypes.issubdtype(actual.dtype, jax.dtypes.prng_key):
                 actual, reference = jax.random.key_data(actual), jax.random.key_data(reference)
             np.testing.assert_array_equal(actual, reference)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        pytest.param(1 + 100j, id="python-complex"),
+        pytest.param(np.complex64(1 + 100j), id="numpy-complex64"),
+        pytest.param(np.asarray(1 + 100j), id="numpy-complex-array"),
+        pytest.param(
+            jnp.asarray(1 + 100j, dtype=jnp.complex64), id="jax-complex64"
+        ),
+    ],
+)
+def test_complex_action_is_invalid_not_cast_to_its_real_part(action: object) -> None:
+    # The float32 cast in the floating path discards the imaginary part, so
+    # without an explicit complex gate 1 + 100j validated as action 1.
+    safe, valid = safe_discrete_action(action, 3)  # type: ignore[arg-type]
+    assert not bool(valid)
+    assert int(safe) == 0
+    safe, valid = safe_discrete_action(action, 3, allow_unset=True)  # type: ignore[arg-type]
+    assert not bool(valid)
+    assert int(safe) == -1
+
+
+def test_complex_action_is_invalid_under_jit() -> None:
+    action = jnp.asarray(1 + 100j, dtype=jnp.complex64)
+    safe, valid = jax.jit(lambda value: safe_discrete_action(value, 3))(action)
+    assert not bool(valid)
+    assert int(safe) == 0
