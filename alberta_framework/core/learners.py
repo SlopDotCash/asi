@@ -966,11 +966,15 @@ def run_learning_loop_batched[StreamStateT](
     )
     elapsed = time.time() - t0
     batched_states = batched_states.replace(  # type: ignore[attr-defined]
-        birth_timestamp=(
-            learner_state.birth_timestamp if learner_state is not None else t0
+        birth_timestamp=np.full(
+            num_seeds,
+            learner_state.birth_timestamp if learner_state is not None else t0,
+            dtype=np.float64,
         ),
-        uptime_s=(
-            (learner_state.uptime_s if learner_state is not None else 0.0) + elapsed
+        uptime_s=np.full(
+            num_seeds,
+            (learner_state.uptime_s if learner_state is not None else 0.0) + elapsed,
+            dtype=np.float64,
         ),
     )
 
@@ -2052,11 +2056,15 @@ def run_mlp_learning_loop_batched[StreamStateT](
     )
     elapsed = time.time() - t0
     batched_states = batched_states.replace(  # type: ignore[attr-defined]
-        birth_timestamp=(
-            learner_state.birth_timestamp if learner_state is not None else t0
+        birth_timestamp=np.full(
+            num_seeds,
+            learner_state.birth_timestamp if learner_state is not None else t0,
+            dtype=np.float64,
         ),
-        uptime_s=(
-            (learner_state.uptime_s if learner_state is not None else 0.0) + elapsed
+        uptime_s=np.full(
+            num_seeds,
+            (learner_state.uptime_s if learner_state is not None else 0.0) + elapsed,
+            dtype=np.float64,
         ),
     )
 

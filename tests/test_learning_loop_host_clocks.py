@@ -14,6 +14,7 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 import jax.random as jr
+import numpy as np
 import pytest
 
 from alberta_framework import (
@@ -284,10 +285,12 @@ def test_linear_learning_loop_batched_preserves_host_clocks() -> None:
     result = run_learning_loop_batched(
         learner, stream, 4, keys, learner_state=state
     )
-    assert type(result.states.birth_timestamp) is float
-    assert result.states.birth_timestamp == _BIRTH
-    assert type(result.states.uptime_s) is float
-    assert result.states.uptime_s > _UPTIME
+    birth = np.asarray(result.states.birth_timestamp)
+    uptime = np.asarray(result.states.uptime_s)
+    assert birth.shape == uptime.shape == keys.shape
+    assert birth.dtype == uptime.dtype == np.float64
+    np.testing.assert_array_equal(birth, np.full(keys.shape, _BIRTH))
+    assert np.all(uptime > _UPTIME)
 
 
 def test_mlp_learning_loop_batched_preserves_host_clocks() -> None:
@@ -300,7 +303,9 @@ def test_mlp_learning_loop_batched_preserves_host_clocks() -> None:
     result = run_mlp_learning_loop_batched(
         learner, stream, 4, keys, learner_state=state
     )
-    assert type(result.states.birth_timestamp) is float
-    assert result.states.birth_timestamp == _BIRTH
-    assert type(result.states.uptime_s) is float
-    assert result.states.uptime_s > _UPTIME
+    birth = np.asarray(result.states.birth_timestamp)
+    uptime = np.asarray(result.states.uptime_s)
+    assert birth.shape == uptime.shape == keys.shape
+    assert birth.dtype == uptime.dtype == np.float64
+    np.testing.assert_array_equal(birth, np.full(keys.shape, _BIRTH))
+    assert np.all(uptime > _UPTIME)
