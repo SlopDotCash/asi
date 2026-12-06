@@ -484,8 +484,12 @@ class PrototypeMemoryLearner:
         # The saturated fallback also covers distances that overflowed to
         # +inf: every occupied prototype is then equally (infinitely) far,
         # so the nearest-class distribution is uniform over the tied classes
-        # instead of a NaN softmax. The update path keeps its own explicit
-        # rejection for unrepresentable distances (see
+        # instead of a NaN softmax. Winners are masked by per-class
+        # occupancy: an empty class has class_dist +inf only because it has
+        # no prototype, so it must never tie for the minimum and receive
+        # saturated mass (that would contradict _class_logits_jit's
+        # "inactive classes keep -inf"). The update path keeps its own
+        # explicit rejection for unrepresentable distances (see
         # _update_with_novelty_threshold_jit), so this only changes what
         # predict() reports, never what the learner commits.
         all_logits_neg_inf = (
@@ -493,7 +497,8 @@ class PrototypeMemoryLearner:
         )
         class_dist = jnp.min(jnp.where(used, raw_distances, jnp.inf), axis=1)
         min_class_dist = jnp.min(class_dist)
-        winners = (class_dist == min_class_dist).astype(jnp.float32)
+        occupied = jnp.any(used, axis=1)
+        winners = ((class_dist == min_class_dist) & occupied).astype(jnp.float32)
         saturated = winners / jnp.maximum(
             jnp.sum(winners), jnp.asarray(1.0, dtype=jnp.float32)
         )
