@@ -194,35 +194,29 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
-def _finite_layer_norm(x: Array) -> Array:
-    """Layer-normalize 1D activations without overflowing float32 variance."""
-    mean = jnp.mean(x)
-    centered = x - mean
-    var = jnp.mean(jnp.square(centered))
+def _finite_layer_norm(values: Array) -> Array:
+    """Layer-normalize finite activations even when their reductions overflow."""
+    stopped = jax.lax.stop_gradient(values)
+    reduction_overflowed = (
+        (~jnp.isfinite(jnp.mean(stopped)) | ~jnp.isfinite(jnp.var(stopped)))
+        & jnp.all(jnp.isfinite(stopped))
+    )
 
-    def _direct(operand: tuple[Array, Array]) -> Array:
-        centered_op, var_op = operand
-        return centered_op / jnp.sqrt(var_op + jnp.float32(1e-5))
+    def direct(x: Array) -> Array:
+        return (x - jnp.mean(x)) / jnp.sqrt(jnp.var(x) + 1e-5)
 
-    def _rescaled(operand: tuple[Array, Array]) -> Array:
-        centered_op, _ = operand
-        scale = jnp.max(jnp.abs(centered_op))
-        nonzero = scale > jnp.float32(0.0)
-        safe_scale = jnp.where(nonzero, scale, jnp.float32(1.0))
-        _, exp = jnp.frexp(safe_scale)
-        scaled = jnp.where(nonzero, jnp.ldexp(centered_op, -exp), jnp.zeros_like(centered_op))
-        scaled = scaled - jnp.mean(scaled)
-        scaled_var = jnp.mean(jnp.square(scaled))
-        eps_scale = jnp.ldexp(jnp.float32(1.0), -exp)
-        scaled_eps = jnp.float32(1e-5) * jnp.square(eps_scale)
-        return jnp.where(
-            scaled_var > jnp.float32(0.0),
-            scaled / jnp.sqrt(scaled_var + scaled_eps),
-            jnp.zeros_like(scaled),
-        )
+    def rescaled(x: Array) -> Array:
+        _, exponent = jnp.frexp(jnp.max(jnp.abs(jax.lax.stop_gradient(x))))
+        scaled = jnp.ldexp(x, -exponent)
+        centered = scaled - jnp.mean(scaled)
+        variance = jnp.mean(jnp.square(centered))
+        has_spread = (jnp.max(scaled) > jnp.min(scaled)) & (variance > 0.0)
+        safe_variance = jnp.where(has_spread, variance, 1.0)
+        normalized = centered * jax.lax.rsqrt(safe_variance)
+        constant = direct(x - jax.lax.stop_gradient(x))
+        return jnp.where(has_spread, normalized, constant)
 
-    use_direct = jnp.isfinite(var) | ~jnp.all(jnp.isfinite(x))
-    return cast(Array, jax.lax.cond(use_direct, _direct, _rescaled, (centered, var)))
+    return cast(Array, jax.lax.cond(reduction_overflowed, rescaled, direct, values))
 
 
 # =============================================================================
