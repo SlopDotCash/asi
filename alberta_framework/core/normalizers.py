@@ -271,6 +271,38 @@ def _require_feature_shapes(
         raise ValueError("observation shape must match normalizer state mean shape")
 
 
+def _normalizer_source_state_is_valid(state: AnyNormalizerState) -> Bool[Array, ""]:
+    """Return whether a persisted normalizer state is finite and physical.
+
+    Variance terms and the Welford M2 accumulator are nonnegative by
+    construction, and the legacy migration already rejects a negative one.
+    Finiteness alone therefore does not prove a state is usable: a
+    finite-but-negative variance makes ``sqrt`` produce NaN in
+    ``normalize_only``, which the diagnostics path would then return as
+    the normalized output even though the update was refused.
+    """
+
+    valid = _floating_tree_is_finite(state)
+    valid = valid & jnp.all(state.var >= jnp.asarray(0.0, dtype=jnp.float32))
+    if isinstance(state, WelfordNormalizerState):
+        valid = valid & jnp.all(state.p >= jnp.asarray(0.0, dtype=jnp.float32))
+    return valid
+
+
+def _compute_observation(observation: Array) -> Array:
+    """Coerce an observation to the float32 compute dtype of the statistics.
+
+    Under ``jax_enable_x64`` a float64 observation (for example ``jnp.ones(n)``)
+    would otherwise promote the committed ``mean``/``var``/``p`` leaves to
+    float64 inside the accepted branch while the refused branch returns the
+    float32 ``state``. That dtype mismatch makes ``jnp.lax.cond`` raise instead
+    of committing or refusing. Values that overflow to infinity under the
+    coercion are refused by the caller's finite-input check.
+    """
+
+    return jnp.asarray(observation, dtype=jnp.float32)
+
+
 @chex.dataclass(frozen=True)
 class NormalizerCounterStatus:
     """Read-only preflight status for one normalizer update transaction."""
@@ -459,6 +491,7 @@ class Normalizer[
             Normalized observation
         """
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         std = jnp.sqrt(state.var)
         normalized = (observation - state.mean) / (std + self._epsilon)
         # Inf observation minus an inf mean is inf-inf = NaN. Zero only
@@ -584,6 +617,7 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
         """
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         zero_decay = state.decay == jnp.asarray(0.0, dtype=jnp.float32)
         checked_state = EMANormalizerState(
@@ -593,9 +627,9 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
             sample_count_words=state.sample_count_words,
             decay=state.decay,
         )
-        source_state_finite = _floating_tree_is_finite(checked_state)
+        source_state_valid = _normalizer_source_state_is_valid(checked_state)
         update_available = (
-            status.update_available & observation_valid & source_state_finite
+            status.update_available & observation_valid & source_state_valid
         )
 
         def accepted(_: None) -> tuple[Array, EMANormalizerState]:
@@ -636,7 +670,7 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
             )
 
         def refused(_: None) -> tuple[Array, EMANormalizerState]:
-            return self.normalize_only(state, observation), state
+            return jnp.zeros_like(observation), state
 
         candidate_normalized, candidate_state = jax.lax.cond(
             update_available,
@@ -654,17 +688,12 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
             lambda: candidate_state,
             lambda: state,
         )
-        raw_state_finite = _floating_tree_is_finite(state)
-        fallback_normalized = jnp.where(
-            observation_valid & raw_state_finite,
-            self.normalize_only(state, observation),
-            jnp.zeros_like(candidate_normalized),
+        fallback_normalized = jax.lax.cond(
+            ~update_applied & observation_valid & _normalizer_source_state_is_valid(state),
+            lambda: self.normalize_only(state, observation),
+            lambda: jnp.zeros_like(candidate_normalized),
         )
-        normalized = jnp.where(
-            update_applied,
-            candidate_normalized,
-            fallback_normalized,
-        )
+        normalized = jnp.where(update_applied, candidate_normalized, fallback_normalized)
         return NormalizerUpdateResult(
             normalized=normalized,
             state=new_state,
@@ -750,10 +779,11 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
         """
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
-        source_state_finite = _floating_tree_is_finite(state)
+        source_state_valid = _normalizer_source_state_is_valid(state)
         update_available = (
-            status.update_available & observation_valid & source_state_finite
+            status.update_available & observation_valid & source_state_valid
         )
 
         def accepted(_: None) -> tuple[Array, WelfordNormalizerState]:
@@ -781,7 +811,7 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
             )
 
         def refused(_: None) -> tuple[Array, WelfordNormalizerState]:
-            return self.normalize_only(state, observation), state
+            return jnp.zeros_like(observation), state
 
         candidate_normalized, candidate_state = jax.lax.cond(
             update_available,
@@ -799,16 +829,12 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
             lambda: candidate_state,
             lambda: state,
         )
-        fallback_normalized = jnp.where(
-            observation_valid & source_state_finite,
-            self.normalize_only(state, observation),
-            jnp.zeros_like(candidate_normalized),
+        fallback_normalized = jax.lax.cond(
+            ~update_applied & observation_valid & source_state_valid,
+            lambda: self.normalize_only(state, observation),
+            lambda: jnp.zeros_like(candidate_normalized),
         )
-        normalized = jnp.where(
-            update_applied,
-            candidate_normalized,
-            fallback_normalized,
-        )
+        normalized = jnp.where(update_applied, candidate_normalized, fallback_normalized)
         return NormalizerUpdateResult(
             normalized=normalized,
             state=new_state,
@@ -883,6 +909,7 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
         """Normalize and conditionally commit BatchNorm-style moments."""
         status = self.counter_status(state)
         _require_feature_shapes(state, observation)
+        observation = _compute_observation(observation)
         observation_valid = jnp.all(jnp.isfinite(observation))
         zero_momentum = state.momentum == jnp.asarray(0.0, dtype=jnp.float32)
         checked_state = StreamingBatchNormalizerState(
@@ -892,9 +919,9 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
             sample_count_words=state.sample_count_words,
             momentum=state.momentum,
         )
-        source_state_finite = _floating_tree_is_finite(checked_state)
+        source_state_valid = _normalizer_source_state_is_valid(checked_state)
         update_available = (
-            status.update_available & observation_valid & source_state_finite
+            status.update_available & observation_valid & source_state_valid
         )
 
         def accepted(_: None) -> tuple[Array, StreamingBatchNormalizerState]:
@@ -932,7 +959,7 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
             )
 
         def refused(_: None) -> tuple[Array, StreamingBatchNormalizerState]:
-            return self.normalize_only(state, observation), state
+            return jnp.zeros_like(observation), state
 
         candidate_normalized, candidate_state = jax.lax.cond(
             update_available,
@@ -950,17 +977,12 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
             lambda: candidate_state,
             lambda: state,
         )
-        raw_state_finite = _floating_tree_is_finite(state)
-        fallback_normalized = jnp.where(
-            observation_valid & raw_state_finite,
-            self.normalize_only(state, observation),
-            jnp.zeros_like(candidate_normalized),
+        fallback_normalized = jax.lax.cond(
+            ~update_applied & observation_valid & _normalizer_source_state_is_valid(state),
+            lambda: self.normalize_only(state, observation),
+            lambda: jnp.zeros_like(candidate_normalized),
         )
-        normalized = jnp.where(
-            update_applied,
-            candidate_normalized,
-            fallback_normalized,
-        )
+        normalized = jnp.where(update_applied, candidate_normalized, fallback_normalized)
         return NormalizerUpdateResult(
             normalized=normalized,
             state=new_state,
