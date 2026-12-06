@@ -103,6 +103,8 @@ def format_duration(seconds: object) -> str:
     if sec > _MAX_DURATION_SECONDS:
         raise ValueError("seconds exceeds the telemetry formatting bound")
     rounded_seconds = round(sec, 2)
+    if rounded_seconds == 0.0:
+        rounded_seconds = 0.0  # canonicalize -0.0; durations are non-negative
     if rounded_seconds < 60:
         return f"{rounded_seconds:.2f}s"
     elif rounded_seconds < 3600:
