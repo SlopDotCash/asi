@@ -127,3 +127,42 @@ def test_unrepresentable_square_still_rejects_the_update() -> None:
     assert not bool(jnp.all(jnp.isfinite(logits)))
     assert bool(result.update_applied) is False
     np.testing.assert_array_equal(np.asarray(result.state.means), np.asarray(means))
+
+
+def test_all_inf_distances_predict_saturated_but_still_reject_update() -> None:
+    """predict() returns a distribution, not NaN, when every occupied
+    prototype is at an unrepresentable distance; the update still rejects,
+    exactly as test_unrepresentable_square_still_rejects_the_update pins."""
+    learner = _wide_learner(feature_dim=1)
+    means = jnp.asarray(
+        [[[np.float32(3.0e38)]], [[np.float32(0.0)]]], dtype=jnp.float32
+    )
+    state = _occupied(learner, means)
+    observation = jnp.array([np.float32(-3.0e38)], dtype=jnp.float32)
+    prediction = learner.predict(state, observation)
+    np.testing.assert_array_equal(
+        np.asarray(prediction), jnp.asarray([0.5, 0.5], dtype=jnp.float32)
+    )
+    result = learner.update(state, observation, jnp.array([1.0, 0.0], dtype=jnp.float32))
+    assert bool(result.update_applied) is False
+    np.testing.assert_array_equal(np.asarray(result.state.means), np.asarray(means))
+
+
+def test_moderate_observation_with_only_inf_distance_prototype() -> None:
+    """An ordinary observation still gets a distribution (not NaN) when the
+    only occupied prototype is at an unrepresentable distance; the update
+    still rejects, preserving the pre-fix behaviour."""
+    learner = _wide_learner(feature_dim=1)
+    state = learner.init().replace(
+        means=jnp.asarray(
+            [[[np.float32(3.0e38)]], [[np.float32(0.0)]]], dtype=jnp.float32
+        ),
+        counts=jnp.asarray([[1], [0]], dtype=jnp.int32),
+    )
+    observation = jnp.array([np.float32(-1.0)], dtype=jnp.float32)
+    prediction = learner.predict(state, observation)
+    np.testing.assert_array_equal(
+        np.asarray(prediction), jnp.asarray([0.5, 0.5], dtype=jnp.float32)
+    )
+    result = learner.update(state, observation, jnp.array([0.0, 1.0], dtype=jnp.float32))
+    assert bool(result.update_applied) is False
