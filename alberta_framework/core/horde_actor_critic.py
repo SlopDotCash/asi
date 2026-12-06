@@ -1582,7 +1582,19 @@ def _clip_nlhac_actor_grads(
     recover = jnp.isinf(norm) & finite
     scaled_norm = jnp.sqrt(rescaled)
     scale = jnp.minimum(1.0, jnp.asarray(max_norm, dtype=jnp.float32) / (norm + 1e-8))
-    scaled_scale = jnp.asarray(max_norm, dtype=jnp.float32) / (scaled_norm + 1e-8)
+    # A clip must never scale gradients up. The rescaled factor acts on
+    # gradients already divided by 2**scale_exponent, so capping it at
+    # 2**scale_exponent is the identity on the original gradients — the
+    # recover-path analogue of the jnp.minimum(1.0, ...) above. Without the
+    # cap, a max_norm above the true (overflowing) norm amplifies the
+    # gradients up to max_norm instead of leaving them unchanged.
+    max_scaled_scale = jnp.ldexp(
+        jnp.asarray(1.0, dtype=jnp.float32), scale_exponent
+    )
+    scaled_scale = jnp.minimum(
+        max_scaled_scale,
+        jnp.asarray(max_norm, dtype=jnp.float32) / (scaled_norm + 1e-8),
+    )
     return (
         tuple(
             jnp.where(
