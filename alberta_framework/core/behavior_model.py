@@ -185,6 +185,8 @@ def _stable_temperature_log_softmax(
 # axis that ``run_behavior_model_from_arrays`` hands straight to
 # ``jax.lax.scan``.
 _BEHAVIOR_MODEL_SEQUENCE_MAX_STEPS = 50_000
+# Admits float32 softmax rounding, not an unnormalized target policy.
+_TARGET_PROBABILITY_SUM_TOLERANCE = 1e-4
 
 
 def _require_behavior_model_sequence_length(name: str, value: object) -> int:
@@ -365,7 +367,7 @@ def selected_action_probabilities(
         expected_shape=tuple(probs.shape[:-1]),
     )
     one_hot = jax.nn.one_hot(action_ids, probs.shape[-1], dtype=jnp.float32)
-    selected = jnp.sum(probs * one_hot, axis=-1)
+    selected = jnp.sum(jnp.where(one_hot > 0.0, probs, 0.0), axis=-1)
     floor = jnp.asarray(min_probability, dtype=jnp.float32)
     return jnp.where(actions_valid, jnp.maximum(selected, floor), floor)
 
@@ -383,6 +385,33 @@ def action_log_likelihoods(
             min_probability=min_probability,
         )
     )
+
+
+def _require_target_distribution(
+    target_probabilities: Array,
+    expected_shape: tuple[int, ...],
+) -> None:
+    """Reject a target policy that is not a distribution with ``expected_shape``."""
+    if not expected_shape:
+        raise ValueError("behavior_probabilities must have at least one axis")
+    n_actions = expected_shape[-1]
+    target = jnp.asarray(target_probabilities)
+    if not jnp.issubdtype(target.dtype, jnp.floating):
+        raise ValueError("target_probabilities must have a real floating dtype")
+    if target.ndim == 0 or target.shape[-1] != n_actions:
+        raise ValueError(f"target_probabilities must have {n_actions} actions on the last axis")
+    if tuple(target.shape) != expected_shape:
+        raise ValueError(
+            f"target_probabilities must have shape {expected_shape}, got {tuple(target.shape)}"
+        )
+    if isinstance(target, jax.core.Tracer):
+        return
+    probabilities = np.asarray(target, dtype=np.float64)
+    if not bool(np.all(np.isfinite(probabilities))) or bool(np.any(probabilities < 0.0)):
+        raise ValueError("target_probabilities must be finite and non-negative")
+    totals = np.sum(probabilities, axis=-1)
+    if bool(np.any(np.abs(totals - 1.0) > _TARGET_PROBABILITY_SUM_TOLERANCE)):
+        raise ValueError("target_probabilities must sum to one")
 
 
 def clipped_importance_ratios(
@@ -406,7 +435,16 @@ def clipped_importance_ratios(
 
     Returns:
         Per-sample ratios with shape ``target_probabilities.shape[:-1]``.
+
+    Raises:
+        ValueError: If ``target_probabilities`` is not real floating with the
+            same shape as ``behavior_probabilities`` or, when concrete, is not a
+            finite non-negative distribution along its last axis.
     """
+    _require_target_distribution(
+        target_probabilities,
+        tuple(jnp.shape(behavior_probabilities)),
+    )
     target = selected_action_probabilities(
         target_probabilities,
         actions,
@@ -812,6 +850,8 @@ class BehaviorModel:
             raise ValueError(
                 f"observation must have shape {expected_shape}, got {actual_shape}"
             )
+        if jnp.iscomplexobj(observation):
+            raise ValueError("observation must be real")
         return jnp.asarray(observation, dtype=jnp.float32)
 
     @functools.partial(jax.jit, static_argnums=(0,))
@@ -905,7 +945,11 @@ class BehaviorModel:
         loss = -jnp.sum(one_hot * _stable_temperature_log_softmax(logits, cfg.temperature))
         logit_gradient = (probabilities - one_hot) / cfg.temperature
         gradient = state.weights.T @ logit_gradient
-        gradient_norm = _reduction_safe_l2_norm(gradient)
+        # Square only power-of-two-normalized components: a finite norm can
+        # survive even when the raw squares overflow or underflow float32.
+        _, exponent = jnp.frexp(jnp.max(jnp.abs(gradient)))
+        scaled_gradient = jnp.ldexp(gradient, -exponent)
+        gradient_norm = jnp.ldexp(jnp.linalg.norm(scaled_gradient), exponent)
         # Inf observation makes softmax NaN and W.T @ (p - one_hot)
         # non-finite, including 0*inf on a silent feature. The parameter
         # update already no-ops; this pre-update bridge must not hand a

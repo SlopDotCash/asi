@@ -17,6 +17,7 @@ from alberta_framework.core.continual_backprop import (
     CBPMLPState,
     CBPMultiHeadMLPLearner,
     CBPMultiHeadMLPState,
+    CBPUpdateResult,
     ContinualBackpropConfig,
     ContinualBackpropState,
     ContinualBackpropTracker,
@@ -28,6 +29,7 @@ from alberta_framework.core.continual_backprop import (
     update_utility,
 )
 from alberta_framework.core.multi_head_learner import MultiHeadMLPLearner
+from alberta_framework.core.normalizers import EMANormalizer
 from alberta_framework.core.optimizers import Autostep
 
 # ======================================================================
@@ -719,6 +721,81 @@ class TestWrapperPlumbing:
         preds = learner.predict(state, jnp.array([0.1, -0.2, 0.5]))
         chex.assert_shape(preds, (4,))
         chex.assert_tree_all_finite(preds)
+
+
+@pytest.mark.parametrize("disable_jit", [True, False])
+@pytest.mark.parametrize("rejection", ["overflow", "nonfinite_target", "exhausted_counter"])
+@pytest.mark.parametrize("interface", ["multi", "single", "scan"])
+def test_cbp_rejected_update_preserves_learned_state(
+    disable_jit: bool, rejection: str, interface: str
+) -> None:
+    learner = CBPMultiHeadMLPLearner(
+        n_heads=1,
+        hidden_sizes=(2,),
+        optimizer=Adam(step_size=0.01),
+        sparsity=0.0,
+        use_layer_norm=False,
+        cbp_config=ContinualBackpropConfig(
+            replacement_rate=1.0, maturity_threshold=3
+        ),
+    )
+    observation = jnp.array([0.1, 0.2], dtype=jnp.float32)
+    targets = jnp.array([1.0], dtype=jnp.float32)
+    with jax.disable_jit(disable_jit):
+        state = learner.init(2, jr.key(0, impl="threefry2x32"))
+        state = state.replace(
+            mlp_state=state.mlp_state.replace(birth_timestamp=0.0, uptime_s=0.0)
+        )
+        for _ in range(2):
+            state = learner.update(state, observation, targets).state
+        np.testing.assert_array_equal(state.cbp_state.ages[0], [2, 2])
+        accepted = learner.update(state, observation, targets)
+        assert bool(jnp.any(accepted.replacements_made))
+
+        if rejection == "overflow":
+            targets = jnp.array([1e30], dtype=jnp.float32)
+        elif rejection == "nonfinite_target":
+            targets = jnp.array([jnp.inf], dtype=jnp.float32)
+        else:
+            state = state.replace(
+                mlp_state=state.mlp_state.replace(
+                    step_count=jnp.asarray(2**31 - 1, dtype=jnp.int32),
+                    step_words=jnp.full((2,), 2**32 - 1, dtype=jnp.uint32),
+                )
+            )
+        base = learner.learner.update(state.mlp_state, observation, targets)
+        assert not bool(base.update_applied)
+        chex.assert_trees_all_equal(base.state, state.mlp_state)
+
+        if interface == "scan":
+            result = run_cbp_learning_loop(
+                learner, state, observation[None, :], targets[None, :]
+            )
+            actual = result.state
+        elif interface == "single":
+            adapter = CBPMLPLearner.from_config(
+                {
+                    key: value
+                    for key, value in learner.to_config().items()
+                    if key not in {"n_heads", "per_head_gamma_lamda"}
+                }
+                | {"type": "CBPMLPLearner"}
+            )
+            result = adapter.update(CBPMLPState(multi_state=state), observation, targets[0])
+            actual = result.state.multi_state
+        else:
+            result = learner.update(state, observation, targets)
+            actual = result.state
+
+        assert not bool(jnp.any(result.replacements_made))
+        chex.assert_trees_all_equal(
+            actual.mlp_state.replace(uptime_s=state.mlp_state.uptime_s),
+            state.mlp_state,
+        )
+        chex.assert_trees_all_equal(
+            actual.cbp_state.replace(rng_key=jr.key_data(actual.cbp_state.rng_key)),
+            state.cbp_state.replace(rng_key=jr.key_data(state.cbp_state.rng_key)),
+        )
 
 
 class TestSingleOutputCBPMLP:
@@ -1428,3 +1505,60 @@ def test_cbp_ranking_fallback_preserves_finite_scores_and_rejects_poison(disable
             )
             assert int(index) == expected
             assert bool(found) == available
+
+
+@pytest.mark.parametrize("with_normalizer", [False, True], ids=["raw", "normalized"])
+def test_cbp_float64_inputs_under_x64_keep_float32_compute_dtype(with_normalizer: bool) -> None:
+    """Float64 observation/targets must not promote the float32 CBP state under x64.
+
+    Under ``jax_enable_x64`` callers commonly build inputs with default dtypes
+    (``jr.normal``, ``jnp.array([...])``), which are float64. The CBP utility
+    recompute builds its loss from the raw ``observation`` and ``targets``, so
+    its activation gradients -- and thus ``cbp_state.utilities`` -- promote to
+    float64 while the refused branch returns the float32 ``state``; the
+    ``select_transaction`` ``lax.cond`` then raises instead of committing or
+    refusing.
+    """
+
+    def run(observation: jax.Array, targets: jax.Array) -> CBPUpdateResult:
+        learner = CBPMultiHeadMLPLearner(
+            n_heads=2,
+            hidden_sizes=(8,),
+            cbp_config=ContinualBackpropConfig(
+                decay_rate=0.99, replacement_rate=0.05, maturity_threshold=10
+            ),
+            step_size=0.05,
+            sparsity=0.0,
+            normalizer=EMANormalizer() if with_normalizer else None,
+        )
+        state = learner.init(feature_dim=4, key=jr.key(42))
+        return learner.update(state, observation, targets)
+
+    observation_values = [0.5, -1.25, 2.0, 0.1]
+    target_values = [0.5, -0.3]
+    expected = run(
+        jnp.asarray(observation_values, dtype=jnp.float32),
+        jnp.asarray(target_values, dtype=jnp.float32),
+    )
+    with jax.enable_x64():
+        observation = jnp.asarray(observation_values, dtype=jnp.float64)
+        targets = jnp.asarray(target_values, dtype=jnp.float64)
+        assert observation.dtype == jnp.float64
+        assert targets.dtype == jnp.float64
+        result = run(observation, targets)
+
+    def comparable(result: CBPUpdateResult) -> CBPUpdateResult:
+        # ``birth_timestamp`` and ``uptime_s`` are host-only wall-clock metadata.
+        mlp_state = result.state.mlp_state.replace(  # type: ignore[attr-defined]
+            birth_timestamp=jnp.zeros((), dtype=jnp.float32),
+            uptime_s=jnp.zeros((), dtype=jnp.float32),
+        )
+        state = result.state.replace(mlp_state=mlp_state)  # type: ignore[attr-defined]
+        return result.replace(state=state)  # type: ignore[attr-defined]
+
+    result, expected = comparable(result), comparable(expected)
+    chex.assert_trees_all_equal_dtypes(result, expected)
+    chex.assert_trees_all_equal(result, expected)
+    for leaf in jax.tree.leaves(result):
+        if jnp.issubdtype(leaf.dtype, jnp.floating):
+            assert leaf.dtype == jnp.float32

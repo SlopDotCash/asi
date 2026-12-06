@@ -89,6 +89,11 @@ def _hidden_state_ar2_persistent_bytes(feature_dim: int) -> int:
     return 4 * (2 * feature_dim + 2)
 
 
+def _random_walk_persistent_bytes(feature_dim: int) -> int:
+    """Bytes in the true-weight vector and the two-word Threefry key."""
+    return 4 * (feature_dim + 2)
+
+
 def _sutton_experiment1_persistent_bytes(feature_dim: int) -> int:
     """Named persist already counted inside ``_require_float32_resource``."""
     return 4 * (feature_dim + 3)
@@ -258,6 +263,16 @@ class RandomWalkStream:
             feature_std: Std dev of feature values
         """
         self._feature_dim = _require_positive_int("feature_dim", feature_dim)
+        _require_float32_resource(
+            "RandomWalkStream state",
+            vector_scalars=self._feature_dim,
+            fixed_scalars=2,
+        )
+        _preflight_synthetic_step_working_set(
+            "RandomWalkStream",
+            _random_walk_persistent_bytes(self._feature_dim),
+            self._feature_dim,
+        )
         self._drift_rate = _require_finite_nonnegative_float32("drift_rate", drift_rate)
         self._noise_std = _require_finite_nonnegative_float32("noise_std", noise_std)
         self._feature_std = _require_finite_nonnegative_float32("feature_std", feature_std)
@@ -416,21 +431,24 @@ class HiddenStateAR2Stream:
         coefficients) with zero lag correlation. With zero innovation
         there is no stationary variance to draw from (the stationary
         law is degenerate, or arbitrary for the deterministic-copy
-        case), so the existing unit-variance start is kept.
+        case). Zero innovation and stationary scales beyond float32
+        retain the existing unit-variance start.
         """
         key, k1, k2 = jr.split(_require_threefry_key(key), 3)
         z1 = jr.normal(k1, (self._feature_dim,), dtype=jnp.float32)
         z2 = jr.normal(k2, (self._feature_dim,), dtype=jnp.float32)
         if self._innovation_std == 0.0:
             return HiddenStateAR2State(key=key, x_prev=z1, x_prev2=z2)
-        rho1 = self._phi1 / (1.0 - self._phi2)
-        rho2 = self._phi1 * rho1 + self._phi2
-        gamma0 = self._innovation_std**2 / (
-            1.0 - self._phi1 * rho1 - self._phi2 * rho2
+        lag_gap = 1.0 - self._phi2
+        lag_variance = (lag_gap - self._phi1) * (lag_gap + self._phi1)
+        std0 = self._innovation_std * math.sqrt(
+            lag_gap / ((1.0 + self._phi2) * lag_variance)
         )
-        std0 = math.sqrt(gamma0)
+        if std0 > _FLOAT32_MAX:
+            return HiddenStateAR2State(key=key, x_prev=z1, x_prev2=z2)
         x_prev = std0 * z1
-        x_prev2 = rho1 * x_prev + std0 * math.sqrt(1.0 - rho1**2) * z2
+        conditional_std = self._innovation_std / math.sqrt((1.0 + self._phi2) * lag_gap)
+        x_prev2 = (self._phi1 / lag_gap) * x_prev + conditional_std * z2
         return HiddenStateAR2State(key=key, x_prev=x_prev, x_prev2=x_prev2)
 
     def step(
@@ -1019,10 +1037,52 @@ class ScaledStreamWrapper:
             ValueError: If feature_scales length doesn't match inner stream's feature_dim
         """
         self._inner_stream: ScanStream[Any] = inner_stream
-        raw_feature_scales = jnp.asarray(feature_scales)
+        try:
+            object_scales = np.asarray(feature_scales, dtype=object)
+        except Exception:
+            object_scales = None
+        if object_scales is not None and any(
+            type(item) is bool or isinstance(item, np.bool_)
+            for item in object_scales.flat
+        ):
+            raise ValueError("feature_scales must not contain boolean values")
+        if isinstance(feature_scales, np.ndarray) and feature_scales.dtype == np.longdouble:
+            if not bool(np.all(np.isfinite(feature_scales))):
+                raise ValueError("feature_scales must contain only finite float32 values")
+            with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                raw_feature_scales = jnp.asarray(feature_scales.astype(np.float32))
+        else:
+            raw_feature_scales = jnp.asarray(feature_scales)
+        if jnp.issubdtype(raw_feature_scales.dtype, jnp.bool_):
+            raise ValueError("feature_scales must not contain boolean values")
         if jnp.issubdtype(raw_feature_scales.dtype, jnp.complexfloating):
             raise ValueError("feature_scales must contain only real values")
         self._feature_scales = jnp.asarray(raw_feature_scales, dtype=jnp.float32)
+        # A nonzero requested scale that narrows to binary32 zero would
+        # silently suppress its channel, exactly the collapse fixed for
+        # scalar stream parameters in #3315. Exact zero stays legal: it is
+        # the documented deliberate suppression. Reject only the silent
+        # nonzero-to-zero narrowing (either sign: -0.0 suppresses too).
+        try:
+            requested = np.asarray(feature_scales, dtype=np.float64)
+        except (TypeError, ValueError, OverflowError):
+            requested = None
+        narrowed = np.asarray(self._feature_scales, dtype=np.float64)
+        if requested is not None and requested.shape == self._feature_scales.shape:
+            if bool(np.any((requested != 0.0) & (narrowed == 0.0))):
+                raise ValueError(
+                    "feature_scales must not contain a nonzero value that "
+                    "narrows to float32 zero"
+                )
+        if object_scales is not None and object_scales.shape == self._feature_scales.shape:
+            if any(
+                item != 0 and narrow == 0.0
+                for item, narrow in zip(object_scales.flat, narrowed.flat, strict=True)
+            ):
+                raise ValueError(
+                    "feature_scales must not contain a nonzero value that "
+                    "narrows to float32 zero"
+                )
 
         if (
             self._feature_scales.ndim != 1
@@ -1261,7 +1321,11 @@ class DynamicScaleShiftStream:
             minval=jnp.log(self._min_scale),
             maxval=jnp.log(self._max_scale),
         )
-        scales = jnp.exp(log_scales).astype(jnp.float32)
+        scales = jnp.clip(
+            jnp.exp(log_scales).astype(jnp.float32),
+            self._min_scale,
+            self._max_scale,
+        )
         return DynamicScaleShiftState(
             key=key,
             true_weights=weights,
@@ -1293,7 +1357,11 @@ class DynamicScaleShiftStream:
             minval=jnp.log(self._min_scale),
             maxval=jnp.log(self._max_scale),
         )
-        new_random_scales = jnp.exp(new_log_scales).astype(jnp.float32)
+        new_random_scales = jnp.clip(
+            jnp.exp(new_log_scales).astype(jnp.float32),
+            self._min_scale,
+            self._max_scale,
+        )
         new_scales = jnp.where(should_change_scales, new_random_scales, state.current_scales)
 
         should_change_weights = (state.step_count > 0) & (
@@ -1415,8 +1483,12 @@ class ScaleDriftStream:
         """
         key, k_weights = jr.split(_require_threefry_key(key))
         weights = jr.normal(k_weights, (self._feature_dim,), dtype=jnp.float32)
-        # Initial log-scales at 0 (scale = 1)
-        log_scales = jnp.zeros(self._feature_dim, dtype=jnp.float32)
+        # Initial log-scales at 0 (scale = 1), clamped to [min_log_scale, max_log_scale]
+        log_scales = jnp.clip(
+            jnp.zeros(self._feature_dim, dtype=jnp.float32),
+            self._min_log_scale,
+            self._max_log_scale,
+        )
         return ScaleDriftState(
             key=key,
             true_weights=weights,

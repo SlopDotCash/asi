@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `SECURITY.md`: the repository's security policy pointing at GitHub private
+  vulnerability reporting (`https://github.com/SlopDotCash/asi/security/advisories/new`),
+  which the registry lists as the project's security contact and which is enabled for
+  read-only contributors. `README.md` and `CONTRIBUTING.md` link to it so suspected
+  vulnerabilities are reported privately instead of in a public issue or pull request.
 - Added a unit test that re-derives the stored
   `outputs/ipmnist_screening/summary.json` campaign record from the shards on
   disk, matching its sibling retention tests for `frontier_results.json` and
@@ -87,6 +92,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `asi-l2er-matched-development --help` now prints the usage and exits 0 like
+  the other console scripts. The CLI parsed its arguments after the v3
+  execution gate, so the seed-consumption block was raised before argparse
+  could handle `--help`. The gate still precedes output reservation and every
+  execution path; `--help` and argument errors execute nothing.
+- The average-reward Horde actor uses centered temperature-scaled logits so
+  compiled softmax stays finite for extreme logits. Subnormal temperatures
+  are rescaled before device division to preserve the configured policy scale.
+- `ipmnist_screening.load_shard` now rejects a non-string `schema` and a legacy
+  v1 shard without a `config` object as `ValueError`s. Testing an unhashable
+  JSON array/object schema against the supported-schema set raised
+  `TypeError: unhashable type`, and the legacy path indexed `payload["config"]`
+  before validating it, so an absent key raised `KeyError`. Both malformed
+  artifacts crashed merge, proxy, and preregistration validation instead of
+  failing closed through the loader's validation contract.
+- `upgd_label_emnist.load_plan` now rejects a plan body whose keys differ from
+  the schema `build_plan_payload` writes, a duplicate or non-string
+  `learner_ids` entry, and a non-integer `planned_shard_count` with
+  `ValueError` instead of `KeyError` or silent acceptance. Shard validation
+  routes per-task curves and `average_online_accuracy` through the finite-real
+  gate, so a string mean, an absent mean, and nested or boolean curve entries
+  fail the loader contract instead of being coerced.
 - Required every merged screening arm's recorded `base_learner` to match its
   registered arm. `load_shard` cross-checks the registered arm only for
   source-bound v2/v3 shards and the campaign's live format is v1, so a v1 arm

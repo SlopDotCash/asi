@@ -62,7 +62,12 @@ from alberta_framework.core.initializers import sparse_init
 from alberta_framework.core.normalizers import _saturating_int32_counter_increment
 from alberta_framework.core.optimizers import Bounder, ObGDBounding
 from alberta_framework.core.types import MLPParams
-from alberta_framework.core.update_safety import zero_if_collapsed_infinity
+from alberta_framework.core.update_safety import (
+    floating_tree_is_finite,
+    neutralize_array,
+    select_transaction,
+    zero_if_collapsed_infinity,
+)
 
 
 def _require_exact_str(name: object, value: object) -> str:
@@ -1959,7 +1964,10 @@ class UPGDLearner:
         ``|delta|`` back in as a second factor would count the error twice.
         The scale is written as ``m / max(kappa * total, m)`` with
         ``m = min(|delta|, 1)`` so it cannot overflow for tiny errors; a zero
-        error carries zero steps, where the bound is moot.
+        error carries zero steps, where the bound is moot. The quotient is
+        evaluated by splitting the step total into mantissa and exponent so
+        a finite-but-huge total still rescales the steps instead of
+        overflowing the bound and discarding the whole update.
         """
         error_scalar = jnp.squeeze(error)
         total_step = jnp.array(0.0, dtype=jnp.float32)
@@ -1967,12 +1975,62 @@ class UPGDLearner:
             total_step = total_step + jnp.sum(jnp.abs(step))
         abs_error = jnp.abs(error_scalar)
         error_unit = jnp.where(abs_error > 0.0, jnp.minimum(abs_error, 1.0), 1.0)
-        scale = error_unit / jnp.maximum(kappa * total_step, error_unit)
-        collapsed = scale == 0
-        return (
-            tuple(zero_if_collapsed_infinity(scale * step, step, collapsed) for step in steps),
-            scale,
+        # Evaluate ``error_unit / max(kappa * total_step, error_unit)`` without
+        # forming ``kappa * total_step``: the product overflows float32 when
+        # the true bound exceeds float32 max even though every input is
+        # finite, which collapsed the scale to zero and silently discarded
+        # the whole update. Compare the bound against the error unit in
+        # exponent space instead. Combine the scale and step mantissas and
+        # exponents before reconstructing the bounded step, so a subnormal
+        # scale or an overflowing intermediate product cannot erase it.
+        kappa_nonneg = jnp.maximum(kappa, jnp.asarray(0.0, dtype=jnp.float32))
+        total_mant, total_exp = jnp.frexp(total_step)
+        kappa_mant, kappa_exp = jnp.frexp(kappa_nonneg)
+        unit_mant, unit_exp = jnp.frexp(error_unit)
+        product_mant = kappa_mant * total_mant
+        product_exp = kappa_exp + total_exp
+        product_mant, product_exp = (
+            jnp.where(
+                product_mant < jnp.asarray(0.5, dtype=jnp.float32),
+                product_mant * jnp.asarray(2.0, dtype=jnp.float32),
+                product_mant,
+            ),
+            jnp.where(
+                product_mant < jnp.asarray(0.5, dtype=jnp.float32),
+                product_exp - 1,
+                product_exp,
+            ),
         )
+        bounding_needed = (
+            (product_mant != jnp.asarray(0.0, dtype=jnp.float32))
+            & (
+                (product_exp > unit_exp)
+                | (
+                    (product_exp == unit_exp)
+                    & (product_mant > unit_mant)
+                )
+                | jnp.isinf(product_mant)
+            )
+        )
+        nan_case = jnp.isnan(total_step) | jnp.isnan(kappa_nonneg)
+        no_bound = ~bounding_needed & ~nan_case
+        scale_mant = unit_mant / jnp.where(no_bound, 1.0, product_mant)
+        scale_exp = unit_exp - product_exp
+        collapsed = jnp.isinf(total_step)
+        scale = jnp.where(
+            no_bound,
+            jnp.asarray(1.0, dtype=jnp.float32),
+            jnp.minimum(
+                jnp.ldexp(scale_mant, scale_exp), jnp.asarray(1.0, dtype=jnp.float32)
+            ),
+        )
+
+        def bound_step(step: Array) -> Array:
+            step_mant, step_exp = jnp.frexp(step)
+            bounded = jnp.ldexp(scale_mant * step_mant, scale_exp + step_exp)
+            return zero_if_collapsed_infinity(jnp.where(no_bound, step, bounded), step, collapsed)
+
+        return tuple(bound_step(step) for step in steps), scale
 
     def _bound_error_carrying_steps(
         self,
@@ -2076,6 +2134,9 @@ class UPGDLearner:
         Returns:
             Array of shape ``(n_heads,)`` with one prediction per head.
         """
+        # Pin the caller array so a float64 observation cannot widen the float32
+        # head outputs under ``jax_enable_x64``.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
         logits = self._full_forward(
             state.trunk_params.weights,
             state.trunk_params.biases,
@@ -2128,6 +2189,11 @@ class UPGDLearner:
         inactive (NaN target) heads contribute zero. Gradients are computed
         for all trunk and head parameters at once via :func:`jax.grad`.
 
+        A step with a non-finite observation, an infinite target, or a
+        non-finite candidate state is rejected atomically: the prior state
+        is returned unchanged and diagnostics are neutralized to zero, so
+        one bad step cannot permanently poison the learner.
+
         Args:
             state: Current UPGD state
             observation: Input feature vector ``(feature_dim,)``
@@ -2147,6 +2213,11 @@ class UPGDLearner:
         targets = jnp.asarray(targets, dtype=jnp.float32)
         if targets.shape != (self._n_heads,):
             raise ValueError(f"targets must have shape ({self._n_heads},), got {targets.shape}")
+        # Pin the observation as well: under ``jax_enable_x64`` a float64
+        # observation promotes the trunk and head leaves inside the accepted
+        # safety-guard branch while the rejected branch returns ``state`` as is,
+        # so the guard ``cond`` raises instead of accepting or rejecting the step.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
         slope = self._leaky_relu_slope
         ln = self._use_layer_norm
         sigma = jnp.array(self._perturbation_sigma, dtype=jnp.float32)
@@ -3453,11 +3524,21 @@ class UPGDLearner:
 
         metrics = jnp.stack([loss_value, mean_utility, min_utility, max_perturbation_magnitude])
 
+        # Fail closed: a non-finite observation, an infinite target, or a
+        # non-finite candidate state must not commit. NaN targets remain
+        # inactive-head markers, so they are allowed here; an infinite
+        # target is not. A rejected step returns the prior state exactly
+        # (key and step counter included) with neutral zero diagnostics,
+        # so a later finite step can still learn.
+        inputs_valid = jnp.all(jnp.isfinite(jnp.asarray(observation))) & jnp.all(
+            jnp.isfinite(targets) | jnp.isnan(targets)
+        )
+        update_applied = inputs_valid & floating_tree_is_finite(new_state)
         return UPGDUpdateResult(  # type: ignore[call-arg]
-            state=new_state,
-            predictions=predictions,
-            errors=errors,
-            metrics=metrics,
+            state=select_transaction(update_applied, new_state, state),
+            predictions=neutralize_array(update_applied, predictions),
+            errors=neutralize_array(update_applied, errors),
+            metrics=neutralize_array(update_applied, metrics),
         )
 
 
@@ -3559,7 +3640,12 @@ def run_upgd_arrays(
     jax.block_until_ready(scan_result)  # type: ignore[no-untyped-call]
     final_state, metrics = scan_result
     elapsed = time.time() - t0
-    final_state = final_state.replace(uptime_s=final_state.uptime_s + elapsed)  # type: ignore[attr-defined]  # noqa: E501
+    # Keep host-only clocks out of the device scan's scalar narrowing: restore
+    # the incoming values, advancing uptime from the true host base.
+    final_state = final_state.replace(  # type: ignore[attr-defined]
+        birth_timestamp=state.birth_timestamp,
+        uptime_s=state.uptime_s + elapsed,
+    )
     return UPGDLearningResult(state=final_state, metrics=metrics)  # type: ignore[call-arg]
 
 
@@ -3621,7 +3707,12 @@ def run_upgd_loop[StreamStateT](
     jax.block_until_ready(scan_result)  # type: ignore[no-untyped-call]
     (final_learner, _), metrics = scan_result
     elapsed = time.time() - t0
-    final_learner = final_learner.replace(uptime_s=final_learner.uptime_s + elapsed)  # type: ignore[attr-defined]  # noqa: E501
+    # Keep host-only clocks out of the device scan's scalar narrowing: restore
+    # the incoming values, advancing uptime from the true host base.
+    final_learner = final_learner.replace(  # type: ignore[attr-defined]
+        birth_timestamp=learner_state.birth_timestamp,
+        uptime_s=learner_state.uptime_s + elapsed,
+    )
     return UPGDLearningResult(  # type: ignore[call-arg]
         state=final_learner, metrics=metrics
     )

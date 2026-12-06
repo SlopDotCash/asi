@@ -57,13 +57,19 @@ program; it is not a claim about the current software's level of intelligence.
 
 ## Current status
 
-**Progress snapshot — 2026-10-30:** the primitive Prototype reference-life runner, matched
-SwitchingTwoState/RiverSwim development scorecard, and quiescent exact-resume checkpoints are
-implemented at L0. The retained scorecard completed all 144 lives and independently recomputed
-its aggregate, but ended in `valid_baseline_failure`: RiverSwim controls did not qualify and no
-candidate was selected. The immediate hillclimb is therefore control calibration and a measured
-candidate/control retry, alongside the active IPMNIST plasticity lane—not a claim of a new
-performance leader.
+**Progress snapshot (2026-11-07).** The completed 144-life development scorecard recorded
+`valid_baseline_failure` because its RiverSwim controls did not qualify. Follow-up probes
+identified two RiverSwim controls for a fresh matched run, discounted SARSA with initial
+Q = 10 and differential SARSA with initial average reward = 1. On SwitchingTwoState,
+Prototype's step 0.20 led step 0.10 and differential SARSA on three fresh matched seeds.
+The [hillclimb status](docs/status.md#reference-life-hillclimb) links the retained comparisons.
+
+In the [IPMNIST development lane](docs/research/ipmnist-campaign-index.md), the zero-decay,
+constant-step 0.02 arm is the leading candidate. Its retained 200-task confirmation cleared the
+annealed zero-decay comparator on all 20 seeds. A fresh 200-task pair also favored it over
+constant step 0.005625. All of these runs are permanently nonpromoting.
+The campaign index also records the replayed historical controls and the repaired
+diagonal and block covariance controls, whose distinct live configurations await measurement.
 
 Individual mechanisms range from contract-tested kernels to narrow historical evidence
 packages. The retained `PrototypeAgent` is a candidate composition surface, not a completed
@@ -404,7 +410,8 @@ Before repeating a failed or bounded idea, check
 ## Development and testing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the inbound licensing terms and
-maintainer review policy.
+maintainer review policy. Suspected security defects go through the private channel in
+[SECURITY.md](SECURITY.md), never through a public issue or pull request.
 
 Run targeted tests first, then broaden verification as appropriate:
 
@@ -477,6 +484,7 @@ consumed seeds, or modify immutable `outputs/` records. See
 - [Vendoring and fork history](VENDORING.md)
 - [Changelog](CHANGELOG.md)
 - [Citation metadata](CITATION.cff)
+- [Security policy](SECURITY.md)
 
 ## Citation
 

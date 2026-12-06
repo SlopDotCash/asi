@@ -1124,3 +1124,92 @@ def test_streaming_batch_finite_weighted_variance_before_square(compiled, moment
     )
     assert bool(jnp.all(jnp.isfinite(result.normalized)))
 
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize(
+    "normalizer",
+    [
+        pytest.param(EMANormalizer(decay=0.99), id="ema"),
+        pytest.param(WelfordNormalizer(), id="welford"),
+        pytest.param(StreamingBatchNormalizer(momentum=0.99), id="streaming-batch"),
+    ],
+)
+def test_negative_variance_state_is_refused_with_finite_zeros(compiled, normalizer):
+    """A finite-but-negative variance is impossible state, not a usable one.
+
+    The legacy migration already rejects negative variance, but the
+    diagnostics path only checked finiteness, so a refused update returned
+    ``sqrt`` NaNs as the normalized output for finite observations instead
+    of failing closed to zeros.
+    """
+    import jax
+
+    state = normalizer.init(1).replace(var=jnp.asarray([-1.0], dtype=jnp.float32))
+    observation = jnp.asarray([0.5], dtype=jnp.float32)
+    update = normalizer.normalize_with_diagnostics
+    if compiled:
+        update = jax.jit(update)
+    result = update(state, observation)
+
+    assert not bool(result.update_applied)
+    chex.assert_trees_all_equal(result.state, state)
+    chex.assert_trees_all_equal(result.normalized, jnp.zeros(1, dtype=jnp.float32))
+
+    # Control: the same state with a physical variance updates normally.
+    healthy = normalizer.init(1)
+    control = update(healthy, observation)
+    assert bool(control.update_applied)
+    assert bool(jnp.all(jnp.isfinite(control.normalized)))
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_negative_welford_accumulator_is_refused_with_finite_zeros(compiled):
+    """A negative Welford M2 accumulator must not leak NaN through the update."""
+    import jax
+
+    normalizer = WelfordNormalizer()
+    state = normalizer.init(1).replace(p=jnp.asarray([-1.0], dtype=jnp.float32))
+    observation = jnp.asarray([0.5], dtype=jnp.float32)
+    update = normalizer.normalize_with_diagnostics
+    if compiled:
+        update = jax.jit(update)
+    result = update(state, observation)
+
+    assert not bool(result.update_applied)
+    chex.assert_trees_all_equal(result.state, state)
+    chex.assert_trees_all_equal(result.normalized, jnp.zeros(1, dtype=jnp.float32))
+
+
+@pytest.mark.parametrize(
+    "normalizer",
+    [EMANormalizer(), WelfordNormalizer(), StreamingBatchNormalizer()],
+    ids=["ema", "welford", "streaming_batch"],
+)
+def test_float64_observation_under_x64_keeps_float32_compute_dtype(normalizer) -> None:
+    """A float64 observation must not promote the float32 statistics under x64.
+
+    Under ``jax_enable_x64`` an un-coerced float64 observation promotes the
+    committed ``mean``/``var``/``p`` leaves inside the accepted branch while
+    the refused branch returns the float32 ``state``, so ``jnp.lax.cond``
+    raises instead of committing or refusing.
+    """
+    import jax
+
+    def run(observation):
+        state = normalizer.init(3)
+        result = normalizer.normalize_with_diagnostics(state, observation)
+        return result, normalizer.normalize_only(result.state, observation)
+
+    values = [0.5, -1.25, 2.0]
+    expected = run(jnp.asarray(values, dtype=jnp.float32))
+    with jax.enable_x64():
+        float64_observation = jnp.asarray(values, dtype=jnp.float64)
+        assert float64_observation.dtype == jnp.float64
+        result = run(float64_observation)
+
+    chex.assert_trees_all_equal_dtypes(result, expected)
+    chex.assert_trees_all_equal(result, expected)
+    for leaf in jax.tree.leaves(result):
+        if isinstance(leaf, jnp.ndarray) and jnp.issubdtype(leaf.dtype, jnp.floating):
+            assert leaf.dtype == jnp.float32
