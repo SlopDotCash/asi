@@ -790,11 +790,24 @@ def test_epsilon_greedy_probabilities_rejects_out_of_domain_epsilon(epsilon: flo
         epsilon_greedy_probabilities(q_values, jnp.asarray(epsilon, dtype=jnp.float32))
 
 
-def test_epsilon_greedy_probabilities_rejects_array_epsilon() -> None:
+@pytest.mark.parametrize(
+    "epsilon",
+    [
+        [0.0, 0.0, 0.0, 1.0],
+        [0.1, 0.9],
+        [[0.2]],
+        [0.2, 0.2, 0.2, 0.2],
+    ],
+    ids=["per-action-nalaa", "per-sample-batched", "2d-singleton", "uniform-array"],
+)
+def test_epsilon_greedy_probabilities_rejects_array_epsilon(epsilon: list) -> None:
+    # A per-action epsilon whose entries are all in [0, 1] still returns a
+    # non-distribution (nalaa's example sums to 1.25), so any non-scalar
+    # epsilon is rejected even when every entry is in range.
     q_values = jnp.array([1.0, 3.0, 3.0, 0.0], dtype=jnp.float32)
     with pytest.raises(ValueError, match="epsilon must be"):
         epsilon_greedy_probabilities(
-            q_values, jnp.asarray(2.0, dtype=jnp.float32)
+            q_values, jnp.asarray(epsilon, dtype=jnp.float32)
         )
 
 

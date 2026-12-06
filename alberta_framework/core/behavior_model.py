@@ -64,11 +64,14 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
 
 
 def _validated_epsilon(epsilon: Array) -> Array:
-    """Return ``epsilon`` as a float32 array, rejecting out-of-domain concrete values.
+    """Return ``epsilon`` as a float32 scalar, rejecting out-of-domain concrete values.
 
     An epsilon outside ``[0, 1]`` (or non-finite) makes
     :func:`epsilon_greedy_probabilities` return negative probabilities or NaN
-    instead of a distribution, so concrete values fail closed here. Traced
+    instead of a distribution, and a per-action epsilon array whose entries
+    are all in ``[0, 1]`` still returns a non-distribution (for example
+    ``q_values=[1, 3, 3, 0]`` with ``epsilon=[0, 0, 0, 1]`` sums to 1.25),
+    so concrete values must be exact scalars and fail closed here. Traced
     epsilons cannot be checked at trace time and keep the existing
     computation, matching the module's tracer handling in
     :func:`_require_target_distribution`.
@@ -80,7 +83,8 @@ def _validated_epsilon(epsilon: Array) -> Array:
     if not isinstance(eps, jax.core.Tracer):
         host = np.asarray(eps, dtype=np.float64)
         if (
-            host.size == 0
+            host.ndim != 0
+            or host.size == 0
             or not bool(np.all(np.isfinite(host)))
             or bool(np.any(host < 0.0))
             or bool(np.any(host > 1.0))
@@ -525,9 +529,10 @@ def epsilon_greedy_probabilities(
     over all actions and exploitation is uniform over maximal actions.
 
     Raises:
-        ValueError: If ``epsilon`` is not a finite scalar (or array of
-            scalars) in ``[0, 1]``. An epsilon outside that range returns
-            negative probabilities or NaN instead of a distribution.
+        ValueError: If ``epsilon`` is not a finite scalar in ``[0, 1]``.
+            An epsilon outside that range returns negative probabilities or
+            NaN instead of a distribution, and a per-action epsilon array
+            returns a non-distribution even when every entry is in range.
     """
     q = jnp.asarray(q_values, dtype=jnp.float32)
     n_actions = q.shape[-1]
