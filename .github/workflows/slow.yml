@@ -22,7 +22,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up locked Python 3.12
         uses: ./.github/actions/setup-locked-python
@@ -60,7 +60,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up locked Python ${{ matrix.python }}
         uses: ./.github/actions/setup-locked-python
@@ -121,7 +121,7 @@ jobs:
 
       - name: Upload slow timing evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: >-
             junit-slow-py${{ matrix.python }}-shard-${{ matrix.shard }}

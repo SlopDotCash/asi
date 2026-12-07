@@ -28,11 +28,13 @@ Calibration (measured on this machine, scripts in the session scratchpad):
 
 import sys
 import warnings
+from itertools import permutations
 from typing import Any
 
 import numpy as np
 import pytest
 
+from alberta_framework.utils import statistics as statistics_module
 from alberta_framework.utils.experiments import AggregatedResults
 from alberta_framework.utils.statistics import (
     SignificanceResult,
@@ -94,6 +96,40 @@ class TestComputeStatistics:
         assert summary.ci_upper == 1.0e308
         assert summary.median == 1.0e308
         assert summary.iqr == 0.0
+
+    @pytest.mark.parametrize("values", list(permutations([1e16, 1.0, -1e16])))
+    def test_signed_seed_mean_preserves_cancellation(
+        self, values: tuple[float, ...]
+    ) -> None:
+        """A small residual beside cancelling seeds must survive reduction order."""
+        expected = 1.0 / 3.0
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            summary = compute_statistics(list(values))
+
+        assert summary.mean == pytest.approx(expected)
+        point, _, _ = bootstrap_ci(list(values), statistic="mean", n_bootstrap=8, seed=0)
+        assert point == pytest.approx(expected)
+
+    def test_bootstrap_cancellation_interval_brackets_point(self) -> None:
+        values = [1e16, 1.0, -1e16]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            point, lo, hi = bootstrap_ci(values, statistic="mean", seed=0)
+        assert point == pytest.approx(1.0 / 3.0)
+        assert lo <= point <= hi
+
+    def test_bootstrap_chunked_draws_match_unchunked(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Row-chunked rng.integers calls must replay the unchunked stream."""
+        values = [1.0, 2.0, 3.0, 4.0]
+        monkeypatch.setattr(statistics_module, "_BOOTSTRAP_DRAW_CHUNK_ELEMS", 10**12)
+        unchunked = bootstrap_ci(values, statistic="mean", n_bootstrap=21, seed=0)
+        # 8 elements / n=4 => 2 rows per chunk, so 21 replicates span many chunks.
+        monkeypatch.setattr(statistics_module, "_BOOTSTRAP_DRAW_CHUNK_ELEMS", 8)
+        chunked = bootstrap_ci(values, statistic="mean", n_bootstrap=21, seed=0)
+        assert chunked == unchunked
 
     def test_unrepresentable_large_interval_fails_closed_without_warnings(self) -> None:
         values = np.asarray([-1.0e308, 1.0e308], dtype=np.float64)
@@ -433,6 +469,44 @@ class TestTimeseriesStatistics:
         assert lo[0] == 1.0e308
         assert hi[0] == 1.0e308
 
+    @pytest.mark.parametrize("values", list(permutations([1e16, 1.0, -1e16])))
+    def test_signed_column_mean_preserves_cancellation(
+        self, values: tuple[float, ...]
+    ) -> None:
+        arr = np.asarray(values, dtype=np.float64).reshape(3, 1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mean, lo, hi = compute_timeseries_statistics(arr)
+
+        expected = 1.0 / 3.0
+        summary = compute_statistics(list(values))
+        assert mean[0] == pytest.approx(expected)
+        assert mean[0] == pytest.approx(summary.mean)
+        assert lo[0] == pytest.approx(summary.ci_lower)
+        assert hi[0] == pytest.approx(summary.ci_upper)
+
+    def test_column_mean_recovers_residual_old_fast_gate_accepted(self) -> None:
+        """``np.sum`` drops the 1.0 here, but the old n*32*eps gate still passed."""
+        column = np.asarray([[1e16], [1.0], [-1e16], [1024.0]], dtype=np.float64)
+        naive = float(np.sum(column))
+        abs_total = float(np.sum(np.abs(column)))
+        old_threshold = (
+            column.shape[0] * 32.0 * np.finfo(np.float64).eps * abs_total
+        )
+        assert naive == pytest.approx(1024.0)
+        assert abs(naive) >= old_threshold
+        expected = 1025.0 / 4.0
+        assert naive / float(column.shape[0]) != pytest.approx(expected)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mean, _, _ = compute_timeseries_statistics(column)
+
+        assert mean[0] == pytest.approx(expected)
+        assert mean[0] == pytest.approx(
+            compute_statistics(column.reshape(-1)).mean
+        )
+
     def test_representable_interval_survives_unrepresentable_sample_std(self) -> None:
         """Eight symmetric seeds have finite mean/CI despite an overflowing SD."""
         from scipy import stats
@@ -628,6 +702,26 @@ class TestBootstrapCI:
 
         with pytest.raises(ValueError, match="n_bootstrap.*positive integer"):
             bootstrap_ci([1.0, 2.0, 3.0], n_bootstrap=HostileInt(10))
+
+    @pytest.mark.parametrize(
+        "seed",
+        [None, True, False, 1.0, -1, [1], (1,), "1"],
+        ids=repr,
+    )
+    def test_bootstrap_seed_must_be_one_reproducible_integer(self, seed: object) -> None:
+        with pytest.raises(ValueError, match="seed must be a non-negative integer"):
+            bootstrap_ci([1.0, 2.0, 3.0], n_bootstrap=10, seed=seed)  # type: ignore[arg-type]
+
+    def test_bootstrap_seed_rejects_a_stateful_generator(self) -> None:
+        generator = np.random.default_rng(0)
+        state = generator.bit_generator.state
+        with pytest.raises(ValueError, match="seed must be a non-negative integer"):
+            bootstrap_ci([1.0, 2.0, 3.0], n_bootstrap=10, seed=generator)  # type: ignore[arg-type]
+        assert generator.bit_generator.state == state
+
+    def test_bootstrap_numpy_integer_seed_keeps_its_stream(self) -> None:
+        expected = bootstrap_ci([1.0, 2.0, 9.0], n_bootstrap=20, seed=7)
+        assert bootstrap_ci([1.0, 2.0, 9.0], n_bootstrap=20, seed=np.int64(7)) == expected
 
     @pytest.mark.parametrize("confidence_level", [0.0, 1.0, -0.1, 1.1, float("nan")])
     def test_invalid_confidence_level_rejected_without_warnings(
@@ -1184,6 +1278,14 @@ class TestPairwiseComparisons:
         with pytest.raises(ValueError, match="Unknown correction"):
             pairwise_comparisons(self._results(), correction="fdr")
 
+    @pytest.mark.parametrize("n_methods", [0, 1])
+    def test_unknown_options_raise_with_nothing_to_compare(self, n_methods: int) -> None:
+        results = {"only": _make_aggregated("only", 0.1, seed=4)} if n_methods else {}
+        with pytest.raises(ValueError, match="Unknown test"):
+            pairwise_comparisons(results, test="anova")
+        with pytest.raises(ValueError, match="Unknown correction"):
+            pairwise_comparisons(results, correction="fdr")
+
     @pytest.mark.parametrize("window", [0, -1])
     def test_nonpositive_window_rejected_without_warnings(self, window: int) -> None:
         with warnings.catch_warnings():
@@ -1339,6 +1441,35 @@ class TestPairwiseComparisons:
         assert result.statistic == pytest.approx(9.0)
         assert result.effect_size == pytest.approx(1.0)
 
+    def test_final_window_mean_preserves_signed_cancellation(self) -> None:
+        """A cancelling window must compare equal to its exact residual mean."""
+        cancelling = np.array([[1e16, 1.0, -1e16]] * 3, dtype=np.float64)
+        constant = np.full((3, 3), 1.0 / 3.0, dtype=np.float64)
+        left = AggregatedResults(
+            config_name="cancelling",
+            seeds=[0, 1, 2],
+            metric_arrays={"reward": cancelling},
+            summary={},
+        )
+        right = AggregatedResults(
+            config_name="constant",
+            seeds=[10, 11, 12],
+            metric_arrays={"reward": constant},
+            summary={},
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = pairwise_comparisons(
+                {"cancelling": left, "constant": right},
+                metric="reward",
+                test="mann_whitney",
+                window=3,
+            )[("cancelling", "constant")]
+
+        assert result.effect_size == pytest.approx(0.0)
+        assert not result.significant
+
     @staticmethod
     def _settled_trace(name: str, n_steps: int, transient: float) -> AggregatedResults:
         """Three seeds that start at ``transient`` and settle at exactly 1.0 after step 9."""
@@ -1381,6 +1512,14 @@ class TestPairwiseComparisons:
         with pytest.raises(ValueError, match="window must be a positive integer"):
             common_final_window({"learner": 10}, window, "squared_error")
 
+    @pytest.mark.parametrize("n_steps", [0, -1, True, 1.5, 10.0, "10", None])
+    def test_common_final_window_requires_positive_step_counts(self, n_steps: object) -> None:
+        with pytest.raises(ValueError, match="step count must be a positive integer"):
+            common_final_window({"learner": n_steps}, 10, "squared_error")
+
+    def test_common_final_window_keeps_positive_numpy_step_counts(self) -> None:
+        assert common_final_window({"learner": np.int64(4)}, 10, "squared_error") == 4
+
 
 @pytest.mark.parametrize("timeseries", [False, True])
 def test_unrepresentable_maximum_spread_raises_without_runtime_warning(timeseries: bool) -> None:
@@ -1393,6 +1532,50 @@ def test_unrepresentable_maximum_spread_raises_without_runtime_warning(timeserie
                 compute_timeseries_statistics(values[:, None])
             else:
                 compute_statistics(values)
+
+
+_REAL_SAMPLES = np.array([1.0, 2.0, 3.0, 4.0, 5.5])
+_OTHER_SAMPLES = np.array([1.5, 2.5, 3.0, 4.5, 6.0])
+_NON_REAL_SAMPLES = [
+    pytest.param(_REAL_SAMPLES + 1j, id="complex"),
+    pytest.param(np.array(["2020-01-01"] * 5, dtype="datetime64[D]"), id="datetime"),
+    pytest.param(np.array([1, 2, 3, 4, 5], dtype="timedelta64[s]"), id="timedelta"),
+]
+
+
+@pytest.mark.parametrize("samples", _NON_REAL_SAMPLES)
+@pytest.mark.parametrize(
+    "summarize",
+    [
+        pytest.param(compute_statistics, id="compute_statistics"),
+        pytest.param(lambda x: bootstrap_ci(x, n_bootstrap=20), id="bootstrap_ci"),
+        pytest.param(lambda x: cohens_d(x, _OTHER_SAMPLES), id="cohens_d_a"),
+        pytest.param(lambda x: cohens_d(_OTHER_SAMPLES, x), id="cohens_d_b"),
+        pytest.param(lambda x: ttest_comparison(x, _OTHER_SAMPLES), id="ttest_a"),
+        pytest.param(lambda x: ttest_comparison(_OTHER_SAMPLES, x), id="ttest_b"),
+        pytest.param(
+            lambda x: ttest_comparison(x, _OTHER_SAMPLES, paired=False), id="ttest_unpaired"
+        ),
+        pytest.param(lambda x: mann_whitney_comparison(x, _OTHER_SAMPLES), id="mann_whitney"),
+        pytest.param(lambda x: wilcoxon_comparison(x, _OTHER_SAMPLES), id="wilcoxon"),
+        pytest.param(lambda x: compute_timeseries_statistics(np.stack([x, x])), id="timeseries"),
+    ],
+)
+def test_non_real_samples_are_rejected(summarize: Any, samples: np.ndarray) -> None:
+    """A real-valued summary must not drop an imaginary part or read a date as a number."""
+    with pytest.raises(ValueError, match="must be real numeric samples"):
+        summarize(samples)
+
+
+@pytest.mark.parametrize("samples", _NON_REAL_SAMPLES)
+def test_pairwise_comparisons_reject_non_real_final_windows(samples: np.ndarray) -> None:
+    window = np.stack([samples, samples[::-1]])
+    results = {
+        "real": AggregatedResults("real", [0, 1], {"m": np.stack([_REAL_SAMPLES] * 2)}, {}),
+        "other": AggregatedResults("other", [0, 1], {"m": window}, {}),
+    }
+    with pytest.raises(ValueError, match="must be real numeric samples"):
+        pairwise_comparisons(results, metric="m", window=3)
 
 
 class TestProbabilityPrecision:
@@ -1464,3 +1647,49 @@ def test_bootstrap_opposite_extremes_finite(statistic: str) -> None:
             [-1.0e308, 1.0e308], statistic=statistic, n_bootstrap=100
         )
     assert (point, lower, upper) == (0.0, -1.0e308, 1.0e308)
+
+
+_T_TEST_A = np.asarray([1.0, 1.1, 0.9, 1.05], dtype=np.float64)
+_T_TEST_B = np.asarray([-1.0, -1.1, -0.8, -1.25], dtype=np.float64)
+
+
+@pytest.mark.parametrize("paired", [True, False])
+@pytest.mark.parametrize("scale", [1.0e-300, 1.0e-200, 1.0e160, 1.0e300, 2.0**1022])
+def test_ttest_verdict_does_not_depend_on_measurement_units(paired: bool, scale: float) -> None:
+    expected = ttest_comparison(_T_TEST_A, _T_TEST_B, paired=paired)
+    result = ttest_comparison(_T_TEST_A * scale, _T_TEST_B * scale, paired=paired)
+    assert expected.significant
+    assert result.significant
+    assert result.statistic == pytest.approx(expected.statistic)
+    assert result.p_value == pytest.approx(expected.p_value)
+    assert result.effect_size == pytest.approx(expected.effect_size)
+
+
+@pytest.mark.parametrize("paired", [True, False])
+def test_ttest_does_not_report_overlapping_tiny_samples_as_significant(paired: bool) -> None:
+    a = np.asarray([1.0, 2.0, 3.0, 4.0], dtype=np.float64)
+    b = np.asarray([2.0, 1.0, 4.0, 3.5], dtype=np.float64)
+    expected = ttest_comparison(a, b, paired=paired)
+    result = ttest_comparison(a * 1.0e-200, b * 1.0e-200, paired=paired)
+    assert not result.significant
+    assert result.p_value == pytest.approx(expected.p_value)
+
+
+def test_ttest_binary_scaling_keeps_ordinary_values_exact() -> None:
+    a = np.asarray([0.1, 0.2, 0.35], dtype=np.float64)
+    b = np.asarray([0.3, 0.1, 0.7], dtype=np.float64)
+    from scipy import stats
+
+    assert ttest_comparison(a, b, paired=False).statistic == float(stats.ttest_ind(a, b)[0])
+    assert ttest_comparison(a, b, paired=True).statistic == float(stats.ttest_rel(a, b)[0])
+
+
+
+def test_ttest_paired_scaling_preserves_residuals_after_extreme_ties() -> None:
+    a = np.asarray([1e308, 1e-300, 2e-300, 3e-300], dtype=np.float64)
+    b = np.asarray([1e308, 0.0, 0.0, 0.0], dtype=np.float64)
+    expected = ttest_comparison([0.0, 1.0, 2.0, 3.0], [0.0] * 4, paired=True)
+    result = ttest_comparison(a, b, paired=True)
+    assert result.statistic == pytest.approx(expected.statistic)
+    assert result.p_value == pytest.approx(expected.p_value)
+    assert result.effect_size == pytest.approx(expected.effect_size)

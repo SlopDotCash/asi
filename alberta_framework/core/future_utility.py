@@ -28,6 +28,7 @@ _ACTUAL_DECAY_TYPES = frozenset(
         *(np.dtype(code).type for code in "bBhHiIlLqQpefdg"),
     }
 )
+_NORMALIZATION_MODES = frozenset({"none", "age", "uncertainty", "uncertainty_age"})
 
 
 def _skip_zero_scale(scale: Array, value: Array) -> Array:
@@ -68,7 +69,19 @@ def _require_exact_mode(value: object) -> str:
 
     if type(value) is not str:
         raise ValueError("mode must be an exact string")
+    if value not in _NORMALIZATION_MODES:
+        raise ValueError(f"mode must be one of {sorted(_NORMALIZATION_MODES)}")
     return value
+
+
+def _require_ema_decay_operand(name: str, value: float | Array) -> Array:
+    """Validate a helper decay; a device value cannot raise, so it stays visible."""
+    if np.shape(value):
+        raise ValueError(f"{name} must be a scalar")
+    if not isinstance(value, Array):
+        return jnp.asarray(canonical_float32_ema_decay(name, value), dtype=jnp.float32)
+    decay = jnp.asarray(value, dtype=jnp.float32)
+    return jnp.where((decay >= 0.0) & (decay < 1.0), decay, jnp.nan)
 
 
 def _validate_estimator_axes(
@@ -135,10 +148,19 @@ def trace_decay_from_half_life(half_life: float | Array) -> Float[Array, ""]:
     if not isinstance(half_life, Array):
         half_life = validated_float32_scalar("half_life", half_life, lower=0.0)
     half_life_arr = jnp.asarray(half_life, dtype=jnp.float32)
+    raw_decay = jnp.power(jnp.array(0.5, dtype=jnp.float32), 1.0 / half_life_arr)
+    max_decay = jnp.nextafter(
+        jnp.array(1.0, dtype=jnp.float32), jnp.array(0.0, dtype=jnp.float32)
+    )
+    bounded_decay = jnp.where(
+        jnp.isfinite(half_life_arr),
+        jnp.minimum(raw_decay, max_decay),
+        raw_decay,
+    )
     return jnp.where(
         half_life_arr <= 0.0,
         jnp.array(0.0, dtype=jnp.float32),
-        jnp.power(jnp.array(0.5, dtype=jnp.float32), 1.0 / half_life_arr),
+        bounded_decay,
     )
 
 
@@ -177,15 +199,16 @@ def one_step_output_loss_reduction_with_diagnostics(
     )
     step_size = jnp.asarray(step_size_output, dtype=jnp.float32)
     count = jnp.asarray(active_count, dtype=jnp.float32)
-    delta_prediction = (
-        step_size
-        * errors[:, None]
-        * (feature_values[None, :] ** 2)
+    active_errors = jnp.where(active_mask, errors, 0.0)
+    delta_weight = (
+        _skip_zero_scale(step_size, active_errors[:, None])
+        * feature_values[None, :]
         / jnp.maximum(count, 1.0)
     )
+    delta_prediction = _skip_zero_scale(delta_weight, feature_values[None, :])
     # Subtract before multiplying: both expanded products can overflow even
     # when their difference is a representable loss reduction.
-    reduction = delta_prediction * (errors[:, None] - 0.5 * delta_prediction)
+    reduction = delta_prediction * (active_errors[:, None] - 0.5 * delta_prediction)
     reduction = jnp.maximum(reduction, 0.0)
     proposed = jnp.where(active_mask[:, None], reduction, 0.0)
     inputs_valid = (
@@ -531,8 +554,13 @@ def normalize_future_utility_signal(
     ``ages`` and ``utility_decay`` remain in this established helper surface so
     existing callers and serialized configurations remain compatible.
     """
+    if jnp.shape(second_moment) != jnp.shape(signal):
+        raise ValueError("second_moment must match signal exactly")
+    if jnp.shape(ages) != jnp.shape(signal):
+        raise ValueError("ages must match signal exactly")
     del ages, utility_decay
-    decay = jnp.asarray(moment_decay, dtype=jnp.float32)
+    mode = _require_exact_mode(mode)
+    decay = _require_ema_decay_operand("moment_decay", moment_decay)
     decayed_second_moment = _skip_zero_scale(decay, second_moment)
     innovation_weight = 1.0 - decay
     direct_second_moment = (
@@ -554,7 +582,6 @@ def normalize_future_utility_signal(
         recovered_second_moment,
     )
     normalized = signal
-    mode = _require_exact_mode(mode)
     if mode in {"uncertainty", "uncertainty_age"}:
         normalized = normalized / jnp.sqrt(new_second_moment + 1e-6)
 
@@ -577,11 +604,13 @@ def bias_correct_future_utility(
     raw value (normally zero).
     """
     mode = _require_exact_mode(mode)
+    if jnp.shape(ages) != jnp.shape(utilities):
+        raise ValueError("ages must match utilities exactly")
+    decay = _require_ema_decay_operand("utility_decay", utility_decay).astype(utilities.dtype)
     if mode not in {"age", "uncertainty_age"}:
         return utilities
 
     age_count = jnp.maximum(ages.astype(jnp.float32), 0.0)
-    decay = jnp.asarray(utility_decay, dtype=utilities.dtype)
     debias = 1.0 - jnp.power(decay, age_count)
     safe_debias = jnp.maximum(
         debias,

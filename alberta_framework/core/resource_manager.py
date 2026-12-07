@@ -239,6 +239,16 @@ def _finite_convex_reduction(weights: Array, values: Array) -> Array:
     return jnp.where(reduction_only_overflow, stable, direct)
 
 
+def _finite_logit_center(logits: Array) -> Array:
+    """Return a bounded logit mean when only a finite row's float32 sum overflows."""
+    center = jnp.mean(logits)
+    peak = jnp.max(jnp.abs(logits))
+    _, exponent = jnp.frexp(peak)
+    scaled = jnp.ldexp(logits, -exponent)
+    bounded_center = jnp.clip(jnp.mean(scaled), jnp.min(scaled), jnp.max(scaled))
+    return jnp.where(jnp.isfinite(center), center, jnp.ldexp(bounded_center, exponent))
+
+
 def _validated_cost_weight(value: float) -> float:
     """Return a non-negative weight that stays finite and nonzero in float32."""
     return _validated_float32("cost_weight", value, lower=0.0, preserve_nonzero=True)
@@ -664,7 +674,7 @@ class LearnedResourceManager:
             _skip_zero_scale(self._discount, old_context_logits) + self._learning_rate * advantages
         )
         # Remove an arbitrary additive constant for numerical stability.
-        new_context_logits = new_context_logits - jnp.mean(new_context_logits)
+        new_context_logits = new_context_logits - _finite_logit_center(new_context_logits)
         new_log_weights = state.log_weights.at[context].set(new_context_logits)
 
         old_ema = state.loss_ema[context]
@@ -1132,7 +1142,7 @@ class GeneratorMetaResourceManager:
         selection_valid = (
             context_valid & floating_tree_is_finite(state) & jnp.all(jnp.isfinite(weights))
         )
-        action = jr.categorical(key, jnp.log(weights + 1e-8)).astype(jnp.int32)
+        action = jr.categorical(key, jnp.log(weights)).astype(jnp.int32)
         op_ids = jnp.asarray(self._op_ids, dtype=jnp.int32)
         parent_modes = jnp.asarray(self._parent_modes, dtype=jnp.int32)
         replacement = jnp.asarray(self._replacement_multipliers, dtype=jnp.float32)
@@ -1304,7 +1314,7 @@ class GeneratorMetaResourceManager:
         new_context_logits = (
             _skip_zero_scale(self._discount, old_context_logits) + self._learning_rate * advantages
         )
-        new_context_logits = new_context_logits - jnp.mean(new_context_logits)
+        new_context_logits = new_context_logits - _finite_logit_center(new_context_logits)
         new_log_weights = state.log_weights.at[context].set(new_context_logits)
 
         old_ema = state.reward_ema[context]

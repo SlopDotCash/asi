@@ -251,7 +251,9 @@ def _scale_safe_mean(values: Array, *, axis: int) -> Array:
     exponent = jnp.where(peak > 0.0, exponent, 0)
     scaled = jnp.ldexp(values, -exponent)
     scaled_mean = jnp.mean(scaled, axis=axis)
-    return jnp.ldexp(scaled_mean, jnp.squeeze(exponent, axis=axis))
+    mean = jnp.ldexp(scaled_mean, jnp.squeeze(exponent, axis=axis))
+    # Roundoff near float32's limit must not leave the inputs' convex hull.
+    return jnp.clip(mean, jnp.min(values, axis=axis), jnp.max(values, axis=axis))
 
 
 def _scale_safe_mean_and_variance(values: Array, *, axis: int) -> tuple[Array, Array]:
@@ -261,11 +263,19 @@ def _scale_safe_mean_and_variance(values: Array, *, axis: int) -> tuple[Array, A
     exponent = jnp.where(peak > 0.0, exponent, 0)
     scaled = jnp.ldexp(values, -exponent)
     scaled_mean = jnp.mean(scaled, axis=axis)
-    expanded_mean = jnp.expand_dims(scaled_mean, axis=axis)
-    scaled_variance = jnp.mean(jnp.square(scaled - expanded_mean), axis=axis)
+    # Shift by one member before reducing so identical values have exactly
+    # zero deviations. Compute the center from these offsets to retain
+    # disagreements smaller than one ulp of the rounded ensemble mean.
+    # Center again before squaring to avoid cancellation between moments.
+    reference = jnp.take(scaled, 0, axis=axis)
+    shifted = scaled - jnp.expand_dims(reference, axis=axis)
+    mean_offset = jnp.mean(shifted, axis=axis)
+    centered = shifted - jnp.expand_dims(mean_offset, axis=axis)
+    scaled_variance = jnp.mean(jnp.square(centered), axis=axis)
     reduced_exponent = jnp.squeeze(exponent, axis=axis)
+    mean = jnp.ldexp(scaled_mean, reduced_exponent)
     return (
-        jnp.ldexp(scaled_mean, reduced_exponent),
+        jnp.clip(mean, jnp.min(values, axis=axis), jnp.max(values, axis=axis)),
         jnp.ldexp(scaled_variance, 2 * reduced_exponent),
     )
 
@@ -322,6 +332,13 @@ class RecurrentLatentWorldModelEnsembleConfig:
     still bounds the representation gradient (a returned diagnostic signal,
     never itself clipped) and constrains ``gradient_clip_norm`` at
     construction.
+
+    Head logits are likewise validated for finiteness only.  They are not
+    predictions: ``tanh`` squashes the observation and reward means into
+    ``max_prediction_magnitude``, a sigmoid squashes the variances into
+    ``[variance_floor, max_variance]``, and the prediction gates check those
+    outputs.  A member that learns a low-noise stream drives its variance
+    logit past any fixed ceiling, so a logit ceiling is the same deadlock.
     """
 
     observation_dim: int
@@ -1208,14 +1225,25 @@ class RecurrentLatentWorldModelEnsemble:
         variances = jnp.stack([item[3] for item in member_outputs], axis=0)
         mean_prediction, epistemic = _scale_safe_mean_and_variance(means, axis=0)
         mean_variance = _scale_safe_mean(variances, axis=0)
+        mean_raw = jnp.mean(raw, axis=0)
+        # Recover finite member means when only their reduction overflows.
+        scaled_mean_raw = jnp.sum(raw / self._config.ensemble_size, axis=0)
+        recover_raw = jnp.all(jnp.isfinite(raw), axis=0) & ~jnp.isfinite(mean_raw)
+        mean_raw = jnp.where(recover_raw, scaled_mean_raw, mean_raw)
         aleatoric_uncertainty = _scale_safe_mean(mean_variance, axis=0)
-        epistemic_disagreement = _scale_safe_mean(epistemic, axis=0)
+        # Retain the direct reduction's exact cached value in ordinary cases;
+        # use the scaled reduction only when the direct mean overflows.
+        direct_epistemic_disagreement = jnp.mean(epistemic)
+        epistemic_disagreement = jnp.where(
+            jnp.isfinite(direct_epistemic_disagreement),
+            direct_epistemic_disagreement,
+            _scale_safe_mean(epistemic, axis=0),
+        )
         warmup = state.event_count >= self._config.uncertainty_warmup_steps
         finite = (
             jnp.all(jnp.isfinite(next_hidden))
             & jnp.all(jnp.abs(next_hidden) <= 1.0 + 1.0e-6)
             & jnp.all(jnp.isfinite(raw))
-            & jnp.all(jnp.abs(raw) <= self._config.max_prediction_magnitude)
             & jnp.all(jnp.isfinite(means))
             & jnp.all(jnp.abs(means) <= self._config.max_prediction_magnitude)
             & jnp.all(jnp.isfinite(variances))
@@ -1230,7 +1258,7 @@ class RecurrentLatentWorldModelEnsemble:
         uncertainty_available = finite & warmup
         return RecurrentLatentWorldModelPrediction(
             member_raw_outputs=raw,
-            mean_raw_output=jnp.mean(raw, axis=0),
+            mean_raw_output=mean_raw,
             member_mean_predictions=means,
             mean_prediction=mean_prediction,
             member_next_observations=means[:, : self._config.observation_dim],
@@ -1891,13 +1919,13 @@ def load_recurrent_latent_world_model_ensemble_checkpoint(
     # validated immediately after it is reconstructed.
     template = model._initial_state(key)
     restored, second_metadata = load_checkpoint(template, path)
-    if second_metadata != metadata:
+    if not _strict_json_equal(second_metadata, metadata):
         raise ValueError("checkpoint metadata changed between reads")
     state = cast(RecurrentLatentWorldModelEnsembleState, restored)
     if not bool(jax.device_get(model.state_valid(state))):
         raise ValueError("restored recurrent latent ensemble state is invalid")
     expected_budget = model.resource_budget(state).to_config()
-    if metadata.get("resource_budget") != expected_budget:
+    if not _strict_json_equal(metadata.get("resource_budget"), expected_budget):
         raise ValueError("checkpoint resource budget does not match config and state")
     return model, state
 
