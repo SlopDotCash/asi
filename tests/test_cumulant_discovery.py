@@ -638,3 +638,26 @@ def test_finite_small_scores_keep_order_alongside_overflow(compiled: bool) -> No
         replaced = discovery.maybe_replace(state)
     np.testing.assert_array_equal(np.asarray(replaced.ages), [1, 0, 1])
     np.testing.assert_array_equal(np.asarray(replaced.weights), [[1.0], [0.0], [1.0]])
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_step_recovers_weight_update_after_intermediate_underflow(compiled: bool) -> None:
+    small = 2.0**-80
+    discovery = CumulantDiscovery(
+        raw_dim=2,
+        n_candidates=1,
+        predictor_step_size=small,
+        gamma=0.0,
+    )
+    state = discovery.init(jr.key(0)).replace(
+        projections=jnp.asarray([[0.0, 1.0]], dtype=jnp.float32),
+    )
+    observation = jnp.asarray([2.0**100, 0.0], dtype=jnp.float32)
+    next_observation = jnp.asarray([0.0, small], dtype=jnp.float32)
+    with jax.disable_jit(not compiled):
+        updated = discovery.step(state, observation, next_observation)
+
+    expected_weights = np.asarray([[2.0**-60, 0.0]], dtype=np.float32)
+    np.testing.assert_array_equal(np.asarray(updated.weights), expected_weights)
+    np.testing.assert_array_equal(np.asarray(updated.biases), np.asarray(state.biases))
+    assert int(updated.ages[0]) == 1
