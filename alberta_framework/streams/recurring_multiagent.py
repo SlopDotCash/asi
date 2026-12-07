@@ -44,12 +44,12 @@ from jax import Array
 from jaxtyping import Bool, Float, Int, PRNGKeyArray
 
 from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework._strict_json import _exact_json_equal
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
     load_checkpoint_metadata,
     save_checkpoint,
 )
-from alberta_framework.core.model_replay_rehearsal import _exact_json_equal
 
 MEET_CONTEXT = 0
 AVOID_CONTEXT = 1

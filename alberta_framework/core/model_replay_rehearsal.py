@@ -46,6 +46,7 @@ import jax.random as jr
 import numpy as np
 from jax import Array
 
+from alberta_framework._strict_json import _exact_json_equal as _exact_json_equal
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
     load_checkpoint_metadata,
@@ -575,24 +576,6 @@ def _config_digest(payload: dict[str, Any]) -> str:
         sort_keys=True,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
-
-
-def _exact_json_equal(left: object, right: object) -> bool:
-    """Compare JSON trees without Python's bool/int or int/float aliases."""
-    if type(left) is not type(right):
-        return False
-    if type(left) is dict:
-        right_dict = cast(dict[str, object], right)
-        return left.keys() == right_dict.keys() and all(
-            _exact_json_equal(value, right_dict[key]) for key, value in left.items()
-        )
-    if type(left) is list:
-        right_list = cast(list[object], right)
-        return len(left) == len(right_list) and all(
-            _exact_json_equal(item, other)
-            for item, other in zip(left, right_list, strict=True)
-        )
-    return left == right
 
 
 def _saturating_increment(value: Array) -> Array:
