@@ -33,9 +33,11 @@ from alberta_framework.core.future_utility import (
     trace_output_loss_reduction,
 )
 from alberta_framework.core.interaction_features import (
+    CURATION_CANDIDATE_INELIGIBLE_RANK,
     RELEVANCE_PROBE_MODE_CONDITIONAL_V1,
     RELEVANCE_PROBE_MODE_TARGET_ONLY_V1,
     InteractionCurationPriorityOverride,
+    _exact_json_equal,
     load_interaction_feature_checkpoint,
     save_interaction_feature_checkpoint,
 )
@@ -762,6 +764,40 @@ class TestFixedBudgetFeatureLearner:
         chex.assert_shape(result.metrics, (10, 7))
         chex.assert_tree_all_finite(result.metrics)
 
+    @pytest.mark.parametrize("runner_kind", ("arrays", "loop"))
+    def test_runners_preserve_initialized_host_clocks(self, runner_kind: str) -> None:
+        stream = NonlinearFeatureDiscoveryStream(
+            feature_dim=4,
+            n_tasks=2,
+            n_latents=8,
+        )
+        learner = FixedBudgetFeatureLearner(
+            n_features=8,
+            n_tasks=2,
+            replacement_interval=0,
+        )
+        birth = 1700000000.125
+        uptime = 2**24 + 0.25
+        state = learner.init(feature_dim=4, key=jr.key(7)).replace(
+            birth_timestamp=birth,
+            uptime_s=uptime,
+        )
+        if runner_kind == "arrays":
+            observations, targets = collect_feature_discovery_stream(
+                stream, num_steps=2, key=jr.key(6)
+            )
+            result = run_feature_discovery_arrays(learner, state, observations, targets)
+        else:
+            result = run_feature_discovery_loop(
+                learner, stream, num_steps=2, key=jr.key(6), learner_state=state
+            )
+        clocks = result.state
+        assert type(clocks.birth_timestamp) is float
+        assert clocks.birth_timestamp == birth
+        assert type(clocks.uptime_s) is float
+        assert clocks.uptime_s > uptime
+        chex.assert_tree_all_finite(result.metrics)
+
 
 def _conditional_probe_learner() -> FixedBudgetInteractionLearner:
     return FixedBudgetInteractionLearner(
@@ -1052,6 +1088,89 @@ def test_curation_priority_override_controls_candidate_refresh_argmin() -> None:
     assert int(random.refreshed_candidate) == 1
     assert int(full.curation_selected_refresh_candidate) == 0
     assert int(random.curation_selected_refresh_candidate) == 1
+
+
+def test_curation_priority_override_ineligible_candidate_is_not_refreshed() -> None:
+    """An override-ineligible candidate survives candidate refresh.
+
+    The ineligible sentinel excludes a candidate from curation selection.
+    Refresh is a candidate deletion, so it must pick the worst *eligible*
+    candidate; selecting by argmin over the raw ranks instead hands the
+    -3.4e38 sentinel to the refresh and destroys the protected archive entry.
+    """
+    learner = FixedBudgetInteractionLearner(
+        n_features=1,
+        n_tasks=1,
+        step_size_output=0.0,
+        replacement_interval=1,
+        min_feature_age=0,
+        candidate_count=2,
+        candidate_min_age=100,
+        refresh_candidates=True,
+        refresh_promoted_candidate=False,
+        use_obgd=False,
+    )
+    state = learner.init(feature_dim=4, key=jr.key(704)).replace(
+        feature_left=jnp.asarray((0,), dtype=jnp.int32),
+        feature_right=jnp.asarray((1,), dtype=jnp.int32),
+        ages=jnp.asarray((5,), dtype=jnp.int32),
+        candidate_left=jnp.asarray((1, 2), dtype=jnp.int32),
+        candidate_right=jnp.asarray((3, 3), dtype=jnp.int32),
+        candidate_utilities=jnp.asarray((0.0, 10.0), dtype=jnp.float32),
+        candidate_ages=jnp.asarray((0, 0), dtype=jnp.int32),
+    )
+    observation = jnp.ones((4,), dtype=jnp.float32)
+    target = jnp.zeros((1,), dtype=jnp.float32)
+
+    ranks = InteractionCurationPriorityOverride(
+        enabled=jnp.asarray(True, dtype=jnp.bool_),
+        active_ranks=jnp.asarray((0.0,), dtype=jnp.float32),
+        candidate_ranks=jnp.asarray(
+            (0.0, CURATION_CANDIDATE_INELIGIBLE_RANK), dtype=jnp.float32
+        ),
+    )
+    result = learner.update(
+        state,
+        observation,
+        target,
+        curation_priority_override=ranks,
+    )
+    compiled = jax.jit(learner.update)(
+        state,
+        observation,
+        target,
+        curation_priority_override=ranks,
+    )
+    chex.assert_trees_all_equal(result, compiled)
+    assert int(result.promoted_candidate) == -1
+    assert int(result.refreshed_candidate) == 0
+    assert int(result.curation_selected_refresh_candidate) == 0
+    assert int(result.state.candidate_left[1]) == 2
+    assert int(result.state.candidate_right[1]) == 3
+    # Ordinary utility EMA decay still applies; refresh would have zeroed it.
+    assert float(result.state.candidate_utilities[1]) > 9.0
+
+    all_ineligible = ranks.replace(
+        candidate_ranks=jnp.asarray(
+            (
+                CURATION_CANDIDATE_INELIGIBLE_RANK,
+                CURATION_CANDIDATE_INELIGIBLE_RANK,
+            ),
+            dtype=jnp.float32,
+        )
+    )
+    untouched = learner.update(
+        state,
+        observation,
+        target,
+        curation_priority_override=all_ineligible,
+    )
+    assert int(untouched.refreshed_candidate) == -1
+    assert int(untouched.curation_selected_refresh_candidate) == -1
+    assert bool(jnp.array_equal(untouched.state.candidate_left, state.candidate_left))
+    assert bool(jnp.array_equal(untouched.state.candidate_right, state.candidate_right))
+    # Utilities still decay by the ordinary EMA; refresh would have zeroed them.
+    assert float(untouched.state.candidate_utilities[1]) > 9.0
 
 
 def test_nonfinite_curation_priority_override_rejects_atomically_in_all_modes() -> None:
@@ -1387,6 +1506,61 @@ def test_probe_mode_config_and_checkpoint_round_trip_fail_closed(
     save_checkpoint(updated, invalid_path, metadata=invalid_metadata)
     with pytest.raises(ValueError, match="relevance_probe_mode"):
         load_interaction_feature_checkpoint(invalid_path)
+
+
+def test_interaction_feature_checkpoint_rejects_float_aliased_accounting(
+    tmp_path: Path,
+) -> None:
+    """The resource-contract check must reject a float-aliased accounting scalar."""
+    learner = FixedBudgetInteractionLearner(
+        n_features=2,
+        n_tasks=1,
+        candidate_count=1,
+        utility_retention_grace_steps=8,
+        utility_evidence_threshold=0.1,
+        evidence_gated_active_output_memory=True,
+        independent_relevance_probe=True,
+        relevance_probe_mode=RELEVANCE_PROBE_MODE_TARGET_ONLY_V1,
+        scale_robust=True,
+    )
+    state = learner.init(feature_dim=3, key=jr.key(706))
+    updated = learner.update(
+        state,
+        jnp.asarray((0.5, -1.0, 2.0), dtype=jnp.float32),
+        jnp.asarray((0.75,), dtype=jnp.float32),
+    ).state
+    original_path = tmp_path / "original"
+    save_interaction_feature_checkpoint(learner, updated, original_path, feature_dim=3)
+    # Negative control: the untampered checkpoint still loads.
+    loaded_learner, loaded_state = load_interaction_feature_checkpoint(original_path)
+    assert loaded_learner is not None and loaded_state is not None
+    metadata = load_checkpoint_metadata(original_path)
+
+    tampered_accounting = dict(metadata["memory_accounting"])
+    tampered_accounting["persistent_array_bytes"] = float(
+        tampered_accounting["persistent_array_bytes"]
+    )
+    tampered_metadata = dict(metadata)
+    tampered_metadata["memory_accounting"] = tampered_accounting
+    tampered_path = tmp_path / "tampered"
+    save_checkpoint(updated, tampered_path, metadata=tampered_metadata)
+
+    with pytest.raises(ValueError, match="resource contract"):
+        load_interaction_feature_checkpoint(tampered_path)
+
+
+def test_exact_json_equal_rejects_aliases_and_fails_closed() -> None:
+    """Exact JSON comparison rejects aliases and never raises on odd types."""
+    assert _exact_json_equal({"a": 1}, {"a": 1})
+    assert not _exact_json_equal({"a": 1}, {"a": 1.0})
+    assert not _exact_json_equal({"a": True}, {"a": 1})
+    assert not _exact_json_equal({"a": 1}, {"a": True})
+    # A tuple compares equal to the list a JSON round-trip turns it into.
+    assert _exact_json_equal({"a": (1, 2)}, {"a": [1, 2]})
+    assert not _exact_json_equal({"a": (1,)}, {"a": [1.0]})
+    # Non-JSON values fail closed instead of raising (ndarray == is an array).
+    assert not _exact_json_equal(jnp.asarray([1, 2]), jnp.asarray([1, 2]))
+    assert not _exact_json_equal({"a": jnp.asarray([1])}, {"a": jnp.asarray([1])})
 
 
 def test_target_only_probe_runs_under_jit_and_scan() -> None:
@@ -3213,6 +3387,107 @@ class TestFixedBudgetInteractionLearner:
 
         chex.assert_shape(result.metrics, (10, 7))
         chex.assert_tree_all_finite(result.metrics)
+
+    def test_candidate_residual_feedback_learns_the_candidate_contribution(self) -> None:
+        """Residual feedback lets an unnormalized candidate converge.
+
+        The candidate is not part of the deployed prediction, so its LMS
+        error must be the deployed residual minus its own contribution,
+        exactly as the scale-robust and independent-probe paths already do.
+        Without the self-term the update has no fixed point: the weight
+        grows linearly at ``alpha * E[e * phi]`` forever and its utility
+        inflates until promotion copies the runaway weight verbatim.
+        """
+        learner = FixedBudgetInteractionLearner(
+            n_features=1,
+            n_tasks=1,
+            candidate_count=3,
+            candidate_strategy="all_pairs",
+            include_squares=True,
+            replacement_interval=100000,
+            candidate_residual_feedback=True,
+        )
+        config = learner.to_config()
+        assert config["candidate_residual_feedback"] is True
+        learner = FixedBudgetInteractionLearner.from_config(config)
+        state = learner.init(feature_dim=2, key=jr.key(0)).replace(
+            feature_left=jnp.array([0], dtype=jnp.int32),
+            feature_right=jnp.array([1], dtype=jnp.int32),
+        )
+        # The (1, 1) candidate is index 2 of the all-pairs bank.
+        assert int(state.candidate_left[2]) == 1
+        assert int(state.candidate_right[2]) == 1
+        for step in range(200):
+            if step % 2 == 0:
+                observation = jnp.array([0.0, 1.0], dtype=jnp.float32)
+                target = jnp.array([1.0], dtype=jnp.float32)
+            else:
+                observation = jnp.array([0.0, 0.0], dtype=jnp.float32)
+                target = jnp.array([0.0], dtype=jnp.float32)
+            result = learner.update(
+                state,
+                observation,
+                target,
+                jnp.ones((1,), dtype=jnp.bool_),
+            )
+            state = result.state
+        # The deployed feature (0, 1) is always zero here, so the bias
+        # converges to ~0.5 and the correct promoted candidate weight is
+        # ~0.5 as well (the scale-robust control converges to 0.5076).
+        assert float(state.candidate_output_weights[0, 2]) == pytest.approx(
+            0.5, abs=0.1
+        )
+        assert float(state.candidate_utilities[2]) < 0.2
+
+    def test_probe_candidate_head_stays_bounded_on_large_inputs(self) -> None:
+        """A probe candidate head must not diverge on large feature values.
+
+        The independent-probe candidate delta is the only candidate update
+        in the file with neither the scale-robust normalization nor the
+        ObGD bound, so plain LMS ``w += alpha * (e - w*phi) * phi`` is
+        unstable once ``alpha * phi**2 > 2``. With ``phi = 100 * 100`` the
+        weight alternates sign and grows ~3000x per step until it overflows
+        to ``inf``; the fail-closed transaction then refuses every later
+        update and the learner is stuck forever. Routing the delta through
+        the normalized candidate update keeps the step scale-free.
+        """
+        learner = FixedBudgetInteractionLearner(
+            n_features=1,
+            n_tasks=1,
+            step_size_output=0.03,
+            candidate_count=3,
+            candidate_strategy="all_pairs",
+            include_squares=True,
+            replacement_interval=100000,
+            independent_relevance_probe=True,
+            evidence_gated_active_output_memory=True,
+            utility_retention_grace_steps=8,
+            utility_evidence_threshold=0.1,
+        )
+        state = learner.init(feature_dim=2, key=jr.key(0)).replace(
+            feature_left=jnp.array([0], dtype=jnp.int32),
+            feature_right=jnp.array([1], dtype=jnp.int32),
+        )
+        # The (1, 1) candidate is index 2 of the all-pairs bank.
+        assert int(state.candidate_left[2]) == 1
+        assert int(state.candidate_right[2]) == 1
+        observation = jnp.array([0.0, 100.0], dtype=jnp.float32)
+        target = jnp.array([1.0], dtype=jnp.float32)
+        for _ in range(8):
+            result = learner.update(
+                state,
+                observation,
+                target,
+                jnp.ones((1,), dtype=jnp.bool_),
+            )
+            state = result.state
+        # Every update must be accepted: on the buggy path the 7th update
+        # already overflows to inf and is refused, freezing step_count at 6.
+        assert int(state.step_count) == 8
+        assert bool(jnp.all(jnp.isfinite(state.candidate_output_weights)))
+        # The correct weight is ~1e-4 (1.0 / 10000); anything near that
+        # order is converged, while the buggy path is at ~-7e34 by step 6.
+        assert abs(float(state.candidate_output_weights[0, 2])) < 1.0
 
 
 class TestReplaceFractionRemoval:
