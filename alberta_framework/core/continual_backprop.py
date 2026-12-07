@@ -1228,8 +1228,41 @@ class CBPMultiHeadMLPLearner:
         """Per-head predictions; delegates to the underlying learner."""
         return self._learner.predict(state.mlp_state, observation)  # type: ignore[no-any-return]
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
+        self,
+        state: CBPMultiHeadMLPState,
+        observation: Array,
+        targets: Array,
+    ) -> CBPUpdateResult:
+        """Run one CBP-augmented update step.
+
+        Args:
+            state: Current joint state.
+            observation: Input feature vector ``(feature_dim,)``.
+            targets: Per-head targets ``(n_heads,)``. NaN = inactive.
+
+        Returns:
+            :class:`CBPUpdateResult`.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        of the underlying MLP state are restored from the incoming state
+        on host calls, matching the scan path: tracing them through the
+        jitted update would narrow them to float32.
+        """
+        result = self._update_compiled(state, observation, targets)
+        if not isinstance(result.state.mlp_state.step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    mlp_state=result.state.mlp_state.replace(
+                        birth_timestamp=state.mlp_state.birth_timestamp,
+                        uptime_s=state.mlp_state.uptime_s,
+                    ),
+                ),
+            )
+        return cast(CBPUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
         self,
         state: CBPMultiHeadMLPState,
         observation: Array,
@@ -1473,8 +1506,36 @@ class CBPMLPLearner:
         """Predict one scalar target."""
         return self._learner.predict(state.multi_state, observation)[0]
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
+        self,
+        state: CBPMLPState,
+        observation: Array,
+        target: Array,
+    ) -> CBPMLPUpdateResult:
+        """Run one single-output CBP MLP update.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        of the underlying MLP state are restored from the incoming state
+        on host calls, matching the scan path: tracing them through the
+        jitted update would narrow them to float32.
+        """
+        result = self._update_compiled(state, observation, target)
+        step_count = result.state.multi_state.mlp_state.step_count
+        if not isinstance(step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    multi_state=result.state.multi_state.replace(
+                        mlp_state=result.state.multi_state.mlp_state.replace(
+                            birth_timestamp=state.multi_state.mlp_state.birth_timestamp,
+                            uptime_s=state.multi_state.mlp_state.uptime_s,
+                        ),
+                    ),
+                ),
+            )
+        return cast(CBPMLPUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
         self,
         state: CBPMLPState,
         observation: Array,
