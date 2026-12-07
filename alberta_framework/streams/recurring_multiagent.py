@@ -43,6 +43,7 @@ import jax.random as jr
 from jax import Array
 from jaxtyping import Bool, Float, Int, PRNGKeyArray
 
+from alberta_framework._float32 import round_real_to_float32_with_ratio
 from alberta_framework._strict_json import _exact_json_equal
 from alberta_framework.core._float32_scalars import validated_float32_scalar
 from alberta_framework.core.checkpoints import (
@@ -67,6 +68,7 @@ BASE_OBSERVATION_DIM = 6
 
 _INT32_MAX = 2**31 - 1
 _FLOAT32_MAX = 3.4028234663852886e38
+_FLOAT32_TINY = 2.0**-126
 _UINT32_MAX = 2**32 - 1
 
 RECURRING_TWO_AGENT_CONFIG_SCHEMA = "alberta.recurring-two-agent-config.v2"
@@ -366,6 +368,27 @@ def scripted_meet_avoid_partner_policy(
     return jnp.sign(relative_position) * objective_direction
 
 
+def _require_normal_float32_value(name: str, value: float) -> None:
+    """Require a float32-consumed scalar to stay a normal float32 value.
+
+    A strictly positive request that narrows to binary32 zero -- or to a
+    subnormal, which XLA flushes to zero in arithmetic -- would execute a
+    zeroed kernel (zeroed physics, a division by a zero limit, noiseless
+    nuisance channels) while the constructor recorded a positive value.
+    Exact zero stays legal where the domain allows it, so this only forbids
+    the silent collapse.
+    """
+    _, _, narrowed = round_real_to_float32_with_ratio(value)
+    if not math.isfinite(narrowed):
+        raise ValueError(f"{name} must remain finite once narrowed to float32")
+    if float(value) == 0.0:
+        return
+    if abs(narrowed) < _FLOAT32_TINY:
+        raise ValueError(
+            f"{name} must be representable as a normal float32 value"
+        )
+
+
 class RecurringTwoAgentWorld:
     """Bounded recurring-context continual-control environment.
 
@@ -454,6 +477,20 @@ class RecurringTwoAgentWorld:
             raise ValueError("time_delta must be positive")
         if max_speed <= 0.0:
             raise ValueError("max_speed must be positive")
+        # The step kernel runs in float32: reject a positive request that
+        # would execute as zero (narrowed to zero or to a subnormal XLA
+        # flushes to zero) while the constructor recorded a positive value.
+        # Domain errors above keep priority; exact zero stays legal where
+        # the domain allows it (damping, nuisance_scale).
+        for name, value in (
+            ("nuisance_scale", nuisance_scale),
+            ("world_limit", world_limit),
+            ("damping", damping),
+            ("acceleration", acceleration),
+            ("time_delta", time_delta),
+            ("max_speed", max_speed),
+        ):
+            _require_normal_float32_value(name, value)
         if type(initial_positions) is not tuple or len(initial_positions) != N_AGENTS:
             raise ValueError(f"initial_positions must be an exact {N_AGENTS}-tuple")
         canonical_positions = tuple(
