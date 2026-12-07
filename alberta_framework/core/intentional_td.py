@@ -112,6 +112,12 @@ def _bias_correction(decay: float, count: Array) -> Array:
     return -jnp.expm1(count * math.log(decay))
 
 
+def _scale_safe_ratio(numerator: Array, denominator: Array) -> Array:
+    """Divide by a positive scale without forming its possibly subnormal reciprocal."""
+    mantissa, exponent = jnp.frexp(denominator)
+    return jnp.ldexp(numerator, -exponent) / mantissa
+
+
 def _scaled_trace_step(scale: float | Array, error: Array, trace_term: Array) -> Array:
     """Compute (scale * error) * trace_term without overflow or 0 * inf NaN."""
     scale_arr = jnp.asarray(scale, dtype=trace_term.dtype)
@@ -212,7 +218,7 @@ def intentional_td_update(
     norm_trace = jnp.where(jnp.isfinite(direct_norm_trace), direct_norm_trace, stable_norm_trace)
     trace_scale = jnp.max(jnp.abs(trace))
     safe_trace_scale = jnp.where(trace_scale > 0.0, trace_scale, jnp.ones_like(trace_scale))
-    unit_trace = trace / safe_trace_scale
+    unit_trace = _scale_safe_ratio(trace, safe_trace_scale)
     scaled_sqrt_norm_trace = trace_scale * jnp.sqrt(
         jnp.sum((unit_trace / divisor) * unit_trace)
     )
@@ -241,7 +247,7 @@ def intentional_td_update(
     factored_delta = _scaled_trace_step(
         config.eta / jnp.maximum(sqrt_sigma, 1e-4),
         safe_error,
-        scaled_trace / jnp.maximum(sqrt_norm_trace, 1e-4),
+        _scale_safe_ratio(scaled_trace, jnp.maximum(sqrt_norm_trace, 1e-4)),
     )
     changed = weights + jnp.where(jnp.isfinite(normalizer), direct_delta, factored_delta)
     return changed, IntentionalTDState(  # type: ignore[call-arg]

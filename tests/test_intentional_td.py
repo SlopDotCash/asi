@@ -365,3 +365,28 @@ def test_sparse_and_small_traces_avoid_overflow_and_zero_times_inf_nan(compiled,
     assert float(changed[0]) > 0.0
     assert float(changed[1]) == 0.0
     assert all(np.all(np.isfinite(value)) for value in jax.tree.leaves(next_state))
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_extreme_finite_trace_keeps_the_factored_update(compiled):
+    weights = jnp.zeros(2, dtype=jnp.float32)
+    config = IntentionalTDConfig(
+        eta=0.1,
+        gamma=0.9,
+        lamda=1.0,
+        enabled=True,
+        use_rmsprop=False,
+        use_adaptive_clip=False,
+    )
+    state = init_intentional_td(weights).replace(
+        trace=jnp.array([3.2e38, 0.0], dtype=jnp.float32),
+        sigma=jnp.array(1.0, dtype=jnp.float32),
+    )
+
+    def update(w, optimizer_state):
+        return intentional_td_update(
+            w, optimizer_state, jnp.zeros_like(w), jnp.float32(1.0), config
+        )
+
+    changed, _ = (jax.jit(update) if compiled else update)(weights, state)
+    np.testing.assert_allclose(changed, [0.1 / 3.0, 0.0], rtol=2.0e-6, atol=0.0)
