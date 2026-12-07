@@ -43,8 +43,8 @@ import jax.random as jr
 from jax import Array
 from jaxtyping import Bool, Float, Int, PRNGKeyArray
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
 from alberta_framework._strict_json import _exact_json_equal
+from alberta_framework.core._float32_scalars import validated_float32_scalar
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
     load_checkpoint_metadata,
