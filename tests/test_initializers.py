@@ -196,3 +196,23 @@ def test_sparse_init_rejects_exact_sparsity_above_one(sparsity):
     """Out-of-range host values must not round into the valid float32 interval."""
     with pytest.raises(ValueError, match="sparsity"):
         sparse_init(jr.key(0), (2, 3), sparsity=sparsity)
+
+
+@pytest.mark.parametrize(
+    "sparsity", [Fraction(2**25 - 1, 2**25), np.float64(1 - 2**-30)]
+)
+def test_sparse_init_exact_sparsity_below_one_keeps_one_connection(sparsity):
+    """Exact sparsity below 1 must keep one live weight even if it narrows to 1.
+
+    Non-builtin reals are stored as their float32 narrowing, so these values
+    just below 1 are stored as exactly 1.0. The keep-one-connection rule for
+    ``sparsity < 1`` must use the exact value, matching a builtin float with
+    the same magnitude, instead of returning an all-zero matrix.
+    """
+    weights = sparse_init(jr.key(0), (4, 5), sparsity=sparsity)
+
+    assert not bool(jnp.all(weights == 0))
+    nonzero_per_row = jnp.sum(weights != 0, axis=1)
+    chex.assert_trees_all_close(
+        nonzero_per_row, jnp.ones((4,), dtype=nonzero_per_row.dtype)
+    )
