@@ -759,8 +759,27 @@ def two_class_bayes_accuracy(mu0: Array, mu1: Array, dim_sigma: Array) -> float:
     ``Phi(delta / 2)`` with ``delta`` the Mahalanobis distance between the
     class means — the closed-form cross-check for the Monte-Carlo reference
     (applies to ``n_components=1`` geometries).
+
+    The class means and ``dim_sigma`` must be finite and ``dim_sigma``
+    strictly positive: a zero scale divides by zero while whitening, so a
+    separated dimension silently reported perfect accuracy (``1.0``) and a
+    coincident one silently reported ``nan``. Fail closed instead, as
+    :func:`bayes_predict` does for the same geometry.
     """
-    whitened = (jnp.asarray(mu0) - jnp.asarray(mu1)) / jnp.asarray(dim_sigma)
+    mu0_arr = jnp.asarray(mu0, dtype=jnp.float32)
+    mu1_arr = jnp.asarray(mu1, dtype=jnp.float32)
+    sigma = jnp.asarray(dim_sigma, dtype=jnp.float32)
+    if not bool(
+        jnp.all(jnp.isfinite(mu0_arr))
+        & jnp.all(jnp.isfinite(mu1_arr))
+        & jnp.all(jnp.isfinite(sigma))
+        & jnp.all(sigma > 0.0)
+    ):
+        raise ValueError(
+            "two-class Bayes accuracy requires finite class means and a "
+            "finite, strictly positive dim_sigma"
+        )
+    whitened = (mu0_arr - mu1_arr) / sigma
     delta = float(jnp.sqrt(jnp.sum(whitened * whitened)))
     return 0.5 * (1.0 + math.erf(delta / (2.0 * math.sqrt(2.0))))
 
