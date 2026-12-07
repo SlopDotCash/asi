@@ -17,6 +17,7 @@ from alberta_framework import (
     Autostep,
     AutostepGTDLambda,
     ObGD,
+    ObGDBounding,
     optimizer_from_config,
 )
 from alberta_framework.core.optimizers import TDIDBD, AutoTDIDBD
@@ -802,6 +803,80 @@ class TestAutostepGTDLambda:
         chex.assert_trees_all_close(result2.new_state.eligibility_traces, expected, atol=1e-6)
 
 
+    def test_bias_update_uses_accumulated_bias_eligibility(self):
+        """The bias is a weight on the constant feature, so it must use z_bias."""
+        optimizer = AutostepGTDLambda(
+            initial_step_size=0.01, meta_step_size=0.0, trace_decay=0.5
+        )
+        state = optimizer.init(feature_dim=1)
+        observation = jnp.array([1.0], dtype=jnp.float32)
+        error = jnp.array(1.0, dtype=jnp.float32)
+
+        first = optimizer.update(state, error, observation)
+        second = optimizer.update(first.new_state, error, observation)
+
+        assert float(second.new_state.bias_eligibility_trace) == pytest.approx(1.5)
+        assert float(second.bias_delta) == pytest.approx(0.015, rel=1e-6)
+        chex.assert_trees_all_close(second.bias_delta, second.weight_delta[0], rtol=1e-6)
+
+    def test_constant_feature_weight_and_bias_paths_stay_symmetric(self):
+        """With a constant unit feature, z_weight == z_bias must force exact
+        weight/bias symmetry through meta-gradient, normalizer, effective-step
+        normalization, and delta (review finding on 27e35f6f: with the bias
+        eligibility only post-multiplied onto the delta, nonzero meta
+        adaptation diverged the two step sizes).
+
+        A nonzero meta step size and a nontrivial error sequence are required
+        to exercise the meta paths; ``meta_step_size=0`` hides the mismatch.
+        """
+        optimizer = AutostepGTDLambda(
+            initial_step_size=0.2, meta_step_size=0.1, tau=100.0, trace_decay=0.8
+        )
+        state = optimizer.init(feature_dim=1)
+        observation = jnp.array([1.0], dtype=jnp.float32)
+
+        result = None
+        for error_value in (1.0, -0.2, 0.7):
+            result = optimizer.update(
+                state, jnp.asarray(error_value, dtype=jnp.float32), observation
+            )
+            state = result.new_state
+
+        assert result is not None
+        # The accumulated traces coincide on the constant feature...
+        assert float(state.eligibility_traces[0]) == pytest.approx(2.44, abs=1e-6)
+        assert float(state.bias_eligibility_trace) == pytest.approx(2.44, abs=1e-6)
+        # ...so every adapted quantity must coincide exactly.
+        assert float(state.step_sizes[0]) == float(state.bias_step_size)
+        chex.assert_trees_all_close(
+            result.bias_delta, result.weight_delta[0], rtol=0.0, atol=0.0
+        )
+
+    def test_bias_eligibility_enters_effective_step_normalization(self):
+        """z_bias must sit inside the joint overshoot normalization, not only
+        scale the final delta. With ``meta_step_size=0`` the deltas have a
+        closed form: after two steps with ``trace_decay=0.5`` and observation
+        2, ``z_weight = 3`` and ``z_bias = 1.5``, so
+        ``M = max(0.2*9 + 0.2*2.25, 1) = 2.25`` and the deltas are
+        ``alpha/M * delta * z``. The post-scale variant normalizes the bias
+        with the stale implicit feature 1 instead (M = 2.0) and cannot match.
+        """
+        optimizer = AutostepGTDLambda(
+            initial_step_size=0.2, meta_step_size=0.0, tau=100.0, trace_decay=0.5
+        )
+        state = optimizer.init(feature_dim=1)
+        observation = jnp.array([2.0], dtype=jnp.float32)
+
+        first = optimizer.update(state, jnp.asarray(1.0, dtype=jnp.float32), observation)
+        second = optimizer.update(
+            first.new_state, jnp.asarray(-0.2, dtype=jnp.float32), observation
+        )
+
+        assert float(second.new_state.eligibility_traces[0]) == pytest.approx(3.0)
+        assert float(second.new_state.bias_eligibility_trace) == pytest.approx(1.5)
+        assert float(second.weight_delta[0]) == pytest.approx(0.2 / 2.25 * -0.2 * 3.0, rel=1e-5)
+        assert float(second.bias_delta) == pytest.approx(0.2 / 2.25 * -0.2 * 1.5, rel=1e-5)
+
 class TestObGD:
     """Tests for the ObGD optimizer."""
 
@@ -955,6 +1030,49 @@ class TestObGD:
         assert bool(result.update_applied)
         chex.assert_trees_all_close(result.new_state.traces, observation)
         assert bool(jnp.isfinite(result.new_state.bias_trace))
+
+    def test_collapsed_infinite_bound_from_finite_inputs_commits_noop_step(self) -> None:
+        """When M overflows to +inf from finite inputs, alpha_eff collapses to 0 and commits."""
+        optimizer = ObGD(step_size=1.0, kappa=2.0)
+        state = optimizer.init(2)
+        observation = jnp.asarray([1e20, 1.0], dtype=jnp.float32)
+        result = optimizer.update(state, jnp.asarray(1e25, dtype=jnp.float32), observation)
+        assert bool(result.update_applied)
+        chex.assert_trees_all_close(result.weight_delta, jnp.zeros(2, dtype=jnp.float32))
+        assert float(result.bias_delta) == 0.0
+        assert float(result.metrics["effective_step_size"]) == 0.0
+        assert bool(jnp.isfinite(result.metrics["bounding_factor"]))
+        chex.assert_trees_all_close(result.new_state.traces, observation)
+
+    def test_zero_kappa_with_large_finite_error_and_traces_avoids_nan_and_overflow(
+        self,
+    ) -> None:
+        """kappa=0 must skip 0 * inf in M and reassociate alpha * error * z."""
+        optimizer = ObGD(step_size=1e-30, kappa=0.0)
+        state = optimizer.init(2)
+        observation = jnp.asarray([1e20, 1.0], dtype=jnp.float32)
+        result = optimizer.update(state, jnp.asarray(1e25, dtype=jnp.float32), observation)
+        assert bool(result.update_applied)
+        assert float(result.metrics["bounding_factor"]) == 0.0
+        np.testing.assert_allclose(
+            result.weight_delta,
+            jnp.asarray([1e15, 1e-5], dtype=jnp.float32),
+            rtol=1e-6,
+        )
+
+    def test_obgd_bounding_zero_kappa_with_overflowing_total_step_keeps_unit_scale(
+        self,
+    ) -> None:
+        """ObGDBounding(kappa=0.0) must not evaluate 0.0 * inf = NaN when L1 sum overflows."""
+        bounder = ObGDBounding(kappa=0.0)
+        steps = (jnp.asarray([2e38, 2e38], dtype=jnp.float32),)
+        bounded, scale = bounder.bound(
+            steps,
+            jnp.asarray(1.0, dtype=jnp.float32),
+            (jnp.zeros(2, dtype=jnp.float32),),
+        )
+        assert float(scale) == 1.0
+        chex.assert_trees_all_close(bounded[0], steps[0])
 
 
 class TestAdaptiveObGDBounding:

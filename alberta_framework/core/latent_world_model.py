@@ -118,6 +118,31 @@ def _saturating_int32_increment(value: Array) -> Array:
     return jnp.where(value < maximum, value + jnp.asarray(1, dtype=jnp.int32), maximum)
 
 
+def _reduction_safe_l2_norm(*values: Array) -> Array:
+    """Recover a representable joint norm when input-scale squaring overflows."""
+    direct_square_sum = jnp.asarray(0.0, dtype=jnp.float32)
+    maximum = jnp.asarray(0.0, dtype=jnp.float32)
+    inputs_finite = jnp.asarray(True, dtype=jnp.bool_)
+    for value in values:
+        direct_square_sum = direct_square_sum + jnp.sum(jnp.square(value))
+        maximum = jnp.maximum(
+            maximum,
+            jnp.max(jnp.abs(value), initial=jnp.asarray(0.0, dtype=jnp.float32)),
+        )
+        inputs_finite = inputs_finite & jnp.all(jnp.isfinite(value))
+    direct = jnp.sqrt(direct_square_sum)
+
+    mantissa, exponent = jnp.frexp(maximum)
+    safe_mantissa = jnp.where(maximum > 0.0, mantissa, 1.0)
+    scaled_square_sum = jnp.asarray(0.0, dtype=jnp.float32)
+    for value in values:
+        scaled = jnp.ldexp(value, -exponent) / safe_mantissa
+        scaled_square_sum = scaled_square_sum + jnp.sum(jnp.square(scaled))
+    recovered = maximum * jnp.sqrt(scaled_square_sum)
+    reduction_only_overflow = ~jnp.isfinite(direct) & inputs_finite
+    return jnp.where(reduction_only_overflow, recovered, direct)
+
+
 def _float32_operand(
     name: str,
     value: Array | float | int,
@@ -150,8 +175,15 @@ def _latent_direct_state_scalars(
     n_heads = latent_dim + 2
     head_input = hidden_sizes[-1] if hidden_sizes else input_dim
     head_parameters = n_heads * (head_input + 1)
+    # Params and traces are one copy each (2x); the LMS optimizer state adds
+    # one scalar step size per (weight, bias) pair: two per trunk layer and
+    # two per head. The +3 covers step_count plus the two step_words.
     learner_direct_scalars = (
-        2 * (trunk_parameters + head_parameters) + sum(hidden_sizes) + 3
+        2 * (trunk_parameters + head_parameters)
+        + sum(hidden_sizes)
+        + 2 * len(hidden_sizes)
+        + 2 * n_heads
+        + 3
     )
     outer_state_scalars = observation_dim * latent_dim + 3 * latent_dim + 4
     return learner_direct_scalars + outer_state_scalars
@@ -859,7 +891,7 @@ class LatentWorldModel:
         grads_finite = jnp.all(jnp.isfinite(grad_matrix)) & jnp.all(jnp.isfinite(grad_bias))
         gradient_norm = jnp.where(
             grads_finite,
-            jnp.sqrt(jnp.sum(grad_matrix**2) + jnp.sum(grad_bias**2)),
+            _reduction_safe_l2_norm(grad_matrix, grad_bias),
             jnp.asarray(0.0, dtype=jnp.float32),
         )
         step_size = jnp.asarray(config.encoder_step_size, dtype=jnp.float32)
@@ -1224,6 +1256,15 @@ def run_latent_world_model_learning_loop(
         _scan_fn,
         state,
         (obs_array, act_array, rew_array, discounts_array, next_obs_array),
+    )
+    # Scan materializes host-only lifecycle clocks as float32 leaves.
+    final_state = dataclasses.replace(  # type: ignore[type-var]
+        final_state,
+        learner_state=dataclasses.replace(  # type: ignore[type-var]
+            final_state.learner_state,
+            birth_timestamp=state.learner_state.birth_timestamp,
+            uptime_s=state.learner_state.uptime_s,
+        ),
     )
     return LatentWorldModelLearningResult(
         state=final_state,

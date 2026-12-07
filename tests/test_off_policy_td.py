@@ -202,6 +202,33 @@ def test_runtime_gamma_rejection_is_atomic_and_neutral(learner) -> None:
             assert bool(jnp.all(jnp.asarray(getattr(result, name)) == 0))
 
 
+@pytest.mark.parametrize(
+    "learner",
+    [
+        OffPolicyTDLinearLearner(step_size=0.1),
+        ETDLinearLearner(step_size=0.1),
+        GradientTDLinearLearner(step_size=0.1),
+    ],
+)
+def test_runtime_negative_rho_rejection_is_atomic_and_neutral(learner) -> None:
+    state = learner.init(1)
+    result = learner.update(
+        state,
+        jnp.asarray([1.0], dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+        jnp.asarray([2.0], dtype=jnp.float32),
+        jnp.asarray(0.5, dtype=jnp.float32),
+        jnp.asarray(-0.25, dtype=jnp.float32),
+    )
+    chex.assert_trees_all_equal(result.state, state)
+    assert not bool(result.update_applied)
+    for name in ("prediction", "td_error", "metrics"):
+        assert bool(jnp.all(jnp.asarray(getattr(result, name)) == 0))
+    for name in ("rho_clipped", "follow_on_trace", "emphasis"):
+        if hasattr(result, name):
+            assert bool(jnp.all(jnp.asarray(getattr(result, name)) == 0))
+
+
 def test_etd_runtime_negative_interest_rejection_is_atomic_and_neutral() -> None:
     learner = ETDLinearLearner(step_size=0.1, trace_decay=0.5)
     state = learner.init(1)
@@ -219,6 +246,36 @@ def test_etd_runtime_negative_interest_rejection_is_atomic_and_neutral() -> None
     assert not bool(result.update_applied)
     for name in ("prediction", "td_error", "follow_on_trace", "emphasis", "metrics"):
         assert bool(jnp.all(jnp.asarray(getattr(result, name)) == 0))
+
+
+@pytest.mark.parametrize(
+    "learner",
+    [
+        OffPolicyTDLinearLearner(step_size=0.1),
+        ETDLinearLearner(step_size=0.1),
+        GradientTDLinearLearner(step_size=0.1),
+    ],
+)
+@pytest.mark.parametrize(
+    "rho",
+    [
+        -math.nextafter(0.0, 1.0),
+        -Fraction(1, 2**200),
+    ],
+)
+def test_update_rejects_exact_host_negative_rho_before_float32_narrowing(
+    learner, rho: object
+) -> None:
+    state = learner.init(1)
+    with pytest.raises(ValueError, match="rho"):
+        learner.update(
+            state,
+            jnp.asarray([1.0], dtype=jnp.float32),
+            jnp.asarray(1.0, dtype=jnp.float32),
+            jnp.asarray([2.0], dtype=jnp.float32),
+            jnp.asarray(0.5, dtype=jnp.float32),
+            rho,
+        )
 
 
 @pytest.mark.parametrize(
@@ -980,6 +1037,91 @@ class TestInfiniteRewardDoesNotPoisonWeights:
             post_terminal.state.follow_on_trace, fresh.state.follow_on_trace
         )
 
+    def test_off_policy_td_terminal_step_clears_stored_traces(self) -> None:
+        learner = OffPolicyTDLinearLearner(step_size=0.05, trace_decay=0.5)
+        zero = jnp.zeros(2, dtype=jnp.float32)
+        fresh = learner.update(
+            learner.init(2),
+            jnp.array([0.0, 1.0], dtype=jnp.float32),
+            jnp.array(0.0, dtype=jnp.float32),
+            zero,
+            jnp.array(0.9, dtype=jnp.float32),
+            jnp.array(1.0, dtype=jnp.float32),
+        )
+        terminal = learner.update(
+            fresh.state,
+            jnp.array([1.0, 0.0], dtype=jnp.float32),
+            jnp.array(1.0, dtype=jnp.float32),
+            zero,
+            jnp.array(0.0, dtype=jnp.float32),
+            jnp.array(1.0, dtype=jnp.float32),
+        )
+        chex.assert_trees_all_close(terminal.state.eligibility_traces, zero)
+        assert float(terminal.state.bias_eligibility_trace) == 0.0
+        # The terminal step's own weight update does not change: the stored
+        # traces are cleared, the applied update still uses the live trace.
+        chex.assert_trees_all_close(
+            terminal.state.weights, jnp.array([0.05, 0.0225], dtype=jnp.float32)
+        )
+        chex.assert_trees_all_close(terminal.state.bias, jnp.asarray(0.0725, dtype=jnp.float32))
+        post_terminal = learner.update(
+            terminal.state,
+            jnp.array([0.0, 1.0], dtype=jnp.float32),
+            jnp.array(0.0, dtype=jnp.float32),
+            zero,
+            jnp.array(0.9, dtype=jnp.float32),
+            jnp.array(1.0, dtype=jnp.float32),
+        )
+        chex.assert_trees_all_close(
+            post_terminal.state.eligibility_traces, fresh.state.eligibility_traces
+        )
+        chex.assert_trees_all_close(
+            post_terminal.state.bias_eligibility_trace,
+            fresh.state.bias_eligibility_trace,
+        )
+
+    def test_gradient_td_terminal_step_clears_stored_traces(self) -> None:
+        learner = GradientTDLinearLearner(step_size=0.1, secondary_step_size=0.01, trace_decay=0.5)
+        zero = jnp.zeros(2, dtype=jnp.float32)
+        fresh = learner.update(
+            learner.init(2),
+            jnp.array([0.0, 1.0], dtype=jnp.float32),
+            jnp.array(0.0, dtype=jnp.float32),
+            zero,
+            jnp.array(0.9, dtype=jnp.float32),
+            jnp.array(1.0, dtype=jnp.float32),
+        )
+        terminal = learner.update(
+            fresh.state,
+            jnp.array([1.0, 0.0], dtype=jnp.float32),
+            jnp.array(1.0, dtype=jnp.float32),
+            zero,
+            jnp.array(0.0, dtype=jnp.float32),
+            jnp.array(1.0, dtype=jnp.float32),
+        )
+        chex.assert_trees_all_close(
+            terminal.state.eligibility_traces, jnp.zeros(3, dtype=jnp.float32)
+        )
+        # The terminal step's own weight updates do not change.
+        chex.assert_trees_all_close(
+            terminal.state.weights, jnp.array([0.1, 0.045, 0.145], dtype=jnp.float32)
+        )
+        chex.assert_trees_all_close(
+            terminal.state.secondary_weights,
+            jnp.array([0.01, 0.0045, 0.0145], dtype=jnp.float32),
+        )
+        post_terminal = learner.update(
+            terminal.state,
+            jnp.array([0.0, 1.0], dtype=jnp.float32),
+            jnp.array(0.0, dtype=jnp.float32),
+            zero,
+            jnp.array(0.9, dtype=jnp.float32),
+            jnp.array(1.0, dtype=jnp.float32),
+        )
+        chex.assert_trees_all_close(
+            post_terminal.state.eligibility_traces, fresh.state.eligibility_traces
+        )
+
     def test_gradient_td(self) -> None:
         learner = GradientTDLinearLearner(step_size=0.1)
         state = learner.init(2)
@@ -1491,3 +1633,98 @@ class TestTraceDiscountUsesPriorTransition:
             jnp.array([0.09, 0.1, 0.19], dtype=jnp.float32),
             atol=1e-6,
         )
+
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_gradient_scan_preserves_initialized_host_clocks(reject: bool) -> None:
+    learner = GradientTDLinearLearner()
+    initial = learner.init(2)
+    observations = jnp.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=jnp.float32)
+    rewards = jnp.full((2,), jnp.nan if reject else 1.0, dtype=jnp.float32)
+    current = initial
+    for batch in range(2):
+        result = run_gradient_td_learning_loop(
+            learner, current, observations, rewards, observations,
+            jnp.zeros(2, dtype=jnp.float32), jnp.ones(2, dtype=jnp.float32),
+        )
+        assert type(result.state.birth_timestamp) is float
+        assert result.state.birth_timestamp == initial.birth_timestamp
+        assert type(result.state.uptime_s) is float
+        assert result.state.uptime_s >= current.uptime_s
+        assert int(result.state.step_count) == (0 if reject else 2 * (batch + 1))
+        assert bool(jnp.all(result.updates_applied == (not reject)))
+        current = result.state
+
+
+def test_gradient_td_zero_secondary_step_size_skips_overflowed_secondary_dot_phi() -> None:
+    fmax = jnp.finfo(jnp.float32).max
+    learner = GradientTDLinearLearner(step_size=0.01, secondary_step_size=0.0)
+    state = learner.init(2).replace(
+        weights=jnp.array([0.0, 0.0, float(fmax)], dtype=jnp.float32),
+        secondary_weights=jnp.array([float(fmax), 0.0, float(fmax)], dtype=jnp.float32),
+    )
+    result = learner.update(
+        state,
+        jnp.array([1.0, 0.0], dtype=jnp.float32),
+        jnp.asarray(fmax, dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    chex.assert_trees_all_equal(result.state.secondary_weights, state.secondary_weights)
+
+
+@pytest.mark.parametrize(
+    "learner_type",
+    [OffPolicyTDLinearLearner, ETDLinearLearner, GradientTDLinearLearner],
+)
+def test_terminal_zero_td_error_skips_overflowed_trace_product(learner_type) -> None:
+    learner = learner_type(step_size=0.1, trace_decay=1.0)
+    initial = learner.init(2)
+    state = initial.replace(
+        eligibility_traces=jnp.full_like(initial.eligibility_traces, 3e38),
+        previous_gamma=jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    result = learner.update(
+        state,
+        jnp.array([3e38, 0.0], dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    chex.assert_trees_all_equal(result.state.weights, state.weights)
+    chex.assert_trees_all_equal(
+        result.state.eligibility_traces, jnp.zeros_like(state.eligibility_traces)
+    )
+
+
+def test_gradient_td_scales_td_error_by_step_size_before_trace_product() -> None:
+    learner = GradientTDLinearLearner(
+        step_size=1e-25, secondary_step_size=1e-25, trace_decay=1.0
+    )
+    initial = learner.init(2)
+    state = initial.replace(
+        eligibility_traces=jnp.full_like(initial.eligibility_traces, 1e25),
+        previous_gamma=jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    result = learner.update(
+        state,
+        jnp.zeros(2, dtype=jnp.float32),
+        jnp.asarray(1e15, dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    chex.assert_trees_all_close(
+        result.state.weights,
+        jnp.full_like(initial.weights, 1e15),
+    )
+

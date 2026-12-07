@@ -1093,7 +1093,12 @@ class FixedBudgetFeatureLearner:
         random_w = self._init_scale * noise / dim_scale
         random_b = jnp.array(0.0, dtype=jnp.float32)
 
-        parent_logits = jnp.log(utilities + 1e-3)
+        # Utilities are a non-negative EMA on the public path, but a restored
+        # or hand-built state can carry negative values; log() of those is
+        # NaN and categorical sampling over NaN logits silently collapses
+        # to slot 0 for every key. Clamp first, matching the compositional
+        # learner's log(maximum(utility_scores, 1e-6)) parent logits.
+        parent_logits = jnp.log(jnp.maximum(utilities, 0.0) + 1e-3)
         parent_idx = jr.categorical(key_parent, parent_logits).astype(jnp.int32)
         parent_w = active_weights[parent_idx]
         parent_b = active_biases[parent_idx]
@@ -1989,7 +1994,13 @@ def run_feature_discovery_arrays(
     if not isinstance(metrics, jax.core.Tracer):
         metrics.block_until_ready()
     elapsed = time.time() - t0
-    final_state = final_state.replace(uptime_s=final_state.uptime_s + elapsed)  # type: ignore[attr-defined]
+    # The scan carries host clocks through the traced update and narrows them
+    # to float32. Restore the incoming Python values and add this scan's time
+    # to the host uptime base.
+    final_state = final_state.replace(  # type: ignore[attr-defined]
+        birth_timestamp=state.birth_timestamp,
+        uptime_s=state.uptime_s + elapsed,
+    )
     return FeatureDiscoveryLearningResult(
         state=final_state,
         metrics=metrics,
@@ -2030,7 +2041,12 @@ def run_feature_discovery_loop(
     if not isinstance(metrics, jax.core.Tracer):
         metrics.block_until_ready()
     elapsed = time.time() - t0
-    final_state = final_state.replace(uptime_s=final_state.uptime_s + elapsed)  # type: ignore[attr-defined]
+    # Restore the incoming host clocks narrowed by the scan, as in
+    # run_feature_discovery_arrays.
+    final_state = final_state.replace(  # type: ignore[attr-defined]
+        birth_timestamp=learner_state.birth_timestamp,
+        uptime_s=learner_state.uptime_s + elapsed,
+    )
     return FeatureDiscoveryLearningResult(
         state=final_state,
         metrics=metrics,

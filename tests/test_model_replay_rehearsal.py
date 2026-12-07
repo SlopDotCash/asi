@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import jax
 import jax.numpy as jnp
 import jax.random as jr
+import pytest
 from jax import tree_util
 
 from alberta_framework.core.dual_replay import DualReplayConfig
@@ -112,6 +116,35 @@ def test_default_checkpoint_template_ignores_the_ambient_prng_default(
     )
 
 
+def _tampered_checkpoint(
+    tmp_path: Path,
+    tamper: Callable[[dict[str, Any]], None],
+) -> Path:
+    rehearsal = _rehearsal("scalar_index")
+    path = tmp_path / "model_replay"
+    save_model_replay_rehearsal_checkpoint(
+        rehearsal, rehearsal.init(jr.key(7, impl="threefry2x32")), path
+    )
+    metadata_path = path / "metadata" / "metadata"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    tamper(metadata)
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    return path
+
+
+def test_checkpoint_rejects_float_aliased_resource_budget(tmp_path: Path) -> None:
+    """The undigested budget must keep its integer scalars, as sibling loaders do."""
+
+    def tamper(metadata: dict[str, Any]) -> None:
+        budget = metadata["resource_budget"]
+        budget["persistent_state_bytes"] = float(budget["persistent_state_bytes"])
+
+    path = _tampered_checkpoint(tmp_path, tamper)
+
+    with pytest.raises(ValueError, match="resource budget"):
+        load_model_replay_rehearsal_checkpoint(path)
+
+
 def _event(
     *, observation: jnp.ndarray, action: int, next_observation: jnp.ndarray
 ) -> RealModelReplayEvent:
@@ -195,13 +228,18 @@ def test_both_action_encodings_run_equivalent_real_rehearsal_transactions() -> N
                 atol=1e-7,
             )
         )
+        # The lifecycle ``birth_timestamp`` leaves are host wall-clock values read at
+        # construction, not learned from the event stream: they keep microsecond
+        # resolution under ``JAX_ENABLE_X64=1`` and so differ between separately
+        # built compositions. Everything learned must still match bit for bit.
         assert all(
             bool(jnp.array_equal(scalar_leaf, one_hot_leaf))
-            for scalar_leaf, one_hot_leaf in zip(
-                tree_util.tree_leaves(scalar_state.ensemble_state),
-                tree_util.tree_leaves(one_hot_state.ensemble_state),
+            for (scalar_path, scalar_leaf), (one_hot_path, one_hot_leaf) in zip(
+                tree_util.tree_leaves_with_path(scalar_state.ensemble_state),
+                tree_util.tree_leaves_with_path(one_hot_state.ensemble_state),
                 strict=True,
             )
+            if getattr(scalar_path[-1], "name", None) != "birth_timestamp"
         )
 
     # The real dispatcher committed genuinely different storage layouts while

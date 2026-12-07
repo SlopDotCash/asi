@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+import alberta_framework.core.resource_manager as resource_manager_module
 from alberta_framework import (
     GeneratorMetaResourceManager,
     LearnedResourceManager,
@@ -542,6 +543,27 @@ class TestGeneratorMetaResourceManager:
         assert float(decision.candidate_min_age_multiplier) == pytest.approx(1.5)
         assert float(decision.imprint_scale) == pytest.approx(0.0)
 
+    def test_select_samples_from_the_exact_reported_allocation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        manager = self._manager()
+        state = manager.init().replace(
+            log_weights=jnp.asarray([[0.0, -200.0]], dtype=jnp.float32)
+        )
+        captured: dict[str, jax.Array] = {}
+
+        def capture_categorical(key: jax.Array, logits: jax.Array) -> jax.Array:
+            del key
+            captured["logits"] = logits
+            return jnp.argmax(logits).astype(jnp.int32)
+
+        monkeypatch.setattr(resource_manager_module.jr, "categorical", capture_categorical)
+        decision = manager._select_jit.__wrapped__(manager, state, jr.key(0))
+
+        sampled_distribution = jax.nn.softmax(captured["logits"])
+        assert float(decision.weights[1]) == 0.0
+        np.testing.assert_array_equal(sampled_distribution, decision.weights)
+
     @pytest.mark.parametrize(
         "key",
         [jr.PRNGKey(1), jr.key(1, impl="rbg")],
@@ -902,6 +924,67 @@ def test_learned_resource_manager_masked_baseline_centers_across_extreme_gaps() 
         assert jnp.allclose(result.advantages[2], -1.0, atol=1e-4)
 
 
+@pytest.mark.parametrize("offset", [float(np.finfo(np.float32).max), 2e38, -2e38, 0.0])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_learned_resource_manager_finite_logit_centering(
+    offset: float, compiled: bool
+) -> None:
+    manager = LearnedResourceManager(n_actions=4, discount=1.0)
+    state = dataclasses.replace(
+        manager.init(), log_weights=jnp.full((1, 4), offset, dtype=jnp.float32)
+    )
+    update = jax.jit(manager.update) if compiled else manager.update
+    result = update(state, jnp.ones(4, dtype=jnp.float32))
+    assert bool(result.update_applied)
+    assert int(result.state.step_count) == 1
+    np.testing.assert_allclose(result.state.log_weights, 0.0, atol=1e-6)
+    np.testing.assert_allclose(manager.weights(result.state), 0.25, atol=1e-6)
+
+
+def _uniform_generator_manager(count: int, **overrides: object) -> GeneratorMetaResourceManager:
+    kwargs: dict[str, object] = {
+        "policy_names": tuple(f"p{index}" for index in range(count)),
+        "op_ids": tuple(range(count)),
+        "parent_modes": (0,) * count,
+        "replacement_multipliers": (1.0,) * count,
+        "promotion_margin_multipliers": (1.0,) * count,
+        "candidate_min_age_multipliers": (1.0,) * count,
+        "imprint_scales": (0.0,) * count,
+    }
+    kwargs.update(overrides)
+    return GeneratorMetaResourceManager(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("offset", [float(np.finfo(np.float32).max), 2e38, -2e38, 0.0])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_generator_resource_manager_finite_logit_centering(offset: float, compiled: bool) -> None:
+    manager = _uniform_generator_manager(4, discount=1.0)
+    state = manager.init().replace(  # type: ignore[attr-defined]
+        log_weights=jnp.full((1, 4), offset, dtype=jnp.float32)
+    )
+    update = jax.jit(manager.update) if compiled else manager.update
+    result = update(state, jnp.ones(4, dtype=jnp.float32))
+    assert bool(result.update_applied)
+    assert int(result.state.step_count) == 1
+    np.testing.assert_allclose(result.state.log_weights, 0.0, atol=1e-6)
+    np.testing.assert_allclose(manager.weights(result.state), 0.25, atol=1e-6)
+
+
+def test_generator_resource_manager_centers_a_fresh_overflowing_logit_row() -> None:
+    # A valid learning rate turns clipped advantages into finite logits whose
+    # float32 sum overflows on the first update from init().
+    manager = _uniform_generator_manager(4, learning_rate=3e37, exploration=0.0)
+    rewards = jnp.asarray([10.0, 10.0, -10.0, -10.0], dtype=jnp.float32)
+
+    result = manager.update(manager.init(), rewards)
+
+    assert bool(result.update_applied)
+    assert int(result.state.step_count) == 1
+    np.testing.assert_array_equal(result.advantages, [10.0, 10.0, -10.0, -10.0])
+    assert bool(jnp.all(jnp.isfinite(result.state.log_weights)))
+    np.testing.assert_allclose(manager.weights(result.state), [0.5, 0.5, 0.0, 0.0], atol=1e-6)
+
+
 def test_learned_resource_manager_preserves_finite_extreme_convex_baseline() -> None:
     manager = LearnedResourceManager(
         n_actions=20,
@@ -963,4 +1046,3 @@ def test_generator_resource_manager_preserves_finite_extreme_convex_baseline() -
     np.testing.assert_array_equal(result.advantages[:19], 0.0)
     np.testing.assert_array_equal(result.advantages[19], -10.0)
     assert float(manager.weights(result.state)[19]) < float(manager.weights(state)[19])
-

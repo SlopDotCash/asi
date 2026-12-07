@@ -260,7 +260,7 @@ def test_future_utility_normalization_preserves_finite_weighted_second_moment(
 
 
 @pytest.mark.parametrize("compiled", [False, True])
-@pytest.mark.parametrize("magnitude", [1.0e30, 1.0e38])
+@pytest.mark.parametrize("magnitude", [1.0e30, 1.0e38, 3.4e38])
 def test_future_utility_normalization_preserves_unrepresentable_second_moment(
     magnitude: float,
     compiled: bool,
@@ -780,3 +780,188 @@ def test_loss_reduction_does_not_overflow_expanded_products(
         np.testing.assert_array_equal(
             result.error_trace, [error, 0.0] if representable else [0.0, 0.0]
         )
+
+
+@pytest.mark.parametrize(
+    ("signal_shape", "second_moment_shape"),
+    [((3,), (1,)), ((1,), (3,)), ((3,), ()), ((3,), (3, 1))],
+)
+def test_normalization_rejects_second_moment_broadcast(
+    signal_shape: tuple[int, ...],
+    second_moment_shape: tuple[int, ...],
+) -> None:
+    with pytest.raises(ValueError, match="second_moment must match signal exactly"):
+        normalize_future_utility_signal(
+            jnp.ones(signal_shape, dtype=jnp.float32),
+            jnp.ones(signal_shape, dtype=jnp.int32),
+            jnp.zeros(second_moment_shape, dtype=jnp.float32),
+            0.9,
+            0.99,
+            "uncertainty",
+        )
+
+
+def test_normalization_rejects_mismatched_ages() -> None:
+    with pytest.raises(ValueError, match="ages must match signal exactly"):
+        normalize_future_utility_signal(
+            jnp.ones(3, dtype=jnp.float32),
+            jnp.ones(2, dtype=jnp.int32),
+            jnp.zeros(3, dtype=jnp.float32),
+            0.9,
+            0.99,
+            "uncertainty",
+        )
+
+
+@pytest.mark.parametrize("ages_shape", [(1,), (3, 1), ()])
+def test_bias_correction_rejects_age_broadcast(ages_shape: tuple[int, ...]) -> None:
+    with pytest.raises(ValueError, match="ages must match utilities exactly"):
+        bias_correct_future_utility(
+            jnp.ones(3, dtype=jnp.float32),
+            jnp.ones(ages_shape, dtype=jnp.int32),
+            0.9,
+            "age",
+        )
+
+
+@pytest.mark.parametrize("mode", ["bogus", "", "AGE"])
+def test_utility_helpers_reject_unknown_modes(mode: str) -> None:
+    signal = jnp.ones(3, dtype=jnp.float32)
+    ages = jnp.ones(3, dtype=jnp.int32)
+    with pytest.raises(ValueError, match="mode must be one of"):
+        normalize_future_utility_signal(signal, ages, jnp.zeros(3), 0.9, 0.99, mode)
+    with pytest.raises(ValueError, match="mode must be one of"):
+        bias_correct_future_utility(signal, ages, 0.9, mode)
+
+
+@pytest.mark.parametrize("decay", [float("nan"), float("inf"), -0.5, 1.0, 1.5, True, "0.9"])
+def test_utility_helpers_reject_host_decays_outside_ema_domain(decay: object) -> None:
+    signal = jnp.ones(3, dtype=jnp.float32)
+    ages = jnp.ones(3, dtype=jnp.int32)
+    with pytest.raises(ValueError, match="moment_decay must narrow"):
+        normalize_future_utility_signal(
+            signal,
+            ages,
+            jnp.zeros(3),
+            decay,  # type: ignore[arg-type]
+            0.99,
+            "uncertainty",
+        )
+    with pytest.raises(ValueError, match="utility_decay must narrow"):
+        bias_correct_future_utility(
+            signal,
+            ages,
+            decay,  # type: ignore[arg-type]
+            "age",
+        )
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("decay", [float("nan"), float("inf"), -0.5, 1.0, 1.5])
+def test_utility_helpers_expose_device_decays_outside_ema_domain(
+    decay: float,
+    compiled: bool,
+) -> None:
+    signal = jnp.ones(2, dtype=jnp.float32)
+    ages = jnp.ones(2, dtype=jnp.int32)
+
+    def normalize(value: jax.Array) -> tuple[jax.Array, jax.Array]:
+        return normalize_future_utility_signal(
+            signal, ages, jnp.zeros(2), value, 0.99, "uncertainty"
+        )
+
+    def correct(value: jax.Array) -> jax.Array:
+        return bias_correct_future_utility(signal, ages, value, "age")
+
+    decay_array = jnp.asarray(decay, dtype=jnp.float32)
+    normalized, second = (jax.jit(normalize) if compiled else normalize)(decay_array)
+    corrected = (jax.jit(correct) if compiled else correct)(decay_array)
+
+    assert bool(jnp.all(jnp.isnan(normalized)))
+    assert bool(jnp.all(jnp.isnan(second)))
+    assert bool(jnp.all(jnp.isnan(corrected)))
+
+
+def test_utility_helpers_reject_non_scalar_decays() -> None:
+    signal = jnp.ones(2, dtype=jnp.float32)
+    ages = jnp.ones(2, dtype=jnp.int32)
+    decay = jnp.full(2, 0.9, dtype=jnp.float32)
+    with pytest.raises(ValueError, match="moment_decay must be a scalar"):
+        normalize_future_utility_signal(signal, ages, jnp.zeros(2), decay, 0.99, "uncertainty")
+    with pytest.raises(ValueError, match="utility_decay must be a scalar"):
+        bias_correct_future_utility(signal, ages, decay, "age")
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("half_life", [3.0e7, 1.0e20])
+def test_trace_decay_from_half_life_keeps_large_finite_half_lives_below_one(
+    half_life: float,
+    compiled: bool,
+) -> None:
+    fn = jax.jit(trace_decay_from_half_life) if compiled else trace_decay_from_half_life
+    decay = fn(jnp.asarray(half_life, dtype=jnp.float32) if compiled else half_life)
+    expected = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    assert float(decay) == expected
+    assert float(decay) < 1.0
+
+    learner = FixedBudgetFeatureLearner(
+        n_features=2,
+        n_tasks=1,
+        future_utility_trace_decay=float(decay),
+    )
+    assert learner.to_config()["future_utility_trace_decay"] == expected
+
+    normalized, second = normalize_future_utility_signal(
+        jnp.ones(2, dtype=jnp.float32),
+        jnp.ones(2, dtype=jnp.int32),
+        jnp.zeros(2, dtype=jnp.float32),
+        decay,
+        decay,
+        "uncertainty",
+    )
+    chex.assert_tree_all_finite(normalized)
+    chex.assert_tree_all_finite(second)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_one_step_loss_reduction_avoids_feature_square_overflow_and_zero_times_inf(
+    compiled: bool,
+) -> None:
+    estimate = (
+        jax.jit(one_step_output_loss_reduction_with_diagnostics)
+        if compiled
+        else one_step_output_loss_reduction_with_diagnostics
+    )
+    large_feature = np.float32(1.9e19)
+    with np.errstate(over="ignore"):
+        assert not np.isfinite(large_feature * large_feature)
+
+    zero_error_result = estimate(
+        errors=jnp.array([0.0, 1.0], dtype=jnp.float32),
+        feature_values=jnp.array([large_feature, 1.0], dtype=jnp.float32),
+        active_mask=jnp.array([True, True]),
+        step_size_output=2.0e-38,
+        active_count=10.0,
+    )
+    assert bool(zero_error_result.update_applied)
+    chex.assert_tree_all_finite(zero_error_result.reductions)
+    assert float(zero_error_result.reductions[0, 0]) == 0.0
+
+    expected_dw = (np.float64(np.float32(2.0e-38)) * np.float64(large_feature)) / 10.0
+    expected_dy = expected_dw * np.float64(large_feature)
+    expected_red = expected_dy * (1.0 - 0.5 * expected_dy)
+    np.testing.assert_allclose(
+        zero_error_result.reductions[1, 0], expected_red, rtol=2e-6, atol=0.0
+    )
+
+    zero_step_result = estimate(
+        errors=jnp.array([1.0], dtype=jnp.float32),
+        feature_values=jnp.array([large_feature], dtype=jnp.float32),
+        active_mask=jnp.array([True]),
+        step_size_output=0.0,
+        active_count=1.0,
+    )
+    assert bool(zero_step_result.update_applied)
+    np.testing.assert_array_equal(
+        zero_step_result.reductions, np.zeros((1, 1), dtype=np.float32)
+    )
