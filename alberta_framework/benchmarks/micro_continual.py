@@ -536,6 +536,10 @@ def _require_finite_geometry(component_means: Array, dim_sigma: Array) -> None:
         & jnp.all(jnp.isfinite(dim_sigma))
     ):
         raise ValueError("micro stream geometry must remain finite in float32")
+    if not bool(jnp.all(dim_sigma > 0.0)):
+        raise ValueError(
+            "micro stream geometry dim_sigma must be strictly positive in float32"
+        )
 
 
 @dataclass(frozen=True)

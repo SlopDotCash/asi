@@ -586,6 +586,26 @@ class TestGenerator:
         with pytest.raises(ValueError, match="geometry must remain finite"):
             bayes_reference(config, seed=2, n_samples=1)
 
+    def test_zero_sigma_geometry_fails_before_materializing_degenerate_stream(self):
+        # spectrum_decades=100 flushes most of the log-spaced scale spectrum
+        # past the float32 range, so dim_sigma is exactly zero on those dims
+        # and the materialized stream is degenerate (exact-zero observations
+        # on every flushed dimension). Fail closed at the generation boundary
+        # instead of handing a zero-sigma geometry to downstream consumers.
+        config = tiny(
+            "input_permutation",
+            dim=8,
+            n_classes=2,
+            n_components=1,
+            component_sparsity=1,
+            spectrum_decades=100.0,
+        )
+
+        with pytest.raises(ValueError, match="dim_sigma must be strictly positive"):
+            generate_stream(config, seed=2)
+        with pytest.raises(ValueError, match="dim_sigma must be strictly positive"):
+            bayes_reference(config, seed=2, n_samples=1)
+
     def test_deterministic_per_seed(self):
         a = generate_stream(TINY, seed=0)
         b = generate_stream(TINY, seed=0)
