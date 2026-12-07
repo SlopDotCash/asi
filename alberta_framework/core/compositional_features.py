@@ -219,12 +219,12 @@ def _compositional_update_working_set_bytes(
         candidate_count,
         generator_resource_contexts,
     )
-    # Host update calls preserve Python-float birth/uptime leaves (zero JAX
-    # array bytes) on both source and returned states.  The remaining bytes
-    # are predictions/errors, metrics, two slot ids, applied flag, plus the
-    # published curation-trace banks that ride with one update result.
+    # Traced updates materialize two float32 clock scalars in both source
+    # and proposed state, even though host calls return Python-float clocks.
+    # The remaining bytes cover predictions/errors, metrics, two slot ids,
+    # the applied flag, and the returned curation-trace banks.
     result_extras = (
-        227 + 31 * n_features + 8 * n_tasks + 32 * candidate_count
+        243 + 31 * n_features + 8 * n_tasks + 32 * candidate_count
     )
     return 2 * persist_bytes + result_extras
 
