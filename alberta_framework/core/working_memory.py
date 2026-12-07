@@ -585,7 +585,8 @@ class WorkingMemoryFeaturizer:
         use_exponent_div = temperature > jnp.asarray(
             1.0 / _FLOAT32_MIN_NORMAL, dtype=jnp.float32
         )
-        return jax.nn.sigmoid(jnp.where(use_exponent_div, exponent_logit, direct_logit))
+        gate = jax.nn.sigmoid(jnp.where(use_exponent_div, exponent_logit, direct_logit))
+        return jnp.where(endpoints_finite, gate, 0.0)
 
     @staticmethod
     def _update_trace_bank(
