@@ -1219,8 +1219,60 @@ def update_keyboard_chord_learner(
 # ---------------------------------------------------------------------------
 
 
+def _exact_l1_normalize_small_magnitudes(bits: Array, magnitudes: Array) -> Array:
+    """L1-normalize a finite vector whose largest entry is below 2**-102.
+
+    XLA:CPU flushes subnormal float32 inputs and results to zero, so the
+    direct sum and the frexp-scaled fallback below both collapse such a
+    vector to all zeros even though its direction is well defined. Work
+    from the exact bit patterns instead: every finite entry is an integer
+    mantissa times a power of two, so shifting the mantissas to one shared
+    exponent and dividing in float32 recovers the direction without ever
+    rounding a subnormal through float arithmetic. Entries more than 2**30
+    below the largest exponent contribute nothing at float32 precision and
+    are dropped by the shift clamp. Callers must only use this path for
+    finite vectors; infinite or NaN entries keep their float32 bit patterns
+    here and must stay on the float path.
+    """
+    exponent_fields = jnp.right_shift(magnitudes, jnp.uint32(23)) & jnp.uint32(0xFF)
+    fractions = magnitudes & jnp.uint32(0x7FFFFF)
+    is_normal = exponent_fields > jnp.uint32(0)
+    mantissas = jnp.where(is_normal, fractions | jnp.uint32(0x800000), fractions).astype(jnp.int32)
+    exponents = jnp.where(is_normal, exponent_fields.astype(jnp.int32) - 150, jnp.int32(-149))
+    max_exponent = jnp.max(exponents)
+    shifts = jnp.clip(max_exponent - exponents, 0, 30).astype(jnp.int32)
+    scaled = jnp.right_shift(mantissas, shifts)
+    # Accumulate in float32: the scaled mantissas are exact small integers,
+    # and an int32 sum could overflow for a long vector.
+    total = jnp.sum(scaled.astype(jnp.float32))
+    safe_total = jnp.where(total > 0.0, total, jnp.ones_like(total))
+    signs = jnp.where(
+        (bits & jnp.uint32(0x80000000)) != jnp.uint32(0),
+        jnp.float32(-1.0),
+        jnp.float32(1.0),
+    )
+    return signs * (scaled.astype(jnp.float32) / safe_total)
+
+
 def _normalize_keyboard_vector(keyboard_vector: Array) -> Array:
     """L1-normalize without rejecting finite vectors whose sum overflows."""
+
+    bits = jax.lax.bitcast_convert_type(keyboard_vector, jnp.uint32)
+    magnitudes = bits & jnp.uint32(0x7FFFFFFF)
+    max_magnitude = jnp.max(magnitudes)
+    max_exponent_field = jnp.right_shift(max_magnitude, jnp.uint32(23)) & jnp.uint32(0xFF)
+    # A subnormal entry can still carry up to a third of the L1 mass when
+    # the largest entry is barely normal, and every float32 reduction in
+    # this function flushes subnormal inputs to zero on XLA:CPU. Below
+    # 2**-102 a subnormal entry is within float32 reach of the largest
+    # entry, so normalize those vectors exactly from their bit patterns.
+    # Larger vectors keep the established float32 paths bit-for-bit.
+    use_exact = (
+        (max_exponent_field < jnp.uint32(255))
+        & (max_magnitude != jnp.uint32(0))
+        & (max_exponent_field <= jnp.uint32(24))
+    )
+    exact = _exact_l1_normalize_small_magnitudes(bits, magnitudes)
 
     direct_l1 = jnp.sum(jnp.abs(keyboard_vector))
     # Divide by the exact L1 sum. The old ``+ 1e-8`` guard shrank small
@@ -1249,7 +1301,8 @@ def _normalize_keyboard_vector(keyboard_vector: Array) -> Array:
         & jnp.all(jnp.isfinite(direct))
         & ((max_abs == 0.0) | jnp.any(direct != 0.0))
     )
-    return jnp.where(direct_valid, direct, stable)
+    float_result = jnp.where(direct_valid, direct, stable)
+    return jnp.where(use_exact, exact, float_result)
 
 
 def keyboard_q_values(
@@ -2335,11 +2388,18 @@ class OaKAgent:
         observation_valid = jnp.asarray(
             observation_static_contract_valid, dtype=jnp.bool_
         ) & jnp.all(jnp.isfinite(observation))
-        chord_max = jnp.max(jnp.abs(chord))
+        # jnp.max flushes subnormal magnitudes to zero on XLA:CPU, so a
+        # finite chord with positive L1 norm would fail this gate exactly
+        # when every entry is subnormal. Read the bit patterns instead: a
+        # finite entry is nonzero exactly when its magnitude bits are.
+        chord_magnitude_bits = jax.lax.bitcast_convert_type(chord, jnp.uint32) & jnp.uint32(
+            0x7FFFFFFF
+        )
+        chord_has_nonzero_entry = jnp.max(chord_magnitude_bits) != jnp.uint32(0)
         keyboard_vector_valid = (
             jnp.asarray(keyboard_vector_static_contract_valid, dtype=jnp.bool_)
             & jnp.all(jnp.isfinite(chord))
-            & (chord_max > 0.0)
+            & chord_has_nonzero_entry
         )
         safe_observation = jnp.where(observation_valid, observation, 0.0)
         safe_chord = jnp.where(keyboard_vector_valid, chord, 0.0)

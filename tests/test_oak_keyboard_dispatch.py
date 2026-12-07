@@ -476,6 +476,72 @@ def test_oak_keyboard_dispatch_preserves_tiny_finite_chord_scale() -> None:
         assert int(action) == 1
 
 
+def test_oak_keyboard_dispatch_preserves_subnormal_finite_chord_scale() -> None:
+    agent = OaKAgent(OaKConfig(stomp=_config()))
+    outer_state = agent.init(jr.key(19))
+    stomp_state = _option_owned_state(agent.stomp_agent)
+    q_weights = stomp_state.option_policies.q_weights
+    q_weights = q_weights.at[0].set(jnp.array([[0.0, 0.0], [4.0, 0.0]], dtype=jnp.float32))
+    q_weights = q_weights.at[1].set(jnp.array([[0.0, 0.0], [-1.0, 0.0]], dtype=jnp.float32))
+    state = outer_state.replace(
+        stomp_state=stomp_state.replace(
+            option_policies=stomp_state.option_policies.replace(q_weights=q_weights)
+        )
+    )
+    unit_chord = jnp.ones((2,), dtype=jnp.float32)
+    subnormal_chord = jnp.full((2,), 1e-38, dtype=jnp.float32)
+    assert bool(jnp.all(jnp.isfinite(subnormal_chord)))
+    # The stored entries are nonzero subnormals even though XLA:CPU flushes
+    # every float32 reduction over them to zero; read the bit patterns to
+    # prove the chord is really there.
+    chord_bits = jax.lax.bitcast_convert_type(subnormal_chord, jnp.uint32)
+    chord_magnitudes = chord_bits & jnp.uint32(0x7FFFFFFF)
+    assert int(jnp.max(chord_magnitudes)) != 0
+    chord_exponent_fields = jnp.right_shift(chord_magnitudes, jnp.uint32(23)) & jnp.uint32(0xFF)
+    assert int(jnp.max(chord_exponent_fields)) == 0
+
+    expected_q = agent.keyboard_q_values(state, OBS, unit_chord)
+    chex.assert_trees_all_equal(agent.keyboard_q_values(state, OBS, subnormal_chord), expected_q)
+    eager = agent.dispatch_keyboard_policy(
+        state,
+        OBS,
+        subnormal_chord,
+        jnp.ones((2,), dtype=jnp.bool_),
+    )
+    compiled = jax.jit(agent.dispatch_keyboard_policy)(
+        state,
+        OBS,
+        subnormal_chord,
+        jnp.ones((2,), dtype=jnp.bool_),
+    )
+
+    for result in (eager, compiled):
+        assert bool(result.decision.proposal.available)
+        chex.assert_trees_all_equal(result.decision.proposal.q_values, expected_q)
+        assert int(result.decision.proposal.action) == 1
+        assert int(result.decision.replacement.effective_action) == 1
+    # The same chord direction must stay greedy under epsilon-greedy
+    # selection: before the fix the subnormal chord normalized to all zeros,
+    # so the 1e-6 Gumbel tie-break swamped the Q-values and the action was
+    # effectively random.
+    for seed in range(20):
+        action, _ = agent.keyboard_action(state, OBS, subnormal_chord, jr.key(seed), epsilon=0.0)
+        assert int(action) == 1
+
+
+def test_oak_keyboard_mixed_sign_subnormal_chord_keeps_direction() -> None:
+    from alberta_framework.core.oak import _normalize_keyboard_vector  # noqa: SLF001
+
+    mixed_chord = jnp.array([1e-38, -2e-38], dtype=jnp.float32)
+    assert bool(jnp.all(jnp.isfinite(mixed_chord)))
+    normalized = _normalize_keyboard_vector(mixed_chord)  # noqa: SLF001
+    expected = jnp.array([1.0 / 3.0, -2.0 / 3.0], dtype=jnp.float32)
+    chex.assert_trees_all_close(normalized, expected, rtol=1e-6, atol=1e-6)
+    # A barely-normal largest entry must not hide a subnormal sibling: the
+    # 1e-38 entry still carries a third of the L1 mass.
+    assert abs(float(jnp.sum(jnp.abs(normalized))) - 1.0) < 1e-6
+
+
 def test_oak_keyboard_tiny_chord_after_l2_shrinkage() -> None:
     from alberta_framework.core.oak import (
         KeyboardChordLearnerConfig,
