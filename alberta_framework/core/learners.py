@@ -2354,7 +2354,6 @@ class TrueOnlineTDLearner:
         _require_prediction_observation(observation, state.weights.size)
         return jnp.atleast_1d(jnp.dot(state.weights, observation) + state.bias)
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
         self,
         state: TrueOnlineTDState,
@@ -2363,7 +2362,33 @@ class TrueOnlineTDLearner:
         next_observation: Observation,
         gamma: Array,
     ) -> TrueOnlineTDUpdateResult:
-        """Apply one True Online TD(lambda) update."""
+        """Apply one True Online TD(lambda) update.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        are restored from the incoming state on host calls, matching the
+        scan path: tracing them through the jitted update would narrow
+        them to float32.
+        """
+        result = self._update_compiled(state, observation, reward, next_observation, gamma)
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    birth_timestamp=state.birth_timestamp,
+                    uptime_s=state.uptime_s,
+                ),
+            )
+        return cast(TrueOnlineTDUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
+        self,
+        state: TrueOnlineTDState,
+        observation: Observation,
+        reward: Array,
+        next_observation: Observation,
+        gamma: Array,
+    ) -> TrueOnlineTDUpdateResult:
+        """Update given observation, reward, next observation and discount."""
         clock_has_capacity = _learner_clock_has_capacity(state.step_count)
         alpha = jnp.asarray(self._step_size, dtype=jnp.float32)
         lamda = jnp.asarray(self._trace_decay, dtype=jnp.float32)
