@@ -632,3 +632,24 @@ class TestStep1StreamsValidation:
                 noise_in_target=value,  # type: ignore[arg-type]
             )
         assert HostileBoolLike.repr_calls == 0
+
+
+def test_xdist_shift_enforces_exclusive_scale_max_at_adjacent_float32_bounds() -> None:
+    scale_min = 1.0
+    scale_max = float(np.nextafter(np.float32(1.0), np.float32(2.0)))
+    stream = XDistShiftStream(
+        feature_dim=16,
+        num_relevant=2,
+        scale_change_interval=1,
+        scale_min=scale_min,
+        scale_max=scale_max,
+        noise_in_target=False,
+    )
+    state = stream.init(jr.key(0))
+    assert bool(jnp.all(state.current_scales >= np.float32(scale_min)))
+    assert bool(jnp.all(state.current_scales < np.float32(scale_max)))
+    step = jax.jit(stream.step)
+    _, next_state = step(state, jnp.int32(0))
+    _, next_state = step(next_state, jnp.int32(1))
+    assert bool(jnp.all(next_state.current_scales >= np.float32(scale_min)))
+    assert bool(jnp.all(next_state.current_scales < np.float32(scale_max)))
