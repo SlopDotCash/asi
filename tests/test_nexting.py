@@ -122,6 +122,19 @@ class TestForwardViewReturns:
         with pytest.raises(ValueError, match="terminal_value"):
             forward_view_returns(c, gamma=0.0, terminal_value=cast(float, terminal_value))
 
+    @pytest.mark.parametrize("terminal_value", [1e39, -1e39])
+    @pytest.mark.skipif(
+        bool(jnp.asarray(1e39).dtype == jnp.float64),
+        reason="float64 compute dtype represents the terminal value",
+    )
+    def test_terminal_value_overflowing_compute_dtype_is_rejected(
+        self, terminal_value: float
+    ) -> None:
+        """A host-finite terminal must not narrow to an inf scan seed."""
+        c = jnp.array([1.0, 2.0, 3.0], dtype=jnp.float32)
+        with pytest.raises(ValueError, match="terminal_value"):
+            forward_view_returns(c, gamma=0.5, terminal_value=terminal_value)
+
     def test_bool_gamma_vector_is_not_the_one_zero_horizon_pair(self) -> None:
         c = jnp.array([1.0, 2.0, 3.0], dtype=jnp.float32)
         legal = multi_horizon_returns(c, jnp.array([1.0, 0.0], dtype=jnp.float32))
