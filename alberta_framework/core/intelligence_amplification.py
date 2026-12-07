@@ -1542,6 +1542,23 @@ class IAAgent:
             ),
         ) = jax.lax.scan(step_fn, state, xs)
 
+        # The scan traces the base learner and narrows its host clocks to
+        # float32. Restore the incoming Python values. This scan keeps a
+        # no-timing contract: a rejected or replayed scan returns its input
+        # state exactly, so the host clocks gain no elapsed time here.
+        restored_learner = (
+            final_state.cortex_state.stomp_state.base_learner_state.replace(
+                birth_timestamp=state.cortex_state.stomp_state.base_learner_state.birth_timestamp,
+                uptime_s=state.cortex_state.stomp_state.base_learner_state.uptime_s,
+            )
+        )
+        restored_cortex = final_state.cortex_state.replace(
+            stomp_state=final_state.cortex_state.stomp_state.replace(
+                base_learner_state=restored_learner,
+            ),
+        )
+        final_state = final_state.replace(cortex_state=restored_cortex)
+
         return IAArrayResult(
             state=final_state,
             predictions=predictions,
