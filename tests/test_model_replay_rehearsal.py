@@ -228,13 +228,18 @@ def test_both_action_encodings_run_equivalent_real_rehearsal_transactions() -> N
                 atol=1e-7,
             )
         )
+        # The lifecycle ``birth_timestamp`` leaves are host wall-clock values read at
+        # construction, not learned from the event stream: they keep microsecond
+        # resolution under ``JAX_ENABLE_X64=1`` and so differ between separately
+        # built compositions. Everything learned must still match bit for bit.
         assert all(
             bool(jnp.array_equal(scalar_leaf, one_hot_leaf))
-            for scalar_leaf, one_hot_leaf in zip(
-                tree_util.tree_leaves(scalar_state.ensemble_state),
-                tree_util.tree_leaves(one_hot_state.ensemble_state),
+            for (scalar_path, scalar_leaf), (one_hot_path, one_hot_leaf) in zip(
+                tree_util.tree_leaves_with_path(scalar_state.ensemble_state),
+                tree_util.tree_leaves_with_path(one_hot_state.ensemble_state),
                 strict=True,
             )
+            if getattr(scalar_path[-1], "name", None) != "birth_timestamp"
         )
 
     # The real dispatcher committed genuinely different storage layouts while

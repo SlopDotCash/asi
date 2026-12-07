@@ -194,6 +194,31 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _finite_layer_norm(values: Array) -> Array:
+    """Layer-normalize finite activations even when their reductions overflow."""
+    stopped = jax.lax.stop_gradient(values)
+    reduction_overflowed = (
+        (~jnp.isfinite(jnp.mean(stopped)) | ~jnp.isfinite(jnp.var(stopped)))
+        & jnp.all(jnp.isfinite(stopped))
+    )
+
+    def direct(x: Array) -> Array:
+        return (x - jnp.mean(x)) / jnp.sqrt(jnp.var(x) + 1e-5)
+
+    def rescaled(x: Array) -> Array:
+        _, exponent = jnp.frexp(jnp.max(jnp.abs(jax.lax.stop_gradient(x))))
+        scaled = jnp.ldexp(x, -exponent)
+        centered = scaled - jnp.mean(scaled)
+        variance = jnp.mean(jnp.square(centered))
+        has_spread = (jnp.max(scaled) > jnp.min(scaled)) & (variance > 0.0)
+        safe_variance = jnp.where(has_spread, variance, 1.0)
+        normalized = centered * jax.lax.rsqrt(safe_variance)
+        constant = direct(x - jax.lax.stop_gradient(x))
+        return jnp.where(has_spread, normalized, constant)
+
+    return cast(Array, jax.lax.cond(reduction_overflowed, rescaled, direct, values))
+
+
 # =============================================================================
 # Types
 # =============================================================================
@@ -1841,9 +1866,7 @@ class UPGDLearner:
         for i in range(len(weights)):
             x = weights[i] @ x + biases[i]
             if use_layer_norm:
-                mean = jnp.mean(x)
-                var = jnp.var(x)
-                x = (x - mean) / jnp.sqrt(var + 1e-5)
+                x = _finite_layer_norm(x)
             x = jnp.where(x >= 0, x, leaky_relu_slope * x)
         return x
 
@@ -1964,7 +1987,10 @@ class UPGDLearner:
         ``|delta|`` back in as a second factor would count the error twice.
         The scale is written as ``m / max(kappa * total, m)`` with
         ``m = min(|delta|, 1)`` so it cannot overflow for tiny errors; a zero
-        error carries zero steps, where the bound is moot.
+        error carries zero steps, where the bound is moot. The quotient is
+        evaluated by splitting the step total into mantissa and exponent so
+        a finite-but-huge total still rescales the steps instead of
+        overflowing the bound and discarding the whole update.
         """
         error_scalar = jnp.squeeze(error)
         total_step = jnp.array(0.0, dtype=jnp.float32)
@@ -1972,12 +1998,62 @@ class UPGDLearner:
             total_step = total_step + jnp.sum(jnp.abs(step))
         abs_error = jnp.abs(error_scalar)
         error_unit = jnp.where(abs_error > 0.0, jnp.minimum(abs_error, 1.0), 1.0)
-        scale = error_unit / jnp.maximum(kappa * total_step, error_unit)
-        collapsed = scale == 0
-        return (
-            tuple(zero_if_collapsed_infinity(scale * step, step, collapsed) for step in steps),
-            scale,
+        # Evaluate ``error_unit / max(kappa * total_step, error_unit)`` without
+        # forming ``kappa * total_step``: the product overflows float32 when
+        # the true bound exceeds float32 max even though every input is
+        # finite, which collapsed the scale to zero and silently discarded
+        # the whole update. Compare the bound against the error unit in
+        # exponent space instead. Combine the scale and step mantissas and
+        # exponents before reconstructing the bounded step, so a subnormal
+        # scale or an overflowing intermediate product cannot erase it.
+        kappa_nonneg = jnp.maximum(kappa, jnp.asarray(0.0, dtype=jnp.float32))
+        total_mant, total_exp = jnp.frexp(total_step)
+        kappa_mant, kappa_exp = jnp.frexp(kappa_nonneg)
+        unit_mant, unit_exp = jnp.frexp(error_unit)
+        product_mant = kappa_mant * total_mant
+        product_exp = kappa_exp + total_exp
+        product_mant, product_exp = (
+            jnp.where(
+                product_mant < jnp.asarray(0.5, dtype=jnp.float32),
+                product_mant * jnp.asarray(2.0, dtype=jnp.float32),
+                product_mant,
+            ),
+            jnp.where(
+                product_mant < jnp.asarray(0.5, dtype=jnp.float32),
+                product_exp - 1,
+                product_exp,
+            ),
         )
+        bounding_needed = (
+            (product_mant != jnp.asarray(0.0, dtype=jnp.float32))
+            & (
+                (product_exp > unit_exp)
+                | (
+                    (product_exp == unit_exp)
+                    & (product_mant > unit_mant)
+                )
+                | jnp.isinf(product_mant)
+            )
+        )
+        nan_case = jnp.isnan(total_step) | jnp.isnan(kappa_nonneg)
+        no_bound = ~bounding_needed & ~nan_case
+        scale_mant = unit_mant / jnp.where(no_bound, 1.0, product_mant)
+        scale_exp = unit_exp - product_exp
+        collapsed = jnp.isinf(total_step)
+        scale = jnp.where(
+            no_bound,
+            jnp.asarray(1.0, dtype=jnp.float32),
+            jnp.minimum(
+                jnp.ldexp(scale_mant, scale_exp), jnp.asarray(1.0, dtype=jnp.float32)
+            ),
+        )
+
+        def bound_step(step: Array) -> Array:
+            step_mant, step_exp = jnp.frexp(step)
+            bounded = jnp.ldexp(scale_mant * step_mant, scale_exp + step_exp)
+            return zero_if_collapsed_infinity(jnp.where(no_bound, step, bounded), step, collapsed)
+
+        return tuple(bound_step(step) for step in steps), scale
 
     def _bound_error_carrying_steps(
         self,
@@ -2081,6 +2157,9 @@ class UPGDLearner:
         Returns:
             Array of shape ``(n_heads,)`` with one prediction per head.
         """
+        # Pin the caller array so a float64 observation cannot widen the float32
+        # head outputs under ``jax_enable_x64``.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
         logits = self._full_forward(
             state.trunk_params.weights,
             state.trunk_params.biases,
@@ -2157,6 +2236,11 @@ class UPGDLearner:
         targets = jnp.asarray(targets, dtype=jnp.float32)
         if targets.shape != (self._n_heads,):
             raise ValueError(f"targets must have shape ({self._n_heads},), got {targets.shape}")
+        # Pin the observation as well: under ``jax_enable_x64`` a float64
+        # observation promotes the trunk and head leaves inside the accepted
+        # safety-guard branch while the rejected branch returns ``state`` as is,
+        # so the guard ``cond`` raises instead of accepting or rejecting the step.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
         slope = self._leaky_relu_slope
         ln = self._use_layer_norm
         sigma = jnp.array(self._perturbation_sigma, dtype=jnp.float32)
@@ -2180,6 +2264,7 @@ class UPGDLearner:
         track_gradient_history = self._stores_gradient_history()
 
         active_mask = ~jnp.isnan(targets)  # (n_heads,)
+        any_active = jnp.any(active_mask)
         safe_targets = jnp.where(active_mask, targets, 0.0)
         n_active = jnp.maximum(jnp.sum(active_mask.astype(jnp.float32)), 1.0)
         n_nonzero_targets = jnp.maximum(
@@ -2525,7 +2610,12 @@ class UPGDLearner:
                 ),
                 0.0,
             )
-        target_delta = jnp.sum(jnp.abs(safe_targets - state.previous_targets)) / n_active
+        active_target_diff = jnp.where(
+            active_mask,
+            jnp.abs(safe_targets - state.previous_targets),
+            0.0,
+        )
+        target_delta = jnp.sum(active_target_diff) / n_active
         repeat_now = target_delta <= jnp.asarray(
             self._head_repetition_delta_threshold,
             dtype=jnp.float32,
@@ -3415,8 +3505,18 @@ class UPGDLearner:
         if track_gradient_history:
             next_previous_trunk_weight_grads = trunk_w_grads
             next_previous_trunk_bias_grads = trunk_b_grads
-            next_previous_head_weight_grads = head_w_grads
-            next_previous_head_bias_grads = head_b_grads
+            next_previous_head_weight_grads = tuple(
+                jnp.where(active_mask[i], new_g, old_g)
+                for i, (new_g, old_g) in enumerate(
+                    zip(head_w_grads, state.previous_head_weight_grads)
+                )
+            )
+            next_previous_head_bias_grads = tuple(
+                jnp.where(active_mask[i], new_g, old_g)
+                for i, (new_g, old_g) in enumerate(
+                    zip(head_b_grads, state.previous_head_bias_grads)
+                )
+            )
         else:
             next_previous_trunk_weight_grads = state.previous_trunk_weight_grads
             next_previous_trunk_bias_grads = state.previous_trunk_bias_grads
@@ -3443,7 +3543,7 @@ class UPGDLearner:
             ),
             loss_fast_ema=new_loss_fast_ema,
             loss_slow_ema=new_loss_slow_ema,
-            previous_targets=safe_targets,
+            previous_targets=jnp.where(active_mask, safe_targets, state.previous_targets),
             target_repeat_ema=new_target_repeat_ema,
             target_simplex_ema=new_target_simplex_ema,
             meta_trunk_log_scale=new_meta_trunk_log_scale,
@@ -3462,6 +3562,8 @@ class UPGDLearner:
         )
 
         metrics = jnp.stack([loss_value, mean_utility, min_utility, max_perturbation_magnitude])
+        new_state = select_transaction(any_active, new_state, state)
+        metrics = neutralize_array(any_active, metrics)
 
         # Fail closed: a non-finite observation, an infinite target, or a
         # non-finite candidate state must not commit. NaN targets remain

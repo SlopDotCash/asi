@@ -98,6 +98,7 @@ from alberta_framework.core.multi_head_learner import (
     MultiHeadMLPLearner,
     MultiHeadMLPState,
     MultiHeadMLPUpdateResult,
+    _finite_layer_norm,
 )
 from alberta_framework.core.normalizers import (
     Normalizer,
@@ -415,44 +416,6 @@ def init_cbp_state(
     )
 
 
-def _finite_layer_norm(values: Array) -> Array:
-    """Preserve parameterless layer norm and its VJP when reductions overflow."""
-    mean = jnp.mean(values)
-    variance = jnp.var(values)
-    reduction_overflowed = (
-        (~jnp.isfinite(mean) | ~jnp.isfinite(variance))
-        & jnp.all(jnp.isfinite(values))
-    )
-    safe_values = jnp.where(reduction_overflowed, jnp.zeros_like(values), values)
-    safe_mean = jnp.mean(safe_values)
-    safe_variance = jnp.var(safe_values)
-    direct = (safe_values - safe_mean) / jnp.sqrt(safe_variance + 1e-5)
-
-    def scaled_layer_norm(finite_values: Array) -> Array:
-        scale = jnp.max(jnp.abs(finite_values))
-        _, exponent = jnp.frexp(scale)
-        scaled = jnp.ldexp(finite_values, -exponent)
-        centered = scaled - jnp.mean(scaled)
-        scaled_variance = jnp.mean(centered * centered)
-        positive_variance = scaled_variance > 0.0
-        denom_variance = jnp.where(
-            positive_variance,
-            scaled_variance,
-            jnp.ones_like(scaled_variance),
-        )
-        contrast = centered * jax.lax.rsqrt(denom_variance)
-        return jnp.where(positive_variance, contrast, jnp.zeros_like(contrast))
-
-    safe_scaled_input = jnp.where(
-        reduction_overflowed, values, jnp.zeros_like(values)
-    )
-    return jnp.where(
-        reduction_overflowed,
-        scaled_layer_norm(safe_scaled_input),
-        direct,
-    )
-
-
 def _trunk_layer_activations(
     weights: tuple[Array, ...],
     biases: tuple[Array, ...],
@@ -659,7 +622,7 @@ def _replace_one_unit(
         cbp_state: Current CBP state.
         key: PRNG key for sampling new weights.
         optimizer: The learner's per-parameter trunk optimizer; ``None``
-            leaves optimizer state and traces untouched.
+            leaves trunk optimizer state and traces untouched.
         head_optimizer: The separate head optimizer when the learner has
             one; ``None`` falls back to ``optimizer`` for head columns.
 
@@ -717,6 +680,7 @@ def _replace_one_unit(
     new_trunk_opt_states = list(mlp_state.trunk_optimizer_states)
     new_head_traces = list(mlp_state.head_traces)
     new_head_opt_states = list(mlp_state.head_optimizer_states)
+
     def _reset_masked(tree: Any, fresh: Any, mask: Array, axis: int) -> Any:
         def leaf(value: Array, fresh_value: Array) -> Array:
             if value.ndim == 0:
@@ -1281,6 +1245,13 @@ class CBPMultiHeadMLPLearner:
         Returns:
             :class:`CBPUpdateResult`.
         """
+        # Pin the compute dtype at the boundary. Under ``jax_enable_x64`` the
+        # default dtypes are float64; un-coerced inputs would promote the
+        # float32 state inside the utility recompute, so the transaction
+        # ``lax.cond`` would raise instead of committing or refusing.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
+        targets = jnp.asarray(targets, dtype=jnp.float32)
+
         # 1. Underlying SGD-style update.
         mlp_result: MultiHeadMLPUpdateResult = self._learner.update(
             state.mlp_state, observation, targets
