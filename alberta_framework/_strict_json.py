@@ -1,4 +1,4 @@
-"""Shared strict JSON loading for integrity-sensitive object artifacts."""
+"""Shared strict JSON loading and comparison for integrity-sensitive artifacts."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import math
 import os
 import stat
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 _CONCRETE_PATH_TYPE = type(Path())
 _MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -179,6 +179,24 @@ def _validate_exact_json_tree(root: object) -> None:
             _require_valid_unicode(value)
         elif type(value) not in (int, bool, type(None)):
             raise ValueError("JSON payload contains a non-JSON value")
+
+
+def _exact_json_equal(left: object, right: object) -> bool:
+    """Compare JSON trees without Python's bool/int or int/float aliases."""
+    if type(left) is not type(right):
+        return False
+    if type(left) is dict:
+        right_dict = cast(dict[str, object], right)
+        return left.keys() == right_dict.keys() and all(
+            _exact_json_equal(value, right_dict[key]) for key, value in left.items()
+        )
+    if type(left) is list:
+        right_list = cast(list[object], right)
+        return len(left) == len(right_list) and all(
+            _exact_json_equal(item, other)
+            for item, other in zip(left, right_list, strict=True)
+        )
+    return left == right
 
 
 def load_strict_json_object(path: Path | str) -> dict[str, Any]:
