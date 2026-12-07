@@ -62,6 +62,7 @@ import jax.random as jr
 from jax import Array
 from jaxtyping import Float, Int, PRNGKeyArray
 
+from alberta_framework._strict_json import _exact_json_equal
 from alberta_framework.core._float32_scalars import validated_float32_scalar
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
@@ -1123,13 +1124,13 @@ def load_lifetime_gauntlet_checkpoint(
         stream.init(jr.key(0, impl=_LIFETIME_GAUNTLET_PRNG_IMPLEMENTATION)),
         path,
     )
-    if restored_metadata != metadata:
+    if not _exact_json_equal(restored_metadata, metadata):
         raise ValueError("lifetime-gauntlet checkpoint metadata changed between reads")
     state = cast(LifetimeState, restored)
     stream._require_state_contract(state)
     if not bool(jax.device_get(stream.state_is_valid(state))):
         raise ValueError("restored lifetime-gauntlet state is invalid")
-    if stream.resource_budget.to_dict() != metadata.get("memory_accounting"):
+    if not _exact_json_equal(stream.resource_budget.to_dict(), metadata.get("memory_accounting")):
         raise ValueError("lifetime-gauntlet checkpoint resource contract does not match")
     return stream, state
 
