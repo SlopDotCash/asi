@@ -1035,3 +1035,41 @@ def test_eviction_breaks_multiscale_utility_and_recency_absorption_ties(
     assert int(result.evicted_provenance_id) == 20
     assert set(np.asarray(result.state.entries.provenance_ids).tolist()) == {10, 30}
 
+
+
+def test_query_preserves_subnormal_neighbor_values_all_neighbors_agree() -> None:
+    """A convex combination of agreeing subnormal neighbors stays subnormal.
+
+    XLA:CPU flushes subnormal float32 operands (DAZ/FTZ), so the weighted
+    sum of a 1e-38 channel collapses to zero and the convex clamp built from
+    ``jnp.min``/``jnp.max``/``jnp.clip`` flushes its bounds to zero as well,
+    returning 0.0 instead of the stored neighbor value.  The clamp must
+    preserve the neighbor bound exactly, one regime below the min-normal
+    value 1.17549435e-38.
+    """
+    memory = ExperientialMemory(_config(action_dim=3))
+    state = memory.init()
+    for pid in (10, 20):
+        state = _write(
+            memory,
+            state,
+            _entry(
+                pid,
+                key=(0.0, 0.0),
+                action=(1e-38, 3e-38, 2e-38),
+                reward=1e-38,
+            ),
+        )
+    retrieval = memory.query(
+        state,
+        jnp.zeros((2,), dtype=jnp.float32),
+        jnp.asarray(1, dtype=jnp.int32),
+        jnp.asarray(0.1, dtype=jnp.float32),
+        jnp.asarray(True),
+    )
+    assert bool(retrieval.accepted)
+    np.testing.assert_array_equal(
+        retrieval.action,
+        jnp.asarray([1e-38, 3e-38, 2e-38], dtype=jnp.float32),
+    )
+    assert float(retrieval.reward) == float(np.float32(1e-38))

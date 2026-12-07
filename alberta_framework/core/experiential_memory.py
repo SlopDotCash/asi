@@ -45,6 +45,52 @@ _ACTUAL_FLOAT_TYPES = frozenset(
     {float, *(np.dtype(code).type for code in ("e", "f", "d", "g"))}
 )
 
+
+def _float32_order_key(values: Array) -> Array:
+    """Map float32 values to uint32 keys whose integer order is float order.
+
+    XLA:CPU flushes subnormal float32 operands to zero (DAZ/FTZ), so
+    ``jnp.min``/``jnp.max``/``jnp.clip`` cannot see a subnormal bound at
+    all: a 1e-38 neighbor bound reads as 0.0.  Integer keys are exact --
+    bit patterns survive untouched -- and the sign-magnitude transform
+    makes integer order match float order, including -0.0 < +0.0 and
+    -inf < +inf.  Callers only feed sanitized finite values here.
+    """
+    bits = jax.lax.bitcast_convert_type(values, jnp.uint32)
+    return jnp.where(
+        bits >> 31 == 1,
+        ~bits,
+        bits | jnp.asarray(0x80000000, dtype=jnp.uint32),
+    )
+
+
+def _float32_from_order_key(keys: Array) -> Array:
+    """Invert :func:`_float32_order_key` exactly."""
+    bits = jnp.where(
+        keys >> 31 == 1,
+        keys & jnp.asarray(0x7FFFFFFF, dtype=jnp.uint32),
+        ~keys,
+    )
+    return jax.lax.bitcast_convert_type(bits, jnp.float32)
+
+
+def _exact_min_float32(values: Array, *, axis: int | None = None) -> Array:
+    """Exact float32 minimum over integer order keys (subnormal-safe)."""
+    return _float32_from_order_key(jnp.min(_float32_order_key(values), axis=axis))
+
+
+def _exact_max_float32(values: Array, *, axis: int | None = None) -> Array:
+    """Exact float32 maximum over integer order keys (subnormal-safe)."""
+    return _float32_from_order_key(jnp.max(_float32_order_key(values), axis=axis))
+
+
+def _exact_clip_float32(values: Array, lo: Array, hi: Array) -> Array:
+    """Clamp float32 values to ``[lo, hi]`` without flushing subnormals."""
+    keys = _float32_order_key(values)
+    lo_keys = _float32_order_key(lo)
+    hi_keys = _float32_order_key(hi)
+    return _float32_from_order_key(jnp.minimum(jnp.maximum(keys, lo_keys), hi_keys))
+
 @dataclass(frozen=True)
 class ExperientialMemoryConfig:
     """Static allocation and retrieval policy for experiential memory.
@@ -1094,24 +1140,28 @@ class ExperientialMemory:
         any_active_neighbor = jnp.any(neighbor_mask)
 
         def clamp_convex_vector(weighted: Array, neighbor_vals: Array) -> Array:
-            min_val = jnp.min(
+            # Bounds and clamp are bit-exact: the plain jnp.min/jnp.max/
+            # jnp.clip path flushes a subnormal neighbor bound to zero
+            # under XLA:CPU DAZ/FTZ, so an agreeing subnormal channel
+            # would read back as 0.0 instead of the stored value.
+            min_val = _exact_min_float32(
                 jnp.where(neighbor_mask[:, None], neighbor_vals, jnp.inf), axis=0
             )
-            max_val = jnp.max(
+            max_val = _exact_max_float32(
                 jnp.where(neighbor_mask[:, None], neighbor_vals, -jnp.inf), axis=0
             )
             return jnp.where(
                 any_active_neighbor & jnp.isfinite(weighted),
-                jnp.clip(weighted, min_val, max_val),
+                _exact_clip_float32(weighted, min_val, max_val),
                 weighted,
             )
 
         def clamp_convex_scalar(weighted: Array, neighbor_vals: Array) -> Array:
-            min_val = jnp.min(jnp.where(neighbor_mask, neighbor_vals, jnp.inf))
-            max_val = jnp.max(jnp.where(neighbor_mask, neighbor_vals, -jnp.inf))
+            min_val = _exact_min_float32(jnp.where(neighbor_mask, neighbor_vals, jnp.inf))
+            max_val = _exact_max_float32(jnp.where(neighbor_mask, neighbor_vals, -jnp.inf))
             return jnp.where(
                 any_active_neighbor & jnp.isfinite(weighted),
-                jnp.clip(weighted, min_val, max_val),
+                _exact_clip_float32(weighted, min_val, max_val),
                 weighted,
             )
 
