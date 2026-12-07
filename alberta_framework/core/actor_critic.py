@@ -223,7 +223,7 @@ def _require_discrete_scan_resources(
     """Preflight a backend-independent logical upper bound for the complete scan."""
     # State counts the typed key as its two physical uint32 words. Inputs count
     # both observation matrices and the materialized reward, terminal,
-    # discount, and action vectors. Outputs count action, policy, value,
+    # discount, truncation, and action vectors. Outputs count action, policy, value,
     # TD-error, and acceptance rows. The scan-body envelope is independent of
     # num_steps because lax.scan reuses it: eight additional state-sized
     # buffers cover updated/held/proposed/final states and full-tree predicates;
@@ -232,8 +232,8 @@ def _require_discrete_scan_resources(
     # as four bytes also upper-bounds int32, uint32, and bool predicates.
     state_scalars = 2 * n_actions * feature_dim + 3 * feature_dim + 2 * n_actions + 7
     state_bytes = 8 * n_actions * feature_dim + 12 * feature_dim + 8 * n_actions + 28
-    input_scalars = num_steps * (2 * feature_dim + 4)
-    input_bytes = num_steps * (8 * feature_dim + 13)
+    input_scalars = num_steps * (2 * feature_dim + 5)
+    input_bytes = num_steps * (8 * feature_dim + 14)
     output_scalars = num_steps * (n_actions + 4)
     output_bytes = num_steps * (4 * n_actions + 13)
     temporary_scalars = (
@@ -261,8 +261,8 @@ def _require_continuous_scan_resources(
     # the reusable workspace includes Gaussian-policy gradients and samples.
     state_scalars = 2 * action_dim * feature_dim + 6 * action_dim + 3 * feature_dim + 6
     state_bytes = 8 * action_dim * feature_dim + 24 * action_dim + 12 * feature_dim + 24
-    input_scalars = num_steps * (2 * feature_dim + action_dim + 3)
-    input_bytes = num_steps * (8 * feature_dim + 4 * action_dim + 9)
+    input_scalars = num_steps * (2 * feature_dim + action_dim + 4)
+    input_bytes = num_steps * (8 * feature_dim + 4 * action_dim + 10)
     output_scalars = num_steps * (3 * action_dim + 3)
     output_bytes = num_steps * (12 * action_dim + 9)
     temporary_scalars = (
@@ -753,13 +753,16 @@ class ActorCriticAgent:
         observation = self._observation(state, observation)
         return jnp.dot(state.critic_weights, observation) + state.critic_bias
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def select_action(
         self,
         state: ActorCriticState,
         observation: Array,
     ) -> tuple[Int[Array, ""], Array, Float[Array, " n_actions"]]:
         """Sample one action from the current softmax policy.
+
+        A concrete non-finite distribution is rejected: categorical sampling
+        would otherwise return an arbitrary action from it. Traced values
+        pass through to the update-side runtime gates.
 
         Args:
             state: Current agent state.
@@ -768,6 +771,17 @@ class ActorCriticAgent:
         Returns:
             Tuple ``(action, new_rng_key, probabilities)``.
         """
+        result = self._select_action(state, observation)
+        _require_concrete_finite_tree("actor-critic action selection", result)
+        return result  # type: ignore[no-any-return]
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _select_action(
+        self,
+        state: ActorCriticState,
+        observation: Array,
+    ) -> tuple[Int[Array, ""], Array, Float[Array, " n_actions"]]:
+        """Jitted implementation of one softmax action draw."""
         observation = self._observation(state, observation)
         key, sample_key = jr.split(state.rng_key)
         probs = self.policy(state, observation)
@@ -821,6 +835,7 @@ class ActorCriticAgent:
         observation: Array,
         terminated: Array | None = None,
         discount: Array | None = None,
+        truncated: Array | bool | None = None,
     ) -> ActorCriticUpdateResult:
         """Update actor and critic from one transition.
 
@@ -840,6 +855,11 @@ class ActorCriticAgent:
                 Use this for continuing logs, variable discounts, time-limit
                 truncation semantics, and pre-collected trajectories.
                 Traces decay on the prior accepted transition's discount.
+            truncated: Optional scalar flag for a time-limit truncation. The
+                transition still bootstraps with ``discount``, but the
+                episode ends for credit assignment, so no eligibility trace
+                is carried into the next episode. Without it a truncated
+                transition's traces leak into the next episode's first update.
 
         Returns:
             ``ActorCriticUpdateResult`` containing the updated state and metrics.
@@ -850,6 +870,10 @@ class ActorCriticAgent:
             terminated = _array("terminated", terminated, (), jnp.bool_)
         if discount is not None:
             discount = _array("discount", discount, (), jnp.float32)
+        if truncated is not None:
+            truncated = _array("truncated", truncated, (), jnp.bool_)
+        else:
+            truncated = jnp.asarray(False, dtype=jnp.bool_)
         cfg = self._config
         prev_obs = state.last_observation
         action = state.last_action
@@ -938,7 +962,7 @@ class ActorCriticAgent:
         actor_steps = tuple(td_error * step for step in actor_steps)
         critic_steps = tuple(td_error * step for step in critic_steps)
 
-        carry_traces = discount != 0.0
+        carry_traces = (discount != 0.0) & ~truncated
         stored_actor_trace_weights = jnp.where(
             carry_traces, actor_trace_weights, jnp.zeros_like(actor_trace_weights)
         )
@@ -960,7 +984,11 @@ class ActorCriticAgent:
             actor_trace_bias=stored_actor_trace_bias,
             critic_trace_weights=stored_critic_trace_weights,
             critic_trace_bias=stored_critic_trace_bias,
-            previous_discount=discount,
+            previous_discount=jnp.where(
+                truncated,
+                jnp.asarray(0.0, dtype=jnp.float32),
+                discount,
+            ),
             step_count=jnp.minimum(state.step_count, _INT32_MAX - 1) + 1,
         )
         # Reject the complete transition if its inputs or proposed persistent
@@ -1019,7 +1047,7 @@ class ActorCriticAgent:
             action=jnp.where(
                 params_ok,
                 next_action,
-                jnp.asarray(0, dtype=jnp.int32),
+                state.last_action,
             ),
             policy=jnp.where(params_ok, next_policy, jnp.zeros_like(next_policy)),
             value=jnp.where(params_ok, value, zero),
@@ -1039,6 +1067,7 @@ def run_actor_critic_from_arrays(
     next_observations: Float[Array, "num_steps feature_dim"],
     actions: Int[Array, " num_steps"] | None = None,
     discounts: Float[Array, " num_steps"] | None = None,
+    truncated: Bool[Array, " num_steps"] | Float[Array, " num_steps"] | None = None,
 ) -> ActorCriticArrayResult:
     """Run actor-critic updates over arrays with ``jax.lax.scan``.
 
@@ -1062,6 +1091,9 @@ def run_actor_critic_from_arrays(
             behavior-policy probabilities are not known; returned ``policies``
             are the current agent policy evaluated before each update.
         discounts: Optional transition discounts, shape ``(num_steps,)``.
+        truncated: Optional time-limit truncation flags, shape ``(num_steps,)``.
+            A truncated row still bootstraps with its discount but carries no
+            eligibility trace into the next row's episode.
 
     Returns:
         ``ActorCriticArrayResult`` with final state and per-step metrics.
@@ -1089,6 +1121,8 @@ def run_actor_critic_from_arrays(
         raise ValueError("terminated must have shape (num_steps,)")
     if discounts is not None and _trusted_shape("discounts", discounts) != (num_steps,):
         raise ValueError("discounts must have shape (num_steps,)")
+    if truncated is not None and _trusted_shape("truncated", truncated) != (num_steps,):
+        raise ValueError("truncated must have shape (num_steps,)")
     if actions is not None and _trusted_shape("actions", actions) != (num_steps,):
         raise ValueError("actions must have shape (num_steps,)")
     _require_discrete_scan_resources(
@@ -1107,6 +1141,10 @@ def run_actor_critic_from_arrays(
         terminated = jnp.zeros_like(rewards, dtype=jnp.bool_)
     if discounts is None:
         discounts = jnp.where(terminated, 0.0, agent.config.gamma).astype(jnp.float32)
+    if truncated is None:
+        truncated = jnp.zeros_like(rewards, dtype=jnp.bool_)
+    else:
+        truncated = jnp.asarray(_checked_terminated("truncated", truncated), dtype=jnp.bool_)
     if actions is None:
         actions = jnp.full_like(rewards, -1, dtype=jnp.int32)
         actions_valid = jnp.ones((num_steps,), dtype=jnp.bool_)
@@ -1123,9 +1161,11 @@ def run_actor_critic_from_arrays(
 
     def _scan_fn(
         carry: ActorCriticState,
-        inputs: tuple[Array, Array, Array, Array, Array, Array],
+        inputs: tuple[Array, Array, Array, Array, Array, Array, Array],
     ) -> tuple[ActorCriticState, tuple[Array, Array, Array, Array, Array]]:
-        obs, reward, term_discount, next_obs, fixed_action, fixed_action_valid = inputs
+        obs, reward, term_discount, next_obs, fixed_action, fixed_action_valid, row_truncated = (
+            inputs
+        )
         if use_fixed_actions:
             started_state = carry.replace(  # type: ignore[attr-defined]
                 last_observation=obs,
@@ -1140,6 +1180,7 @@ def run_actor_critic_from_arrays(
             reward,
             next_obs,
             discount=term_discount,
+            truncated=row_truncated,
         )
         update_applied = result.update_applied & fixed_action_valid
         next_carry = jax.lax.cond(
@@ -1148,8 +1189,12 @@ def run_actor_critic_from_arrays(
             lambda: carry,
         )
         return next_carry, (
+            # The action for this row was selected (or supplied) even when
+            # the learning update is rejected; only an invalid action
+            # itself falls back to 0. Reporting 0 for a valid action would
+            # falsify the recorded trajectory.
             jnp.where(
-                update_applied,
+                fixed_action_valid,
                 current_action,
                 jnp.asarray(0, dtype=jnp.int32),
             ),
@@ -1162,7 +1207,15 @@ def run_actor_critic_from_arrays(
     final_state, (actions, policies, values, td_errors, updates_applied) = jax.lax.scan(
         _scan_fn,
         state,
-        (observations, rewards, discounts, next_observations, actions, actions_valid),
+        (
+            observations,
+            rewards,
+            discounts,
+            next_observations,
+            actions,
+            actions_valid,
+            truncated,
+        ),
     )
     return ActorCriticArrayResult(  # type: ignore[call-arg]
         state=final_state,
@@ -1601,7 +1654,6 @@ class ContinuousActorCriticAgent:
         high = jnp.inf if cfg.action_high is None else cfg.action_high
         return jnp.clip(action, low, high)
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def select_action(
         self,
         state: ContinuousActorCriticState,
@@ -1614,6 +1666,10 @@ class ContinuousActorCriticAgent:
     ]:
         """Sample one action from the current Gaussian policy.
 
+        A concrete non-finite policy is rejected: action clipping would
+        otherwise hide an infinite mean or sample behind a finite action.
+        Traced values pass through to the update-side runtime gates.
+
         Args:
             state: Current agent state.
             observation: Input feature vector.
@@ -1622,9 +1678,13 @@ class ContinuousActorCriticAgent:
             Tuple ``(action, new_rng_key, mean, sigma)`` where ``action`` is
             optionally clipped to the configured action bounds.
         """
-        action, _sample, key, mean, sigma = self._sample_action(state, observation)
+        action, sample, key, mean, sigma = self._sample_action(state, observation)
+        _require_concrete_finite_tree(
+            "continuous actor-critic action selection", (action, sample, mean, sigma)
+        )
         return action, key, mean, sigma
 
+    @functools.partial(jax.jit, static_argnums=(0,))
     def _sample_action(
         self,
         state: ContinuousActorCriticState,
@@ -1704,6 +1764,7 @@ class ContinuousActorCriticAgent:
         observation: Array,
         terminated: Array | None = None,
         discount: Array | None = None,
+        truncated: Array | bool | None = None,
     ) -> ContinuousActorCriticUpdateResult:
         """Update actor and critic from one transition.
 
@@ -1721,6 +1782,11 @@ class ContinuousActorCriticAgent:
                 ``config.gamma``. Ignored when ``discount`` is provided.
             discount: Optional scalar bootstrap discount ``gamma_{t+1}``.
                 Traces decay on the prior accepted transition's discount.
+            truncated: Optional scalar flag for a time-limit truncation. The
+                transition still bootstraps with ``discount``, but the
+                episode ends for credit assignment, so no eligibility trace
+                is carried into the next episode. Without it a truncated
+                transition's traces leak into the next episode's first update.
 
         Returns:
             ``ContinuousActorCriticUpdateResult`` containing the updated state.
@@ -1731,6 +1797,10 @@ class ContinuousActorCriticAgent:
             terminated = _array("terminated", terminated, (), jnp.bool_)
         if discount is not None:
             discount = _array("discount", discount, (), jnp.float32)
+        if truncated is not None:
+            truncated = _array("truncated", truncated, (), jnp.bool_)
+        else:
+            truncated = jnp.asarray(False, dtype=jnp.bool_)
         cfg = self._config
         prev_obs = state.last_observation
         # Score the Gaussian sample, not the clipped action that was executed:
@@ -1838,7 +1908,7 @@ class ContinuousActorCriticAgent:
         actor_steps = tuple(td_error * step for step in actor_steps)
         critic_steps = tuple(td_error * step for step in critic_steps)
 
-        carry_traces = discount != 0.0
+        carry_traces = (discount != 0.0) & ~truncated
         stored_mean_trace_weights = jnp.where(
             carry_traces, mean_trace_weights, jnp.zeros_like(mean_trace_weights)
         )
@@ -1870,7 +1940,11 @@ class ContinuousActorCriticAgent:
             log_sigma_trace=stored_log_sigma_trace,
             critic_trace_weights=stored_critic_trace_weights,
             critic_trace_bias=stored_critic_trace_bias,
-            previous_discount=discount,
+            previous_discount=jnp.where(
+                truncated,
+                jnp.asarray(0.0, dtype=jnp.float32),
+                discount,
+            ),
             step_count=jnp.minimum(state.step_count, _INT32_MAX - 1) + 1,
         )
         inputs_valid = (
@@ -1927,7 +2001,7 @@ class ContinuousActorCriticAgent:
 
         return ContinuousActorCriticUpdateResult(  # type: ignore[call-arg]
             state=new_state,
-            action=jnp.where(params_ok, next_action, jnp.zeros_like(next_action)),
+            action=jnp.where(params_ok, next_action, state.last_action),
             mean=jnp.where(params_ok, next_mean, jnp.zeros_like(next_mean)),
             sigma=jnp.where(params_ok, next_sigma, jnp.zeros_like(next_sigma)),
             value=jnp.where(params_ok, value, zero),
@@ -1947,6 +2021,7 @@ def run_continuous_actor_critic_from_arrays(
     next_observations: Float[Array, "num_steps feature_dim"],
     actions: Float[Array, "num_steps action_dim"] | None = None,
     discounts: Float[Array, " num_steps"] | None = None,
+    truncated: Bool[Array, " num_steps"] | Float[Array, " num_steps"] | None = None,
 ) -> ContinuousActorCriticArrayResult:
     """Run continuous actor-critic updates over arrays with ``jax.lax.scan``.
 
@@ -1964,6 +2039,9 @@ def run_continuous_actor_critic_from_arrays(
         next_observations: Next observations, shape ``(num_steps, feature_dim)``.
         actions: Optional fixed current actions, shape ``(num_steps, action_dim)``.
         discounts: Optional transition discounts, shape ``(num_steps,)``.
+        truncated: Optional time-limit truncation flags, shape ``(num_steps,)``.
+            A truncated row still bootstraps with its discount but carries no
+            eligibility trace into the next row's episode.
 
     Returns:
         ``ContinuousActorCriticArrayResult`` with final state and per-step metrics.
@@ -1992,6 +2070,8 @@ def run_continuous_actor_critic_from_arrays(
         raise ValueError("terminated must have shape (num_steps,)")
     if discounts is not None and _trusted_shape("discounts", discounts) != (num_steps,):
         raise ValueError("discounts must have shape (num_steps,)")
+    if truncated is not None and _trusted_shape("truncated", truncated) != (num_steps,):
+        raise ValueError("truncated must have shape (num_steps,)")
     if actions is not None and _trusted_shape("actions", actions) != (num_steps, action_dim):
         raise ValueError("actions must have shape (num_steps, action_dim)")
     _require_continuous_scan_resources(
@@ -2010,6 +2090,10 @@ def run_continuous_actor_critic_from_arrays(
         terminated = jnp.zeros_like(rewards, dtype=jnp.bool_)
     if discounts is None:
         discounts = jnp.where(terminated, 0.0, agent.config.gamma).astype(jnp.float32)
+    if truncated is None:
+        truncated = jnp.zeros_like(rewards, dtype=jnp.bool_)
+    else:
+        truncated = jnp.asarray(_checked_terminated("truncated", truncated), dtype=jnp.bool_)
     if actions is None:
         actions = jnp.zeros((rewards.shape[0], action_dim), dtype=jnp.float32)
         use_fixed_actions = False
@@ -2019,12 +2103,12 @@ def run_continuous_actor_critic_from_arrays(
 
     def _scan_fn(
         carry: ContinuousActorCriticState,
-        inputs: tuple[Array, Array, Array, Array, Array],
+        inputs: tuple[Array, Array, Array, Array, Array, Array],
     ) -> tuple[
         ContinuousActorCriticState,
         tuple[Array, Array, Array, Array, Array, Array],
     ]:
-        obs, reward, term_discount, next_obs, fixed_action = inputs
+        obs, reward, term_discount, next_obs, fixed_action, row_truncated = inputs
         if use_fixed_actions:
             started_state = carry.replace(  # type: ignore[attr-defined]
                 last_observation=obs,
@@ -2040,6 +2124,7 @@ def run_continuous_actor_critic_from_arrays(
             reward,
             next_obs,
             discount=term_discount,
+            truncated=row_truncated,
         )
         next_carry = jax.lax.cond(
             result.update_applied,
@@ -2047,7 +2132,15 @@ def run_continuous_actor_critic_from_arrays(
             lambda: carry,
         )
         return next_carry, (
-            jnp.where(result.update_applied, current_action, jnp.zeros_like(current_action)),
+            # The action for this row was selected (or supplied) even when
+            # the learning update is rejected; only a non-finite action
+            # itself falls back to zeros. Reporting zeros for a valid
+            # action would falsify the recorded trajectory.
+            jnp.where(
+                jnp.all(jnp.isfinite(current_action)),
+                current_action,
+                jnp.zeros_like(current_action),
+            ),
             jnp.where(result.update_applied, current_mean, jnp.zeros_like(current_mean)),
             jnp.where(result.update_applied, current_sigma, jnp.zeros_like(current_sigma)),
             result.value,
@@ -2061,7 +2154,7 @@ def run_continuous_actor_critic_from_arrays(
     ) = jax.lax.scan(
         _scan_fn,
         state,
-        (observations, rewards, discounts, next_observations, actions),
+        (observations, rewards, discounts, next_observations, actions, truncated),
     )
     return ContinuousActorCriticArrayResult(  # type: ignore[call-arg]
         state=final_state,

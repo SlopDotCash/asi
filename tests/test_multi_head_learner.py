@@ -11,6 +11,7 @@ import pytest
 
 from alberta_framework import (
     LMS,
+    Adam,
     AGCBounding,
     Autostep,
     AutostepGTDLambda,
@@ -237,8 +238,11 @@ class TestMultiHeadInit:
         assert calls == 0
 
         overflow = MultiHeadMLPLearner(n_heads=1, hidden_sizes=(1,))
+        # 268,435,448 is the largest feature dim whose corrected persist bytes
+        # still fit signed int32, so the working-set preflight is the one that
+        # fires here; one dim higher the persist bound fires first.
         with pytest.raises(ValueError, match="update working set byte count"):
-            overflow.init(268_435_450, jr.key(0))
+            overflow.init(268_435_448, jr.key(0))
         assert calls == 0
 
         boundary = MultiHeadMLPLearner(n_heads=1, hidden_sizes=(1,))
@@ -909,6 +913,44 @@ class TestMultiHeadUpdateNoneActive:
                 result.state.head_params.biases[i],
                 state.head_params.biases[i],
             )
+
+    def test_trunk_params_unchanged_with_stateful_optimizer(self):
+        """All-NaN targets must not move the shared trunk under Adam.
+
+        Inactive heads are frozen (params, traces, optimizer state), but the
+        trunk optimizer was stepped unconditionally. With a stateful optimizer
+        the stale momentum moves the trunk even though the step carried zero
+        error signal. LMS masks this because a zero gradient yields a zero
+        step, so the test warms up Adam with one active update first.
+        """
+        learner = MultiHeadMLPLearner(
+            n_heads=2, hidden_sizes=(16,), sparsity=0.0,
+            optimizer=Adam(step_size=0.01),
+        )
+        state = learner.init(feature_dim=5, key=jr.key(42))
+
+        obs = jnp.ones(5)
+        warmed = learner.update(
+            state, obs, jnp.array([1.0, -1.0])
+        ).state
+
+        result = learner.update(warmed, obs, jnp.array([jnp.nan, jnp.nan]))
+
+        assert bool(result.update_applied)
+        chex.assert_trees_all_equal(result.state.trunk_traces, warmed.trunk_traces)
+        for i in range(len(warmed.trunk_params.weights)):
+            chex.assert_trees_all_close(
+                result.state.trunk_params.weights[i],
+                warmed.trunk_params.weights[i],
+            )
+            chex.assert_trees_all_close(
+                result.state.trunk_params.biases[i],
+                warmed.trunk_params.biases[i],
+            )
+        chex.assert_trees_all_close(
+            result.state.trunk_optimizer_states,
+            warmed.trunk_optimizer_states,
+        )
 
     def test_normalizer_still_updates(self):
         """Normalizer should update even when no heads are active."""
@@ -1854,7 +1896,8 @@ def test_multi_head_loop_finishes_device_work_before_stopping_uptime_clock(
 
     import alberta_framework.core.multi_head_learner as module
 
-    learner = MultiHeadMLPLearner(n_heads=3, hidden_sizes=(4,), sparsity=0.0)
+    # LMS step size 1.0 diverges on this stream within 100 steps.
+    learner = MultiHeadMLPLearner(n_heads=3, hidden_sizes=(4,), sparsity=0.0, step_size=0.1)
     state = learner.init(5, jr.key(0))
     observations = jnp.full((1024, 5), 0.1, dtype=jnp.float32)
     targets = jnp.full((1024, 3), 0.2, dtype=jnp.float32)
@@ -1878,3 +1921,77 @@ def test_multi_head_loop_finishes_device_work_before_stopping_uptime_clock(
     assert scan_outputs
     assert int(result.state.step_count) == 1024
     assert bool(jnp.all(result.updates_applied))
+
+
+def test_multi_head_loop_preserves_exact_birth_timestamp() -> None:
+    """lax.scan must not narrow the host-only birth_timestamp to float32."""
+    learner = MultiHeadMLPLearner(n_heads=2, hidden_sizes=(16,), sparsity=0.0)
+    state = learner.init(feature_dim=5, key=jr.key(0))
+    birth = 1762345678.123456
+    state = state.replace(birth_timestamp=birth, uptime_s=3.25)
+    observations = jr.normal(jr.key(42), (20, 5), dtype=jnp.float32)
+    targets = jr.normal(jr.key(99), (20, 2), dtype=jnp.float32)
+    result = run_multi_head_learning_loop(learner, state, observations, targets)
+    assert result.state.birth_timestamp == birth
+    assert type(result.state.birth_timestamp) is float
+
+
+def test_finite_layer_norm_preserves_zero_and_finite_grad_for_nonpow2_constant_extremes() -> None:
+    for width in (2, 3, 7):
+        values = jnp.full((width,), 2.0e38, dtype=jnp.float32)
+        normalized = _finite_layer_norm(values)
+        np.testing.assert_array_equal(
+            np.asarray(normalized),
+            np.zeros((width,), dtype=np.float32),
+        )
+        weights = jnp.arange(1, width + 1, dtype=jnp.float32)
+        grad = jax.grad(lambda v: jnp.sum(_finite_layer_norm(v) * weights))(values)
+        assert bool(jnp.all(jnp.isfinite(grad)))
+        expected_grad = (weights - jnp.mean(weights)) * jax.lax.rsqrt(
+            jnp.asarray(1e-5, dtype=jnp.float32)
+        )
+        np.testing.assert_allclose(grad, expected_grad, rtol=1e-6, atol=1e-5)
+
+
+@pytest.mark.parametrize("with_normalizer", [False, True], ids=["raw", "normalized"])
+def test_float64_observation_under_x64_keeps_float32_compute_dtype(with_normalizer: bool) -> None:
+    """A float64 observation must not promote the float32 learner state under x64.
+
+    Under ``jax_enable_x64`` an un-coerced float64 observation promotes the
+    trace/utility leaves inside the accepted update branch while the refused
+    branch returns the float32 ``state``, so ``jnp.lax.cond`` raises instead
+    of committing or refusing.
+    """
+    def run(observation):
+        learner = MultiHeadMLPLearner(
+            n_heads=3, hidden_sizes=(16,), sparsity=0.0,
+            bounder=ObGDBounding(kappa=2.0),
+            normalizer=EMANormalizer() if with_normalizer else None,
+        )
+        state = learner.init(feature_dim=5, key=jr.key(42))
+        predictions = learner.predict(state, observation)
+        result = learner.update(state, observation, jnp.array([1.0, 2.0, 3.0]))
+        return predictions, result
+
+    values = [0.5, -1.25, 2.0, 0.1, -0.3]
+    expected = run(jnp.asarray(values, dtype=jnp.float32))
+    with jax.enable_x64():
+        float64_observation = jnp.asarray(values, dtype=jnp.float64)
+        assert float64_observation.dtype == jnp.float64
+        result = run(float64_observation)
+
+    # ``birth_timestamp`` and ``uptime_s`` are host-only wall-clock metadata;
+    # they differ between runs and are narrowed by the trace, so neutralize them.
+    def comparable(predictions, result):
+        state = result.state.replace(
+            birth_timestamp=jnp.zeros((), dtype=jnp.float32),
+            uptime_s=jnp.zeros((), dtype=jnp.float32),
+        )
+        return predictions, result.replace(state=state)
+
+    result, expected = comparable(*result), comparable(*expected)
+    chex.assert_trees_all_equal_dtypes(result, expected)
+    chex.assert_trees_all_equal(result, expected)
+    for leaf in jax.tree.leaves(result):
+        if jnp.issubdtype(leaf.dtype, jnp.floating):
+            assert leaf.dtype == jnp.float32

@@ -5,6 +5,7 @@ and markdown, suitable for academic publications.
 """
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -18,7 +19,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from alberta_framework._seed_validation import require_unique_jax_seeds
-from alberta_framework.utils.experiments import AggregatedResults, MetricSummary
+from alberta_framework.utils.experiments import (
+    AggregatedResults,
+    MetricSummary,
+    _scaled_mean,
+    _scaled_std,
+)
 from alberta_framework.utils.statistics import SignificanceResult, common_final_window
 
 if TYPE_CHECKING:
@@ -247,8 +253,15 @@ def _preflight_export_results(
                 )
             metric_values = aggregate.metric_arrays[metric_name]
             final_window = min(100, metric_values.shape[1])
-            expected_values = np.mean(metric_values[:, -final_window:], axis=1)
-            if not np.array_equal(summary.values, expected_values):
+            final_steps = metric_values[:, -final_window:]
+            # aggregate_metrics reduces with _scaled_mean, which can differ from
+            # np.mean in the last bit; both are exact reductions of this trace.
+            with np.errstate(over="ignore", invalid="ignore"):
+                plain_values = np.mean(final_steps, axis=1)
+            if not (
+                np.array_equal(summary.values, plain_values)
+                or np.array_equal(summary.values, _scaled_mean(final_steps, axis=1))
+            ):
                 raise ValueError(
                     f"{qualified_name} values do not match the raw metric trace"
                 )
@@ -261,25 +274,19 @@ def _preflight_export_results(
                     float(np.min(summary.values)),
                     float(np.max(summary.values)),
                 )
-            # Recover reductions whose intermediate sum/squares leave float64.
-            # Keep ordinary exact validation unchanged, including its rounding.
-            if (
-                not all(math.isfinite(value) for value in expected_statistics)
-                or (expected_statistics[1] == 0.0 and np.ptp(summary.values) > 0.0)
-            ):
-                scale = float(np.max(np.abs(summary.values)))
-                scaled = summary.values / scale if scale else summary.values
-                expected_statistics = (
-                    float(np.mean(scaled) * scale),
-                    float(np.std(scaled, ddof=1) * scale) if seed_count > 1 else 0.0,
-                    expected_statistics[2],
-                    expected_statistics[3],
-                )
+            # aggregate_metrics reduces with _scaled_mean/_scaled_std, which also
+            # recovers reductions whose intermediate sum/squares leave float64.
+            scaled_statistics = (
+                float(_scaled_mean(summary.values, axis=0)),
+                float(_scaled_std(summary.values, axis=0)) if seed_count > 1 else 0.0,
+                expected_statistics[2],
+                expected_statistics[3],
+            )
             actual_statistics = tuple(
                 float(_exported_number(value))
                 for value in (summary.mean, summary.std, summary.min, summary.max)
             )
-            if actual_statistics != expected_statistics:
+            if actual_statistics not in (expected_statistics, scaled_statistics):
                 raise ValueError(f"{qualified_name} statistics do not match values")
             export_cells = _checked_export_cells(export_cells, int(summary.values.size))
 
@@ -501,7 +508,7 @@ def generate_latex_table(
     metric: str = "squared_error",
     caption: str = "Experimental Results",
     label: str = "tab:results",
-    metric_label: str = "Error",
+    metric_label: str | None = None,
     lower_is_better: bool = True,
 ) -> str:
     """Generate a LaTeX table of results.
@@ -512,7 +519,7 @@ def generate_latex_table(
         metric: Metric to display
         caption: Table caption
         label: LaTeX label for the table
-        metric_label: Human-readable name for the metric
+        metric_label: Explicit display label, or the selected metric name by default
         lower_is_better: Whether lower metric values are better
 
     Returns:
@@ -521,10 +528,28 @@ def generate_latex_table(
     _require_exact_str("metric", metric)
     _require_exact_str("caption", caption)
     _require_exact_str("label", label)
-    _require_exact_str("metric_label", metric_label)
+    if metric_label is not None:
+        _require_exact_str("metric_label", metric_label)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
     if significance_results is not None:
         _preflight_significance_results(significance_results)
+    return _render_latex_table(
+        results, significance_results, metric, caption, label, metric_label, lower_is_better
+    )
+
+
+def _render_latex_table(
+    results: dict[str, "AggregatedResults"],
+    significance_results: dict[tuple[str, str], "SignificanceResult"] | None,
+    metric: str,
+    caption: str,
+    label: str,
+    metric_label: str | None,
+    lower_is_better: bool,
+) -> str:
+    """Render validated metadata, including escaped text derived by the report wrapper."""
+    if metric_label is None:
+        metric_label = "Error" if metric == "squared_error" else _escape_latex_method_name(metric)
     lines = []
     lines.append(r"\begin{table}[ht]")
     lines.append(r"\centering")
@@ -678,7 +703,7 @@ def generate_markdown_table(
     results: dict[str, "AggregatedResults"],
     significance_results: dict[tuple[str, str], "SignificanceResult"] | None = None,
     metric: str = "squared_error",
-    metric_label: str = "Error",
+    metric_label: str | None = None,
     lower_is_better: bool = True,
 ) -> str:
     """Generate a markdown table of results.
@@ -687,14 +712,19 @@ def generate_markdown_table(
         results: Dictionary mapping config name to AggregatedResults
         significance_results: Optional pairwise significance test results
         metric: Metric to display
-        metric_label: Human-readable name for the metric
+        metric_label: Explicit display label, or the selected metric name by default
         lower_is_better: Whether lower metric values are better
 
     Returns:
         Markdown table as a string
     """
     _require_exact_str("metric", metric)
-    _require_exact_str("metric_label", metric_label)
+    if metric_label is None:
+        metric_label = (
+            "Error" if metric == "squared_error" else _escape_markdown_method_name(metric)
+        )
+    else:
+        _require_exact_str("metric_label", metric_label)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
     if significance_results is not None:
         _preflight_significance_results(significance_results)
@@ -879,12 +909,16 @@ def save_experiment_report(
 
     # Generate LaTeX table
     latex_path = output_dir / f"{experiment_name}_table.tex"
-    latex_content = generate_latex_table(
+    label = f"tab:{experiment_name}"
+    if any(character in "\\%#$&{}~^" or character.isspace() for character in experiment_name):
+        label = "tab:experiment-" + hashlib.sha256(experiment_name.encode("utf-8")).hexdigest()
+    latex_content = _render_latex_table(
         results,
         significance_results=significance_results,
         metric=metric,
-        caption=f"{experiment_name} Results",
-        label=f"tab:{experiment_name}",
+        caption=f"{_escape_latex_method_name(experiment_name)} Results",
+        label=label,
+        metric_label=None,
         lower_is_better=lower_is_better,
     )
     _write_text_atomically(latex_path, latex_content)
