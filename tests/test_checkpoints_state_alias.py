@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -97,14 +98,20 @@ def test_load_rejects_non_directory_metadata_entry(tmp_path: Path) -> None:
         )
 
 
-def test_load_round_trips_a_self_contained_checkpoint(tmp_path: Path) -> None:
+@pytest.mark.parametrize("directory_descriptors", [True, False])
+def test_load_round_trips_a_self_contained_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory_descriptors: bool
+) -> None:
     state = {"weights": jnp.arange(4, dtype=jnp.float32)}
     checkpoint = tmp_path / "checkpoint"
-    save_checkpoint(state, checkpoint)
+    save_checkpoint(state, checkpoint, metadata={"epoch": 1})
+    if not directory_descriptors:
+        monkeypatch.setattr(os, "supports_dir_fd", set())
 
-    restored, _ = load_checkpoint({"weights": jnp.zeros(4, dtype=jnp.float32)}, checkpoint)
+    restored, metadata = load_checkpoint({"weights": jnp.zeros(4, dtype=jnp.float32)}, checkpoint)
 
     assert restored["weights"].tolist() == [0.0, 1.0, 2.0, 3.0]
+    assert metadata["epoch"] == 1
 
 
 def test_load_reports_missing_state_as_file_not_found(tmp_path: Path) -> None:
