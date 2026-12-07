@@ -670,7 +670,7 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
             )
 
         def refused(_: None) -> tuple[Array, EMANormalizerState]:
-            return self.normalize_only(state, observation), state
+            return jnp.zeros_like(observation), state
 
         candidate_normalized, candidate_state = jax.lax.cond(
             update_available,
@@ -688,11 +688,12 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
             lambda: candidate_state,
             lambda: state,
         )
-        normalized = jnp.where(
-            update_applied | (observation_valid & _normalizer_source_state_is_valid(state)),
-            candidate_normalized,
-            jnp.zeros_like(candidate_normalized),
+        fallback_normalized = jax.lax.cond(
+            ~update_applied & observation_valid & _normalizer_source_state_is_valid(state),
+            lambda: self.normalize_only(state, observation),
+            lambda: jnp.zeros_like(candidate_normalized),
         )
+        normalized = jnp.where(update_applied, candidate_normalized, fallback_normalized)
         return NormalizerUpdateResult(
             normalized=normalized,
             state=new_state,
@@ -810,7 +811,7 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
             )
 
         def refused(_: None) -> tuple[Array, WelfordNormalizerState]:
-            return self.normalize_only(state, observation), state
+            return jnp.zeros_like(observation), state
 
         candidate_normalized, candidate_state = jax.lax.cond(
             update_available,
@@ -828,11 +829,12 @@ class WelfordNormalizer(Normalizer[WelfordNormalizerState]):
             lambda: candidate_state,
             lambda: state,
         )
-        normalized = jnp.where(
-            update_applied | (observation_valid & source_state_valid),
-            candidate_normalized,
-            jnp.zeros_like(candidate_normalized),
+        fallback_normalized = jax.lax.cond(
+            ~update_applied & observation_valid & source_state_valid,
+            lambda: self.normalize_only(state, observation),
+            lambda: jnp.zeros_like(candidate_normalized),
         )
+        normalized = jnp.where(update_applied, candidate_normalized, fallback_normalized)
         return NormalizerUpdateResult(
             normalized=normalized,
             state=new_state,
@@ -957,7 +959,7 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
             )
 
         def refused(_: None) -> tuple[Array, StreamingBatchNormalizerState]:
-            return self.normalize_only(state, observation), state
+            return jnp.zeros_like(observation), state
 
         candidate_normalized, candidate_state = jax.lax.cond(
             update_available,
@@ -975,11 +977,12 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
             lambda: candidate_state,
             lambda: state,
         )
-        normalized = jnp.where(
-            update_applied | (observation_valid & _normalizer_source_state_is_valid(state)),
-            candidate_normalized,
-            jnp.zeros_like(candidate_normalized),
+        fallback_normalized = jax.lax.cond(
+            ~update_applied & observation_valid & _normalizer_source_state_is_valid(state),
+            lambda: self.normalize_only(state, observation),
+            lambda: jnp.zeros_like(candidate_normalized),
         )
+        normalized = jnp.where(update_applied, candidate_normalized, fallback_normalized)
         return NormalizerUpdateResult(
             normalized=normalized,
             state=new_state,
