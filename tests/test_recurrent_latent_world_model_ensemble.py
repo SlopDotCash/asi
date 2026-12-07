@@ -1489,3 +1489,6 @@ def test_scaled_tanh_gradient_is_unit_at_zero_and_finite_near_float32_max() -> N
     assert float(grad_at_zero[0]) == 1.0
     grad_at_nonzero = grad_fn(jnp.asarray((1.0, 0.0, 0.0, 0.0), dtype=jnp.float32))
     assert float(grad_at_nonzero[0]) == 1.0
+    grad_at_large = grad_fn(jnp.asarray((2.3e38, 0.0, 0.0, 0.0), dtype=jnp.float32))
+    expected_unit = jnp.tanh(jnp.float32(1.15))
+    assert bool(jnp.isclose(grad_at_large[0], 1.0 - expected_unit**2, rtol=1.0e-5))

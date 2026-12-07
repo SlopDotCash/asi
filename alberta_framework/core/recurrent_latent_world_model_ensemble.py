@@ -245,10 +245,11 @@ def _scale_safe_ratio(numerator: Array, denominator: float) -> Array:
     """Divide by one positive float32 scalar without a subnormal reciprocal."""
     scale = jnp.asarray(denominator, dtype=numerator.dtype)
     mantissa, exponent = jnp.frexp(scale)
+    scaled_first = jnp.ldexp(numerator, -exponent) / mantissa
     return jnp.where(
-        exponent > 0,
+        (exponent > 0) & (scaled_first == 0.0),
         jnp.ldexp(numerator / mantissa, -exponent),
-        jnp.ldexp(numerator, -exponent) / mantissa,
+        scaled_first,
     )
 
 
