@@ -575,6 +575,36 @@ def test_flad_rejects_a_gradient_the_backend_flushed() -> None:
         np.testing.assert_array_equal(safe, perturbation)
 
 
+def test_flad_accepts_a_subnormal_float16_gradient() -> None:
+    # A float16 gradient whose entries are all subnormal is a real direction:
+    # the entries survive as operands (unlike flushed float32 subnormals), and
+    # widening the rescaling to float32 recovers the exact noise component
+    # instead of rejecting the decomposition. Mirrors the NS5 widening.
+    perturbation = jnp.asarray(np.array([1.0, 0.5, -0.25, 0.75], dtype=np.float16))
+    gradient = jnp.asarray(np.array([3e-5, -2e-5, 1e-5, 2.5e-5], dtype=np.float16))
+    assert bool(_nonzero_magnitude_bits(gradient))
+    assert float(jnp.max(jnp.abs(gradient))) > 0.0
+
+    # float64 reference projection.
+    d_f64 = np.asarray(perturbation, dtype=np.float64)
+    g_f64 = np.asarray(gradient, dtype=np.float64)
+    ref = d_f64 - g_f64 * (float(g_f64 @ d_f64) / float(g_f64 @ g_f64))
+
+    for evaluate in (flad_noise_component_transaction, jax.jit(flad_noise_component_transaction)):
+        safe, valid = evaluate(perturbation, gradient)
+        assert bool(valid)
+        assert safe.dtype == perturbation.dtype
+        np.testing.assert_allclose(
+            np.asarray(safe, dtype=np.float64), ref, rtol=1e-2, atol=1e-3
+        )
+    np.testing.assert_allclose(
+        np.asarray(flad_noise_component(perturbation, gradient), dtype=np.float64),
+        ref,
+        rtol=1e-2,
+        atol=1e-3,
+    )
+
+
 def test_flad_noise_component_scale_freedom() -> None:
     delta = np.array([1.0, -2.0, 0.5, 3.0], dtype=np.float32)
     grad = np.array([2.0, 1.0, -1.0, 0.5], dtype=np.float32)
