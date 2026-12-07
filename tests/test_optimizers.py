@@ -21,6 +21,7 @@ from alberta_framework import (
     optimizer_from_config,
 )
 from alberta_framework.core.optimizers import TDIDBD, AutoTDIDBD
+from alberta_framework.core.types import create_obgd_state
 
 _INT32_MAX = 2**31 - 1
 
@@ -81,6 +82,34 @@ def test_optimizer_constructors_accept_canonical_numpy_scalars() -> None:
     assert lms.init(1).step_size == 0.0
     assert autostep.init(1).tau == 2.0
     assert obgd.init(1).gamma == 1.0
+
+
+def test_obgd_state_factory_rejects_illegal_scalars() -> None:
+    """create_obgd_state must fail closed like the ObGD constructor."""
+    with pytest.raises(ValueError, match="step_size"):
+        create_obgd_state(2, step_size=0.0)
+    with pytest.raises(ValueError, match="step_size"):
+        create_obgd_state(2, step_size=-1.0)
+    with pytest.raises(ValueError, match="kappa"):
+        create_obgd_state(2, kappa=-1.0)
+    with pytest.raises(ValueError, match="gamma"):
+        create_obgd_state(2, gamma=1.1)
+    with pytest.raises(ValueError, match="gamma"):
+        create_obgd_state(2, gamma=float("inf"))
+    with pytest.raises(ValueError, match="lamda"):
+        create_obgd_state(2, lamda=float("nan"))
+
+
+def test_obgd_state_factory_agrees_with_constructor() -> None:
+    """Valid factory values must match ObGD().init bit for bit."""
+    factory = create_obgd_state(2)
+    live = ObGD().init(2)
+    np.testing.assert_array_equal(
+        np.asarray(factory.step_size), np.asarray(live.step_size)
+    )
+    np.testing.assert_array_equal(np.asarray(factory.kappa), np.asarray(live.kappa))
+    np.testing.assert_array_equal(np.asarray(factory.gamma), np.asarray(live.gamma))
+    np.testing.assert_array_equal(np.asarray(factory.lamda), np.asarray(live.lamda))
 
 
 class TestLMS:

@@ -18,6 +18,69 @@ def _finite_float32_log(value: float) -> np.float32:
     return np.float32(math.log(float(np.float32(value))))
 
 
+class TestStateFactoriesRejectIllegalScalars:
+    """Public state factories must fail closed like the optimizer constructors.
+
+    ``create_tdidbd_state`` / ``create_autotdidbd_state`` feed their scalars
+    straight into ``finite_float32_log``, so an illegal step size silently
+    becomes a ``-inf`` / ``NaN`` log step size (a dead or poisoned learner),
+    and ``create_obgd_state`` stores illegal scalars verbatim while the
+    ``ObGD`` constructor rejects them.
+    """
+
+    @pytest.mark.parametrize(
+        "initial_step_size",
+        [0.0, -0.01, float("nan"), float("inf"), True, 10**400, 1e-50],
+    )
+    def test_tdidbd_factory_rejects_illegal_initial_step_size(
+        self, initial_step_size: object
+    ) -> None:
+        with pytest.raises(ValueError, match="initial_step_size"):
+            create_tdidbd_state(2, initial_step_size=initial_step_size)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "initial_step_size",
+        [0.0, -0.01, float("nan"), float("inf"), True, 10**400, 1e-50],
+    )
+    def test_autotdidbd_factory_rejects_illegal_initial_step_size(
+        self, initial_step_size: object
+    ) -> None:
+        with pytest.raises(ValueError, match="initial_step_size"):
+            create_autotdidbd_state(2, initial_step_size=initial_step_size)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "meta_step_size", [-0.001, float("nan"), float("inf"), True, 1e-50]
+    )
+    def test_tdidbd_factory_rejects_illegal_meta_step_size(
+        self, meta_step_size: object
+    ) -> None:
+        with pytest.raises(ValueError, match="meta_step_size"):
+            create_tdidbd_state(2, meta_step_size=meta_step_size)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "trace_decay", [-0.1, 1.1, float("nan"), float("inf"), True]
+    )
+    def test_tdidbd_factory_rejects_illegal_trace_decay(
+        self, trace_decay: object
+    ) -> None:
+        with pytest.raises(ValueError, match="trace_decay"):
+            create_tdidbd_state(2, trace_decay=trace_decay)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "normalizer_decay", [0.0, -1.0, float("nan"), float("inf"), True]
+    )
+    def test_autotdidbd_factory_rejects_illegal_normalizer_decay(
+        self, normalizer_decay: object
+    ) -> None:
+        with pytest.raises(ValueError, match="normalizer_decay"):
+            create_autotdidbd_state(2, normalizer_decay=normalizer_decay)  # type: ignore[arg-type]
+
+    def test_tdidbd_factory_accepts_zero_meta_step_size(self) -> None:
+        """A zero meta step size stays legal: it only freezes adaptation."""
+        state = create_tdidbd_state(2, meta_step_size=0.0)
+        assert float(state.meta_step_size) == 0.0
+
+
 def _assert_tree_finite(tree) -> None:
     for leaf in jax.tree_util.tree_leaves(tree):
         assert bool(jnp.all(jnp.isfinite(leaf))), leaf
