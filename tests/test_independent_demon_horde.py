@@ -1042,6 +1042,46 @@ def test_independent_loop_preserves_initialized_host_clocks() -> None:
         assert demon.uptime_s == uptime
 
 
+def test_independent_single_step_update_preserves_exact_host_clocks() -> None:
+    """Single-step update must keep Python-float host clocks, like the loop.
+
+    ``1700000000.125`` and ``2**24 + 0.25`` are not representable in float32,
+    so a traced-through update would silently narrow them (birth to 1.7e9,
+    uptime to 16777216.0) at both the outer horde layer and per demon.
+    """
+    horde = IndependentDemonHorde(
+        horde_spec=create_horde_spec(_make_all_gamma0_spec(2)),
+        hidden_sizes=(4,),
+        sparsity=0.0,
+    )
+    state = horde.init(3, jr.key(0))
+    birth = 1700000000.125
+    uptime = 2**24 + 0.25
+    state = state.replace(
+        birth_timestamp=birth,
+        uptime_s=uptime,
+        demon_states=tuple(
+            demon.replace(birth_timestamp=birth, uptime_s=uptime)
+            for demon in state.demon_states
+        ),
+    )
+
+    result = horde.update(
+        state,
+        jnp.array([1.0, 0.5, -0.25], dtype=jnp.float32),
+        jnp.array([1.0, 2.0], dtype=jnp.float32),
+        jnp.array([0.5, 0.25, -0.5], dtype=jnp.float32),
+    )
+
+    assert bool(result.update_applied)
+    restored = result.state
+    for clock in (restored, *restored.demon_states):
+        assert type(clock.birth_timestamp) is float
+        assert clock.birth_timestamp == birth
+        assert type(clock.uptime_s) is float
+        assert clock.uptime_s == uptime
+
+
 def test_independent_horde_finite_layer_norm_nonpow2_constant_extremes_and_grad() -> None:
     from alberta_framework.core.independent_demon_horde import _finite_layer_norm
 

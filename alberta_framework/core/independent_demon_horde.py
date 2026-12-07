@@ -1134,7 +1134,6 @@ class IndependentDemonHorde:
         ]
         return jnp.stack(preds)
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
         self,
         state: IndependentDemonHordeState,
@@ -1164,7 +1163,38 @@ class IndependentDemonHorde:
             ``HordeUpdateResult`` (the same dataclass used by
             :class:`HordeLearner`) but with ``state`` set to the new
             ``IndependentDemonHordeState``.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        are restored from the incoming state on host calls, at both the
+        outer horde layer and per demon, matching the scan path: tracing
+        them through the jitted update would narrow them to float32.
         """
+        result = self._update_compiled(state, observation, cumulants, next_observation)
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            demon_states = tuple(
+                demon.replace(
+                    birth_timestamp=original.birth_timestamp,
+                    uptime_s=original.uptime_s,
+                )
+                for demon, original in zip(result.state.demon_states, state.demon_states)
+            )
+            result = result.replace(
+                state=result.state.replace(
+                    birth_timestamp=state.birth_timestamp,
+                    uptime_s=state.uptime_s,
+                    demon_states=demon_states,
+                ),
+            )
+        return cast(HordeUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
+        self,
+        state: IndependentDemonHordeState,
+        observation: Array,
+        cumulants: Array,
+        next_observation: Array,
+    ) -> HordeUpdateResult:
         feature_dim = self._feature_dim_from_state(state)
         n_demons = self.n_demons
         observation = self._operand("observation", observation, (feature_dim,))
