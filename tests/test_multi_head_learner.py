@@ -1934,3 +1934,64 @@ def test_multi_head_loop_preserves_exact_birth_timestamp() -> None:
     result = run_multi_head_learning_loop(learner, state, observations, targets)
     assert result.state.birth_timestamp == birth
     assert type(result.state.birth_timestamp) is float
+
+
+def test_finite_layer_norm_preserves_zero_and_finite_grad_for_nonpow2_constant_extremes() -> None:
+    for width in (2, 3, 7):
+        values = jnp.full((width,), 2.0e38, dtype=jnp.float32)
+        normalized = _finite_layer_norm(values)
+        np.testing.assert_array_equal(
+            np.asarray(normalized),
+            np.zeros((width,), dtype=np.float32),
+        )
+        weights = jnp.arange(1, width + 1, dtype=jnp.float32)
+        grad = jax.grad(lambda v: jnp.sum(_finite_layer_norm(v) * weights))(values)
+        assert bool(jnp.all(jnp.isfinite(grad)))
+        expected_grad = (weights - jnp.mean(weights)) * jax.lax.rsqrt(
+            jnp.asarray(1e-5, dtype=jnp.float32)
+        )
+        np.testing.assert_allclose(grad, expected_grad, rtol=1e-6, atol=1e-5)
+
+
+@pytest.mark.parametrize("with_normalizer", [False, True], ids=["raw", "normalized"])
+def test_float64_observation_under_x64_keeps_float32_compute_dtype(with_normalizer: bool) -> None:
+    """A float64 observation must not promote the float32 learner state under x64.
+
+    Under ``jax_enable_x64`` an un-coerced float64 observation promotes the
+    trace/utility leaves inside the accepted update branch while the refused
+    branch returns the float32 ``state``, so ``jnp.lax.cond`` raises instead
+    of committing or refusing.
+    """
+    def run(observation):
+        learner = MultiHeadMLPLearner(
+            n_heads=3, hidden_sizes=(16,), sparsity=0.0,
+            bounder=ObGDBounding(kappa=2.0),
+            normalizer=EMANormalizer() if with_normalizer else None,
+        )
+        state = learner.init(feature_dim=5, key=jr.key(42))
+        predictions = learner.predict(state, observation)
+        result = learner.update(state, observation, jnp.array([1.0, 2.0, 3.0]))
+        return predictions, result
+
+    values = [0.5, -1.25, 2.0, 0.1, -0.3]
+    expected = run(jnp.asarray(values, dtype=jnp.float32))
+    with jax.enable_x64():
+        float64_observation = jnp.asarray(values, dtype=jnp.float64)
+        assert float64_observation.dtype == jnp.float64
+        result = run(float64_observation)
+
+    # ``birth_timestamp`` and ``uptime_s`` are host-only wall-clock metadata;
+    # they differ between runs and are narrowed by the trace, so neutralize them.
+    def comparable(predictions, result):
+        state = result.state.replace(
+            birth_timestamp=jnp.zeros((), dtype=jnp.float32),
+            uptime_s=jnp.zeros((), dtype=jnp.float32),
+        )
+        return predictions, result.replace(state=state)
+
+    result, expected = comparable(*result), comparable(*expected)
+    chex.assert_trees_all_equal_dtypes(result, expected)
+    chex.assert_trees_all_equal(result, expected)
+    for leaf in jax.tree.leaves(result):
+        if jnp.issubdtype(leaf.dtype, jnp.floating):
+            assert leaf.dtype == jnp.float32

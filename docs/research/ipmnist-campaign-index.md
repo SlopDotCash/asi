@@ -33,8 +33,13 @@ and separate resource receipts for each arm. A [fresh 200-task pair](../../outpu
 on seed 311011 also favored step 0.02, with mean accuracy 0.977295 versus
 0.973365 (+0.003930). Its four consecutive 50-task block gains were
 +0.008128, +0.003232, +0.002436, and +0.001924. The one-seed comparison
-establishes direction on that life. A matched multi-seed 200-task comparison
-against constant step 0.005625 remains open.
+establishes direction on that life. A [preregistered three-seed comparison at
+200 tasks](../../outputs/ipmnist_screening/constant_step_200task_matched/README.md)
+found mean paired accuracy gains of +0.004234, +0.004310 and +0.004132
+for step 0.02 on development seeds 311012–311014. The gain stayed positive
+in all four consecutive 50-task windows on each seed. This meets the planned
+criterion for retaining step 0.02 as the preferred development setting for
+this pair at this horizon. The comparison is permanently nonpromoting.
 
 The older cross-runner
 [`proxy_validation.json`](../../outputs/ipmnist_screening/proxy_validation.json)
@@ -105,7 +110,12 @@ The original `diaghead` and `gdiag` arm IDs are available for artifact replay
 with their bound source commits. New runs use the `diaghead_stable` and
 `gdiag_stable` suffixes. These controls update the diagonal covariance with
 positive terms and use scaled excitation to avoid float32 overflow. Both
-stable variants are unmeasured and require fresh matched runs.
+stable variants were rerun against their full-matrix parent and the current
+campaign lead on development seeds 0–2 (60 tasks of 5,000 examples). Both
+fell below the parent on every seed. Pooling beat independent denominators
+on one of three seeds, with mean paired accuracy difference −0.000197.
+The [matched screen and resource receipts](../../outputs/ipmnist_screening/stable_diagonal_matched/README.md)
+close this comparison at the development screening horizon.
 
 The archived `blockhead` ID uses block-local innovation denominators. Its
 new `blockhead_stable` control projects the dense update onto four covariance
@@ -120,8 +130,12 @@ an old downdate's off-diagonal entries while retaining its diagonal can make the
 covariance indefinite. With ridge 0.03 and eight stored directions, an eleven-step
 nonnegative-feature witness gives innovation −680.828 before a square root. The
 historical accuracy comparison therefore cannot support its claimed conclusion
-about low-rank head capacity. A live low-rank control requires a covariance design
-that preserves positive semidefiniteness and a fresh matched experiment.
+about low-rank head capacity. A [fixed rank-eight subspace with a square-root
+covariance](../../outputs/ipmnist_screening/projected_rank8_matched/README.md)
+scored 0.783550 versus 0.928233 for its matched dense parent across three
+12-task development lives (mean paired change −0.144683, sample SD 0.019593).
+It missed the planned retention criterion on every seed. Adaptive rank-eight
+directions remain unmeasured.
 
 ## Artifact-schema boundary
 

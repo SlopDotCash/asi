@@ -156,6 +156,8 @@ class DreamingConfig:
         min_discount: Lower discount clamp for synthetic transitions.
         max_discount: Upper discount clamp for synthetic transitions. When
             ``None``, the world model's ``gamma`` is used.
+        discount_floor: Model discounts at or below this value are terminal.
+            The proposed transition carries discount zero, as in the rollout.
     """
 
     warmup_steps: int = 100
@@ -462,12 +464,12 @@ class GuardedDreamer:
             self._config.min_discount,
             max_discount,
         )
-        # A zero model discount is the terminal signal: the world-model
+        # A model discount at or below the floor is terminal. The world-model
         # prediction carries no terminated flag, so the min_discount floor
         # must not resurrect it into a bootstrapping transition. This mirrors
         # the terminal-discount rule in the rollout path.
         discount = jnp.where(
-            prediction.discount == 0.0,
+            prediction.discount <= self._config.discount_floor,
             jnp.zeros_like(discount),
             discount,
         )
