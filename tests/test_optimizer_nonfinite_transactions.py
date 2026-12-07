@@ -526,8 +526,16 @@ def test_feature_finite_one_steps_are_bitwise_unchanged() -> None:
         fixed_state, _OBSERVATION, jnp.array([0.4, -0.2], dtype=jnp.float32)
     )
     assert bool(fixed_result.update_applied)
+    assert type(fixed_result.state.birth_timestamp) is float
+    assert type(fixed_result.state.uptime_s) is float
+    assert fixed_result.state.birth_timestamp == fixed_state.birth_timestamp
+    assert fixed_result.state.uptime_s == fixed_state.uptime_s
+    fixed_numeric_state = fixed_result.state.replace(
+        birth_timestamp=jnp.float32(fixed_result.state.birth_timestamp),
+        uptime_s=jnp.float32(fixed_result.state.uptime_s),
+    )
     assert _digest(
-        fixed_result.state,
+        fixed_numeric_state,
         fixed_result.predictions,
         fixed_result.errors,
         fixed_result.metrics,
