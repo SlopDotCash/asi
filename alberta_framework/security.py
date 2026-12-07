@@ -64,6 +64,17 @@ def _copy_mapping(payload: object, *, name: str) -> dict[str, Any]:
     return values
 
 
+def _require_json_string(name: str, string: str) -> str:
+    """Apply the JSON string bounds to keys as well as string values."""
+    if len(string) > _JSON_MAX_STRING_LENGTH:
+        raise ValueError(f"{name} contains an oversized string")
+    try:
+        string.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{name} must contain valid Unicode strings") from error
+    return string
+
+
 def _copy_json_value(
     value: object,
     *,
@@ -87,10 +98,7 @@ def _copy_json_value(
             raise ValueError(f"{name} contains an integer outside the supported range")
         return integer
     if value_type is str:
-        string = cast(str, value)
-        if len(string) > _JSON_MAX_STRING_LENGTH:
-            raise ValueError(f"{name} contains an oversized string")
-        return string
+        return _require_json_string(name, cast(str, value))
     if value_type is float:
         number = cast(float, value)
         if not math.isfinite(number):
@@ -104,7 +112,9 @@ def _copy_json_value(
     if value_type is dict or value_type is MappingProxyType:
         payload = _copy_mapping(value, name=name)
         return {
-            key: _copy_json_value(item, name=name, depth=depth + 1, budget=budget)
+            _require_json_string(name, key): _copy_json_value(
+                item, name=name, depth=depth + 1, budget=budget
+            )
             for key, item in payload.items()
         }
     raise ValueError(f"{name} must contain exact JSON values")
@@ -114,7 +124,9 @@ def _copy_json_mapping(payload: object, *, name: str) -> dict[str, Any]:
     copied = _copy_mapping(payload, name=name)
     budget = [_JSON_MAX_NODES]
     return {
-        key: _copy_json_value(value, name=name, depth=1, budget=budget)
+        _require_json_string(name, key): _copy_json_value(
+            value, name=name, depth=1, budget=budget
+        )
         for key, value in copied.items()
     }
 
