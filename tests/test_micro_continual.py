@@ -746,6 +746,30 @@ class TestBayesReference:
         scaled = two_class_bayes_accuracy(3.0 * mu0, 3.0 * mu1, 3.0 * sigma)
         assert scaled == pytest.approx(base, abs=1e-6)
 
+    def test_two_class_rejects_degenerate_sigma(self):
+        # A zero scale divides by zero while whitening: a separated
+        # dimension used to report perfect accuracy (1.0) and a coincident
+        # one nan. A valid config can produce that geometry — e.g.
+        # spectrum_decades=100 flushes the smallest scales to exact zero
+        # in float32 — so the closed form must fail closed like
+        # bayes_predict does, instead of silently returning 1.0/nan.
+        mu0 = jnp.array([1.0, 0.0], dtype=jnp.float32)
+        mu1 = jnp.array([-1.0, 0.0], dtype=jnp.float32)
+        with pytest.raises(ValueError, match="strictly positive dim_sigma"):
+            two_class_bayes_accuracy(mu0, mu1, jnp.array([1.0, 0.0], dtype=jnp.float32))
+        with pytest.raises(ValueError, match="strictly positive dim_sigma"):
+            two_class_bayes_accuracy(mu0, mu0, jnp.array([1.0, 0.0], dtype=jnp.float32))
+        with pytest.raises(ValueError, match="strictly positive dim_sigma"):
+            two_class_bayes_accuracy(
+                mu0, mu1, jnp.array([1.0, float("nan")], dtype=jnp.float32)
+            )
+        with pytest.raises(ValueError, match="finite class means"):
+            two_class_bayes_accuracy(
+                mu0,
+                jnp.array([float("nan"), 0.0], dtype=jnp.float32),
+                jnp.ones(2, dtype=jnp.float32),
+            )
+
     def test_mc_reference_matches_two_class_closed_form(self):
         # n_components=1 restores unimodal clusters, where the closed form holds
         config = tiny("input_permutation", n_classes=2, dim=8, n_components=1)
