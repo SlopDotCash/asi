@@ -2654,12 +2654,17 @@ def test_float64_observation_update_matches_float32_observation_under_x64() -> N
         expected = learner.update(state, observation, targets).state
         actual = learner.update(state, observation.astype(jnp.float64), targets).state
 
-    chex.assert_trees_all_equal_dtypes(actual, expected)
+    # Host clocks are plain Python floats (restored by host update calls, as
+    # ``init`` and the scan paths produce them), and ``chex`` dtype comparison
+    # requires array leaves — so compare the array leaves' dtypes directly.
+    actual_dtypes = [leaf.dtype for leaf in jax.tree.leaves(actual) if hasattr(leaf, "dtype")]
+    expected_dtypes = [leaf.dtype for leaf in jax.tree.leaves(expected) if hasattr(leaf, "dtype")]
+    assert actual_dtypes == expected_dtypes
     # ``chex.assert_trees_all_close`` cannot compare PRNG key leaves directly.
     def strip_keys(tree: chex.ArrayTree) -> chex.ArrayTree:
         return jax.tree.map(
             lambda leaf: jr.key_data(leaf)
-            if jnp.issubdtype(leaf.dtype, jax.dtypes.prng_key)
+            if hasattr(leaf, "dtype") and jnp.issubdtype(leaf.dtype, jax.dtypes.prng_key)
             else leaf,
             tree,
         )

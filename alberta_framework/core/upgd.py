@@ -2199,7 +2199,6 @@ class UPGDLearner:
     # Update
     # -------------------------------------------------------------------------
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
         self,
         state: UPGDState,
@@ -2232,7 +2231,29 @@ class UPGDLearner:
                 broadcastable scalar or length-1 target would train every head
                 while the active-head count normalizing the loss and step
                 sizes counted one.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        are restored from the incoming state on host calls, matching the
+        scan paths: tracing them through the jitted update would narrow
+        them to float32.
         """
+        result = self._update_compiled(state, observation, targets)
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    birth_timestamp=state.birth_timestamp,
+                    uptime_s=state.uptime_s,
+                ),
+            )
+        return cast(UPGDUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
+        self,
+        state: UPGDState,
+        observation: Array,
+        targets: Array,
+    ) -> UPGDUpdateResult:
         targets = jnp.asarray(targets, dtype=jnp.float32)
         if targets.shape != (self._n_heads,):
             raise ValueError(f"targets must have shape ({self._n_heads},), got {targets.shape}")

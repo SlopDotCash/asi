@@ -66,3 +66,28 @@ def test_upgd_clock_at_int32_max_does_not_wrap_negative() -> None:
     )
     assert int(result.state.step_count) == _INT32_MAX
     assert int(result.state.step_count) != _INT32_MIN
+
+
+def test_upgd_single_step_update_preserves_exact_host_clocks() -> None:
+    """Single-step update must keep Python-float host clocks, like the scan paths.
+
+    ``1700000000.125`` and ``2**24 + 0.25`` are not representable in float32,
+    so a traced-through update would silently narrow them (birth to 1.7e9,
+    uptime to 16777216.0).
+    """
+    learner = _make_learner()
+    state = learner.init(feature_dim=3, key=jr.key(0)).replace(  # type: ignore[attr-defined]
+        birth_timestamp=1700000000.125,
+        uptime_s=float(2**24) + 0.25,
+    )
+    result = learner.update(
+        state,
+        jnp.array([1.0, 0.5, -0.25], dtype=jnp.float32),
+        jnp.array([1.0, 2.0], dtype=jnp.float32),
+    )
+    assert int(result.state.step_count) == int(state.step_count) + 1
+    assert type(result.state.birth_timestamp) is float
+    assert result.state.birth_timestamp == 1700000000.125
+    assert type(result.state.uptime_s) is float
+    assert result.state.uptime_s == float(2**24) + 0.25
+
