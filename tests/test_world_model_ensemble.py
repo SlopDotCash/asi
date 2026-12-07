@@ -848,6 +848,28 @@ def test_checkpoint_rejects_undeclared_metadata(tmp_path: Path) -> None:
         load_world_model_ensemble_checkpoint(forged_path)
 
 
+def test_checkpoint_rejects_float_aliased_resource_budget(tmp_path: Path) -> None:
+    ensemble = WorldModelEnsemble(_config())
+    state = ensemble.init(jr.key(0))
+    clean_path = tmp_path / "clean"
+    save_world_model_ensemble_checkpoint(ensemble, state, clean_path)
+    metadata = load_checkpoint_metadata(clean_path)
+    load_world_model_ensemble_checkpoint(clean_path)
+
+    tampered_budget = dict(metadata["resource_budget"])
+    tampered_budget["persistent_state_bytes"] = float(
+        tampered_budget["persistent_state_bytes"]
+    )
+    forged_path = tmp_path / "forged"
+    save_checkpoint(
+        state,
+        forged_path,
+        metadata={**metadata, "resource_budget": tampered_budget},
+    )
+    with pytest.raises(ValueError, match="resource budget"):
+        load_world_model_ensemble_checkpoint(forged_path)
+
+
 def test_config_preflights_complete_update_result_at_exact_boundary() -> None:
     # Linear 2-observation/2-action fixture: 864 * ensemble_size + 316 bytes.
     last_legal = (2**31 - 1 - 316) // 864
