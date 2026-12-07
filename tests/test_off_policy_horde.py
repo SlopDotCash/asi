@@ -1373,5 +1373,15 @@ def test_float64_caller_inputs_match_float32_inputs_under_x64() -> None:
         float64_inputs = jax.tree.map(lambda leaf: leaf.astype(jnp.float64), float32_inputs)
         actual = learner.update_with_ratios(state, *float64_inputs).state
 
-    chex.assert_trees_all_equal_dtypes(actual, expected)
+    # ``birth_timestamp`` and ``uptime_s`` are host-only wall-clock metadata;
+    # the single-step update restores the incoming Python floats exactly, so
+    # neutralize them before the dtype comparison (same as the multi-head
+    # learner x64 test).
+    def comparable(s):
+        return s.replace(
+            birth_timestamp=jnp.zeros((), dtype=jnp.float32),
+            uptime_s=jnp.zeros((), dtype=jnp.float32),
+        )
+
+    chex.assert_trees_all_equal_dtypes(comparable(actual), comparable(expected))
     chex.assert_trees_all_close(actual, expected)
