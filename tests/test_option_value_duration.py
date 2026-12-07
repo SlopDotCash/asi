@@ -1105,3 +1105,33 @@ def test_update_rescales_three_factor_weight_step_on_intermediate_overflow_or_un
         jnp.float32(1.0e-15),
         rtol=1e-5,
     )
+
+
+def test_single_step_update_preserves_exact_host_clocks() -> None:
+    """Single-step update must keep Python-float host clocks, like the scan path.
+
+    ``1700000000.125`` and ``2**24 + 0.25`` are not representable in float32,
+    so a traced-through update would silently narrow them (birth to 1.7e9,
+    uptime to 16777216.0). The scan path already restores them; the host
+    single-step path must too.
+    """
+    learner = OptionValueDurationLearner(1)
+    state = learner.init(1).replace(
+        birth_timestamp=1700000000.125,
+        uptime_s=float(2**24) + 0.25,
+    )  # type: ignore[attr-defined]
+
+    result = learner.update(
+        state,
+        jnp.array([1.0], dtype=jnp.float32),
+        jnp.array(0, dtype=jnp.int32),
+        jnp.array(1.0, dtype=jnp.float32),
+        jnp.array([1.0], dtype=jnp.float32),
+        jnp.array(0.9, dtype=jnp.float32),
+    )
+
+    assert bool(result.update_applied)
+    assert type(result.state.birth_timestamp) is float
+    assert result.state.birth_timestamp == 1700000000.125
+    assert type(result.state.uptime_s) is float
+    assert result.state.uptime_s == float(2**24) + 0.25
