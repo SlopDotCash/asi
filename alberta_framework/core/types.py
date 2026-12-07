@@ -19,7 +19,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar_with_ratio
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.normalizers import (
     AnyNormalizerState,
 )
@@ -566,6 +569,29 @@ class TDLearnerState:
     uptime_s: float = 0.0
 
 
+def _validated_idbd_step_size(
+    name: str,
+    value: object,
+    *,
+    positive: bool = False,
+) -> float:
+    """Validate an IDBD rate without silently erasing a positive host value.
+
+    Mirrors ``alberta_framework.core.optimizers._validated_idbd_step_size``;
+    kept local because that module imports this one.
+    """
+    stored, numerator, _ = validated_float32_scalar_with_ratio(
+        name,
+        value,
+        positive=positive,
+        lower=None if positive else 0.0,
+    )
+    narrowed = float(np.float32(stored))
+    if numerator != 0 and narrowed == 0.0:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
+
+
 def create_obgd_state(
     feature_dim: int,
     step_size: float = 1.0,
@@ -582,9 +608,18 @@ def create_obgd_state(
         gamma: Discount factor for trace decay (default: 0.0 for supervised)
         lamda: Eligibility trace decay parameter (default: 0.0 for supervised)
 
+    Raises:
+        ValueError: If ``step_size`` is not a finite non-bool positive real,
+            ``kappa`` is not a finite non-bool nonnegative real, or
+            ``gamma`` / ``lamda`` are not finite non-bool reals in ``[0, 1]``.
+
     Returns:
         Initial ObGD state
     """
+    step_size = validated_float32_scalar("step_size", step_size, positive=True)
+    kappa = validated_float32_scalar("kappa", kappa, lower=0.0)
+    gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+    lamda = validated_float32_scalar("lamda", lamda, lower=0.0, upper=1.0)
     return ObGDState(
         step_size=jnp.array(step_size, dtype=jnp.float32),
         kappa=jnp.array(kappa, dtype=jnp.float32),
@@ -626,9 +661,22 @@ def create_tdidbd_state(
         meta_step_size: Meta learning rate theta for adapting step-sizes
         trace_decay: Eligibility trace decay parameter lambda (0 = TD(0))
 
+    Raises:
+        ValueError: If a step-size is not a finite non-bool real in its
+            declared domain (``initial_step_size`` positive;
+            ``meta_step_size`` nonnegative), or ``trace_decay`` is not a
+            finite non-bool real in ``[0, 1]``.
+
     Returns:
         Initial TD-IDBD state
     """
+    initial_step_size = _validated_idbd_step_size(
+        "initial_step_size", initial_step_size, positive=True
+    )
+    meta_step_size = _validated_idbd_step_size("meta_step_size", meta_step_size)
+    trace_decay = validated_float32_scalar(
+        "trace_decay", trace_decay, lower=0.0, upper=1.0
+    )
     log_step_size = finite_float32_log(initial_step_size)
     return TDIDBDState(
         log_step_sizes=jnp.full(feature_dim, log_step_size, dtype=jnp.float32),
@@ -659,9 +707,26 @@ def create_autotdidbd_state(
         trace_decay: Eligibility trace decay parameter lambda (0 = TD(0))
         normalizer_decay: Decay parameter tau for normalizers (default: 10000)
 
+    Raises:
+        ValueError: If a step-size is not a finite non-bool real in its
+            declared domain (``initial_step_size`` positive;
+            ``meta_step_size`` nonnegative), ``trace_decay`` is not a
+            finite non-bool real in ``[0, 1]``, or ``normalizer_decay``
+            is not a finite non-bool positive real.
+
     Returns:
         Initial AutoTDIDBD state
     """
+    initial_step_size = _validated_idbd_step_size(
+        "initial_step_size", initial_step_size, positive=True
+    )
+    meta_step_size = _validated_idbd_step_size("meta_step_size", meta_step_size)
+    trace_decay = validated_float32_scalar(
+        "trace_decay", trace_decay, lower=0.0, upper=1.0
+    )
+    normalizer_decay = validated_float32_scalar(
+        "normalizer_decay", normalizer_decay, positive=True
+    )
     log_step_size = finite_float32_log(initial_step_size)
     return AutoTDIDBDState(
         log_step_sizes=jnp.full(feature_dim, log_step_size, dtype=jnp.float32),
