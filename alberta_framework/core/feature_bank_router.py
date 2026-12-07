@@ -573,7 +573,9 @@ class FeatureBankRouter:
             normalized_axes.append(axis)
         return arrays, tree_definition, tuple(normalized_axes)
 
-    def _require_state_contract(self, state: FeatureBankRouterState) -> FeatureBankRouterState:
+    def _require_state_contract(
+            self, state: FeatureBankRouterState
+        ) -> FeatureBankRouterState:
         if type(state) is not FeatureBankRouterState:
             raise TypeError("state must be a FeatureBankRouterState")
         descriptors = _require_descriptor_contract(
