@@ -1245,6 +1245,13 @@ class CBPMultiHeadMLPLearner:
         Returns:
             :class:`CBPUpdateResult`.
         """
+        # Pin the compute dtype at the boundary. Under ``jax_enable_x64`` the
+        # default dtypes are float64; un-coerced inputs would promote the
+        # float32 state inside the utility recompute, so the transaction
+        # ``lax.cond`` would raise instead of committing or refusing.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
+        targets = jnp.asarray(targets, dtype=jnp.float32)
+
         # 1. Underlying SGD-style update.
         mlp_result: MultiHeadMLPUpdateResult = self._learner.update(
             state.mlp_state, observation, targets
