@@ -805,3 +805,26 @@ def test_router_rejects_narrowed_int64_counters_and_sequence_descriptor_wrapping
         FeatureBankRouter(object())  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="state must be a FeatureBankRouterState"):
         router.route(object(), consumers, _NEW)  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+def test_router_canonicalizes_host_form_state_before_routing() -> None:
+    router = _router()
+    host_state = dataclasses.replace(
+        router.init(_OLD),
+        descriptors=[[0, 1], [0, 2], [1, 3], [-1, -1]],  # type: ignore[arg-type]
+        route_count=0,  # type: ignore[arg-type]
+        generation_count=0,  # type: ignore[arg-type]
+    )
+    result = router.route(
+        host_state,
+        _consumers(),
+        _NEW,
+        feature_axes=_feature_axes(),
+    )
+    assert bool(result.diagnostics.route_applied)
+    np.testing.assert_array_equal(result.state.descriptors, _NEW)
+    assert result.diagnostics.route_count_before.dtype == np.dtype(np.int32)
+    assert int(result.diagnostics.route_count_before) == 0
+    assert int(result.state.route_count) == 1
+    assert int(result.state.generation_count) == 1
