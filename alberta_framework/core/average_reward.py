@@ -2259,12 +2259,13 @@ def _restore_differential_sarsa_result_host_clocks(
     """Restore the incoming lifecycle clocks after a device-side transition."""
     if isinstance(result.state.step_count, jax.core.Tracer):
         return result
-    return dataclasses.replace(
-        result,
-        state=dataclasses.replace(
-            result.state,
-            birth_timestamp=source.birth_timestamp,
-            uptime_s=source.uptime_s,
+    return cast(
+        DifferentialSARSAUpdateResult,
+        result.replace(
+            state=result.state.replace(
+                birth_timestamp=source.birth_timestamp,
+                uptime_s=source.uptime_s,
+            ),
         ),
     )
 
