@@ -331,11 +331,17 @@ def finite_candidate_hedge_regret_bound(
     if learning_rate == 0.0:
         return math.inf
     first_term = math.log(n_actions) / learning_rate
-    # Multiplication intentionally replaces ``loss_bound**2``: finite large
-    # bounds should conservatively saturate to infinity, not raise OverflowError.
-    second_term = learning_rate * loss_bound
-    second_term *= loss_bound
-    second_term *= horizon / 8.0
+    # Round the second term after applying the horizon and divisor.
+    rate_mantissa, rate_exponent = math.frexp(learning_rate)
+    loss_mantissa, loss_exponent = math.frexp(loss_bound)
+    horizon_mantissa, horizon_exponent = math.frexp(float(horizon))
+    try:
+        second_term = math.ldexp(
+            rate_mantissa * loss_mantissa * loss_mantissa * horizon_mantissa,
+            rate_exponent + 2 * loss_exponent + horizon_exponent - 3,
+        )
+    except OverflowError:
+        second_term = math.inf
     return first_term + second_term
 
 
@@ -1299,9 +1305,23 @@ class GeneratorMetaResourceManager:
                 adjusted[action] / probability,
                 jnp.array(0.0, dtype=jnp.float32),
             )
-            raw_advantages = jnp.zeros_like(adjusted).at[action].set(reward_hat)
-            raw_advantages = raw_advantages - jnp.mean(raw_advantages)
-            advantages = jnp.where(selected_finite, raw_advantages, 0.0)
+
+            def center_estimate() -> Array:
+                estimates = jnp.zeros_like(adjusted).at[action].set(reward_hat)
+                return estimates - jnp.mean(estimates)
+
+            def center_overflowed_estimate() -> Array:
+                indicator = jnp.zeros_like(adjusted).at[action].set(1.0)
+                mantissa, exponent = jnp.frexp(adjusted[action])
+                centered = (indicator - 1.0 / self.n_policies) * (mantissa / probability)
+                return jnp.ldexp(centered, exponent)
+
+            centered_advantages = jax.lax.cond(
+                jnp.isinf(reward_hat) & jnp.isfinite(adjusted[action]),
+                center_overflowed_estimate,
+                center_estimate,
+            )
+            advantages = jnp.where(selected_finite, centered_advantages, 0.0)
         else:
             advantages = jnp.where(finite, adjusted - baseline, 0.0)
         advantages = jnp.clip(
