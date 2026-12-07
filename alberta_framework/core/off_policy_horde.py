@@ -613,7 +613,6 @@ class OffPolicyHordeLearner:
             rhos,
         )
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update_with_ratios_and_discounts(
         self,
         state: MultiHeadMLPState,
@@ -632,7 +631,40 @@ class OffPolicyHordeLearner:
         this transition's ``discounts``. A legacy ``MultiHeadMLPState`` or a
         non-canonical history raises; a non-finite or out-of-``[0, 1]``
         history rejects the whole transaction atomically.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        are restored from the incoming state on host calls, matching the
+        scan path: tracing them through the jitted update would narrow
+        them to float32.
         """
+        result = self._update_with_ratios_and_discounts_compiled(
+            state,
+            observation,
+            cumulants,
+            next_observation,
+            rhos,
+            discounts,
+        )
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    birth_timestamp=state.birth_timestamp,
+                    uptime_s=state.uptime_s,
+                ),
+            )
+        return cast(OffPolicyHordeUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_with_ratios_and_discounts_compiled(
+        self,
+        state: MultiHeadMLPState,
+        observation: Array,
+        cumulants: Array,
+        next_observation: Array,
+        rhos: Array,
+        discounts: Array,
+    ) -> OffPolicyHordeUpdateResult:
+        """Update using explicit ratios and transition discounts (jitted)."""
         n_demons = self.n_demons
         previous_discounts = self._require_previous_discounts(state, n_demons)
         history_valid = jnp.all(
