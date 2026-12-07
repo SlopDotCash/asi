@@ -11,10 +11,7 @@ import jax.numpy as jnp
 import jax.random as jr
 import pytest
 
-from alberta_framework.core.checkpoints import (
-    load_checkpoint_metadata,
-    save_checkpoint,
-)
+from alberta_framework.core.checkpoints import load_checkpoint_metadata, save_checkpoint
 from alberta_framework.streams.gauntlet import (
     LIFETIME_GAUNTLET_CLOCK_DELTA_NBYTES,
     LIFETIME_GAUNTLET_CONFIG_SCHEMA,
@@ -206,6 +203,27 @@ def test_recurring_schema_migration_resources_and_checkpoint(tmp_path) -> None:
     chex.assert_trees_all_equal(restored, state)
 
 
+def test_recurring_two_agent_checkpoint_rejects_float_aliased_accounting(
+    tmp_path,
+) -> None:
+    """A float-aliased memory-accounting scalar must not load as an int."""
+    world = RecurringTwoAgentWorld(context_length=5, nuisance_dim=1)
+    state = world.init(jr.key(7, impl="threefry2x32"))
+    original_path = tmp_path / "original"
+    save_recurring_two_agent_checkpoint(world, state, original_path)
+    metadata = load_checkpoint_metadata(original_path)
+    load_recurring_two_agent_checkpoint(original_path)
+
+    tampered_accounting = dict(metadata["memory_accounting"])
+    tampered_accounting["state_nbytes"] = float(tampered_accounting["state_nbytes"])
+    tampered_metadata = dict(metadata)
+    tampered_metadata["memory_accounting"] = tampered_accounting
+    tampered_path = tmp_path / "tampered"
+    save_checkpoint(state, tampered_path, metadata=tampered_metadata)
+
+    with pytest.raises(ValueError, match="resource contract"):
+        load_recurring_two_agent_checkpoint(tampered_path)
+
 @pytest.mark.parametrize("absolute", [2**32 + 7, 5 * 2**32 + 999_983])
 def test_lifetime_schedule_is_exact_above_uint32(absolute: int) -> None:
     """Sub-segment, cycle, boundary, and scale cadence use exact time."""
@@ -313,23 +331,32 @@ def test_lifetime_schema_migration_resources_and_checkpoint(tmp_path) -> None:
     chex.assert_trees_all_equal(restored, state)
 
 
-def test_recurring_two_agent_checkpoint_rejects_float_aliased_accounting(
+def test_lifetime_init_rejects_rbg_before_returning_an_invalid_state() -> None:
+    """The public initializer must enforce its persisted two-word key contract."""
+    stream = LifetimeGauntletStream()
+    rbg_key = jr.key(7, impl="rbg")
+    assert jr.key_data(rbg_key).shape == (4,)
+
+    with pytest.raises(TypeError, match="threefry2x32"):
+        stream.init(rbg_key)
+
+
+def test_lifetime_resources_and_restore_ignore_ambient_prng(
     tmp_path,
 ) -> None:
-    """A float-aliased memory-accounting scalar must not load as an int."""
-    world = RecurringTwoAgentWorld(context_length=5, nuisance_dim=1)
-    state = world.init(jr.key(7))
-    original_path = tmp_path / "original"
-    save_recurring_two_agent_checkpoint(world, state, original_path)
-    metadata = load_checkpoint_metadata(original_path)
-    load_recurring_two_agent_checkpoint(original_path)
+    """Exact accounting and restore templates must not inherit global PRNG state."""
+    stream = LifetimeGauntletStream(
+        GauntletConfig(relevant_dim=2, irrelevant_dim=1, segment_length=4)
+    )
+    state = stream.init(jr.key(11, impl="threefry2x32"))
+    path = tmp_path / "lifetime-ambient-prng"
+    save_lifetime_gauntlet_checkpoint(stream, state, path)
 
-    tampered_accounting = dict(metadata["memory_accounting"])
-    tampered_accounting["state_nbytes"] = float(tampered_accounting["state_nbytes"])
-    tampered_metadata = dict(metadata)
-    tampered_metadata["memory_accounting"] = tampered_accounting
-    tampered_path = tmp_path / "tampered"
-    save_checkpoint(state, tampered_path, metadata=tampered_metadata)
+    with jax.default_prng_impl("threefry2x32"):
+        expected_budget = stream.resource_budget
+    with jax.default_prng_impl("rbg"):
+        assert stream.resource_budget == expected_budget
+        restored_stream, restored = load_lifetime_gauntlet_checkpoint(path)
 
-    with pytest.raises(ValueError, match="resource contract"):
-        load_recurring_two_agent_checkpoint(tampered_path)
+    assert restored_stream.to_config() == stream.to_config()
+    chex.assert_trees_all_equal(restored, state)

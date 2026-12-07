@@ -245,7 +245,8 @@ def _saturating_int32_sum(values: Array) -> Array:
     maximum = jnp.asarray(_INT32_MAX, dtype=jnp.int32)
 
     def add(total: Array, value: Array) -> Array:
-        return total + jnp.minimum(value, maximum - total)
+        clamped = jnp.clip(value, 0, maximum)
+        return total + jnp.minimum(clamped, maximum - total)
 
     return cast(
         Array,
@@ -795,6 +796,35 @@ def _zero_signals() -> TypedLearningSignals:
     )
 
 
+def _logical_leaf_array(leaf: Any) -> Array:
+    """Return a state leaf as the array the resource accounting counts.
+
+    Python scalars (``bool``, ``int``, ``float``) carry no dtype of their own, so
+    ``jnp.asarray`` resolves them against the global x64 flag: a Python float
+    lifecycle field is a float32 scalar under the default configuration but a
+    float64 scalar under ``JAX_ENABLE_X64=1``. The same happens when a
+    ``jax.jit`` boundary materializes the scalar as a weakly typed leaf. The
+    recorded budgets and static signatures count every such logical scalar as
+    its 4-byte dtype, so the accounting must not depend on the runtime flag.
+    Explicitly typed arrays (including float64) are counted as they are.
+    """
+    if isinstance(leaf, bool):
+        return jnp.asarray(leaf, dtype=jnp.bool_)
+    if isinstance(leaf, int):
+        return jnp.asarray(leaf, dtype=jnp.int32)
+    if isinstance(leaf, float):
+        return jnp.asarray(leaf, dtype=jnp.float32)
+    array = jnp.asarray(leaf)
+    if jnp.issubdtype(array.dtype, jax.dtypes.prng_key):
+        return jr.key_data(leaf)
+    if getattr(leaf, "weak_type", False):
+        if jnp.issubdtype(array.dtype, jnp.floating):
+            return jnp.asarray(leaf, dtype=jnp.float32)
+        if jnp.issubdtype(array.dtype, jnp.integer):
+            return jnp.asarray(leaf, dtype=jnp.int32)
+    return array
+
+
 def _logical_tree_accounting(tree: Any) -> _LogicalTreeAccounting:
     """Count canonical numeric PyTree leaves without counting runtime buffers."""
     counts = {
@@ -806,14 +836,7 @@ def _logical_tree_accounting(tree: Any) -> _LogicalTreeAccounting:
         "bool": 0,
     }
     for leaf in jax.tree_util.tree_leaves(tree):
-        dtype = getattr(leaf, "dtype", None)
-        if dtype is not None and jnp.issubdtype(
-            dtype,
-            jax.dtypes.prng_key,
-        ):
-            array = jr.key_data(leaf)
-        else:
-            array = jnp.asarray(leaf)
+        array = _logical_leaf_array(leaf)
         size = int(array.size)
         if array.dtype == jnp.dtype(jnp.float32):
             counts["float32"] += size
@@ -877,7 +900,9 @@ def _action_scalar(value: Any, *, name: str) -> Array:
 
 def _tree_static_signature(tree: Any) -> tuple[Any, tuple[tuple[tuple[int, ...], Any], ...]]:
     leaves, structure = jax.tree_util.tree_flatten(tree)
-    specifications = tuple((jnp.asarray(leaf).shape, jnp.asarray(leaf).dtype) for leaf in leaves)
+    specifications = tuple(
+        (_logical_leaf_array(leaf).shape, _logical_leaf_array(leaf).dtype) for leaf in leaves
+    )
     return structure, specifications
 
 
@@ -896,7 +921,7 @@ def _validate_tree_static_signature(
     for index, (leaf, (shape, dtype)) in enumerate(
         zip(leaves, expected_specifications, strict=True)
     ):
-        array = jnp.asarray(leaf)
+        array = _logical_leaf_array(leaf)
         if array.shape != shape or array.dtype != dtype:
             raise ValueError(f"{name} leaf {index} must have shape {shape} and dtype {dtype}")
 
@@ -1558,8 +1583,16 @@ class WorldModelEnsemble:
             & jnp.all(jnp.abs(next_obs) <= magnitude_bound)
         )
         state_valid = self._state_valid(state)
-        capacity_available = (state.replay_event_count < _INT32_MAX) & jnp.all(
-            state.member_update_counts + state.replay_member_update_counts < _INT32_MAX
+        max_count = jnp.asarray(_INT32_MAX, dtype=jnp.int32)
+        capacity_available = (
+            (state.replay_event_count >= 0)
+            & (state.replay_event_count < max_count)
+            & jnp.all(state.member_update_counts >= 0)
+            & jnp.all(state.replay_member_update_counts >= 0)
+            & jnp.all(
+                state.member_update_counts
+                < max_count - jnp.clip(state.replay_member_update_counts, 0, max_count)
+            )
         )
         can_attempt = state_valid & available & input_valid & capacity_available
 
@@ -1616,7 +1649,10 @@ class WorldModelEnsemble:
             member_updates_valid = (
                 jnp.all(jnp.stack(candidate_members_valid))
                 & jnp.all(replay_counts >= state.replay_member_update_counts)
-                & jnp.all(total_counts <= _INT32_MAX)
+                & jnp.all(
+                    state.member_update_counts
+                    <= max_count - jnp.clip(replay_counts, 0, max_count)
+                )
                 & jnp.all(
                     jnp.stack(
                         [
@@ -1668,7 +1704,9 @@ class WorldModelEnsemble:
                 member_prediction_losses=jnp.where(
                     applied, member_losses, jnp.zeros_like(member_losses)
                 ),
-                bootstrap_mask=bootstrap_mask,
+                bootstrap_mask=jnp.where(
+                    applied, bootstrap_mask, jnp.zeros_like(bootstrap_mask)
+                ),
                 member_updates_applied=bootstrap_mask & applied,
                 diagnostics=diagnostics,
             )
@@ -1730,8 +1768,16 @@ class WorldModelEnsemble:
             & jnp.all(jnp.abs(next_obs) <= magnitude_bound)
         )
         state_valid = self._state_valid(state)
-        capacity_available = (state.event_count < _INT32_MAX) & jnp.all(
-            state.member_update_counts + state.replay_member_update_counts < _INT32_MAX
+        max_count = jnp.asarray(_INT32_MAX, dtype=jnp.int32)
+        capacity_available = (
+            (state.event_count >= 0)
+            & (state.event_count < max_count)
+            & jnp.all(state.member_update_counts >= 0)
+            & jnp.all(state.replay_member_update_counts >= 0)
+            & jnp.all(
+                state.member_update_counts
+                < max_count - jnp.clip(state.replay_member_update_counts, 0, max_count)
+            )
         )
         can_attempt = state_valid & input_valid & capacity_available
 
@@ -1918,7 +1964,9 @@ class WorldModelEnsemble:
                     jnp.zeros_like(representation_gradient),
                 ),
                 representation_gradient_valid=(applied & representation_gradient_valid),
-                bootstrap_mask=bootstrap_mask,
+                bootstrap_mask=jnp.where(
+                    applied, bootstrap_mask, jnp.zeros_like(bootstrap_mask)
+                ),
                 member_updates_applied=bootstrap_mask & applied,
                 diagnostics=diagnostics,
             )
@@ -2100,6 +2148,8 @@ def load_world_model_ensemble_checkpoint(
     resource_budget = metadata.get("resource_budget")
     if type(resource_budget) is not dict or resource_budget != expected_budget:
         raise ValueError("ensemble checkpoint resource budget does not match config")
+    if set(metadata) != {"schema", "ensemble_config", "config_sha256", "resource_budget"}:
+        raise ValueError("ensemble checkpoint metadata fields do not match the schema")
     restored, restored_metadata = load_checkpoint(restore_template, path)
     if restored_metadata != metadata:
         raise ValueError("ensemble checkpoint metadata changed between reads")

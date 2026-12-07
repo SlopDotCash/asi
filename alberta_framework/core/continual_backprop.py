@@ -105,6 +105,7 @@ from alberta_framework.core.normalizers import (
 )
 from alberta_framework.core.optimizers import Bounder
 from alberta_framework.core.types import TraceMode
+from alberta_framework.core.update_safety import neutralize_array, select_transaction
 
 _NUMPY_FLOAT_SCALAR_TYPES = frozenset((np.float16, np.float32, np.float64, np.longdouble))
 _NUMPY_INTEGER_SCALAR_TYPES = frozenset(
@@ -566,9 +567,12 @@ def _select_replacement_index(
     finite_corrected = eligible & jnp.isfinite(corrected)
     # Recover the ordering only when every eligible debiased score overflows.
     # A common positive scale leaves the per-unit bias correction intact.
+    # Scale by an exact power of two: XLA lowers u / scale to u * (1 / scale),
+    # and 1 / scale flushes to zero for scale > 2**126.
     scale = jnp.max(jnp.where(eligible, jnp.abs(utility), 0.0))
+    _, scale_exponent = jnp.frexp(scale)
     scaled = _bias_corrected_utility(
-        utility / jnp.where(scale > 0.0, scale, 1.0), age, decay_rate
+        jnp.ldexp(utility, -scale_exponent), age, decay_rate
     )
     corrected = jnp.where(jnp.any(finite_corrected), corrected, scaled)
     eligible = eligible & jnp.isfinite(corrected)
@@ -1241,6 +1245,13 @@ class CBPMultiHeadMLPLearner:
         Returns:
             :class:`CBPUpdateResult`.
         """
+        # Pin the compute dtype at the boundary. Under ``jax_enable_x64`` the
+        # default dtypes are float64; un-coerced inputs would promote the
+        # float32 state inside the utility recompute, so the transaction
+        # ``lax.cond`` would raise instead of committing or refusing.
+        observation = jnp.asarray(observation, dtype=jnp.float32)
+        targets = jnp.asarray(targets, dtype=jnp.float32)
+
         # 1. Underlying SGD-style update.
         mlp_result: MultiHeadMLPUpdateResult = self._learner.update(
             state.mlp_state, observation, targets
@@ -1357,6 +1368,9 @@ class CBPMultiHeadMLPLearner:
             mlp_state=new_post_state,
             cbp_state=new_cbp_state,
         )
+        # Feature replacement belongs to the underlying learner's transaction.
+        new_state = select_transaction(mlp_result.update_applied, new_state, state)
+        replacements_made = neutralize_array(mlp_result.update_applied, replacements_made)
 
         return CBPUpdateResult(  # type: ignore[call-arg]
             state=new_state,

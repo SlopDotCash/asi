@@ -53,6 +53,32 @@ _UINT32_MAX = 2**32 - 1
 # README / package-init public scan last-fit. Origin handed ``10**12`` to
 # ``jnp.arange`` with no reject — hang/OOM, not an INT32 leftover.
 _INTERACTION_FEATURE_LOOP_MAX_STEPS = 10_000
+
+
+def _exact_json_equal(left: object, right: object) -> bool:
+    """Compare JSON trees without Python's bool/int or int/float aliases.
+
+    Only JSON values are compared exactly: ``dict``/``list``/``tuple`` (a
+    tuple compares equal to the list a JSON round-trip turns it into),
+    ``str``, ``int``, ``float``, ``bool`` and ``None``. Any other type (for
+    example an ``ndarray``) compares unequal, so the check fails closed
+    instead of raising an ambiguous-truth-value error. Other checkpoint
+    loaders carry their own copy of this helper; consolidating them into
+    one shared helper is a separate refactor.
+    """
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            _exact_json_equal(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
+        return len(left) == len(right) and all(
+            _exact_json_equal(item, other) for item, other in zip(left, right)
+        )
+    if isinstance(left, (str, int, float, bool)) or left is None:
+        return type(left) is type(right) and left == right
+    return False
+
+
 _ACTUAL_INT_TYPES = frozenset(
     {
         int,
@@ -558,6 +584,11 @@ class FixedBudgetInteractionLearner:
     per active feature and candidate plus one per task; this fixed cost is
     exposed by :meth:`memory_accounting`.
 
+    ``candidate_residual_feedback=True`` subtracts each candidate's own
+    prediction when training it on the active bank's residual. This option
+    applies to the unnormalized, non-probe path. Its default preserves the
+    historical candidate recurrence used by the frozen evidence protocols.
+
     ``use_obgd=True`` (default, LMS path only) applies ObGD-style overshoot
     bounding (Observation-bounded Gradient Descent; Elsayed et al. 2024,
     "Streaming Deep Reinforcement Learning Finally Works"): the aggregate
@@ -638,6 +669,8 @@ class FixedBudgetInteractionLearner:
         scale_normalizer_decay: float = 0.99,
         scale_normalizer_epsilon: float = 1e-6,
         task_utility_weights: tuple[float, ...] | None = None,
+        *,
+        candidate_residual_feedback: bool = False,
     ):
         n_features = _require_int32("n_features", n_features, minimum=1)
         n_tasks = _require_int32("n_tasks", n_tasks, minimum=1)
@@ -691,6 +724,7 @@ class FixedBudgetInteractionLearner:
             ("include_squares", include_squares),
             ("use_obgd", use_obgd),
             ("scale_robust", scale_robust),
+            ("candidate_residual_feedback", candidate_residual_feedback),
         ):
             if type(value) is not bool:
                 raise ValueError(f"{name} must be boolean")
@@ -982,6 +1016,7 @@ class FixedBudgetInteractionLearner:
         self._scale_robust = scale_robust
         self._scale_normalizer_decay = scale_normalizer_decay
         self._scale_normalizer_epsilon = scale_normalizer_epsilon
+        self._candidate_residual_feedback = candidate_residual_feedback
 
     @property
     def n_features(self) -> int:
@@ -1310,8 +1345,8 @@ class FixedBudgetInteractionLearner:
         }
 
     def to_config(self) -> dict[str, Any]:
-        """Serialize learner configuration."""
-        return {
+        """Serialize learner configuration, omitting dormant residual feedback."""
+        config = {
             "type": "FixedBudgetInteractionLearner",
             "state_schema": INTERACTION_FEATURE_STATE_SCHEMA,
             "n_features": self._n_features,
@@ -1360,6 +1395,9 @@ class FixedBudgetInteractionLearner:
             "scale_normalizer_decay": self._scale_normalizer_decay,
             "scale_normalizer_epsilon": self._scale_normalizer_epsilon,
         }
+        if self._candidate_residual_feedback:
+            config["candidate_residual_feedback"] = True
+        return config
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any]) -> "FixedBudgetInteractionLearner":
@@ -1390,6 +1428,7 @@ class FixedBudgetInteractionLearner:
             payload["relevance_probe_mode"] = RELEVANCE_PROBE_MODE_CONDITIONAL_V1
         payload.setdefault("task_utility_weights", None)
         payload.setdefault("stale_retirement_interval", None)
+        payload.setdefault("candidate_residual_feedback", False)
         expected = set(inspect.signature(cls).parameters)
         if set(payload) != expected:
             raise ValueError("interaction-feature config fields do not match its schema")
@@ -2252,7 +2291,7 @@ class FixedBudgetInteractionLearner:
             )
         mutate_left, mutate_right = self._canonicalize(mutate_left, mutate_right)
 
-        top_two = jnp.argsort(jnp.abs(observation))[-2:]
+        top_two = jnp.argsort(jnp.abs(observation))[-2:].astype(jnp.int32)
         imprint_left, imprint_right = self._canonicalize(top_two[0], top_two[1])
 
         def random_branch() -> tuple[Array, Array, Array, Array, Array]:
@@ -2572,16 +2611,30 @@ class FixedBudgetInteractionLearner:
                         - (state.candidate_output_weights * candidate_features[None, :]),
                         0.0,
                     )
+                    # The non-robust path keeps no causal second moments, so
+                    # use a unit floor: plain LMS diverges once
+                    # ``step_size * phi**2 > 2`` and phi is a product of two
+                    # observation channels. Unit moments keep the delta
+                    # identical to the plain LMS step for a unit-bounded bank
+                    # and scale-free above that, mirroring the robust path.
+                    candidate_output_delta = self._normalized_candidate_delta(
+                        candidate_errors,
+                        candidate_features,
+                        jnp.ones_like(candidate_features),
+                        active_count,
+                    )
+                else:
+                    candidate_errors = errors[:, None]
+                    if self._candidate_residual_feedback:
+                        candidate_errors = jnp.where(
+                            active_mask[:, None],
+                            candidate_errors
+                            - (state.candidate_output_weights * candidate_features[None, :]),
+                            0.0,
+                        )
                     candidate_output_delta = (
                         self._step_size_output
                         * candidate_errors
-                        * candidate_features[None, :]
-                        / active_count
-                    )
-                else:
-                    candidate_output_delta = (
-                        self._step_size_output
-                        * errors[:, None]
                         * candidate_features[None, :]
                         / active_count
                     )
@@ -3151,14 +3204,40 @@ class FixedBudgetInteractionLearner:
                 -jnp.inf,
             )
             best_candidate = jnp.argmax(candidate_scores).astype(jnp.int32)
-            worst_candidate = jnp.argmin(candidate_selection_scores).astype(jnp.int32)
+            # Refresh is a candidate deletion, so an override-ineligible
+            # candidate must not be its victim: the ineligible sentinel is
+            # the minimum finite rank, and an unmasked argmin would select
+            # the protected entry first.  Refresh keeps its historical
+            # worst-by-rank rule for every other candidate, including
+            # unconfirmed and under-age ones.
+            refresh_eligible_candidates = ~(
+                priority_override_enabled
+                & (
+                    candidate_priority_ranks
+                    == jnp.asarray(
+                        CURATION_CANDIDATE_INELIGIBLE_RANK,
+                        dtype=jnp.float32,
+                    )
+                )
+            )
+            has_refresh_candidate = jnp.any(refresh_eligible_candidates)
+            refresh_selection_scores = jnp.where(
+                refresh_eligible_candidates,
+                candidate_selection_scores,
+                jnp.inf,
+            )
+            worst_candidate = jnp.argmin(refresh_selection_scores).astype(jnp.int32)
             has_candidate = jnp.any(eligible_candidates)
             curation_selected_promotion_candidate = jnp.where(
                 has_candidate,
                 best_candidate,
                 curation_selected_promotion_candidate,
             )
-            curation_selected_refresh_candidate = worst_candidate
+            curation_selected_refresh_candidate = jnp.where(
+                has_refresh_candidate,
+                worst_candidate,
+                curation_selected_refresh_candidate,
+            )
             should_promote = (
                 (
                     (should_try_replace & ~should_retire)
@@ -3178,7 +3257,11 @@ class FixedBudgetInteractionLearner:
                 )
             )
             should_refresh_candidate = (
-                ~should_promote & should_try_replace & ~should_retire & self._refresh_candidates
+                ~should_promote
+                & should_try_replace
+                & ~should_retire
+                & self._refresh_candidates
+                & has_refresh_candidate
             )
             should_refresh_promoted_candidate = should_promote & self._refresh_promoted_candidate
             refreshed_candidate = jnp.where(
@@ -3323,7 +3406,7 @@ class FixedBudgetInteractionLearner:
                 new_l, new_r, new_pa, new_pb, new_gen = self._generate_one(
                     replacement_key, observation, fl, fr, util
                 )
-                do_refresh = should_try_replace & ~should_retire & self._refresh_candidates
+                do_refresh = should_refresh_candidate
                 cl = jax.lax.select(do_refresh, cl.at[worst_candidate].set(new_l), cl)
                 cr = jax.lax.select(do_refresh, cr.at[worst_candidate].set(new_r), cr)
                 cow = jax.lax.select(do_refresh, cow.at[:, worst_candidate].set(0.0), cow)
@@ -3439,7 +3522,7 @@ class FixedBudgetInteractionLearner:
                     feature_second_moments,
                 )
                 descriptor_was_refreshed = (should_promote & self._refresh_promoted_candidate) | (
-                    ~should_promote & should_try_replace & ~should_retire & self._refresh_candidates
+                    should_refresh_candidate
                 )
                 refreshed_candidate_moments = candidate_second_moments.at[
                     jnp.where(
@@ -3959,7 +4042,9 @@ def load_interaction_feature_checkpoint(
         raise ValueError("interaction-feature checkpoint replacement phase is invalid")
     if not bool(learner._state_values_valid(restored, feature_dim=feature_dim)):
         raise ValueError("interaction-feature checkpoint state values are invalid")
-    if learner.memory_accounting(restored) != metadata.get("memory_accounting"):
+    if not _exact_json_equal(
+        learner.memory_accounting(restored), metadata.get("memory_accounting")
+    ):
         raise ValueError("interaction-feature checkpoint resource contract does not match")
     return learner, cast(InteractionFeatureState, restored)
 

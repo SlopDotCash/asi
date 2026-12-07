@@ -204,6 +204,14 @@ def _require_exact_bool(name: str, value: object) -> bool:
     return value
 
 
+def _require_prediction_observation(observation: Observation, feature_dim: int) -> None:
+    """Reject inputs ``dot`` would broadcast into many predictions or keep complex."""
+    if jnp.shape(observation) != (feature_dim,):
+        raise ValueError(f"observation must have shape ({feature_dim},)")
+    if jnp.iscomplexobj(observation):
+        raise ValueError("observation must be real")
+
+
 def _preflight_float32_resources(name: str, scalar_count: int) -> None:
     byte_count = 4 * scalar_count
     if scalar_count > _INT32_MAX or byte_count > _INT32_MAX:
@@ -398,6 +406,7 @@ class LinearLearner:
             Scalar prediction ``y = w @ phi(x) + b`` where ``phi`` is the
             configured normalizer (identity when none is configured)
         """
+        _require_prediction_observation(observation, state.weights.size)
         obs = observation
         if self._normalizer is not None and state.normalizer_state is not None:
             obs = self._normalizer.normalize_only(state.normalizer_state, observation)
@@ -603,6 +612,8 @@ def run_learning_loop[StreamStateT](
             )
 
     if normalizer_tracking is not None:
+        if learner.normalizer is None:
+            raise ValueError("normalizer_tracking requires a learner with a normalizer")
         if normalizer_tracking.interval < 1:
             raise ValueError(
                 f"normalizer_tracking.interval must be >= 1, got {normalizer_tracking.interval}"
@@ -637,7 +648,10 @@ def run_learning_loop[StreamStateT](
         )
         jax.block_until_ready((final_learner, metrics))  # type: ignore[no-untyped-call]
         elapsed = time.time() - t0
-        final_learner = final_learner.replace(uptime_s=final_learner.uptime_s + elapsed)  # type: ignore[attr-defined]
+        final_learner = final_learner.replace(  # type: ignore[attr-defined]
+            birth_timestamp=learner_state.birth_timestamp,
+            uptime_s=learner_state.uptime_s + elapsed,
+        )
 
         return final_learner, metrics
 
@@ -822,7 +836,10 @@ def run_learning_loop[StreamStateT](
     ) = jax.lax.scan(step_fn_with_tracking, initial_carry, jnp.arange(num_steps))
     jax.block_until_ready((final_learner, metrics))  # type: ignore[no-untyped-call]
     elapsed = time.time() - t0
-    final_learner = final_learner.replace(uptime_s=final_learner.uptime_s + elapsed)  # type: ignore[attr-defined]
+    final_learner = final_learner.replace(  # type: ignore[attr-defined]
+        birth_timestamp=learner_state.birth_timestamp,
+        uptime_s=learner_state.uptime_s + elapsed,
+    )
 
     # Build return values based on what was tracked
     ss_history_result = None
@@ -944,9 +961,21 @@ def run_learning_loop_batched[StreamStateT](
     batched_states, batched_metrics, batched_ss_history, batched_norm_history = jax.vmap(
         single_seed_run
     )(keys)
+    jax.block_until_ready(  # type: ignore[no-untyped-call]
+        (batched_states, batched_metrics, batched_ss_history, batched_norm_history)
+    )
     elapsed = time.time() - t0
     batched_states = batched_states.replace(  # type: ignore[attr-defined]
-        uptime_s=batched_states.uptime_s + elapsed
+        birth_timestamp=np.full(
+            num_seeds,
+            learner_state.birth_timestamp if learner_state is not None else t0,
+            dtype=np.float64,
+        ),
+        uptime_s=np.full(
+            num_seeds,
+            (learner_state.uptime_s if learner_state is not None else 0.0) + elapsed,
+            dtype=np.float64,
+        ),
     )
 
     # Reconstruct batched histories if tracking was enabled
@@ -1262,10 +1291,13 @@ class MLPLearner:
         new_utility = list(state.neuron_utility)
 
         n_hidden = len(self._hidden_sizes)
+        dormant_masks: list[Array | None] = [None] * n_hidden
         for layer_i in range(n_hidden):
-            dormant_mask = state.neuron_utility[layer_i] < threshold
+            utility = state.neuron_utility[layer_i]
+            dormant_mask = (~jnp.isfinite(utility)) | (utility < threshold)
             if not jnp.any(dormant_mask):
                 continue
+            dormant_masks[layer_i] = dormant_mask
             h_out, h_in = new_weights[layer_i].shape
             key, subkey = jax.random.split(key)
             fresh_w = sparse_init(subkey, (h_out, h_in), sparsity=self._sparsity)
@@ -1297,12 +1329,36 @@ class MLPLearner:
             new_opt_states[2 * layer_i + 1] = jax.tree_util.tree_map(
                 _reset_by_mask, new_opt_states[2 * layer_i + 1], fresh_b_opt
             )
-            # Zero outgoing weights from the next layer that feed into this neuron
-            if layer_i + 1 < len(new_weights):
-                out_w = new_weights[layer_i + 1]  # shape (h_{i+1}, h_i)
-                new_weights[layer_i + 1] = jnp.where(dormant_mask[None, :], 0.0, out_w)
             # Reset utility for reset neurons
             new_utility[layer_i] = jnp.where(dormant_mask, 0.0, new_utility[layer_i])
+
+        for layer_i, dormant_mask_opt in enumerate(dormant_masks):
+            if dormant_mask_opt is None or layer_i + 1 >= len(new_weights):
+                continue
+            dormant_mask = dormant_mask_opt
+            out_w = new_weights[layer_i + 1]  # shape (h_{i+1}, h_i)
+            new_weights[layer_i + 1] = jnp.where(dormant_mask[None, :], 0.0, out_w)
+            new_traces[2 * (layer_i + 1)] = jnp.where(
+                dormant_mask[None, :], 0.0, new_traces[2 * (layer_i + 1)]
+            )
+            is_output_layer = layer_i + 1 == len(new_weights) - 1
+            out_optimizer = (
+                self._head_optimizer
+                if is_output_layer and self._head_optimizer is not None
+                else self._optimizer
+            )
+            fresh_out_opt = out_optimizer.init_for_shape(out_w.shape)
+
+            def _reset_out_col(
+                x: Array, fresh: Array, m: Array = dormant_mask
+            ) -> Array:
+                if x.ndim != 2:
+                    return x
+                return jnp.where(m[None, :], fresh, x)
+
+            new_opt_states[2 * (layer_i + 1)] = jax.tree_util.tree_map(
+                _reset_out_col, new_opt_states[2 * (layer_i + 1)], fresh_out_opt
+            )
 
         return state.replace(  # type: ignore[attr-defined, no-any-return]
             params=MLPParams(weights=tuple(new_weights), biases=tuple(new_biases)),
@@ -1530,6 +1586,7 @@ class MLPLearner:
         Returns:
             Scalar prediction
         """
+        _require_prediction_observation(observation, state.params.weights[0].shape[1])
         obs = observation
         if self._normalizer is not None and state.normalizer_state is not None:
             obs = self._normalizer.normalize_only(state.normalizer_state, observation)
@@ -1809,6 +1866,8 @@ def run_mlp_learning_loop[StreamStateT](
     _preflight_float32_resources("MLP learning loop scan result", num_steps * 4)
     # Validate tracking config
     if normalizer_tracking is not None:
+        if learner.normalizer is None:
+            raise ValueError("normalizer_tracking requires a learner with a normalizer")
         if normalizer_tracking.interval < 1:
             raise ValueError(
                 f"normalizer_tracking.interval must be >= 1, got {normalizer_tracking.interval}"
@@ -1845,7 +1904,14 @@ def run_mlp_learning_loop[StreamStateT](
         )
         jax.block_until_ready((final_learner, metrics))  # type: ignore[no-untyped-call]
         elapsed = time.time() - t0
-        final_learner = final_learner.replace(uptime_s=final_learner.uptime_s + elapsed)  # type: ignore[attr-defined]
+        # update() is JIT-compiled, so the scan returns float32 host clocks.
+        # Restore the incoming Python values and add this scan's time to the
+        # original uptime; float32 cannot represent a large uptime plus a
+        # short elapsed interval.
+        final_learner = final_learner.replace(  # type: ignore[attr-defined]
+            birth_timestamp=learner_state.birth_timestamp,
+            uptime_s=learner_state.uptime_s + elapsed,
+        )
 
         return final_learner, metrics
 
@@ -1902,7 +1968,11 @@ def run_mlp_learning_loop[StreamStateT](
     ) = jax.lax.scan(step_fn_with_tracking, initial_carry, jnp.arange(num_steps))
     jax.block_until_ready((final_learner, metrics))  # type: ignore[no-untyped-call]
     elapsed = time.time() - t0
-    final_learner = final_learner.replace(uptime_s=final_learner.uptime_s + elapsed)  # type: ignore[attr-defined]
+    # Same host-clock restore as the untracked MLP loop above.
+    final_learner = final_learner.replace(  # type: ignore[attr-defined]
+        birth_timestamp=learner_state.birth_timestamp,
+        uptime_s=learner_state.uptime_s + elapsed,
+    )
 
     norm_history = NormalizerHistory(
         means=final_n_means,
@@ -1986,7 +2056,16 @@ def run_mlp_learning_loop_batched[StreamStateT](
     )
     elapsed = time.time() - t0
     batched_states = batched_states.replace(  # type: ignore[attr-defined]
-        uptime_s=batched_states.uptime_s + elapsed
+        birth_timestamp=np.full(
+            num_seeds,
+            learner_state.birth_timestamp if learner_state is not None else t0,
+            dtype=np.float64,
+        ),
+        uptime_s=np.full(
+            num_seeds,
+            (learner_state.uptime_s if learner_state is not None else 0.0) + elapsed,
+            dtype=np.float64,
+        ),
     )
 
     if normalizer_tracking is not None and batched_norm_history is not None:
@@ -2088,6 +2167,7 @@ class TDLinearLearner:
         Returns:
             Scalar value prediction ``V(s) = w @ phi(s) + b``
         """
+        _require_prediction_observation(observation, state.weights.size)
         return jnp.atleast_1d(jnp.dot(state.weights, observation) + state.bias)
 
     def update(
@@ -2271,6 +2351,7 @@ class TrueOnlineTDLearner:
     @functools.partial(jax.jit, static_argnums=(0,))
     def predict(self, state: TrueOnlineTDState, observation: Observation) -> Prediction:
         """Compute scalar value prediction."""
+        _require_prediction_observation(observation, state.weights.size)
         return jnp.atleast_1d(jnp.dot(state.weights, observation) + state.bias)
 
     @functools.partial(jax.jit, static_argnums=(0,))
@@ -2315,7 +2396,11 @@ class TrueOnlineTDLearner:
         )
         new_bias_trace = _skip_zero_scale(decay_scale, state.bias_eligibility_trace) + trace_scale
 
-        correction = value - state.v_old
+        correction = jnp.where(
+            decay_scale == 0.0,
+            jnp.zeros_like(value),
+            value - state.v_old,
+        )
         # Direct form: alpha * (delta + correction) * e - alpha * correction * phi.
         # When delta and the correction are both huge, that sum overflows even
         # though alpha * delta * e + alpha * correction * (e - phi) is finite.
@@ -2362,6 +2447,8 @@ class TrueOnlineTDLearner:
             & jnp.isfinite(jnp.squeeze(reward))
             & (jnp.all(jnp.isfinite(next_observation)) | (gamma_scalar == 0.0))
             & jnp.isfinite(gamma_scalar)
+            & (gamma_scalar >= 0.0)
+            & (gamma_scalar <= 1.0)
         )
         proposed_finite = (
             jnp.all(jnp.isfinite(proposed_state.weights))
@@ -2479,7 +2566,10 @@ def run_td_learning_loop[StreamStateT](
         step_fn, (learner_state, stream_state), jnp.arange(num_steps)
     )
     elapsed = time.time() - t0
-    final_learner = final_learner.replace(uptime_s=final_learner.uptime_s + elapsed)  # type: ignore[attr-defined]
+    final_learner = final_learner.replace(  # type: ignore[attr-defined]
+        birth_timestamp=learner_state.birth_timestamp,
+        uptime_s=learner_state.uptime_s + elapsed,
+    )
 
     return final_learner, metrics
 
@@ -2520,7 +2610,11 @@ def run_true_online_td_loop[StreamStateT](
         jnp.arange(num_steps),
     )
     elapsed = time.time() - t0
+    # update() is JIT-compiled, so the scan returns float32 host clocks.
+    # Restore the incoming Python values and add this scan's time to the
+    # original uptime.
     final_learner = final_learner.replace(  # type: ignore[attr-defined]
-        uptime_s=final_learner.uptime_s + elapsed
+        birth_timestamp=learner_state.birth_timestamp,
+        uptime_s=learner_state.uptime_s + elapsed,
     )
     return final_learner, metrics

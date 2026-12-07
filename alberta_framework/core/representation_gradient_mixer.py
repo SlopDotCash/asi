@@ -44,8 +44,9 @@ _FIXED_OUTPUT_BYTES = 4 * _DIAGNOSTIC_FLOAT32_SCALARS + _OUTPUT_BOOL_SCALARS
 _MAX_REPRESENTATION_DIM = (_INT32_MAX - _FIXED_OUTPUT_BYTES) // 4
 # Raw pair, safe pair, prepared pair, per-source normalize/clip temps,
 # zeros, source bit/mask pairs, for-use pair, contribution pair, safe-contribution pair,
-# mixed/unclipped, safe mixed, final candidate, and returned gradient.
-_MIX_WORKING_SET_DIM_VECTORS = 25
+# mixed/unclipped, safe mixed, final candidate, returned gradient, and
+# eight vector slots for compensated diagnostics.
+_MIX_WORKING_SET_DIM_VECTORS = 33
 _ACTUAL_INT_TYPES = frozenset(
     {
         int,
@@ -485,11 +486,11 @@ def _finite_saturated_norm(value: Array) -> Array:
     )
     overflow = scale > jnp.float32(_FLOAT32_MAX) / safe_scaled_norm
     ordinary = scale * scaled_norm
-    return cast(Array, jnp.where(
+    return jnp.where(
         scaled_norm == 0.0,
         jnp.float32(0.0),
         jnp.where(overflow, jnp.float32(_FLOAT32_MAX), ordinary),
-    ))
+    )
 
 
 def _normalize_unit_l2(value: Array, epsilon: float) -> Array:
@@ -507,8 +508,9 @@ def _normalize_unit_l2(value: Array, epsilon: float) -> Array:
         scale >= epsilon_value / safe_scaled_norm,
     )
     unit = scaled / safe_scaled_norm
-    below_epsilon = scaled * (scale / epsilon_value)
-    return cast(Array, jnp.where(at_least_epsilon, unit, below_epsilon))
+    safe_below_scale = jnp.where(at_least_epsilon, jnp.float32(0.0), scale)
+    below_epsilon = scaled * (safe_below_scale / epsilon_value)
+    return jnp.where(at_least_epsilon, unit, below_epsilon)
 
 
 def _clip_l2(value: Array, limit: float | None) -> Array:
@@ -528,7 +530,7 @@ def _clip_l2(value: Array, limit: float | None) -> Array:
         scale > limit_value / safe_scaled_norm,
     )
     clipped = (scaled / safe_scaled_norm) * limit_value
-    return cast(Array, jnp.where(needs_clip, clipped, value))
+    return jnp.where(needs_clip, clipped, value)
 
 
 def _prepare_source(
@@ -544,43 +546,84 @@ def _prepare_source(
     return _clip_l2(normalized, clip_norm)
 
 
-def _safe_cosine(first: Array, second: Array) -> Array:
-    """Return finite cosine similarity, with exact zero for either zero vector."""
+def _split_float32(value: Array) -> tuple[Array, Array]:
+    """Split a bounded float32 value into high and low components."""
 
-    _, first_scaled, first_scaled_norm = _scaled_norm_parts(first)
-    _, second_scaled, second_scaled_norm = _scaled_norm_parts(second)
-    denominator = first_scaled_norm * second_scaled_norm
-    safe_denominator = jnp.where(denominator > 0.0, denominator, jnp.float32(1.0))
-    cosine = jnp.sum(first_scaled * second_scaled) / safe_denominator
-    return cast(Array, jnp.where(
-        denominator > 0.0,
-        jnp.clip(cosine, -1.0, 1.0),
+    high = value.astype(jnp.float16).astype(jnp.float32)
+    return high, value - high
+
+
+def _safe_dot_and_cosine(first: Array, second: Array) -> tuple[Array, Array]:
+    """Return finite-saturated dot and cosine diagnostics without product overflow.
+
+    Per-coordinate power-of-two scaling avoids non-power-of-two mantissa
+    division drift on orthogonal vectors and prevents a large coordinate paired
+    with zero from flushing active product terms at other coordinates.  A
+    float16 high part plus a float32 residual retains the low product terms
+    when large positive and negative products nearly cancel.
+    """
+
+    active_pair = jnp.logical_and(first != 0.0, second != 0.0)
+    any_active_pair = jnp.any(active_pair)
+    first_mant, first_exp = jnp.frexp(first)
+    second_mant, second_exp = jnp.frexp(second)
+    pair_exp = jnp.where(active_pair, first_exp + second_exp, jnp.int32(-1024))
+    max_pair_exp = jnp.where(any_active_pair, jnp.max(pair_exp), jnp.int32(0))
+    rel_shift = jnp.where(
+        active_pair,
+        jnp.maximum(pair_exp - max_pair_exp, jnp.int32(-150)),
+        jnp.int32(0),
+    )
+    first_high, first_low = _split_float32(
+        jnp.where(active_pair, first_mant, jnp.float32(0.0))
+    )
+    second_high, second_low = _split_float32(
+        jnp.where(active_pair, second_mant, jnp.float32(0.0))
+    )
+    scaled_dot = (
+        jnp.sum(jnp.ldexp(first_high * second_high, rel_shift))
+        + jnp.sum(jnp.ldexp(first_high * second_low, rel_shift))
+        + jnp.sum(jnp.ldexp(first_low * second_high, rel_shift))
+        + jnp.sum(jnp.ldexp(first_low * second_low, rel_shift))
+    )
+    dot_mant, dot_exp = jnp.frexp(scaled_dot)
+    total_dot_exp = max_pair_exp + dot_exp
+    raw_dot = jnp.ldexp(dot_mant, jnp.clip(total_dot_exp, -155, 130))
+    dot = jnp.where(
+        any_active_pair,
+        jnp.nan_to_num(
+            raw_dot,
+            nan=0.0,
+            posinf=_FLOAT32_MAX,
+            neginf=-_FLOAT32_MAX,
+        ),
         jnp.float32(0.0),
-    ))
-
-
-def _safe_dot(first: Array, second: Array, cosine: Array) -> Array:
-    """Return a signed, finite-saturated dot product."""
-
-    first_scale, _, first_scaled_norm = _scaled_norm_parts(first)
-    second_scale, _, second_scaled_norm = _scaled_norm_parts(second)
-    first_mantissa, first_exponent = jnp.frexp(first_scale)
-    second_mantissa, second_exponent = jnp.frexp(second_scale)
-    cosine_mantissa, cosine_exponent = jnp.frexp(cosine)
-    # Combine bounded mantissas before restoring units. Intermediate products
-    # can underflow even when the final dot is normal, and saturated individual
-    # norms can lose magnitude even when their dot is representable.
-    mantissa = (
-        cosine_mantissa * first_mantissa * second_mantissa
-        * first_scaled_norm * second_scaled_norm
     )
-    raw = jnp.ldexp(mantissa, first_exponent + second_exponent + cosine_exponent)
-    return jnp.nan_to_num(
-        raw,
-        nan=0.0,
-        posinf=_FLOAT32_MAX,
-        neginf=-_FLOAT32_MAX,
+
+    _, first_scale_exp = jnp.frexp(jnp.max(jnp.abs(first)))
+    _, second_scale_exp = jnp.frexp(jnp.max(jnp.abs(second)))
+    first_pow2 = jnp.ldexp(first, -first_scale_exp)
+    second_pow2 = jnp.ldexp(second, -second_scale_exp)
+    denominator = jnp.sqrt(jnp.sum(jnp.square(first_pow2))) * jnp.sqrt(
+        jnp.sum(jnp.square(second_pow2))
     )
+    safe_denominator = jnp.where(
+        denominator > 0.0,
+        denominator,
+        jnp.float32(1.0),
+    )
+    cos_shift = jnp.clip(
+        total_dot_exp - (first_scale_exp + second_scale_exp),
+        -155,
+        130,
+    )
+    raw_cosine = jnp.ldexp(dot_mant / safe_denominator, cos_shift)
+    cosine = jnp.where(
+        jnp.logical_and(any_active_pair, denominator > 0.0),
+        jnp.clip(raw_cosine, -1.0, 1.0),
+        jnp.float32(0.0),
+    )
+    return dot, cosine
 
 
 def mix_representation_gradients(
@@ -742,8 +785,9 @@ def mix_representation_gradients(
         _finite_saturated_norm(safe_world_contribution),
         jnp.float32(jnp.inf),
     )
-    cosine = _safe_cosine(safe_behavior_contribution, safe_world_contribution)
-    dot = _safe_dot(safe_behavior_contribution, safe_world_contribution, cosine)
+    dot, cosine = _safe_dot_and_cosine(
+        safe_behavior_contribution, safe_world_contribution
+    )
     conflict = jnp.logical_and(
         jnp.logical_and(
             jnp.logical_and(

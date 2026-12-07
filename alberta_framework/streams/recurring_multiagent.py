@@ -49,6 +49,7 @@ from alberta_framework.core.checkpoints import (
     load_checkpoint_metadata,
     save_checkpoint,
 )
+from alberta_framework.core.model_replay_rehearsal import _exact_json_equal
 
 MEET_CONTEXT = 0
 AVOID_CONTEXT = 1
@@ -1009,23 +1010,6 @@ def migrate_legacy_recurring_two_agent_state(
     if not bool(jax.device_get(world.state_is_valid(migrated))):
         raise ValueError("legacy recurring two-agent state violates the v2 contract")
     return migrated
-
-
-def _exact_json_equal(left: object, right: object) -> bool:
-    """Compare JSON trees without Python's bool/int or int/float aliases."""
-    if type(left) is not type(right):
-        return False
-    if type(left) is dict:
-        right_dict = cast(dict[str, object], right)
-        return left.keys() == right_dict.keys() and all(
-            _exact_json_equal(value, right_dict[key]) for key, value in left.items()
-        )
-    if type(left) is list:
-        right_list = cast(list[object], right)
-        return len(left) == len(right_list) and all(
-            _exact_json_equal(item, other) for item, other in zip(left, right_list, strict=True)
-        )
-    return left == right
 
 
 def save_recurring_two_agent_checkpoint(

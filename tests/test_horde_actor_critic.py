@@ -2264,6 +2264,229 @@ def test_nonlinear_array_runner_neutralizes_policy_on_rejected_update() -> None:
     chex.assert_trees_all_equal(result.state, state)
 
 
+# ===========================================================================
+# Terminal critic eligibility
+# ===========================================================================
+
+_EPISODE_1_OBS = jnp.array([1.0, 0.0, 0.0], dtype=jnp.float32)  # finished episode only
+_EPISODE_2_OBS = jnp.array([0.0, 1.0, 0.0], dtype=jnp.float32)
+_EPISODE_2_NEXT_OBS = jnp.array([0.0, 0.0, 1.0], dtype=jnp.float32)
+_TERMINAL_OBS = jnp.zeros(3, dtype=jnp.float32)
+
+
+def _trace_keeping_critic() -> HordeLearner:
+    """Linear value head with a trace (gamma 0.9, lambda 0.8) plus an auxiliary GVF."""
+    demons = [
+        GVFSpec(  # type: ignore[call-arg]
+            name="value",
+            demon_type=DemonType.PREDICTION,
+            gamma=0.9,
+            lamda=0.8,
+            cumulant_index=-1,
+        ),
+        GVFSpec(  # type: ignore[call-arg]
+            name="aux",
+            demon_type=DemonType.PREDICTION,
+            gamma=0.5,
+            lamda=0.5,
+            cumulant_index=-1,
+        ),
+    ]
+    return HordeLearner(
+        create_horde_spec(demons),
+        hidden_sizes=(),
+        step_size=0.1,
+        use_layer_norm=False,
+    )
+
+
+def _linear_terminal_trace_agent() -> HordeActorCriticAgent:
+    return HordeActorCriticAgent(
+        HordeActorCriticConfig(n_actions=2, actor_step_size=0.05, actor_lamda=0.7),
+        critic=_trace_keeping_critic(),
+    )
+
+
+def _nonlinear_terminal_trace_agent() -> NonlinearHordeActorCriticAgent:
+    return NonlinearHordeActorCriticAgent(
+        NonlinearHordeActorCriticConfig(n_actions=2, hidden_sizes=()),
+        _trace_keeping_critic(),
+    )
+
+
+_TERMINAL_TRACE_AGENTS = pytest.mark.parametrize(
+    ("make_agent", "run_arrays"),
+    [
+        (_linear_terminal_trace_agent, run_horde_actor_critic_from_arrays),
+        (_nonlinear_terminal_trace_agent, run_nonlinear_horde_actor_critic_from_arrays),
+    ],
+    ids=["linear", "nonlinear"],
+)
+
+
+@_TERMINAL_TRACE_AGENTS
+def test_terminal_update_clears_value_head_critic_trace(
+    make_agent: Callable[[], Any], run_arrays: Callable[..., Any]
+) -> None:
+    """A terminal update must not carry critic eligibility into the next episode.
+
+    The value head learns the terminal reward along its trace and the actor
+    traces are cleared. The value head's critic trace must be cleared as well:
+    otherwise the first TD error of the next episode moves the weight of a
+    feature that was only active in the finished episode.
+    """
+    del run_arrays
+    agent = make_agent()
+    state = agent.init(feature_dim=3, key=jr.key(0))
+    state, _, _ = agent.start(state, _EPISODE_1_OBS)
+    terminal = agent.update(
+        state,
+        jnp.array(1.0, dtype=jnp.float32),
+        _TERMINAL_OBS,
+        jnp.zeros(1, dtype=jnp.float32),
+        jnp.array(0.0, dtype=jnp.float32),
+    )
+    assert bool(terminal.update_applied)
+
+    critic_state = terminal.state.critic_state
+    value_w_trace, value_b_trace = critic_state.head_traces[0]
+    np.testing.assert_array_equal(value_w_trace, jnp.zeros_like(value_w_trace))
+    np.testing.assert_array_equal(value_b_trace, jnp.zeros_like(value_b_trace))
+    # The auxiliary demon keeps its configured gamma, so its trace survives.
+    aux_w_trace, _ = critic_state.head_traces[1]
+    np.testing.assert_array_equal(aux_w_trace, _EPISODE_1_OBS[None, :])
+    # The pipeline reads the critic state from the committed critic result.
+    chex.assert_trees_all_equal(terminal.critic_result.state.head_traces, critic_state.head_traces)
+
+    weights = np.asarray(critic_state.head_params.weights[0][0])
+    bias = float(critic_state.head_params.biases[0][0])
+    state, _, _ = agent.start(terminal.state, _EPISODE_2_OBS)
+    first = agent.update(
+        state,
+        jnp.array(1.0, dtype=jnp.float32),
+        _EPISODE_2_NEXT_OBS,
+        jnp.zeros(1, dtype=jnp.float32),
+        jnp.array(0.9, dtype=jnp.float32),
+    )
+    assert bool(first.update_applied)
+
+    # One-step TD(lambda) reference that starts the episode from a cleared trace.
+    td_error = 1.0 + 0.9 * (weights[2] + bias) - (weights[1] + bias)
+    new_weights = np.asarray(first.state.critic_state.head_params.weights[0][0])
+    assert new_weights[0] == weights[0]
+    np.testing.assert_allclose(
+        new_weights, weights + 0.1 * td_error * np.asarray(_EPISODE_2_OBS), rtol=1e-6
+    )
+    np.testing.assert_allclose(
+        float(first.state.critic_state.head_params.biases[0][0]),
+        bias + 0.1 * td_error,
+        rtol=1e-6,
+    )
+
+
+@_TERMINAL_TRACE_AGENTS
+def test_array_runner_keeps_terminal_critic_eligibility_out_of_the_next_episode(
+    make_agent: Callable[[], Any], run_arrays: Callable[..., Any]
+) -> None:
+    """A zero entry in ``discounts`` ends the value head's critic eligibility."""
+    agent = make_agent()
+    state = agent.init(feature_dim=3, key=jr.key(0))
+    first_episode = run_arrays(
+        agent,
+        state,
+        _EPISODE_1_OBS[None, :],
+        jnp.array([1.0], dtype=jnp.float32),
+        _TERMINAL_OBS[None, :],
+        auxiliary_cumulants=jnp.zeros((1, 1), dtype=jnp.float32),
+        discounts=jnp.array([0.0], dtype=jnp.float32),
+    )
+    both_episodes = run_arrays(
+        agent,
+        state,
+        jnp.stack([_EPISODE_1_OBS, _EPISODE_2_OBS]),
+        jnp.array([1.0, 1.0], dtype=jnp.float32),
+        jnp.stack([_TERMINAL_OBS, _EPISODE_2_NEXT_OBS]),
+        auxiliary_cumulants=jnp.zeros((2, 1), dtype=jnp.float32),
+        discounts=jnp.array([0.0, 0.9], dtype=jnp.float32),
+    )
+    assert bool(jnp.all(both_episodes.updates_applied))
+
+    weight_after_episode_1 = first_episode.state.critic_state.head_params.weights[0][0, 0]
+    assert float(weight_after_episode_1) != 0.0
+    assert float(both_episodes.state.critic_state.head_params.weights[0][0, 0]) == float(
+        weight_after_episode_1
+    )
+
+
+_AGENT_FACTORIES: dict[str, Callable[[], Any]] = {
+    "horde": _make_agent,
+    "q-horde": _make_qhorde_agent,
+    "nonlinear": _make_nlhac_agent,
+    "nonlinear-q": _make_nlqhac_agent,
+}
+
+
+@pytest.mark.parametrize("agent_name", sorted(_AGENT_FACTORIES))
+@pytest.mark.parametrize("bad_value", [np.nan, np.inf, -np.inf])
+def test_horde_actor_start_rejects_nonfinite_observation(
+    agent_name: str, bad_value: float
+) -> None:
+    """The public start boundary refuses non-finite observations.
+
+    ``start`` is the only public path that stores an observation into
+    persistent state without a runtime gate: ``update`` commits only when the
+    whole stored state is finite, so a non-finite value accepted here would be
+    stored in ``last_observation`` and silently reject every later update with
+    the state bitwise frozen.
+    """
+
+    agent = _AGENT_FACTORIES[agent_name]()
+    state = agent.init(feature_dim=OBS_DIM, key=jr.key(0))
+    observation = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[1].set(bad_value)
+    with pytest.raises(ValueError, match="observation must contain only finite values"):
+        agent.start(state, observation)
+
+
+@pytest.mark.parametrize("agent_name", sorted(_AGENT_FACTORIES))
+def test_horde_actor_start_keeps_finite_and_traced_observations(agent_name: str) -> None:
+    """Finite inputs still start the episode, and tracing skips the eager gate."""
+
+    agent = _AGENT_FACTORIES[agent_name]()
+    state = agent.init(feature_dim=OBS_DIM, key=jr.key(0))
+    observation = jnp.full((OBS_DIM,), 0.25, dtype=jnp.float32)
+    started, action, probs = agent.start(state, observation)
+    chex.assert_trees_all_equal(started.last_observation, observation)
+    assert probs.shape == (agent.config.n_actions,)
+    assert 0 <= int(action) < agent.config.n_actions
+    traced_state, traced_action, _ = jax.jit(agent.start)(state, observation)
+    chex.assert_trees_all_equal(traced_state.last_observation, observation)
+    assert int(traced_action) == int(action)
+
+
+def test_horde_actor_nonfinite_stored_observation_freezes_every_later_update() -> None:
+    """A committed non-finite observation silently drops every later update.
+
+    This is what the eager start gate prevents: ``update_applied`` stays
+    ``False`` and the state is returned unchanged forever, so a campaign would
+    record a frozen agent instead of an error.
+    """
+
+    agent = _make_agent()
+    state, _, _ = agent.start(
+        agent.init(feature_dim=OBS_DIM, key=jr.key(0)),
+        jnp.zeros(OBS_DIM, dtype=jnp.float32),
+    )
+    reward = jnp.asarray(1.0, dtype=jnp.float32)
+    next_observation = jnp.full((OBS_DIM,), 0.5, dtype=jnp.float32)
+    assert bool(agent.update(state, reward, next_observation).update_applied)
+    poisoned = state.replace(
+        last_observation=jnp.zeros(OBS_DIM, dtype=jnp.float32).at[0].set(np.nan)
+    )
+    frozen = agent.update(poisoned, reward, next_observation)
+    assert not bool(frozen.update_applied)
+    chex.assert_trees_all_equal(frozen.state, poisoned)
+
+
 @pytest.mark.parametrize("disable_jit", [True, False])
 def test_actor_gradient_clip_bounds_finite_gradients_with_overflowing_norms(
     disable_jit: bool,
@@ -2301,3 +2524,823 @@ def test_actor_gradient_clip_recovers_near_float32_max_norm(
             trunk_w, trunk_b, head_w, head_b, 1.0
         )
     np.testing.assert_allclose(clipped[0][0], [[1.0, 0.0]], rtol=1e-5)
+
+
+def test_horde_actor_critic_rejected_update_preserves_last_action() -> None:
+    """A rejected update must report the prior last_action rather than hardcoding action 0.
+
+    When an update fails validation (e.g. nonfinite reward or observation), the
+    state is rolled back to the incoming state atomically and retains
+    ``state.last_action``. The returned result.action must also report
+    ``state.last_action`` so external callers and scans record the actual action
+    maintained by the agent rather than desynchronizing with action 0.
+    """
+    agent = _make_agent()
+    state = agent.init(feature_dim=2, key=jr.key(0)).replace(  # type: ignore[attr-defined]
+        last_observation=jnp.array([1.0, 0.0], dtype=jnp.float32),
+        last_action=jnp.array(1, dtype=jnp.int32),
+    )
+    result = agent.update(
+        state,
+        reward=jnp.array(jnp.inf, dtype=jnp.float32),
+        observation=jnp.array([0.0, 1.0], dtype=jnp.float32),
+    )
+    assert not bool(result.update_applied)
+    assert int(result.state.last_action) == 1
+    assert int(result.action) == 1
+
+
+def test_qhorde_actor_critic_rejected_update_preserves_last_action() -> None:
+    """QHordeActorCriticAgent must report prior last_action when an update is rejected."""
+    agent = _make_qhorde_agent(n_actions=3)
+    state = agent.init(feature_dim=2, key=jr.key(0)).replace(  # type: ignore[attr-defined]
+        last_observation=jnp.array([1.0, 0.0], dtype=jnp.float32),
+        last_action=jnp.array(2, dtype=jnp.int32),
+    )
+    result = agent.update(
+        state,
+        reward=jnp.array(jnp.inf, dtype=jnp.float32),
+        observation=jnp.array([0.0, 1.0], dtype=jnp.float32),
+        terminated=jnp.asarray(False),
+    )
+    assert not bool(result.update_applied)
+    assert int(result.state.last_action) == 2
+    assert int(result.action) == 2
+
+
+def test_nonlinear_horde_actor_critic_rejected_update_preserves_last_action() -> None:
+    """NonlinearHordeActorCriticAgent must report prior last_action when an update is rejected."""
+    agent = _make_nlhac_agent(hidden_sizes=())
+    state = _init_nlhac(agent).replace(  # type: ignore[attr-defined]
+        last_observation=jnp.zeros(OBS_DIM, dtype=jnp.float32),
+        last_action=jnp.array(2, dtype=jnp.int32),
+    )
+    result = agent.update(
+        state,
+        reward=jnp.array(jnp.inf, dtype=jnp.float32),
+        observation=jnp.zeros(OBS_DIM, dtype=jnp.float32),
+    )
+    assert not bool(result.update_applied)
+    assert int(result.state.last_action) == 2
+    assert int(result.action) == 2
+
+
+def test_nonlinear_qhorde_actor_critic_rejected_update_preserves_last_action() -> None:
+    """NonlinearQHordeActorCriticAgent must report prior last_action when an update is rejected."""
+    agent = _make_nlqhac_agent()
+    state = agent.init(OBS_DIM, jr.key(0)).replace(  # type: ignore[attr-defined]
+        last_observation=jnp.zeros(OBS_DIM, dtype=jnp.float32),
+        last_action=jnp.array(2, dtype=jnp.int32),
+    )
+    result = agent.update(
+        state,
+        reward=jnp.array(jnp.inf, dtype=jnp.float32),
+        observation=jnp.zeros(OBS_DIM, dtype=jnp.float32),
+        terminated=jnp.asarray(False),
+    )
+    assert not bool(result.update_applied)
+    assert int(result.state.last_action) == 2
+    assert int(result.action) == 2
+
+
+def _make_qhorde_prediction_trace_agent() -> QHordeActorCriticAgent:
+    """Q Horde AC agent with one prediction demon whose trace accumulates."""
+    demons = [
+        GVFSpec(  # type: ignore[call-arg]
+            name=f"q_{idx}",
+            demon_type=DemonType.CONTROL,
+            gamma=0.0,
+            lamda=0.0,
+            cumulant_index=-1,
+        )
+        for idx in range(2)
+    ]
+    demons.append(
+        GVFSpec(  # type: ignore[call-arg]
+            name="pred",
+            demon_type=DemonType.PREDICTION,
+            gamma=0.9,
+            lamda=0.9,
+            cumulant_index=0,
+        )
+    )
+    critic = HordeLearner(
+        create_horde_spec(demons),
+        hidden_sizes=(),
+        step_size=0.1,
+        use_layer_norm=False,
+    )
+    return QHordeActorCriticAgent(
+        QHordeActorCriticConfig(n_actions=2, gamma=0.9, actor_step_size=0.05, actor_lamda=0.7),
+        critic,
+    )
+
+
+def _make_nlqhorde_prediction_trace_agent() -> NonlinearQHordeActorCriticAgent:
+    """Nonlinear Q Horde AC agent with one accumulating prediction demon."""
+    demons = [
+        GVFSpec(  # type: ignore[call-arg]
+            name=f"q_{idx}",
+            demon_type=DemonType.CONTROL,
+            gamma=0.0,
+            lamda=0.0,
+            cumulant_index=-1,
+        )
+        for idx in range(2)
+    ]
+    demons.append(
+        GVFSpec(  # type: ignore[call-arg]
+            name="pred",
+            demon_type=DemonType.PREDICTION,
+            gamma=0.9,
+            lamda=0.9,
+            cumulant_index=0,
+        )
+    )
+    critic = HordeLearner(
+        create_horde_spec(demons),
+        hidden_sizes=(),
+        step_size=0.1,
+        use_layer_norm=False,
+    )
+    return NonlinearQHordeActorCriticAgent(
+        NonlinearQHordeActorCriticConfig(n_actions=2, gamma=0.9, actor_lamda=0.7),
+        critic,
+    )
+
+
+def _assert_prediction_demon_traces_cleared_at_terminal(agent) -> None:  # type: ignore[no-untyped-def]
+    """A terminal update must clear the prediction-demon traces.
+
+    The actor traces were already cleared at a terminal transition, but the
+    critic's prediction-demon traces survived: they decay by the spec gamma
+    * lamda, so the dead episode's trace was credited to the next episode's
+    first TD error and moved the prediction weights.
+    """
+    state = agent.init(2, jr.key(0))
+    state, _, _ = agent.start(state, jnp.array([1.0, 0.0], dtype=jnp.float32))
+    obs = jnp.array([0.0, 1.0], dtype=jnp.float32)
+    step = agent.update(
+        state,
+        jnp.array(1.0, dtype=jnp.float32),
+        obs,
+        jnp.array(0.0, dtype=jnp.float32),
+        prediction_cumulants=jnp.array([1.0], dtype=jnp.float32),
+    )
+    assert bool(step.update_applied)
+    trace_w, _ = step.state.critic_state.head_traces[2]
+    assert float(jnp.max(jnp.abs(trace_w))) > 0.0
+    terminal = agent.update(
+        step.state,
+        jnp.array(1.0, dtype=jnp.float32),
+        obs,
+        jnp.array(1.0, dtype=jnp.float32),
+        prediction_cumulants=jnp.array([1.0], dtype=jnp.float32),
+    )
+    assert bool(terminal.update_applied)
+    trace_w, trace_b = terminal.state.critic_state.head_traces[2]
+    chex.assert_trees_all_close(trace_w, jnp.zeros_like(trace_w))
+    chex.assert_trees_all_close(trace_b, jnp.zeros_like(trace_b))
+
+    # The next episode's first update must match a control with the trace
+    # zeroed by hand: no dead-episode trace may move the prediction weights.
+    leaky = agent.update(
+        terminal.state,
+        jnp.array(1.0, dtype=jnp.float32),
+        obs,
+        jnp.array(0.0, dtype=jnp.float32),
+        prediction_cumulants=jnp.array([1.0], dtype=jnp.float32),
+    )
+    traces = list(terminal.state.critic_state.head_traces)
+    traces[2] = (jnp.zeros_like(traces[2][0]), jnp.zeros_like(traces[2][1]))
+    clean_state = terminal.state.replace(
+        critic_state=terminal.state.critic_state.replace(head_traces=tuple(traces))
+    )
+    clean = agent.update(
+        clean_state,
+        jnp.array(1.0, dtype=jnp.float32),
+        obs,
+        jnp.array(0.0, dtype=jnp.float32),
+        prediction_cumulants=jnp.array([1.0], dtype=jnp.float32),
+    )
+    chex.assert_trees_all_close(
+        np.array(leaky.state.critic_state.head_params.weights[2]),
+        np.array(clean.state.critic_state.head_params.weights[2]),
+    )
+
+
+def test_qhorde_clears_prediction_demon_traces_at_terminal() -> None:
+    _assert_prediction_demon_traces_cleared_at_terminal(_make_qhorde_prediction_trace_agent())
+
+
+def test_nonlinear_qhorde_clears_prediction_demon_traces_at_terminal() -> None:
+    _assert_prediction_demon_traces_cleared_at_terminal(_make_nlqhorde_prediction_trace_agent())
+
+
+@pytest.mark.parametrize("second_discount", [0.0, 0.9], ids=["terminal", "continuing"])
+def test_horde_actor_critic_trace_decays_by_the_discount_into_the_state(
+    second_discount: float,
+) -> None:
+    """AC(lambda) decays e_{t-1} by the discount of the transition into S_t.
+
+    The first transition's caller discount 0.4 differs from the value head's
+    configured gamma 0.9, so the second update must use 0.4, whether its own
+    discount ends the episode (0) or not (0.9).
+    """
+    agent = _make_agent()
+    s0 = jnp.array([1.0, 0.0], dtype=jnp.float32)
+    s1 = jnp.array([0.0, 1.0], dtype=jnp.float32)
+    state = agent.init(feature_dim=2, key=jr.key(5)).replace(  # type: ignore[attr-defined]
+        last_observation=s0,
+        last_action=jnp.array(0, dtype=jnp.int32),
+    )
+    first = agent.update(
+        state,
+        reward=jnp.array(0.0, dtype=jnp.float32),
+        observation=s1,
+        discount=jnp.array(0.4, dtype=jnp.float32),
+    )
+    second = agent.update(
+        first.state,
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=s0,
+        discount=jnp.array(second_discount, dtype=jnp.float32),
+    )
+    assert bool(first.update_applied)
+    assert bool(second.update_applied)
+
+    # grad log pi(A|S) of each update's own state and action.
+    grad0 = jax.nn.one_hot(0, 2) - agent.policy(state, s0)
+    grad1 = jax.nn.one_hot(first.state.last_action, 2) - agent.policy(first.state, s1)
+    trace_weights = 0.4 * 0.7 * grad0[:, None] * s0[None, :] + grad1[:, None] * s1[None, :]
+    trace_bias = 0.4 * 0.7 * grad0 + grad1
+    step = 0.05 * second.td_error
+    chex.assert_trees_all_close(
+        second.state.actor_weights,
+        first.state.actor_weights + step * trace_weights,
+        rtol=1e-5,
+        atol=1e-7,
+    )
+    chex.assert_trees_all_close(
+        second.state.actor_bias,
+        first.state.actor_bias + step * trace_bias,
+        rtol=1e-5,
+        atol=1e-7,
+    )
+    # s0's weight column moves only through the first action's trace.
+    first_column_step = second.state.actor_weights[:, 0] - first.state.actor_weights[:, 0]
+    assert float(jnp.max(jnp.abs(first_column_step))) > 1e-4
+    if second_discount == 0.0:
+        chex.assert_trees_all_equal(second.state.actor_trace_weights, jnp.zeros((2, 2)))
+        chex.assert_trees_all_equal(second.state.actor_trace_bias, jnp.zeros((2,)))
+
+
+def test_qhorde_actor_critic_terminal_td_error_credits_earlier_actions() -> None:
+    """The Q-critic actor also credits earlier actions at termination."""
+    agent = _make_qhorde_agent(n_actions=2)
+    s0 = jnp.array([1.0, 0.0], dtype=jnp.float32)
+    s1 = jnp.array([0.0, 1.0], dtype=jnp.float32)
+    state = agent.init(feature_dim=2, key=jr.key(6)).replace(  # type: ignore[attr-defined]
+        last_observation=s0,
+        last_action=jnp.array(0, dtype=jnp.int32),
+    )
+    first = agent.update(
+        state,
+        reward=jnp.array(0.0, dtype=jnp.float32),
+        observation=s1,
+        terminated=jnp.array(0.0, dtype=jnp.float32),
+    )
+    terminal = agent.update(
+        first.state,
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=s0,
+        terminated=jnp.array(1.0, dtype=jnp.float32),
+    )
+    assert bool(first.update_applied)
+    assert bool(terminal.update_applied)
+
+    # The configured gamma 0.9 and actor lambda 0.7 decay the first trace.
+    grad0 = jax.nn.one_hot(0, 2) - agent.policy(state, s0)
+    grad1 = jax.nn.one_hot(first.state.last_action, 2) - agent.policy(first.state, s1)
+    trace_weights = 0.9 * 0.7 * grad0[:, None] * s0[None, :] + grad1[:, None] * s1[None, :]
+    chex.assert_trees_all_close(
+        terminal.state.actor_weights,
+        first.state.actor_weights + 0.05 * terminal.td_error * trace_weights,
+        rtol=1e-5,
+        atol=1e-7,
+    )
+    first_column_step = terminal.state.actor_weights[:, 0] - first.state.actor_weights[:, 0]
+    assert float(jnp.max(jnp.abs(first_column_step))) > 1e-4
+    chex.assert_trees_all_equal(terminal.state.actor_trace_weights, jnp.zeros((2, 2)))
+
+
+def _zero_nonlinear_actor_traces(state: Any) -> Any:
+    return state.replace(
+        actor_trunk_traces=tuple(jnp.zeros_like(t) for t in state.actor_trunk_traces),
+        actor_head_trace_w=jnp.zeros_like(state.actor_head_trace_w),
+        actor_head_trace_b=jnp.zeros_like(state.actor_head_trace_b),
+    )
+
+
+@pytest.mark.parametrize("q_critic", [False, True], ids=["value_critic", "q_critic"])
+def test_nonlinear_horde_terminal_td_error_credits_earlier_actions(q_critic: bool) -> None:
+    """A terminal TD error must reach the trace built earlier in the episode."""
+    agent: Any = _make_nlqhac_agent() if q_critic else _make_nlhac_agent()
+    state = agent.init(feature_dim=OBS_DIM, key=jr.key(30))
+    state, _, _ = agent.start(state, jr.normal(jr.key(31), (OBS_DIM,)))
+    observations = jr.normal(jr.key(32), (2, OBS_DIM))
+
+    def step(current: Any, reward: float, observation: jax.Array, terminal: bool) -> Any:
+        if q_critic:
+            return agent.update(
+                current,
+                jnp.array(reward, jnp.float32),
+                observation,
+                terminated=jnp.array(float(terminal), jnp.float32),
+            )
+        return agent.update(
+            current,
+            jnp.array(reward, jnp.float32),
+            observation,
+            discount=jnp.array(0.0 if terminal else 0.99, jnp.float32),
+        )
+
+    first = step(state, 0.0, observations[0], terminal=False)
+    carried = step(first.state, 1.0, observations[1], terminal=True)
+    without_history = step(
+        _zero_nonlinear_actor_traces(first.state), 1.0, observations[1], terminal=True
+    )
+    assert bool(first.update_applied)
+    assert bool(carried.update_applied)
+    assert bool(without_history.update_applied)
+
+    # The trace from the first action changes the terminal actor step ...
+    assert float(jnp.max(jnp.abs(first.state.actor_head_trace_w))) > 0.0
+    assert not np.allclose(
+        np.asarray(carried.state.actor_head_w),
+        np.asarray(without_history.state.actor_head_w),
+    )
+    # ... and is still cleared after the terminal update.
+    for trace in (
+        *carried.state.actor_trunk_traces,
+        carried.state.actor_head_trace_w,
+        carried.state.actor_head_trace_b,
+    ):
+        chex.assert_trees_all_equal(trace, jnp.zeros_like(trace))
+
+
+def _actor_grad_weights_matrix(action: int, obs: np.ndarray, n_actions: int = 2) -> np.ndarray:
+    """Policy gradient of the log-softmax weights under a uniform policy.
+
+    With zero actor weights and temperature 1.0 the policy is uniform, so
+    ``grad log pi(a | s) = (one_hot(a) - 1/n_actions)`` for the bias and its
+    outer product with the observation for the weights.
+    """
+    bias = np.eye(n_actions, dtype=np.float64)[action] - 1.0 / n_actions
+    return bias[:, None] * np.asarray(obs, dtype=np.float64)[None, :]
+
+
+def _zero_critic_head_params(state):  # type: ignore[no-untyped-def]
+    """Zero the critic head weights so the TD error equals the reward.
+
+    The regression tests below isolate the *actor* trace decay; a randomly
+    initialized critic would add arbitrary value offsets to the TD error.
+    Head-parameter surgery mirrors
+    ``test_qhorde_terminal_does_not_multiply_inf_next_value``.
+    """
+    head_params = state.critic_state.head_params
+    zeroed = head_params.replace(
+        weights=tuple(jnp.zeros_like(w) for w in head_params.weights),
+        biases=tuple(jnp.zeros_like(b) for b in head_params.biases),
+    )
+    return state.replace(  # type: ignore[attr-defined]
+        critic_state=state.critic_state.replace(head_params=zeroed)
+    )
+
+
+def test_terminal_reward_credits_episode_qhorde_actor_trace() -> None:
+    """Terminal reward must credit the Q-horde episode's actor trace.
+
+    For episodic AC(lambda), the terminating transition's TD error is
+    computed with discount 0 (no bootstrap), but the eligibility traces
+    accumulated over the episode must still be decayed by the *incoming*
+    discount (the prior transition's discount) so the terminal reward
+    credits the whole episode. Decaying with the outgoing (zero) discount
+    wipes the episode trace before the terminal TD error is applied, so
+    only the final step's gradient receives the terminal credit.
+    """
+    demons = [
+        GVFSpec(  # type: ignore[call-arg]
+            name=f"q_{idx}",
+            demon_type=DemonType.CONTROL,
+            gamma=0.0,
+            lamda=0.0,
+            cumulant_index=-1,
+        )
+        for idx in range(2)
+    ]
+    critic = HordeLearner(
+        create_horde_spec(demons),
+        hidden_sizes=(),
+        step_size=0.1,
+        use_layer_norm=False,
+    )
+    agent = QHordeActorCriticAgent(
+        QHordeActorCriticConfig(
+            n_actions=2,
+            gamma=1.0,
+            actor_step_size=0.1,
+            actor_lamda=1.0,
+        ),
+        critic=critic,
+    )
+    s0 = jnp.array([1.0, 0.0], dtype=jnp.float32)
+    s1 = jnp.array([0.0, 1.0], dtype=jnp.float32)
+    state = agent.init(feature_dim=2, key=jr.key(0))
+    state = _zero_critic_head_params(state)
+    state, action0, _ = agent.start(state, s0)
+    a0 = int(action0)
+
+    first = agent.update(
+        state,
+        reward=jnp.array(0.0, dtype=jnp.float32),
+        observation=s1,
+        terminated=jnp.array(False),
+    )
+    assert bool(first.update_applied)
+    a1 = int(first.state.last_action)
+
+    second = agent.update(
+        first.state,
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=jnp.array([0.0, 0.0], dtype=jnp.float32),
+        terminated=jnp.array(True),
+    )
+    assert bool(second.update_applied)
+    assert abs(float(second.td_error) - 1.0) < 1e-6
+
+    # Weights stay zero through the episode, so both step policies are
+    # uniform and each step's actor gradient is
+    # (one_hot(action) - 0.5) outer observation (temperature 1.0).
+    expected_weights = 0.1 * (
+        _actor_grad_weights_matrix(a0, np.asarray(s0))
+        + _actor_grad_weights_matrix(a1, np.asarray(s1))
+    )
+    # The mutant that decays the actor trace with the outgoing (zero)
+    # discount at the terminal step drops the a0 term above, leaving the
+    # earlier state's column at zero instead of carrying its credit.
+    np.testing.assert_allclose(
+        np.asarray(second.state.actor_weights),
+        expected_weights,
+        rtol=1e-6,
+        atol=1e-7,
+    )
+    # Stored traces are still cleared after the terminal update.
+    np.testing.assert_allclose(
+        np.asarray(second.state.actor_trace_weights),
+        np.zeros((2, 2)),
+        atol=1e-7,
+    )
+
+
+def test_terminal_reward_credits_episode_horde_actor_trace() -> None:
+    """Terminal reward must credit the horde episode's actor trace.
+
+    The ``HordeActorCriticAgent`` accepts an explicit per-transition discount.
+    Passing ``discount=0.0`` on the terminating transition must still credit
+    the episode's accumulated actor trace: the trace decays with the
+    *incoming* discount (the prior accepted transition's discount), while the
+    current call's discount only controls the TD bootstrap.
+    """
+    demons = [
+        GVFSpec(  # type: ignore[call-arg]
+            name="value",
+            demon_type=DemonType.PREDICTION,
+            gamma=1.0,
+            lamda=0.0,
+            cumulant_index=-1,
+        )
+    ]
+    critic = HordeLearner(
+        create_horde_spec(demons),
+        hidden_sizes=(),
+        step_size=0.1,
+        use_layer_norm=False,
+    )
+    agent = HordeActorCriticAgent(
+        HordeActorCriticConfig(
+            n_actions=2,
+            actor_step_size=0.1,
+            actor_lamda=1.0,
+        ),
+        critic=critic,
+    )
+    s0 = jnp.array([1.0, 0.0], dtype=jnp.float32)
+    s1 = jnp.array([0.0, 1.0], dtype=jnp.float32)
+    state = agent.init(feature_dim=2, key=jr.key(0))
+    state = _zero_critic_head_params(state)
+    state, action0, _ = agent.start(state, s0)
+    a0 = int(action0)
+
+    first = agent.update(
+        state,
+        reward=jnp.array(0.0, dtype=jnp.float32),
+        observation=s1,
+    )
+    assert bool(first.update_applied)
+    a1 = int(first.state.last_action)
+
+    second = agent.update(
+        first.state,
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=jnp.array([0.0, 0.0], dtype=jnp.float32),
+        discount=jnp.array(0.0, dtype=jnp.float32),
+    )
+    assert bool(second.update_applied)
+    assert abs(float(second.td_error) - 1.0) < 1e-6
+
+    expected_weights = 0.1 * (
+        _actor_grad_weights_matrix(a0, np.asarray(s0))
+        + _actor_grad_weights_matrix(a1, np.asarray(s1))
+    )
+    # The mutant that decays the actor trace with the outgoing (zero)
+    # discount at the terminal step drops the a0 term above, leaving the
+    # earlier state's column at zero instead of carrying its credit.
+    np.testing.assert_allclose(
+        np.asarray(second.state.actor_weights),
+        expected_weights,
+        rtol=1e-6,
+        atol=1e-7,
+    )
+    # Stored traces are still cleared after the terminal update.
+    np.testing.assert_allclose(
+        np.asarray(second.state.actor_trace_weights),
+        np.zeros((2, 2)),
+        atol=1e-7,
+    )
+
+
+def _zero_nlhac_critic_head_params(state):  # type: ignore[no-untyped-def]
+    """Zero the critic head weights so the TD error equals the reward.
+
+    The regression tests below isolate the *actor* trace decay; a randomly
+    initialized critic would add arbitrary value offsets to the TD error.
+    """
+    head_params = state.critic_state.head_params
+    zeroed = head_params.replace(
+        weights=tuple(jnp.zeros_like(w) for w in head_params.weights),
+        biases=tuple(jnp.zeros_like(b) for b in head_params.biases),
+    )
+    return state.replace(  # type: ignore[attr-defined]
+        critic_state=state.critic_state.replace(head_params=zeroed)
+    )
+
+
+def _zero_nlhac_actor_traces(state):  # type: ignore[no-untyped-def]
+    """Return a copy of the state with every actor eligibility trace zeroed."""
+    return state.replace(  # type: ignore[attr-defined]
+        actor_trunk_traces=tuple(jnp.zeros_like(t) for t in state.actor_trunk_traces),
+        actor_head_trace_w=jnp.zeros_like(state.actor_head_trace_w),
+        actor_head_trace_b=jnp.zeros_like(state.actor_head_trace_b),
+    )
+
+
+def test_nonlinear_horde_actor_trace_decays_with_prior_discount() -> None:
+    """Actor traces must decay with the incoming discount, not the outgoing one.
+
+    The first update runs with discount 0.9 and the second with discount 0.1.
+    Decaying with the outgoing (0.1) discount would shrink the stored trace
+    far below ``0.9 * actor_lamda`` times the first step's trace plus the
+    second step's gradient, which the zeroed-trace twin isolates exactly.
+    """
+    agent = _make_nlhac_agent()
+    s0 = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[0].set(1.0)
+    s1 = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[1].set(1.0)
+    s2 = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[2].set(1.0)
+    state = _zero_nlhac_critic_head_params(_init_nlhac(agent))
+    state, _, _ = agent.start(state, s0)
+
+    first = agent.update(
+        state,
+        reward=jnp.array(0.0, dtype=jnp.float32),
+        observation=s1,
+        discount=jnp.array(0.9, dtype=jnp.float32),
+    )
+    assert bool(first.update_applied)
+    assert float(first.state.previous_discount) == pytest.approx(0.9)
+
+    second = agent.update(
+        first.state,
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=s2,
+        discount=jnp.array(0.1, dtype=jnp.float32),
+    )
+    twin = agent.update(
+        _zero_nlhac_actor_traces(first.state),
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=s2,
+        discount=jnp.array(0.1, dtype=jnp.float32),
+    )
+    assert bool(second.update_applied)
+    assert float(second.state.previous_discount) == pytest.approx(0.1)
+    expected = (
+        0.9 * float(agent.config.actor_lamda) * np.asarray(first.state.actor_head_trace_w)
+        + np.asarray(twin.state.actor_head_trace_w)
+    )
+    np.testing.assert_allclose(
+        np.asarray(second.state.actor_head_trace_w),
+        expected,
+        rtol=1e-5,
+        atol=1e-6,
+    )
+
+
+def test_nonlinear_horde_terminal_reward_credits_episode_trace() -> None:
+    """A terminal reward must credit the nonlinear Horde episode's actor trace.
+
+    The terminating transition's TD error is computed with discount 0 (no
+    bootstrap), but the eligibility traces accumulated over the episode must
+    still be decayed by the incoming discount, so the terminal reward credits
+    the whole episode. Decaying with the outgoing (zero) discount wipes the
+    episode trace before the terminal TD error is applied, so the weight
+    update from the full-trace state would be identical to the update from
+    the zeroed-trace twin. Stored traces are still cleared after the update.
+    """
+    agent = _make_nlhac_agent()
+    s0 = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[0].set(1.0)
+    s1 = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[1].set(1.0)
+    s2 = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[2].set(1.0)
+    state = _zero_nlhac_critic_head_params(_init_nlhac(agent))
+    state, _, _ = agent.start(state, s0)
+
+    first = agent.update(
+        state,
+        reward=jnp.array(0.0, dtype=jnp.float32),
+        observation=s1,
+        discount=jnp.array(0.9, dtype=jnp.float32),
+    )
+    assert bool(first.update_applied)
+
+    second = agent.update(
+        first.state,
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=s2,
+        discount=jnp.array(0.0, dtype=jnp.float32),
+    )
+    twin = agent.update(
+        _zero_nlhac_actor_traces(first.state),
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=s2,
+        discount=jnp.array(0.0, dtype=jnp.float32),
+    )
+    assert bool(second.update_applied)
+    assert abs(float(second.td_error) - 1.0) < 1e-6
+    full_delta = np.asarray(second.state.actor_head_w) - np.asarray(first.state.actor_head_w)
+    twin_delta = np.asarray(twin.state.actor_head_w) - np.asarray(first.state.actor_head_w)
+    assert float(np.max(np.abs(full_delta - twin_delta))) > 1e-4
+    np.testing.assert_allclose(
+        np.asarray(second.state.actor_head_trace_w),
+        np.zeros_like(np.asarray(second.state.actor_head_trace_w)),
+        atol=1e-7,
+    )
+
+
+def test_nonlinear_qhorde_terminal_reward_credits_episode_trace() -> None:
+    """A terminal reward must credit the nonlinear Q-Horde episode's trace.
+
+    Same bug class as the nonlinear Horde critic test above, for the
+    action-value agent whose current call's discount is ``0`` when
+    ``terminated``: decaying with it wipes the episode trace before the
+    terminal TD error is applied, so the full-trace weight update would be
+    identical to the zeroed-trace twin's update.
+    """
+    agent = _make_nlqhac_agent()
+    s0 = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[0].set(1.0)
+    s1 = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[1].set(1.0)
+    s2 = jnp.zeros(OBS_DIM, dtype=jnp.float32).at[2].set(1.0)
+    state = _zero_nlhac_critic_head_params(agent.init(feature_dim=OBS_DIM, key=jr.key(0)))
+    state, _, _ = agent.start(state, s0)
+
+    first = agent.update(
+        state,
+        reward=jnp.array(0.0, dtype=jnp.float32),
+        observation=s1,
+        terminated=jnp.array(False),
+    )
+    assert bool(first.update_applied)
+
+    second = agent.update(
+        first.state,
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=s2,
+        terminated=jnp.array(True),
+    )
+    twin = agent.update(
+        _zero_nlhac_actor_traces(first.state),
+        reward=jnp.array(1.0, dtype=jnp.float32),
+        observation=s2,
+        terminated=jnp.array(True),
+    )
+    assert bool(second.update_applied)
+    assert abs(float(second.td_error) - 1.0) < 1e-6
+    full_delta = np.asarray(second.state.actor_head_w) - np.asarray(first.state.actor_head_w)
+    twin_delta = np.asarray(twin.state.actor_head_w) - np.asarray(first.state.actor_head_w)
+    assert float(np.max(np.abs(full_delta - twin_delta))) > 1e-4
+    np.testing.assert_allclose(
+        np.asarray(second.state.actor_head_trace_w),
+        np.zeros_like(np.asarray(second.state.actor_head_trace_w)),
+        atol=1e-7,
+    )
+
+
+
+def test_horde_actor_critic_preserves_critic_host_clocks() -> None:
+    """start, update, and array scans keep exact Python-float critic clocks."""
+    birth = 1_700_000_000.125
+    uptime = float(2**24) + 0.25
+    obs = jnp.ones(OBS_DIM, dtype=jnp.float32)
+    obs_seq = jnp.ones((2, OBS_DIM), dtype=jnp.float32)
+    rew_seq = jnp.ones(2, dtype=jnp.float32)
+
+    hac = _make_agent(n_demons=1)
+    hac_state = hac.init(feature_dim=OBS_DIM, key=jr.key(0))
+    hac_state = hac_state.replace(  # type: ignore[attr-defined]
+        critic_state=hac_state.critic_state.replace(birth_timestamp=birth, uptime_s=uptime)  # type: ignore[attr-defined]
+    )
+    hac_started, _, _ = hac.start(hac_state, obs)
+    assert type(hac_started.critic_state.birth_timestamp) is float
+    assert type(hac_started.critic_state.uptime_s) is float
+    assert hac_started.critic_state.birth_timestamp == birth
+    assert hac_started.critic_state.uptime_s == uptime
+
+    hac_updated = hac.update(hac_started, jnp.array(1.0, dtype=jnp.float32), obs)
+    for critic_state in (hac_updated.state.critic_state, hac_updated.critic_result.state):
+        assert type(critic_state.birth_timestamp) is float
+        assert type(critic_state.uptime_s) is float
+        assert critic_state.birth_timestamp == birth
+        assert critic_state.uptime_s == uptime
+
+    hac_scanned = run_horde_actor_critic_from_arrays(hac, hac_state, obs_seq, rew_seq, obs_seq)
+    assert type(hac_scanned.state.critic_state.birth_timestamp) is float
+    assert type(hac_scanned.state.critic_state.uptime_s) is float
+    assert hac_scanned.state.critic_state.birth_timestamp == birth
+    assert hac_scanned.state.critic_state.uptime_s == uptime
+
+    qhac = _make_qhorde_agent(n_actions=N_ACTIONS, n_aux=0)
+    qhac_state = qhac.init(feature_dim=OBS_DIM, key=jr.key(1))
+    qhac_state = qhac_state.replace(  # type: ignore[attr-defined]
+        critic_state=qhac_state.critic_state.replace(birth_timestamp=birth, uptime_s=uptime)  # type: ignore[attr-defined]
+    )
+    qhac_started, _, _ = qhac.start(qhac_state, obs)
+    assert type(qhac_started.critic_state.birth_timestamp) is float
+    assert qhac_started.critic_state.birth_timestamp == birth
+    assert qhac_started.critic_state.uptime_s == uptime
+
+    qhac_updated = qhac.update(
+        qhac_started, jnp.array(1.0, dtype=jnp.float32), obs, jnp.array(False)
+    )
+    for critic_state in (qhac_updated.state.critic_state, qhac_updated.critic_result.state):
+        assert type(critic_state.birth_timestamp) is float
+        assert critic_state.birth_timestamp == birth
+        assert critic_state.uptime_s == uptime
+
+    nlhac = _make_nlhac_agent()
+    nlhac_state = nlhac.init(feature_dim=OBS_DIM, key=jr.key(2))
+    nlhac_state = nlhac_state.replace(  # type: ignore[attr-defined]
+        critic_state=nlhac_state.critic_state.replace(birth_timestamp=birth, uptime_s=uptime)  # type: ignore[attr-defined]
+    )
+    nlhac_started, _, _ = nlhac.start(nlhac_state, obs)
+    assert type(nlhac_started.critic_state.birth_timestamp) is float
+    assert nlhac_started.critic_state.birth_timestamp == birth
+    assert nlhac_started.critic_state.uptime_s == uptime
+
+    nlhac_updated = nlhac.update(nlhac_started, jnp.array(1.0, dtype=jnp.float32), obs)
+    for critic_state in (nlhac_updated.state.critic_state, nlhac_updated.critic_result.state):
+        assert type(critic_state.birth_timestamp) is float
+        assert critic_state.birth_timestamp == birth
+        assert critic_state.uptime_s == uptime
+
+    nlhac_scanned = run_nonlinear_horde_actor_critic_from_arrays(
+        nlhac, nlhac_state, obs_seq, rew_seq, obs_seq
+    )
+    assert type(nlhac_scanned.state.critic_state.birth_timestamp) is float
+    assert nlhac_scanned.state.critic_state.birth_timestamp == birth
+    assert nlhac_scanned.state.critic_state.uptime_s == uptime
+
+    nlqhac = _make_nlqhac_agent()
+    nlqhac_state = nlqhac.init(feature_dim=OBS_DIM, key=jr.key(3))
+    nlqhac_state = nlqhac_state.replace(  # type: ignore[attr-defined]
+        critic_state=nlqhac_state.critic_state.replace(birth_timestamp=birth, uptime_s=uptime)  # type: ignore[attr-defined]
+    )
+    nlqhac_started, _, _ = nlqhac.start(nlqhac_state, obs)
+    assert type(nlqhac_started.critic_state.birth_timestamp) is float
+    assert nlqhac_started.critic_state.birth_timestamp == birth
+    assert nlqhac_started.critic_state.uptime_s == uptime
+
+    nlqhac_updated = nlqhac.update(
+        nlqhac_started, jnp.array(1.0, dtype=jnp.float32), obs, jnp.array(False)
+    )
+    for critic_state in (nlqhac_updated.state.critic_state, nlqhac_updated.critic_result.state):
+        assert type(critic_state.birth_timestamp) is float
+        assert critic_state.birth_timestamp == birth
+        assert critic_state.uptime_s == uptime

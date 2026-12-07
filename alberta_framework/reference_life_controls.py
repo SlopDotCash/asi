@@ -72,7 +72,7 @@ UNIFORM_RANDOM_STATE_SCHEMA = "asi.uniform_random_exact_control_state.preview1"
 ANALYTIC_ORACLE_IMPLEMENTATION_ID = "asi.analytic_oracle_exact_control.preview1"
 ANALYTIC_ORACLE_STATE_SCHEMA = "asi.analytic_oracle_exact_control_state.preview1"
 DIFFERENTIAL_SARSA_IMPLEMENTATION_ID = "asi.differential_sarsa_exact_control.preview1"
-DIFFERENTIAL_SARSA_STATE_SCHEMA = "asi.differential_sarsa_exact_control_state.preview1"
+DIFFERENTIAL_SARSA_STATE_SCHEMA = "asi.differential_sarsa_exact_control_state.preview2"
 DISCOUNTED_SARSA_IMPLEMENTATION_ID = "asi.discounted_sarsa_exact_control.preview1"
 DISCOUNTED_SARSA_STATE_SCHEMA = "asi.discounted_sarsa_exact_control_state.preview1"
 
@@ -489,6 +489,7 @@ class DifferentialSARSAReferenceConfig:
     epsilon_end: float = 0.02
     epsilon_decay_steps: int = 2500
     use_bias: bool = True
+    initial_average_reward: float | None = None
 
     def __post_init__(self) -> None:
         _require_environment_shape(
@@ -536,6 +537,14 @@ class DifferentialSARSAReferenceConfig:
             raise ValueError("epsilon_end must not exceed epsilon_start")
         if not isinstance(self.use_bias, bool):
             raise ValueError("use_bias must be boolean")
+        if self.initial_average_reward is not None:
+            initial_average_reward = _canonical_float32(
+                self.initial_average_reward,
+                name="initial_average_reward",
+                minimum=0.0,
+                maximum=_FLOAT32_MAX,
+            )
+            object.__setattr__(self, "initial_average_reward", initial_average_reward)
 
     @classmethod
     def for_switching(
@@ -576,7 +585,7 @@ class DifferentialSARSAReferenceConfig:
         )
 
     def to_config(self) -> dict[str, Any]:
-        return {
+        config: dict[str, Any] = {
             "schema": REFERENCE_CONTROL_CONFIG_SCHEMA,
             "algorithm": "differential_sarsa",
             "environment_kind": self.environment_kind,
@@ -594,6 +603,10 @@ class DifferentialSARSAReferenceConfig:
             "initial_key_contract": "scalar_threefry2x32_typed_or_legacy.preview1",
             "boundary_mode": "continuing_unit_discount_only",
         }
+        # Emitted only when set, so the default manifest identity is unchanged.
+        if self.initial_average_reward is not None:
+            config["initial_average_reward"] = self.initial_average_reward
+        return config
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -1787,7 +1800,14 @@ class DifferentialSARSAReferenceAdapter(_BaseReferenceControlAdapter):
             key,
             name="differential-SARSA initial key",
         )
-        learner = self._differential_agent.init(self.config.observation_dim, explicit_key)
+        if self.config.initial_average_reward is None:
+            learner = self._differential_agent.init(self.config.observation_dim, explicit_key)
+        else:
+            learner = self._differential_agent.init(
+                self.config.observation_dim,
+                explicit_key,
+                average_reward=self.config.initial_average_reward,
+            )
         # The exact-dispatch adapter never calls the core agent's timed loop
         # helpers. Keep their host-clock metadata out of persistent state, as
         # the discounted-SARSA adapter does for the same inherited fields.
@@ -1831,6 +1851,7 @@ class DifferentialSARSAReferenceAdapter(_BaseReferenceControlAdapter):
                 (self.config.n_actions, self.config.observation_dim),
             ),
             ("q_trace_bias", learner.q_trace_bias, (self.config.n_actions,)),
+            ("previous_discount", learner.previous_discount, ()),
             ("average_reward", learner.average_reward, ()),
             ("last_observation", learner.last_observation, (self.config.observation_dim,)),
             ("epsilon", learner.epsilon, ()),
@@ -1879,6 +1900,9 @@ class DifferentialSARSAReferenceAdapter(_BaseReferenceControlAdapter):
         epsilon = float(learner.epsilon)
         if not 0.0 <= epsilon <= 1.0:
             raise DecisionOwnershipError("differential-SARSA epsilon is invalid")
+        previous_discount = float(learner.previous_discount)
+        if not 0.0 <= previous_discount <= 1.0:
+            raise DecisionOwnershipError("differential-SARSA previous discount is invalid")
 
     def _advance_payload(
         self,
@@ -2064,8 +2088,24 @@ class DiscountedSARSAReferenceAdapter(_BaseReferenceControlAdapter):
                 shape=(1,),
             )
 
+        # MultiHeadMLPState keeps trunk optimizer states interleaved as
+        # (w0, b0, w1, b1, ...), unlike the per-head (w, b) pairs below.
+        trunk_optimizer_states = inner.trunk_optimizer_states
+        if (
+            type(trunk_optimizer_states) is not tuple
+            or len(trunk_optimizer_states) != 2 * len(hidden_sizes)
+        ):
+            raise DecisionOwnershipError(
+                "discounted-SARSA trunk optimizer state violates its LMS group structure"
+            )
         _require_lms_optimizer_tree(
-            inner.trunk_optimizer_states,
+            tuple(
+                zip(
+                    trunk_optimizer_states[0::2],
+                    trunk_optimizer_states[1::2],
+                    strict=True,
+                )
+            ),
             name="discounted-SARSA trunk optimizer state",
             group_count=len(hidden_sizes),
             step_size=self.config.step_size,
