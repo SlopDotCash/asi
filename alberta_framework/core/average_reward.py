@@ -2252,6 +2252,23 @@ class DifferentialSARSAUpdateResult:
     update_applied: Bool[Array, ""]
 
 
+def _restore_differential_sarsa_result_host_clocks(
+    result: DifferentialSARSAUpdateResult,
+    source: DifferentialSARSAState,
+) -> DifferentialSARSAUpdateResult:
+    """Restore the incoming lifecycle clocks after a device-side transition."""
+    if isinstance(result.state.step_count, jax.core.Tracer):
+        return result
+    return dataclasses.replace(
+        result,
+        state=dataclasses.replace(
+            result.state,
+            birth_timestamp=source.birth_timestamp,
+            uptime_s=source.uptime_s,
+        ),
+    )
+
+
 @chex.dataclass(frozen=True)
 class DifferentialSARSAArrayResult:
     """Result from scanning differential SARSA over continuing transitions."""
@@ -2658,14 +2675,7 @@ class DifferentialSARSAAgent:
             next_action,
             discount=discount,
         )
-        if not isinstance(result.state.step_count, jax.core.Tracer):
-            result = result.replace(
-                state=result.state.replace(
-                    birth_timestamp=state.birth_timestamp,
-                    uptime_s=state.uptime_s,
-                ),
-            )
-        return cast(DifferentialSARSAUpdateResult, result)
+        return _restore_differential_sarsa_result_host_clocks(result, state)
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def _update_jit(
@@ -2770,12 +2780,22 @@ class DifferentialSARSAAgent:
         traces = trace_continuation * state.q_trace_weights + grad_weights
         bias_traces = trace_continuation * state.q_trace_bias + grad_bias
         new_step_count = _saturating_int32_increment(state.step_count)
+        # Pin the decay arithmetic to float32: the step counter is int32 and the
+        # schedule entries are host floats, so under x64 the unpinned product
+        # promotes to float64 and no longer matches the float32 ``state.epsilon``
+        # branch of the transaction ``lax.cond``.
+        decayed_step_count = jnp.asarray(new_step_count, dtype=jnp.float32)
         new_epsilon = jax.lax.cond(
             cfg.epsilon_decay_steps > 0,
-            lambda: jnp.maximum(
-                cfg.epsilon_end,
-                cfg.epsilon_start
-                - (cfg.epsilon_start - cfg.epsilon_end) * new_step_count / cfg.epsilon_decay_steps,
+            lambda: jnp.asarray(
+                jnp.maximum(
+                    cfg.epsilon_end,
+                    cfg.epsilon_start
+                    - (cfg.epsilon_start - cfg.epsilon_end)
+                    * decayed_step_count
+                    / cfg.epsilon_decay_steps,
+                ),
+                dtype=jnp.float32,
             ),
             lambda: state.epsilon,
         )

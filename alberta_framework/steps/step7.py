@@ -65,6 +65,7 @@ from alberta_framework.core.average_reward import (
     DifferentialSARSAAgent,
     DifferentialSARSAState,
     DifferentialSARSAUpdateResult,
+    _restore_differential_sarsa_result_host_clocks,
 )
 from alberta_framework.core.normalizers import _saturating_int32_counter_increment
 from alberta_framework.core.world_model import (
@@ -103,7 +104,10 @@ class Step7DynaConfig:
     The real transition update always happens first. Planning then performs a
     fixed number of model-generated one-step backups, gated by model warmup.
     Each imagined rollout starts from empty eligibility traces, and the
-    real-experience traces are restored afterwards.
+    real-experience traces are restored afterwards. Planning backups improve
+    value estimates only: by default they never move the average-reward
+    estimate, which is a property of actual behavior in the real environment
+    (see ``planning_update_average_reward``).
     """
 
     control: Step6DifferentialSARSAConfig = field(
@@ -119,6 +123,7 @@ class Step7DynaConfig:
     planning_apply_importance_correction: bool = True
     planning_priority_propagation: float = 1.0
     planning_utility_step_size: float = 0.2
+    planning_update_average_reward: bool = False
 
     def __post_init__(self) -> None:
         """Reject illegal planning dimensions and scalars, then canonicalize."""
@@ -140,20 +145,24 @@ class Step7DynaConfig:
 
     @classmethod
     def from_dict(cls, payload: dict[str, object]) -> Step7DynaConfig:
-        """Reconstruct from :meth:`to_dict` output."""
+        """Reconstruct from :meth:`to_dict` output.
+
+        Legacy payloads retain their original average-reward planning updates.
+        """
         if cls is not Step7DynaConfig:
             raise ValueError("cls must be Step7DynaConfig")
         if type(payload) is not dict:
             raise ValueError("payload must be an actual dict")
         if any(type(key) is not str for key in payload):
             raise ValueError("payload keys must be exact strings")
-        if payload.keys() != _STEP7_CONFIG_FIELDS:
-            raise ValueError("payload must contain the exact Step7DynaConfig fields")
-        if type(payload["control"]) is not dict:
-            raise ValueError("control payload must be an actual dict")
-        if type(payload["world_model"]) is not dict:
-            raise ValueError("world_model payload must be an actual dict")
         data = dict(payload)
+        data.setdefault("planning_update_average_reward", True)
+        if data.keys() != _STEP7_CONFIG_FIELDS:
+            raise ValueError("payload must contain the exact Step7DynaConfig fields")
+        if type(data["control"]) is not dict:
+            raise ValueError("control payload must be an actual dict")
+        if type(data["world_model"]) is not dict:
+            raise ValueError("world_model payload must be an actual dict")
         data["control"] = Step6DifferentialSARSAConfig.from_dict(
             cast(dict[str, object], data["control"])
         )
@@ -175,6 +184,7 @@ _STEP7_CONFIG_FIELDS = frozenset(
         "planning_strategy",
         "planning_importance_ratio_clip",
         "planning_apply_importance_correction",
+        "planning_update_average_reward",
         "planning_priority_propagation",
         "planning_utility_step_size",
     }
@@ -305,6 +315,8 @@ def _validate_planning_config(config: Step7DynaConfig) -> None:
     )
     if type(config.planning_apply_importance_correction) is not bool:
         raise ValueError("planning_apply_importance_correction must be a built-in bool")
+    if type(config.planning_update_average_reward) is not bool:
+        raise ValueError("planning_update_average_reward must be a built-in bool")
     strategy = config.planning_strategy
     if type(strategy) is not str:
         raise ValueError("planning_strategy must be an actual string")
@@ -354,6 +366,11 @@ def _validate_planning_config(config: Step7DynaConfig) -> None:
         config,
         "planning_apply_importance_correction",
         bool(config.planning_apply_importance_correction),
+    )
+    object.__setattr__(
+        config,
+        "planning_update_average_reward",
+        bool(config.planning_update_average_reward),
     )
     object.__setattr__(config, "planning_strategy", canonical_strategy)
 
@@ -635,8 +652,14 @@ def init_step7_state(
     if memory_scalars > _INT32_MAX or 4 * memory_scalars > _INT32_MAX:
         raise ValueError("derived Step 7 planning-memory bytes must fit signed int32")
     control_key, model_key = jr.split(checked_key)
-    control_state = agent.init(feature_dim, control_key)
-    control_state, _ = agent.start(control_state, observation)
+    control_init = agent.init(feature_dim, control_key)
+    control_state, _ = agent.start(control_init, observation)
+    # agent.start is jitted, so the host-only lifecycle clocks it carries
+    # come back narrowed to float32; restore the exact init values.
+    control_state = control_state.replace(  # type: ignore[attr-defined]
+        birth_timestamp=control_init.birth_timestamp,
+        uptime_s=control_init.uptime_s,
+    )
     return Step7DynaState(
         control_state=control_state,
         world_model_state=model.init(model_key),
@@ -1196,11 +1219,20 @@ def step7_update(
                 prediction.reward,
                 prediction.next_observation,
             )
+            planned_state = planned.state
+            if not config.planning_update_average_reward:
+                # Planning backups improve value estimates only: restore the
+                # pre-backup reward-rate estimate so imagined rewards can
+                # never move rbar (Step 9 documents the same doctrine in
+                # ``dreams_update_average_reward``).
+                planned_state = planned_state.replace(  # type: ignore[attr-defined]
+                    average_reward=temp_state.average_reward
+                )
             return (
-                planned.state,
+                planned_state,
                 prediction.next_observation,
                 planned.action,
-                planned.state.rng_key,
+                planned_state.rng_key,
             ), (planned.td_error, prediction.reward, planned.update_applied)
 
         # An imagined rollout starts from empty eligibility: the real traces
@@ -1234,6 +1266,7 @@ def step7_update(
                 step_words=control_after_real.step_words,
                 q_trace_weights=carry_state.q_trace_weights,
                 q_trace_bias=carry_state.q_trace_bias,
+                previous_discount=carry_state.previous_discount,
             ),
         )
         corrected_state = jax.lax.cond(
@@ -1246,7 +1279,7 @@ def step7_update(
             lambda: restored_state,
         )
         next_state = _maybe_accept_planning_state(
-            planning_ready,
+            rollout_accepted,
             corrected_state,
             carry_state,
         )
@@ -1269,7 +1302,7 @@ def step7_update(
             config.planning_priority_propagation,
         )
         next_queue_priorities = jnp.where(
-            planning_ready & (config.planning_strategy == "prioritized"),
+            rollout_accepted & (config.planning_strategy == "prioritized"),
             propagated_queue_priorities,
             queue_priorities,
         )
@@ -1280,7 +1313,7 @@ def step7_update(
             config.planning_utility_step_size,
         )
         next_utility_values = jnp.where(
-            planning_ready & (config.planning_strategy == "learned"),
+            rollout_accepted & (config.planning_strategy == "learned"),
             updated_utility_values,
             utility_values,
         )
@@ -1315,8 +1348,22 @@ def step7_update(
         jnp.arange(config.planning_steps, dtype=jnp.int32),
     )
     planning_accepted = planning_accepted.astype(jnp.bool_)
+    # The real control and model updates are jitted, so their host-only
+    # lifecycle clocks come back narrowed to float32. One foreground
+    # transition advances neither clock, so restore the exact incoming
+    # values on the returned state.
+    control_state = planned_state.replace(  # type: ignore[attr-defined]
+        birth_timestamp=state.control_state.birth_timestamp,
+        uptime_s=state.control_state.uptime_s,
+    )
+    model_state = model_state.replace(  # type: ignore[attr-defined]
+        learner_state=model_state.learner_state.replace(  # type: ignore[attr-defined]
+            birth_timestamp=state.world_model_state.learner_state.birth_timestamp,
+            uptime_s=state.world_model_state.learner_state.uptime_s,
+        ),
+    )
     new_state = Step7DynaState(
-        control_state=planned_state,
+        control_state=control_state,
         world_model_state=model_state,
         memory_observations=memory_observations,
         memory_actions=memory_actions,
@@ -1330,7 +1377,9 @@ def step7_update(
     )
     return Step7DynaUpdateResult(
         state=new_state,
-        real_control_result=real_control_result,
+        real_control_result=_restore_differential_sarsa_result_host_clocks(
+            real_control_result, state.control_state
+        ),
         real_model_result=real_model_result,
         planning_td_errors=planning_td_errors,
         planning_rewards=planning_rewards,
@@ -1417,8 +1466,17 @@ def run_step7_scan(
         planning_accepted,
     ) = jax.lax.scan(scan_step, state, (rewards, next_observations))
     elapsed = time.time() - t0
-    # Preserve the model's host-only lifecycle clocks at the batch boundary.
+    # Preserve the host-only lifecycle clocks at the batch boundary. The
+    # scan restores the model's clocks already (with elapsed time added);
+    # the control state passes through the same scan and needs its clocks
+    # restored exactly, or its wall-clock birth time comes back narrowed
+    # to float32. Control uptime is kept exact here, not advanced by the
+    # scan's wall time, so repeated scans of the same state stay equal.
     final_state = final_state.replace(  # type: ignore[attr-defined]
+        control_state=final_state.control_state.replace(  # type: ignore[attr-defined]
+            birth_timestamp=state.control_state.birth_timestamp,
+            uptime_s=state.control_state.uptime_s,
+        ),
         world_model_state=final_state.world_model_state.replace(  # type: ignore[attr-defined]
             learner_state=final_state.world_model_state.learner_state.replace(  # type: ignore[attr-defined]
                 birth_timestamp=state.world_model_state.learner_state.birth_timestamp,
@@ -1483,7 +1541,7 @@ def run_step7_smoke(
     ):
         raise ValueError("derived Step 7 smoke resources exceed signed-int32 bounds")
     agent, model = make_step7_components(cfg)
-    data_key, state_key = jr.split(jr.key(seed))
+    data_key, state_key = jr.split(jr.key(seed, impl="threefry2x32"))
     observations = jr.normal(
         data_key,
         (steps + 1, cfg.world_model.observation_dim),
