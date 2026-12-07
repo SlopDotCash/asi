@@ -542,7 +542,6 @@ class OptionValueDurationLearner:
             reward_rates=jnp.where(rates_valid, reward_rates, jnp.zeros_like(reward_rates)),
         )
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
         self,
         state: OptionValueDurationState,
@@ -559,7 +558,35 @@ class OptionValueDurationLearner:
         average-reward estimate is present or subtracted.  The caller is
         responsible for supplying a scalar discount in ``[0, 1]`` and for
         setting it to zero when the option terminates.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``) are
+        restored from the incoming state on host calls, matching the scan
+        path: tracing them through the jitted update would narrow them to
+        float32, which cannot represent ``1700000000.125`` or an uptime of
+        ``2**24 + 0.25``.
         """
+        result = self._update_compiled(
+            state, observation, option_index, reward, next_observation, continuation_discount
+        )
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    birth_timestamp=state.birth_timestamp,
+                    uptime_s=state.uptime_s,
+                ),
+            )
+        return cast(OptionValueDurationUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
+        self,
+        state: OptionValueDurationState,
+        observation: Array,
+        option_index: Array,
+        reward: Array,
+        next_observation: Array,
+        continuation_discount: Array,
+    ) -> OptionValueDurationUpdateResult:
         state, feature_dim = self._require_state_contract(state)
         observation = self._require_array(
             "observation", observation, shape=(feature_dim,), dtype=jnp.float32
