@@ -941,6 +941,50 @@ def test_learned_resource_manager_finite_logit_centering(
     np.testing.assert_allclose(manager.weights(result.state), 0.25, atol=1e-6)
 
 
+def _uniform_generator_manager(count: int, **overrides: object) -> GeneratorMetaResourceManager:
+    kwargs: dict[str, object] = {
+        "policy_names": tuple(f"p{index}" for index in range(count)),
+        "op_ids": tuple(range(count)),
+        "parent_modes": (0,) * count,
+        "replacement_multipliers": (1.0,) * count,
+        "promotion_margin_multipliers": (1.0,) * count,
+        "candidate_min_age_multipliers": (1.0,) * count,
+        "imprint_scales": (0.0,) * count,
+    }
+    kwargs.update(overrides)
+    return GeneratorMetaResourceManager(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("offset", [float(np.finfo(np.float32).max), 2e38, -2e38, 0.0])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_generator_resource_manager_finite_logit_centering(offset: float, compiled: bool) -> None:
+    manager = _uniform_generator_manager(4, discount=1.0)
+    state = manager.init().replace(  # type: ignore[attr-defined]
+        log_weights=jnp.full((1, 4), offset, dtype=jnp.float32)
+    )
+    update = jax.jit(manager.update) if compiled else manager.update
+    result = update(state, jnp.ones(4, dtype=jnp.float32))
+    assert bool(result.update_applied)
+    assert int(result.state.step_count) == 1
+    np.testing.assert_allclose(result.state.log_weights, 0.0, atol=1e-6)
+    np.testing.assert_allclose(manager.weights(result.state), 0.25, atol=1e-6)
+
+
+def test_generator_resource_manager_centers_a_fresh_overflowing_logit_row() -> None:
+    # A valid learning rate turns clipped advantages into finite logits whose
+    # float32 sum overflows on the first update from init().
+    manager = _uniform_generator_manager(4, learning_rate=3e37, exploration=0.0)
+    rewards = jnp.asarray([10.0, 10.0, -10.0, -10.0], dtype=jnp.float32)
+
+    result = manager.update(manager.init(), rewards)
+
+    assert bool(result.update_applied)
+    assert int(result.state.step_count) == 1
+    np.testing.assert_array_equal(result.advantages, [10.0, 10.0, -10.0, -10.0])
+    assert bool(jnp.all(jnp.isfinite(result.state.log_weights)))
+    np.testing.assert_allclose(manager.weights(result.state), [0.5, 0.5, 0.0, 0.0], atol=1e-6)
+
+
 def test_learned_resource_manager_preserves_finite_extreme_convex_baseline() -> None:
     manager = LearnedResourceManager(
         n_actions=20,
@@ -1004,12 +1048,8 @@ def test_generator_resource_manager_preserves_finite_extreme_convex_baseline() -
     assert float(manager.weights(result.state)[19]) < float(manager.weights(state)[19])
 
 
-
-@pytest.mark.parametrize("offset", [float(np.finfo(np.float32).max), 2e38, -2e38, 0.0])
-@pytest.mark.parametrize("compiled", [False, True])
-def test_generator_resource_manager_finite_logit_centering(
-    offset: float, compiled: bool
-) -> None:
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_generator_exp3_centers_overflowed_importance_estimate_before_clipping(sign: float) -> None:
     count = 4
     manager = GeneratorMetaResourceManager(
         policy_names=tuple(f"p{index}" for index in range(count)),
@@ -1019,49 +1059,20 @@ def test_generator_resource_manager_finite_logit_centering(
         promotion_margin_multipliers=(1.0,) * count,
         candidate_min_age_multipliers=(1.0,) * count,
         imprint_scales=(0.0,) * count,
-        learning_rate=1.0,
-        discount=1.0,
-        exploration=0.0,
-    )
-    state = dataclasses.replace(
-        manager.init(), log_weights=jnp.full((1, count), offset, dtype=jnp.float32)
-    )
-    update = jax.jit(manager.update) if compiled else manager.update
-    result = update(state, jnp.ones(count, dtype=jnp.float32))
-    assert bool(result.update_applied)
-    assert int(result.state.step_count) == 1
-    np.testing.assert_allclose(result.state.log_weights, 0.0, atol=1e-6)
-    np.testing.assert_allclose(manager.weights(result.state), 0.25, atol=1e-6)
-
-
-def test_generator_exp3_preserves_finite_update_when_importance_ratio_overflows() -> None:
-    manager = GeneratorMetaResourceManager(
-        policy_names=("safe", "residual"),
-        op_ids=(1, 3),
-        parent_modes=(0, 3),
-        replacement_multipliers=(0.5, 2.0),
-        promotion_margin_multipliers=(1.25, 0.75),
-        candidate_min_age_multipliers=(1.5, 0.5),
-        imprint_scales=(0.0, 1.0),
         learning_rate=0.5,
         discount=1.0,
-        exploration=0.1,
-        advantage_clip=10.0,
+        exploration=0.0,
+        advantage_clip=2.75e38,
         update_rule="exp3",
     )
-    state = manager.init()
     result = manager.update(
-        state,
-        jnp.asarray([0.0, 2e38], dtype=jnp.float32),
+        manager.init(),
+        jnp.asarray([0.0, sign * 1e38, 0.0, 0.0], dtype=jnp.float32),
         selected_action=1,
-        selected_probability=0.1,
     )
     assert bool(result.update_applied)
-    np.testing.assert_allclose(
-        np.asarray(result.advantages),
-        np.asarray([-10.0, 10.0], dtype=np.float32),
-    )
-    assert bool(jnp.all(jnp.isfinite(result.state.log_weights)))
+    expected = sign * np.asarray([-1e38, 2.75e38, -1e38, -1e38], dtype=np.float32)
+    np.testing.assert_allclose(np.asarray(result.advantages), expected, rtol=1e-6)
 
 
 def test_hedge_regret_bound_avoids_intermediate_overflow_and_underflow() -> None:
@@ -1071,22 +1082,16 @@ def test_hedge_regret_bound_avoids_intermediate_overflow_and_underflow() -> None
         learning_rate=1e308,
         loss_bound=2.0,
     )
-    assert math.isfinite(finite_large)
     assert math.isclose(finite_large, 5e307, rel_tol=1e-12)
 
-    base = math.log(2) / 1.0
-    tiny_positive = finite_candidate_hedge_regret_bound(
+    rate = math.ldexp(1.0, 1020)
+    first_term = math.log(2) / rate
+    second_term = math.ldexp(1.0, -1049)
+    expected = first_term + second_term
+    assert expected > first_term
+    assert finite_candidate_hedge_regret_bound(
         2,
-        800_000_000,
-        learning_rate=1.0,
-        loss_bound=1e-165,
-    )
-    assert math.isfinite(tiny_positive)
-    second_only = finite_candidate_hedge_regret_bound(
-        2,
-        800_000_000,
-        learning_rate=1e200,
-        loss_bound=1e-265,
-    )
-    assert second_only > 0.0 and math.isfinite(second_only)
-    assert base > 0.0
+        2**30,
+        learning_rate=rate,
+        loss_bound=math.ldexp(1.0, -1048),
+    ) == expected

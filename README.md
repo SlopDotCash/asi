@@ -410,7 +410,8 @@ Before repeating a failed or bounded idea, check
 ## Development and testing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the inbound licensing terms and
-maintainer review policy.
+maintainer review policy. Suspected security defects go through the private channel in
+[SECURITY.md](SECURITY.md), never through a public issue or pull request.
 
 Run targeted tests first, then broaden verification as appropriate:
 
@@ -483,6 +484,7 @@ consumed seeds, or modify immutable `outputs/` records. See
 - [Vendoring and fork history](VENDORING.md)
 - [Changelog](CHANGELOG.md)
 - [Citation metadata](CITATION.cff)
+- [Security policy](SECURITY.md)
 
 ## Citation
 

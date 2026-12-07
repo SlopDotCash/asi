@@ -216,17 +216,6 @@ def _mask_unused_history(
     return history.at[context].set(checked)
 
 
-def _center_context_logits(logits: Array) -> Array:
-    """Subtract a finite mean even when the raw float32 sum overflows."""
-    center = jnp.mean(logits)
-    peak = jnp.max(jnp.abs(logits))
-    _, exponent = jnp.frexp(peak)
-    scaled = jnp.ldexp(logits, -exponent)
-    bounded_center = jnp.clip(jnp.mean(scaled), jnp.min(scaled), jnp.max(scaled))
-    center = jnp.where(jnp.isfinite(center), center, jnp.ldexp(bounded_center, exponent))
-    return logits - center
-
-
 def _finite_convex_reduction(weights: Array, values: Array) -> Array:
     """Preserve a finite convex sum when only its float32 reduction overflows."""
     direct = jnp.sum(weights * values)
@@ -248,6 +237,16 @@ def _finite_convex_reduction(weights: Array, values: Array) -> Array:
         & jnp.all(jnp.isfinite(values))
     )
     return jnp.where(reduction_only_overflow, stable, direct)
+
+
+def _finite_logit_center(logits: Array) -> Array:
+    """Return a bounded logit mean when only a finite row's float32 sum overflows."""
+    center = jnp.mean(logits)
+    peak = jnp.max(jnp.abs(logits))
+    _, exponent = jnp.frexp(peak)
+    scaled = jnp.ldexp(logits, -exponent)
+    bounded_center = jnp.clip(jnp.mean(scaled), jnp.min(scaled), jnp.max(scaled))
+    return jnp.where(jnp.isfinite(center), center, jnp.ldexp(bounded_center, exponent))
 
 
 def _validated_cost_weight(value: float) -> float:
@@ -300,7 +299,7 @@ def optimal_hedge_learning_rate(
     if n_actions == 1:
         return 0.0
     rate = math.sqrt(8.0 * math.log(n_actions) / horizon) / loss_bound
-    if not math.isfinite(rate) or rate <= 0.0:
+    if not math.isfinite(rate):
         raise ValueError("the theorem preconditions must produce a finite learning rate")
     return rate
 
@@ -332,15 +331,14 @@ def finite_candidate_hedge_regret_bound(
     if learning_rate == 0.0:
         return math.inf
     first_term = math.log(n_actions) / learning_rate
-    # Combine mantissas and exponents via frexp/ldexp so intermediate products
-    # neither overflow before dividing by 8 nor underflow before scaling by T.
-    lr_m, lr_e = math.frexp(learning_rate)
-    lb_m, lb_e = math.frexp(loss_bound)
-    h_m, h_e = math.frexp(float(horizon))
+    # Round the second term after applying the horizon and divisor.
+    rate_mantissa, rate_exponent = math.frexp(learning_rate)
+    loss_mantissa, loss_exponent = math.frexp(loss_bound)
+    horizon_mantissa, horizon_exponent = math.frexp(float(horizon))
     try:
         second_term = math.ldexp(
-            lr_m * lb_m * lb_m * h_m,
-            lr_e + 2 * lb_e + h_e - 3,
+            rate_mantissa * loss_mantissa * loss_mantissa * horizon_mantissa,
+            rate_exponent + 2 * loss_exponent + horizon_exponent - 3,
         )
     except OverflowError:
         second_term = math.inf
@@ -682,7 +680,7 @@ class LearnedResourceManager:
             _skip_zero_scale(self._discount, old_context_logits) + self._learning_rate * advantages
         )
         # Remove an arbitrary additive constant for numerical stability.
-        new_context_logits = _center_context_logits(new_context_logits)
+        new_context_logits = new_context_logits - _finite_logit_center(new_context_logits)
         new_log_weights = state.log_weights.at[context].set(new_context_logits)
 
         old_ema = state.loss_ema[context]
@@ -1302,15 +1300,28 @@ class GeneratorMetaResourceManager:
             probability = jnp.maximum(jnp.where(probability_valid, raw_probability, 1.0), 1e-6)
             selection_input_valid = action_valid & probability_valid
             selected_finite = finite[action] & selection_input_valid
-            f32_max = jnp.asarray(float(np.finfo(np.float32).max), dtype=jnp.float32)
             reward_hat = jnp.where(
                 selected_finite,
-                jnp.clip(adjusted[action] / probability, -f32_max, f32_max),
+                adjusted[action] / probability,
                 jnp.array(0.0, dtype=jnp.float32),
             )
-            raw_advantages = jnp.zeros_like(adjusted).at[action].set(reward_hat)
-            raw_advantages = _center_context_logits(raw_advantages)
-            advantages = jnp.where(selected_finite, raw_advantages, 0.0)
+
+            def center_estimate() -> Array:
+                estimates = jnp.zeros_like(adjusted).at[action].set(reward_hat)
+                return estimates - jnp.mean(estimates)
+
+            def center_overflowed_estimate() -> Array:
+                indicator = jnp.zeros_like(adjusted).at[action].set(1.0)
+                mantissa, exponent = jnp.frexp(adjusted[action])
+                centered = (indicator - 1.0 / self.n_policies) * (mantissa / probability)
+                return jnp.ldexp(centered, exponent)
+
+            centered_advantages = jax.lax.cond(
+                jnp.isinf(reward_hat) & jnp.isfinite(adjusted[action]),
+                center_overflowed_estimate,
+                center_estimate,
+            )
+            advantages = jnp.where(selected_finite, centered_advantages, 0.0)
         else:
             advantages = jnp.where(finite, adjusted - baseline, 0.0)
         advantages = jnp.clip(
@@ -1323,7 +1334,7 @@ class GeneratorMetaResourceManager:
         new_context_logits = (
             _skip_zero_scale(self._discount, old_context_logits) + self._learning_rate * advantages
         )
-        new_context_logits = _center_context_logits(new_context_logits)
+        new_context_logits = new_context_logits - _finite_logit_center(new_context_logits)
         new_log_weights = state.log_weights.at[context].set(new_context_logits)
 
         old_ema = state.reward_ema[context]
