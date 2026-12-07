@@ -2605,8 +2605,12 @@ def test_epsilon_decay_keeps_float32_state_leaves_under_x64() -> None:
 
     # ``birth_timestamp`` is host-only static PyTree metadata (a weak-typed host
     # float), so only strongly typed leaves are pinned to the int32/float32 contract.
+    # Host ``update`` calls restore the clocks as plain Python floats (matching
+    # ``init`` and the scan paths), which are not array leaves at all.
     for leaf in jax.tree.leaves(actual):
         if getattr(leaf, "weak_type", False):
+            continue
+        if not hasattr(leaf, "dtype"):
             continue
         if jnp.issubdtype(leaf.dtype, jnp.floating):
             assert leaf.dtype == jnp.float32
@@ -2620,3 +2624,35 @@ def test_epsilon_decay_keeps_float32_state_leaves_under_x64() -> None:
     # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
     np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
     np.testing.assert_array_equal(actual.step_count, expected.step_count)
+
+
+def test_single_step_update_preserves_exact_host_clocks() -> None:
+    """Single-step update must keep Python-float host clocks, like the scan paths.
+
+    ``1700000000.125`` and ``2**24 + 0.25`` are not representable in float32,
+    so a traced-through update would silently narrow the learner clocks
+    (birth to 1.7e9, uptime to 16777216.0).
+    """
+    agent = _make_agent(hidden_sizes=())
+    state = agent.init(2, jr.key(0))
+    state = state.replace(
+        learner_state=state.learner_state.replace(
+            birth_timestamp=1700000000.125,
+            uptime_s=float(2**24) + 0.25,
+        )
+    )
+
+    result = agent.update(
+        state,
+        jnp.array(1.0, dtype=jnp.float32),
+        jnp.array([1.0, 0.5], dtype=jnp.float32),
+        jnp.array(False, dtype=jnp.bool_),
+        jnp.array(1, dtype=jnp.int32),
+    )
+
+    learner_state = result.state.learner_state
+    assert type(learner_state.birth_timestamp) is float
+    assert learner_state.birth_timestamp == 1700000000.125
+    assert type(learner_state.uptime_s) is float
+    assert learner_state.uptime_s == float(2**24) + 0.25
+

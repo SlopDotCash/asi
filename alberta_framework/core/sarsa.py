@@ -935,7 +935,6 @@ class SARSAAgent:
             w_applied & b_applied,
         )
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
         self,
         state: SARSAState,
@@ -963,7 +962,35 @@ class SARSAAgent:
 
         Returns:
             SARSAUpdateResult with updated state, Q-values, TD error
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        on the underlying learner state are restored from the incoming
+        state on host calls, matching the scan paths: tracing them
+        through the jitted update would narrow them to float32.
         """
+        result = self._update_compiled(
+            state, reward, observation, terminated, next_action, prediction_cumulants
+        )
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            learner_state = result.state.learner_state.replace(
+                birth_timestamp=state.learner_state.birth_timestamp,
+                uptime_s=state.learner_state.uptime_s,
+            )
+            result = result.replace(
+                state=result.state.replace(learner_state=learner_state),
+            )
+        return cast(SARSAUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
+        self,
+        state: SARSAState,
+        reward: Array,
+        observation: Array,
+        terminated: Array,
+        next_action: Array,
+        prediction_cumulants: Array | None = None,
+    ) -> SARSAUpdateResult:
         n_actions = self._sarsa_config.n_actions
         gamma = self._sarsa_config.gamma
         feature_dim = self._require_state_contract(state)
