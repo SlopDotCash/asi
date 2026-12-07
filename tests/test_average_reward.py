@@ -1787,3 +1787,45 @@ def test_differential_sarsa_rejected_arrays_keep_incoming_host_uptime() -> None:
     assert not bool(jnp.any(result.updates_applied))
     _assert_host_clocks_preserved(result.state, initial_uptime=20000000.5)
     assert result.state.uptime_s == 20000000.5
+
+
+def test_differential_sarsa_epsilon_decay_keeps_float32_state_under_x64() -> None:
+    """The epsilon-decay transaction ``lax.cond`` must keep matching branch types.
+
+    Under ``jax.enable_x64()`` an unpinned host-float schedule times the int32
+    step counter promotes to float64, so the decayed branch no longer matches
+    the float32 ``state.epsilon`` no-decay branch and the update raises.
+    """
+
+    def run() -> DifferentialSARSAState:
+        agent = DifferentialSARSAAgent(
+            DifferentialSARSAConfig(
+                n_actions=2,
+                epsilon_start=0.5,
+                epsilon_end=0.1,
+                epsilon_decay_steps=10,
+            )
+        )
+        obs = jnp.zeros(1, dtype=jnp.float32)
+        state = agent.init(1, jr.key(3))
+        state, _ = agent.start(state, obs)
+        return agent.update(state, jnp.asarray(0.0, dtype=jnp.float32), obs).state
+
+    expected = run()
+    with jax.enable_x64():
+        actual = run()
+    for leaf in jax.tree.leaves(actual):
+        if getattr(leaf, "weak_type", False):
+            continue
+        if jnp.issubdtype(leaf.dtype, jnp.floating):
+            assert leaf.dtype == jnp.float32
+        elif jnp.issubdtype(leaf.dtype, jnp.signedinteger):
+            assert leaf.dtype == jnp.int32
+    assert actual.epsilon.dtype == jnp.float32
+    assert actual.step_count.dtype == jnp.int32
+    assert actual.last_action.dtype == jnp.int32
+    assert int(actual.step_count) == int(expected.step_count) == 1
+    assert 0.1 < float(actual.epsilon) < 0.5
+    # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
+    np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
+    np.testing.assert_array_equal(actual.step_count, expected.step_count)
