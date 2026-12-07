@@ -880,6 +880,22 @@ class TestIdenticalWilcoxonRejection:
         assert result.effect_size == cohens_d([1.0, 2.0, 3.0], [0.5, 1.5, 2.5])
         assert np.isfinite(result.effect_size)
 
+    def test_mixed_integer_float_pairs_are_not_false_identical(self) -> None:
+        # array_equal casts int64 to float64, whose spacing at 2**62 is
+        # 1024, so exact differences of 1, 2, 3 against a floating sample
+        # used to read as identical samples and raise as undefined.
+        counters = np.array([2**62 + 1, 2**62 + 2, 2**62 + 3], dtype=np.int64)
+        floats = np.array([float(2**62)] * 3, dtype=np.float64)
+        for values_a, values_b in ((counters, floats), (floats, counters)):
+            result = wilcoxon_comparison(values_a, values_b)
+            assert result.statistic == pytest.approx(0.0)
+            assert result.p_value == pytest.approx(0.25)
+            assert np.isfinite(result.effect_size)
+
+        # A truly identical mixed pair still fails closed.
+        with pytest.raises(ValueError, match="identical samples"):
+            wilcoxon_comparison(np.array([2**62] * 3, dtype=np.int64), floats)
+
     def test_constant_shift_wilcoxon_survives_the_significance_export_path(
         self,
     ) -> None:
