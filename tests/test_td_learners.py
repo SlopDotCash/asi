@@ -214,6 +214,22 @@ class TestTDLinearLearner:
         chex.assert_trees_all_close(result.td_error[0], expected_td_error, atol=1e-5)
         chex.assert_tree_all_finite(result.state.weights)
 
+    @pytest.mark.parametrize("bad_gamma", [-0.1, 1.1])
+    def test_out_of_range_gamma_is_rejected(self, bad_gamma: float) -> None:
+        """A discount outside [0, 1] must reject the transition, not commit it."""
+        learner = TDLinearLearner()
+        state = learner.init(2)
+        obs = jnp.ones((2,), dtype=jnp.float32)
+        reward = jnp.asarray(1.0, dtype=jnp.float32)
+        next_obs = jnp.ones((2,), dtype=jnp.float32)
+        result = learner.update(
+            state, obs, reward, next_obs, jnp.asarray(bad_gamma, dtype=jnp.float32)
+        )
+        assert not bool(result.update_applied)
+        assert int(result.state.step_count) == 0
+        chex.assert_trees_all_close(result.state.weights, state.weights)
+        chex.assert_trees_all_close(result.state.bias, state.bias)
+
     def test_metrics_contain_expected_values(self, feature_dim, sample_observation):
         """Metrics should contain squared TD error, TD error, mean step-size, and mean trace."""
         learner = TDLinearLearner()
