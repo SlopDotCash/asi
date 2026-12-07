@@ -11,6 +11,7 @@ import json
 import math
 import os
 import secrets
+import stat
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -307,14 +308,21 @@ def _preflight_export_results(
 def _write_text_atomically(filepath: Path, payload: str) -> None:
     """Replace ``filepath`` only after complete text is staged beside it."""
     filepath.parent.mkdir(parents=True, exist_ok=True)
-    # tempfile.mkstemp creates an owner-only 0600 file, and os.replace would
-    # publish that mode. Request 0666 instead so the process umask applies,
-    # as it does for a file written in place.
+    # The umask controls new reports. Keep any stricter permissions already
+    # set on a regular report when publishing its replacement.
+    create_mode = 0o666
+    try:
+        previous = filepath.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if stat.S_ISREG(previous.st_mode):
+            create_mode &= stat.S_IMODE(previous.st_mode)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     while True:
         temporary = filepath.parent / f".{filepath.name}.{secrets.token_hex(8)}.tmp"
         try:
-            descriptor = os.open(temporary, flags, 0o666)
+            descriptor = os.open(temporary, flags, create_mode)
         except FileExistsError:
             continue
         break

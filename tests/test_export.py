@@ -1010,6 +1010,8 @@ def test_selected_metric_default_preserves_explicit_display_labels() -> None:
 
 @pytest.fixture(params=[0o022, 0o027], ids=["umask022", "umask027"])
 def process_umask(request: pytest.FixtureRequest) -> Iterator[int]:
+    if os.name != "posix":
+        pytest.skip("exact umask permission bits require POSIX")
     umask = int(request.param)
     previous = os.umask(umask)
     try:
@@ -1067,16 +1069,17 @@ def test_report_artifacts_take_the_process_umask(tmp_path: Path, process_umask: 
 
 
 @pytest.mark.parametrize("mode", ["summary_csv", "timeseries_csv", "json"])
-def test_export_replacing_a_readable_file_keeps_it_readable(
-    mode: str, tmp_path: Path, process_umask: int
+@pytest.mark.parametrize("existing_mode", [0o644, 0o600])
+def test_export_replacement_respects_existing_permissions(
+    mode: str, tmp_path: Path, process_umask: int, existing_mode: int
 ) -> None:
     suffix = "json" if mode == "json" else "csv"
     existing = tmp_path / f"existing.{suffix}"
     existing.write_text("old\n", encoding="utf-8")
-    existing.chmod(0o644)
+    existing.chmod(existing_mode)
 
     _export_mode(mode, {"trace": _timeseries_result()}, existing)
 
     assert existing.read_text(encoding="utf-8") != "old\n"
-    assert _file_mode(existing) == 0o666 & ~process_umask
+    assert _file_mode(existing) == 0o666 & ~process_umask & existing_mode
     assert [path.name for path in tmp_path.iterdir()] == [existing.name]
