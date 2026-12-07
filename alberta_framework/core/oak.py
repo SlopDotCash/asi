@@ -1899,8 +1899,13 @@ class OaKAgent:
         enable_option_planning: bool = True,
         preselection_feature_reset_mask: Array | None = None,
     ) -> OaKTracedUpdateResult:
-        """Evaluate STOMP exactly once and return its transient adoption trace."""
+        """Evaluate STOMP exactly once and return its transient adoption trace.
 
+        Host-only Python-float base-learner clocks (``birth_timestamp``/
+        ``uptime_s``) are restored from the incoming state on host calls:
+        adoption runs through ``jax.lax.cond``, which would otherwise
+        narrow them to float32 arrays.
+        """
         enable_option_planning = _require_exact_bool(
             "enable_option_planning", enable_option_planning
         )
@@ -1920,6 +1925,19 @@ class OaKAgent:
             source_state=state,
             stomp_result=stomp_result,
         ).update
+        if not isinstance(update.state.step_count, jax.core.Tracer):
+            learner = update.state.stomp_state.base_learner_state
+            restored_learner = learner.replace(
+                birth_timestamp=state.stomp_state.base_learner_state.birth_timestamp,
+                uptime_s=state.stomp_state.base_learner_state.uptime_s,
+            )
+            update = update.replace(
+                state=update.state.replace(
+                    stomp_state=update.state.stomp_state.replace(
+                        base_learner_state=restored_learner,
+                    ),
+                ),
+            )
         return OaKTracedUpdateResult(
             update=update,
             stomp_result=stomp_result,

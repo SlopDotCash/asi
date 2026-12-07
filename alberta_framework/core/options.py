@@ -2623,11 +2623,6 @@ class STOMPAgent:
             update_applied=transaction_applied,
         )
 
-    @functools.partial(
-        jax.jit,
-        static_argnums=(0,),
-        static_argnames=("enable_planning",),
-    )
     def update(
         self,
         state: STOMPState,
@@ -2694,7 +2689,53 @@ class STOMPAgent:
         hook.  It is valid only for the linear base learner.  Selected feature
         axes are scrubbed from all linear STOMP consumers after this real
         transition's learning and before the sole next-action selection.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        of the base learner are restored from the incoming state on host
+        calls, matching the scan paths: tracing them through the jitted
+        update would narrow them to float32.
         """
+        result = self._update_compiled(
+            state,
+            env_reward,
+            next_observation,
+            discount,
+            decision_observation=decision_observation,
+            execution_boundary=execution_boundary,
+            extended_action_mask=extended_action_mask,
+            enable_planning=enable_planning,
+            preselection_feature_reset_mask=preselection_feature_reset_mask,
+        )
+        if not isinstance(result.state.base_learner_state.step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    base_learner_state=result.state.base_learner_state.replace(
+                        birth_timestamp=state.base_learner_state.birth_timestamp,
+                        uptime_s=state.base_learner_state.uptime_s,
+                    ),
+                ),
+            )
+        return cast(STOMPUpdateResult, result)
+
+    @functools.partial(
+        jax.jit,
+        static_argnums=(0,),
+        static_argnames=("enable_planning",),
+    )
+    def _update_compiled(
+        self,
+        state: STOMPState,
+        env_reward: Array,
+        next_observation: Array,
+        discount: Array | None = None,
+        *,
+        decision_observation: Array | None = None,
+        execution_boundary: Array | bool = False,
+        extended_action_mask: Array | None = None,
+        enable_planning: bool = True,
+        preselection_feature_reset_mask: Array | None = None,
+    ) -> STOMPUpdateResult:
+        """Compiled single-step STOMP transition (see :meth:`update`)."""
         cfg = self._config
         if cfg.n_options == 0:
             return self._update_primitive_only(
