@@ -247,29 +247,41 @@ def spectral_matrix_sign(matrix: Array, *, steps: int = 5) -> Array:
 
 
 def flad_noise_component_transaction(perturbation: Array, gradient: Array) -> tuple[Array, Array]:
-    """Return a finite FLAD noise component and caller-visible validity bit."""
+    """Return a finite FLAD noise component and caller-visible validity bit.
+
+    Narrow dtypes are widened to float32 before ``frexp``/``ldexp``: backends
+    may flush subnormal float16 entries inside those ops (``frexp`` then
+    reports exponent zero and the scaled copy is all zeros), which would
+    reject a real gradient direction as destroyed. The widened copy is exact
+    for float16 entries, and the result is cast back to the input dtype; a
+    cast-back overflow still reports invalid rather than returning infinities.
+    """
     delta = _trusted_array(perturbation, name="perturbation")
     direction = _trusted_array(gradient, name="gradient")
     if delta.shape != direction.shape or delta.ndim != 1 or delta.size < 1:
         raise ValueError("perturbation and gradient must be non-empty equal-width vectors")
-    max_abs = jnp.max(jnp.abs(direction))
+    work_delta = delta.astype(jnp.float32) if delta.dtype.itemsize < 4 else delta
+    work_direction = (
+        direction.astype(jnp.float32) if direction.dtype.itemsize < 4 else direction
+    )
+    max_abs = jnp.max(jnp.abs(work_direction))
     _, exponent = jnp.frexp(max_abs)
-    scaled = jnp.ldexp(direction, -exponent)
+    scaled = jnp.ldexp(work_direction, -exponent)
     squared_norm = jnp.vdot(scaled, scaled).real
-    numerator = jnp.vdot(scaled, delta).real
+    numerator = jnp.vdot(scaled, work_delta).real
     # A flushed gradient would otherwise read as the zero-gradient reduction and
     # certify the whole perturbation as noise; see spectral_matrix_sign_transaction.
     active = squared_norm > 0.0
     destroyed = _nonzero_magnitude_bits(direction) & jnp.logical_not(active)
     denominator = jnp.where(active, squared_norm, jnp.ones_like(squared_norm))
-    active_scale = active.astype(delta.dtype)
+    active_scale = active.astype(work_delta.dtype)
     # Dividing the dot by the squared norm overflows before the O(1) scaled
     # direction brings a finite projection back into range.
     direct_projection = scaled * (numerator / denominator) * active_scale
     scaled_projection = (scaled * numerator) / denominator * active_scale
     use_scaled = jnp.isfinite(scaled_projection) & ~jnp.isfinite(direct_projection)
     projection = jnp.where(use_scaled, scaled_projection, direct_projection)
-    candidate = delta - projection
+    candidate = (work_delta - projection).astype(delta.dtype)
     valid = (
         jnp.all(jnp.isfinite(delta))
         & jnp.all(jnp.isfinite(direction))
