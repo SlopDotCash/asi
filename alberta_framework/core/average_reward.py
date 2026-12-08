@@ -1396,7 +1396,10 @@ class DifferentialGTDLearner:
 
     def __init__(self, config: DifferentialGTDConfig | None = None):
         """Initialize the learner."""
-        self._config = config or DifferentialGTDConfig()
+        config = DifferentialGTDConfig() if config is None else config
+        if type(config) is not DifferentialGTDConfig:
+            raise ValueError("config must be an exact DifferentialGTDConfig or None")
+        self._config = config
 
     @property
     def config(self) -> DifferentialGTDConfig:
@@ -1576,7 +1579,10 @@ class DifferentialTDLearner:
 
     def __init__(self, config: DifferentialTDConfig | None = None):
         """Initialize the learner."""
-        self._config = config or DifferentialTDConfig()
+        config = DifferentialTDConfig() if config is None else config
+        if type(config) is not DifferentialTDConfig:
+            raise ValueError("config must be an exact DifferentialTDConfig or None")
+        self._config = config
 
     @property
     def config(self) -> DifferentialTDConfig:
