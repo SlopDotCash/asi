@@ -380,7 +380,10 @@ class GuardedDreamer:
 
     def __init__(self, config: DreamingConfig | None = None):
         """Initialize a guarded dream proposer."""
-        self._config = config or DreamingConfig()
+        config = DreamingConfig() if config is None else config
+        if type(config) is not DreamingConfig:
+            raise ValueError("config must be an exact DreamingConfig or None")
+        self._config = config
         # DreamingConfig.__post_init__ validates on construction; re-validate here
         # so instances mutated through object.__setattr__ (or crafted subclasses)
         # cannot smuggle NaN or type stand-ins past the guard.
@@ -567,7 +570,9 @@ def score_dream_candidates(
     unless every candidate is rejected, in which case the returned mask remains
     false for those indices.
     """
-    cfg = config or DreamSelectionConfig()
+    cfg = DreamSelectionConfig() if config is None else config
+    if type(cfg) is not DreamSelectionConfig:
+        raise ValueError("config must be an exact DreamSelectionConfig or None")
     surprise_arr = jnp.ravel(jnp.asarray(surprises, dtype=jnp.float32))
     utility_arr = jnp.ravel(jnp.asarray(utilities, dtype=jnp.float32))
     if surprise_arr.shape != utility_arr.shape:
@@ -1008,7 +1013,9 @@ def dream_one_step(
     config: DreamRolloutConfig | None = None,
 ) -> tuple[DreamRolloutState, ImaginedTransition]:
     """Generate one imagined transition without mutating real environment state."""
-    cfg = config or DreamRolloutConfig()
+    cfg = DreamRolloutConfig() if config is None else config
+    if type(cfg) is not DreamRolloutConfig:
+        raise ValueError("config must be an exact DreamRolloutConfig or None")
     key, action_key, model_key = jr.split(rollout_state.rng_key, 3)
     behavior_prediction = behavior_model.sample_action(
         behavior_state,
