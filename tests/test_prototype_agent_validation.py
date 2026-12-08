@@ -303,3 +303,26 @@ def test_prototype_valid_construction() -> None:
     assert restored == cfg
     gru = GRUPerceptionConfig(observation_dim=4, hidden_dim=4)
     assert gru.augmented_dim() == 8
+
+
+@pytest.mark.parametrize(
+    "bad_dreaming", [False, 0, 0.0, "", {}, [], "default", 123]
+)
+def test_prototype_agent_config_rejects_falsy_or_wrong_type_dreaming(
+    bad_dreaming: object,
+) -> None:
+    """A falsy non-None dreaming config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError, match="exact DreamingConfig"):
+        _cfg(
+            world_model=_world_model(4),
+            n_dreams_per_step=2,
+            dreaming=bad_dreaming,  # type: ignore[arg-type]
+        )
+
+
+def test_prototype_agent_builds_with_dreaming_none_and_world_model() -> None:
+    """dreaming=None with a world model still builds (default DreamingConfig)."""
+    agent = PrototypeAgent(
+        _cfg(world_model=_world_model(4), n_dreams_per_step=2)
+    )
+    assert agent._dreamer is not None
