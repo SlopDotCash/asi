@@ -1005,8 +1005,43 @@ class ActionConditionedWorldModel:
         )
         return prediction
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
+        self,
+        state: ActionConditionedWorldModelState,
+        observation: Array,
+        action: Array,
+        reward: Array,
+        discount_or_next_observation: Array,
+        next_observation: Array | None = None,
+    ) -> WorldModelUpdateResult:
+        """Update from one real transition.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        on the underlying learner state are restored from the incoming
+        state on host calls, matching the scan paths: tracing them
+        through the jitted update would narrow them to float32.
+        """
+        result = self._update_compiled(
+            state,
+            observation,
+            action,
+            reward,
+            discount_or_next_observation,
+            next_observation,
+        )
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            learner_state = result.state.learner_state.replace(
+                birth_timestamp=state.learner_state.birth_timestamp,
+                uptime_s=state.learner_state.uptime_s,
+            )
+            result = result.replace(
+                state=result.state.replace(learner_state=learner_state),
+                learner_result=result.learner_result.replace(state=learner_state),
+            )
+        return cast(WorldModelUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
         self,
         state: ActionConditionedWorldModelState,
         observation: Array,
@@ -1611,8 +1646,37 @@ class OneStepWorldModel:
             discount=jnp.array(jnp.nan, dtype=jnp.float32),
         )
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
+        self,
+        state: WorldModelState,
+        observation: Array,
+        action: Array,
+        reward: Array,
+        next_observation: Array,
+    ) -> WorldModelUpdateResult:
+        """Update from one real transition.
+
+        Host-only Python-float clocks (``birth_timestamp``/``uptime_s``)
+        on the underlying learner state are restored from the incoming
+        state on host calls, matching the scan paths: tracing them
+        through the jitted update would narrow them to float32.
+        """
+        result = self._update_compiled(
+            state, observation, action, reward, next_observation
+        )
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            learner_state = result.state.learner_state.replace(
+                birth_timestamp=state.learner_state.birth_timestamp,
+                uptime_s=state.learner_state.uptime_s,
+            )
+            result = result.replace(
+                state=result.state.replace(learner_state=learner_state),
+                learner_result=result.learner_result.replace(state=learner_state),
+            )
+        return cast(WorldModelUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
         self,
         state: WorldModelState,
         observation: Array,
