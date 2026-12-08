@@ -364,6 +364,28 @@ def test_penalized_fitness_charges_active_flags() -> None:
     )
 
 
+def test_rank_by_fitness_keeps_tied_candidates_in_discovery_order() -> None:
+    # Fitness is discrete (mean accuracy over a few tasks/seeds minus an
+    # integer flag tax), so ties are the norm at population scale. A plain
+    # np.argsort quicksort scrambles tied candidates (on this NumPy it
+    # returns [55, 53, 58, ...] for a 64-candidate tied draw instead of
+    # insertion order), which would make elite selection and archive dedup
+    # depend on the platform. Tied candidates must keep discovery order.
+    rng = np.random.default_rng(0)
+    fitness = rng.integers(0, 9, size=64) / 8.0
+    assert len(fitness) - len(np.unique(fitness)) > 0  # ties present
+    ranked = rule_discovery._rank_by_fitness(fitness)
+    assert list(np.asarray(fitness)[ranked]) == sorted(
+        (float(f) for f in fitness), reverse=True
+    )
+    for first, second in zip(ranked, ranked[1:]):
+        if fitness[first] == fitness[second]:
+            assert first < second
+    # Small hand-checked case: the 0.8 tier keeps indices 0, 2, 5 in order.
+    small = np.asarray([0.8, 0.5, 0.8, 0.5, 0.9, 0.8, 0.5])
+    assert list(rule_discovery._rank_by_fitness(small)) == [4, 0, 2, 5, 1, 3, 6]
+
+
 def test_describe_genome_names_active_primitives() -> None:
     text = describe_genome(np.asarray(champion_form_genome()))
     assert "norm" in text and "gate" in text and "shift_reset" in text
