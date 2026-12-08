@@ -894,3 +894,40 @@ def test_sarsa_items_keep_terminal_rows_before_a_rejected_row(
         jnp.array([1.0, 0.0], dtype=jnp.float32),
     )
     chex.assert_trees_all_close(items.discounts, jnp.zeros((2,), dtype=jnp.float32))
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_guarded_dreamer_rejects_falsy_or_wrong_type_config(bad_config: object) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError):
+        GuardedDreamer(bad_config)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_score_dream_candidates_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None selection config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError):
+        score_dream_candidates(
+            jnp.ones((2,), dtype=jnp.float32),
+            jnp.ones((2,), dtype=jnp.float32),
+            config=bad_config,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_dream_one_step_rejects_falsy_or_wrong_type_config(bad_config: object) -> None:
+    """A falsy non-None rollout config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError):
+        dream_one_step(
+            MockWorldModel(),
+            _world_state(),
+            DeterministicBehaviorModel(),
+            DeterministicBehaviorState(action=jnp.array(1, dtype=jnp.int32)),
+            init_dream_rollout_state(
+                jnp.array([1.0, 2.0], dtype=jnp.float32),
+                jr.key(0),
+            ),
+            config=bad_config,  # type: ignore[arg-type]
+        )
