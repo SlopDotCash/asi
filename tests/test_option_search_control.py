@@ -1085,3 +1085,13 @@ def test_apply_preserves_base_learner_host_clocks() -> None:
     assert type(result.state.base_learner_state.uptime_s) is float
     assert result.state.base_learner_state.birth_timestamp == birth_ts
     assert result.state.base_learner_state.uptime_s == uptime
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_option_search_control_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    agent = STOMPAgent(_stomp_config())
+    with pytest.raises(ValueError, match="exact OptionSearchControlConfig"):
+        OptionSearchControl(agent, config=bad_config)  # type: ignore[arg-type]

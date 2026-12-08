@@ -434,7 +434,10 @@ class OptionSearchControl:
         config: OptionSearchControlConfig | None = None,
     ) -> None:
         self._agent = stomp_agent
-        self._config = config or OptionSearchControlConfig()
+        config = OptionSearchControlConfig() if config is None else config
+        if type(config) is not OptionSearchControlConfig:
+            raise ValueError("config must be an exact OptionSearchControlConfig or None")
+        self._config = config
         n_options = self._agent.config.n_options
         if type(n_options) is not int:
             raise ValueError(
