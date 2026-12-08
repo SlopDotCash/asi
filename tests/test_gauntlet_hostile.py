@@ -6,6 +6,7 @@ import pytest
 
 from alberta_framework.streams.gauntlet import (
     GauntletConfig,
+    GauntletStream,
     LifetimeGauntletStream,
 )
 
@@ -213,3 +214,19 @@ def test_lifetime_gauntlet_from_config_rejects_invalid_scale_period_type() -> No
         LifetimeGauntletStream.from_config({**valid, "scale_cycle_period": True})
     with pytest.raises(ValueError, match="scale_cycle_period must be an exact integer"):
         LifetimeGauntletStream.from_config({**valid, "scale_cycle_period": 3.0})
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_gauntlet_stream_rejects_falsy_or_wrong_type_config(bad_config: object) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError, match="exact GauntletConfig"):
+        GauntletStream(bad_config)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_lifetime_gauntlet_stream_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError, match="exact GauntletConfig"):
+        LifetimeGauntletStream(bad_config)  # type: ignore[arg-type]

@@ -425,7 +425,10 @@ class GauntletStream:
             config: Static gauntlet configuration (defaults to
                 :class:`GauntletConfig` defaults).
         """
-        self._config = config or GauntletConfig()
+        config = GauntletConfig() if config is None else config
+        if type(config) is not GauntletConfig:
+            raise ValueError("config must be an exact GauntletConfig or None")
+        self._config = config
 
     @property
     def config(self) -> GauntletConfig:
@@ -756,7 +759,10 @@ class LifetimeGauntletStream:
             scale_cycle_period: Apply the input-scale stressor on sub-segment
                 0 of every N-th cycle (0 disables it).
         """
-        self._config = config or GauntletConfig()
+        config = GauntletConfig() if config is None else config
+        if type(config) is not GauntletConfig:
+            raise ValueError("config must be an exact GauntletConfig or None")
+        self._config = config
         # An exact-type gate keeps a hostile ``int`` subclass from dispatching
         # its overridden comparison as the range check is built.
         if type(scale_cycle_period) is bool or type(scale_cycle_period) is not int:
