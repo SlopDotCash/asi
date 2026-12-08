@@ -1109,3 +1109,55 @@ def test_riverswim_random_gain_mixes_action_kernels_exactly(
     )
 
     assert env.uniform_random_average_reward() == float(_exact_uniform_random_gain(env))
+
+
+_INVALID_CLOSED_LOOP_ACTIONS = (2, 5, -1, 0.9, float("nan"), float("inf"))
+
+
+@pytest.mark.parametrize("action", _INVALID_CLOSED_LOOP_ACTIONS)
+def test_switching_step_invalid_action_is_noop(action: float) -> None:
+    """Out-of-range, fractional, or non-finite actions are never silently remapped."""
+    env = SwitchingTwoStateMDP(SwitchingTwoStateConfig(phase_length=250))
+    state = env.init(jr.key(0))
+    obs, reward, new_state = env.step(state, jnp.asarray(action), jr.key(1))
+    assert obs.tolist() == [0.0, 0.0]
+    assert float(reward) == 0.0
+    assert int(new_state.state_index) == int(state.state_index)
+    assert int(new_state.step_count) == int(state.step_count)
+
+
+@pytest.mark.parametrize("action", _INVALID_CLOSED_LOOP_ACTIONS)
+def test_riverswim_step_invalid_action_is_noop(action: float) -> None:
+    """Out-of-range, fractional, or non-finite actions are never silently remapped."""
+    env = RiverSwimMDP(RiverSwimConfig())
+    state = env.init(jr.key(0))
+    obs, reward, new_state = env.step(state, jnp.asarray(action), jr.key(1))
+    assert obs.tolist() == [0.0] * env.n_states
+    assert float(reward) == 0.0
+    assert int(new_state.state_index) == int(state.state_index)
+    assert int(new_state.step_count) == int(state.step_count)
+
+
+def test_switching_step_invalid_action_is_noop_under_jit() -> None:
+    """The fail-closed action gate stays trace-compatible under jit."""
+    env = SwitchingTwoStateMDP(SwitchingTwoStateConfig(phase_length=250))
+    state = env.init(jr.key(0))
+    obs, reward, new_state = jax.jit(lambda s, a: env.step(s, a, jr.key(1)))(
+        state, jnp.asarray(5)
+    )
+    assert obs.tolist() == [0.0, 0.0]
+    assert float(reward) == 0.0
+    assert int(new_state.state_index) == int(state.state_index)
+    assert int(new_state.step_count) == int(state.step_count)
+
+
+def test_closed_loop_step_rejects_non_scalar_action() -> None:
+    """A non-scalar action is rejected instead of being broadcast or clipped."""
+    switching = SwitchingTwoStateMDP(SwitchingTwoStateConfig(phase_length=250))
+    with pytest.raises(ValueError, match="action must be a scalar"):
+        switching.step(
+            switching.init(jr.key(0)), jnp.array([0, 1]), jr.key(1)
+        )
+    river = RiverSwimMDP(RiverSwimConfig())
+    with pytest.raises(ValueError, match="action must be a scalar"):
+        river.step(river.init(jr.key(0)), jnp.array([0, 1]), jr.key(1))
