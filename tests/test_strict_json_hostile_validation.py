@@ -140,6 +140,27 @@ def test_load_rejects_excessive_depth_before_parser_recursion(tmp_path: Path) ->
         load_strict_json_object(path)
 
 
+def test_load_accepts_exact_depth_limit_object(tmp_path: Path) -> None:
+    """64 nested objects are the last fit: the pre-scan and the tree validator must agree."""
+    path = tmp_path / "exact.json"
+    depth = strict_json._MAX_JSON_DEPTH
+    path.write_text('{"k":' * depth + "0" + "}" * depth, encoding="utf-8")
+    expected: object = 0
+    for _ in range(strict_json._MAX_JSON_DEPTH):
+        expected = {"k": expected}
+    assert load_strict_json_object(path) == expected
+
+
+def test_load_from_text_accepts_exact_depth_limit_mixed_nesting() -> None:
+    """One object plus 63 arrays is 64 containers, the same last fit as the manifest loader."""
+    depth = strict_json._MAX_JSON_DEPTH - 1
+    text = '{"k":' + "[" * depth + "0" + "]" * depth + "}"
+    expected: object = 0
+    for _ in range(depth):
+        expected = [expected]
+    assert load_strict_json_object_from_text(text, label="metadata") == {"k": expected}
+
+
 def test_load_rejects_oversized_payload_with_bounded_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

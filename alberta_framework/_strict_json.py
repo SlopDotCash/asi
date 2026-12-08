@@ -155,7 +155,12 @@ def _require_valid_unicode(value: str) -> None:
 
 
 def _validate_exact_json_tree(root: object) -> None:
-    stack: list[tuple[object, int]] = [(root, 1)]
+    # Depth counts the containers above a value, starting at 0 for the root, so a
+    # payload nested exactly _MAX_JSON_DEPTH containers deep is the last fit — the
+    # same boundary _scan_json_nesting enforces before parsing (and the shared
+    # require_json_text_nesting preflight uses). Starting the root at 1 would count
+    # the leaf itself and reject that last-fit payload one level too early.
+    stack: list[tuple[object, int]] = [(root, 0)]
     values_seen = 0
     while stack:
         value, depth = stack.pop()
