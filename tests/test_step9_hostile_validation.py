@@ -9,6 +9,12 @@ import jax.random as jr
 import numpy as np
 import pytest
 
+from alberta_framework.core.dreaming import RecentObservationBuffer
+from alberta_framework.core.world_model import (
+    ActionConditionedWorldModel,
+    ActionConditionedWorldModelConfig,
+)
+from alberta_framework.steps.step6 import Step6DifferentialSARSAConfig
 from alberta_framework.steps.step9 import (
     _STEP9_SEQUENCE_MAX_STEPS,
     Step9DreamingConfig,
@@ -17,6 +23,7 @@ from alberta_framework.steps.step9 import (
     make_step9_components,
     run_step9_scan,
     run_step9_smoke,
+    step9_update,
 )
 
 
@@ -409,3 +416,220 @@ def test_run_step9_scan_accepts_a_small_in_bounds_sequence() -> None:
     cfg, agent, model, buffer, state, rewards, next_observations = _step9_scan_components(4)
     result = run_step9_scan(cfg, agent, model, buffer, state, rewards, next_observations)
     assert result.real_td_errors.shape == (4,)
+
+
+# =============================================================================
+# Step 9 component/config matching (silent-config-mismatch guard)
+# =============================================================================
+#
+# ``step9_update``/``run_step9_scan`` take the declared config plus the
+# agent, world model, and buffer as separate arguments.  The declared config
+# drives the dream gate and the behavior model, but the control learner,
+# world model, and buffer execute under their own construction configs.
+# Without a match check a caller could pass an agent built from a different
+# ``q_step_size`` and the update would silently execute under the agent's
+# config: with ``q_step_size`` 0.5 instead of the declared 0.05, one real
+# transition moves ``max|q_weights|`` to 0.25 instead of 0.025 -- a 10x
+# silent divergence from the declared config.  Step 7 guards the identical
+# shape with ``_require_components``; Step 9 must do the same.
+
+
+def _step9_mismatched_agent_components() -> tuple[Any, Any, Any, Any, Any]:
+    """Components built from ``q_step_size=0.5`` plus the default config."""
+    declared = Step9DreamingConfig()
+    built_from = Step9DreamingConfig(
+        control=Step6DifferentialSARSAConfig(q_step_size=0.5),
+    )
+    agent, model, buffer = make_step9_components(built_from)
+    state = init_step9_state(
+        agent,
+        model,
+        buffer,
+        key=jr.key(0),
+        initial_observation=jnp.asarray([1.0, 0.5, -0.5, 0.25], dtype=jnp.float32),
+    )
+    return declared, agent, model, buffer, state
+
+
+def test_step9_update_rejects_mismatched_agent_config() -> None:
+    cfg, agent, model, buffer, state = _step9_mismatched_agent_components()
+    with pytest.raises(ValueError, match="agent config must match Step 9 control config"):
+        step9_update(
+            cfg,
+            agent,
+            model,
+            buffer,
+            state,
+            jnp.asarray(0.5, dtype=jnp.float32),
+            jnp.asarray([0.1, -0.2, 0.3, 0.0], dtype=jnp.float32),
+        )
+
+
+def test_step9_update_rejects_mismatched_model_config() -> None:
+    declared = Step9DreamingConfig()
+    built_from = Step9DreamingConfig(model_step_size=0.09)
+    agent, model, buffer = make_step9_components(built_from)
+    state = init_step9_state(
+        agent,
+        model,
+        buffer,
+        key=jr.key(0),
+        initial_observation=jnp.zeros((4,), dtype=jnp.float32),
+    )
+    with pytest.raises(
+        ValueError, match="model config must match Step 9 world-model config"
+    ):
+        step9_update(
+            declared,
+            agent,
+            model,
+            buffer,
+            state,
+            jnp.asarray(0.5, dtype=jnp.float32),
+            jnp.zeros((4,), dtype=jnp.float32),
+        )
+
+
+def test_step9_update_rejects_mismatched_buffer_capacity() -> None:
+    declared = Step9DreamingConfig()
+    built_from = Step9DreamingConfig(buffer_capacity=32)
+    agent, model, buffer = make_step9_components(built_from)
+    state = init_step9_state(
+        agent,
+        model,
+        buffer,
+        key=jr.key(0),
+        initial_observation=jnp.zeros((4,), dtype=jnp.float32),
+    )
+    with pytest.raises(ValueError, match="buffer capacity must match Step 9 buffer_capacity"):
+        step9_update(
+            declared,
+            agent,
+            model,
+            buffer,
+            state,
+            jnp.asarray(0.5, dtype=jnp.float32),
+            jnp.zeros((4,), dtype=jnp.float32),
+        )
+
+
+def test_step9_update_rejects_mismatched_buffer_observation_dim() -> None:
+    cfg = Step9DreamingConfig()
+    agent, model, buffer = make_step9_components(cfg)
+    state = init_step9_state(
+        agent,
+        model,
+        buffer,
+        key=jr.key(0),
+        initial_observation=jnp.zeros((4,), dtype=jnp.float32),
+    )
+    wrong_dim_buffer = RecentObservationBuffer(64, 3)
+    with pytest.raises(
+        ValueError, match="buffer observation_dim must match Step 9 observation_dim"
+    ):
+        step9_update(
+            cfg,
+            agent,
+            model,
+            wrong_dim_buffer,
+            state,
+            jnp.asarray(0.5, dtype=jnp.float32),
+            jnp.zeros((4,), dtype=jnp.float32),
+        )
+
+
+def test_step9_update_rejects_wrong_component_types() -> None:
+    cfg, agent, model, buffer, state = _step9_mismatched_agent_components()
+    reward = jnp.asarray(0.5, dtype=jnp.float32)
+    next_obs = jnp.zeros((4,), dtype=jnp.float32)
+    with pytest.raises(TypeError, match="agent must be an actual DifferentialSARSAAgent"):
+        step9_update(cfg, cast(Any, object()), model, buffer, state, reward, next_obs)
+    with pytest.raises(
+        TypeError, match="model must be an actual ActionConditionedWorldModel"
+    ):
+        step9_update(cfg, agent, cast(Any, object()), buffer, state, reward, next_obs)
+    with pytest.raises(TypeError, match="buffer must be an actual RecentObservationBuffer"):
+        step9_update(cfg, agent, model, cast(Any, object()), state, reward, next_obs)
+
+
+def test_run_step9_scan_rejects_mismatched_agent_config() -> None:
+    cfg, agent, model, buffer, state = _step9_mismatched_agent_components()
+    rewards = jnp.zeros((4,), dtype=jnp.float32)
+    next_observations = jnp.zeros((4, 4), dtype=jnp.float32)
+    with pytest.raises(ValueError, match="agent config must match Step 9 control config"):
+        run_step9_scan(cfg, agent, model, buffer, state, rewards, next_observations)
+
+
+def test_run_step9_scan_rejects_mismatched_model_config() -> None:
+    declared = Step9DreamingConfig()
+    built_from = Step9DreamingConfig(model_step_size=0.09)
+    agent, model, buffer = make_step9_components(built_from)
+    state = init_step9_state(
+        agent,
+        model,
+        buffer,
+        key=jr.key(0),
+        initial_observation=jnp.zeros((4,), dtype=jnp.float32),
+    )
+    rewards = jnp.zeros((4,), dtype=jnp.float32)
+    next_observations = jnp.zeros((4, 4), dtype=jnp.float32)
+    with pytest.raises(
+        ValueError, match="model config must match Step 9 world-model config"
+    ):
+        run_step9_scan(declared, agent, model, buffer, state, rewards, next_observations)
+
+
+def test_step9_update_accepts_core_customization_outside_declared_fields() -> None:
+    """Only the fields the facade config declares are compared.
+
+    A model customized on core-only knobs (``observation_scale``,
+    ``predict_delta``, ``max_delta_scale``) must still run when every
+    declared field matches -- this is the legitimate customization the
+    production overflow test relies on.
+    """
+    cfg = Step9DreamingConfig(
+        model_hidden_sizes=(),
+        model_step_size=0.0,
+        model_sparsity=0.0,
+        model_use_layer_norm=False,
+        model_gamma=0.0,
+        dreaming_warmup_steps=0,
+        dreaming_max_model_error=1e30,
+        model_error_decay=0.0,
+        behavior_model_step_size=0.0,
+        planning_budget=0,
+        buffer_capacity=4,
+    )
+    agent, _, buffer = make_step9_components(cfg)
+    custom_model = ActionConditionedWorldModel(
+        ActionConditionedWorldModelConfig(
+            observation_dim=4,
+            n_actions=2,
+            hidden_sizes=(),
+            step_size=0.0,
+            sparsity=0.0,
+            use_layer_norm=False,
+            gamma=0.0,
+            error_decay=0.0,
+            predict_delta=True,
+            max_delta_scale=1.0,
+            observation_scale=(1.0e19, 1.0e19, 1.0e19, 1.0e19),
+        )
+    )
+    state = init_step9_state(
+        agent,
+        custom_model,
+        buffer,
+        key=jr.key(0),
+        initial_observation=jnp.zeros((4,), dtype=jnp.float32),
+    )
+    result = step9_update(
+        cfg,
+        agent,
+        custom_model,
+        buffer,
+        state,
+        jnp.asarray(0.5, dtype=jnp.float32),
+        jnp.asarray([0.1, -0.2, 0.3, 0.0], dtype=jnp.float32),
+    )
+    assert bool(result.real_control_result.update_applied)

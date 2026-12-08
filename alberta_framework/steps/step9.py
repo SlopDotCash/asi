@@ -568,6 +568,74 @@ class Step9SmokeResult:
         return payload
 
 
+_STEP9_DECLARED_CONTROL_FIELDS = (
+    "n_actions",
+    "q_step_size",
+    "average_reward_step_size",
+    "trace_decay",
+    "epsilon_start",
+    "epsilon_end",
+    "epsilon_decay_steps",
+)
+_STEP9_DECLARED_MODEL_FIELDS = (
+    "observation_dim",
+    "n_actions",
+    "hidden_sizes",
+    "step_size",
+    "sparsity",
+    "use_layer_norm",
+    "gamma",
+    "error_decay",
+    "include_action_interactions",
+)
+
+
+def _require_step9_components(
+    config: Step9DreamingConfig,
+    agent: object,
+    model: object,
+    buffer: object,
+) -> tuple[DifferentialSARSAAgent, ActionConditionedWorldModel, RecentObservationBuffer]:
+    """Reject components that disagree with ``config`` on its declared fields.
+
+    The declared config drives the dream gate, the behavior model, and the
+    candidate scoring, while the control agent, world model, and buffer are
+    supplied separately.  Without this check a caller could pass an agent
+    built from a different step-size and the update would silently execute
+    under the agent's config instead of the declared one -- e.g. a
+    ``q_step_size`` of 0.5 applied while the declared config says 0.05,
+    moving ``max|q_weights|`` to 0.25 in one transition instead of 0.025.
+
+    Only the fields the facade config declares are compared: core configs
+    carry extra knobs the facade does not express (e.g. the model's
+    ``observation_scale``/``predict_delta``/``max_delta_scale`` and the
+    agent's ``use_bias``), and callers may legitimately customize those
+    directly on the core object.
+    """
+    if type(agent) is not DifferentialSARSAAgent:
+        raise TypeError("agent must be an actual DifferentialSARSAAgent")
+    if type(model) is not ActionConditionedWorldModel:
+        raise TypeError("model must be an actual ActionConditionedWorldModel")
+    if type(buffer) is not RecentObservationBuffer:
+        raise TypeError("buffer must be an actual RecentObservationBuffer")
+    checked_agent = cast(DifferentialSARSAAgent, agent)
+    checked_model = cast(ActionConditionedWorldModel, model)
+    checked_buffer = cast(RecentObservationBuffer, buffer)
+    declared_control = config.control.to_core_config()
+    for name in _STEP9_DECLARED_CONTROL_FIELDS:
+        if getattr(checked_agent.config, name) != getattr(declared_control, name):
+            raise ValueError("agent config must match Step 9 control config")
+    declared_model = config.to_world_model_config()
+    for name in _STEP9_DECLARED_MODEL_FIELDS:
+        if getattr(checked_model.config, name) != getattr(declared_model, name):
+            raise ValueError("model config must match Step 9 world-model config")
+    if checked_buffer.capacity != config.buffer_capacity:
+        raise ValueError("buffer capacity must match Step 9 buffer_capacity")
+    if checked_buffer.observation_dim != config.observation_dim:
+        raise ValueError("buffer observation_dim must match Step 9 observation_dim")
+    return checked_agent, checked_model, checked_buffer
+
+
 def make_step9_components(
     config: Step9DreamingConfig | None = None,
 ) -> tuple[DifferentialSARSAAgent, ActionConditionedWorldModel, RecentObservationBuffer]:
@@ -697,6 +765,9 @@ def step9_update(
     predicted transition is numerically finite AND every rollout control
     transaction applies.
     """
+    if type(config) is not Step9DreamingConfig:
+        raise TypeError("config must be an actual Step9DreamingConfig")
+    agent, model, buffer = _require_step9_components(config, agent, model, buffer)
     result = _step9_update(config, agent, model, buffer, state, reward, next_observation)
     # The update is jitted, so the host-only lifecycle clocks come back
     # narrowed to float32. One foreground transition advances neither clock,
@@ -1057,6 +1128,7 @@ def run_step9_scan(
     """
     if type(config) is not Step9DreamingConfig:
         raise TypeError("config must be an actual Step9DreamingConfig")
+    agent, model, buffer = _require_step9_components(config, agent, model, buffer)
     if not _has_step9_trusted_array_type(rewards):
         raise TypeError("rewards must be a trusted array")
     try:
