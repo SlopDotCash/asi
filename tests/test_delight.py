@@ -2323,3 +2323,39 @@ def test_delight_masked_mean_retains_mask_and_poison_behavior(disable_jit: bool)
         assert float(mean(values, jnp.array([False, False, False]))) == 0.0
         assert bool(jnp.isinf(mean(values, jnp.array([True, True, True]))))
         assert bool(jnp.isnan(mean(jnp.array([jnp.nan]), jnp.array([True]))))
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_assess_gradient_joy_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    candidate = {"weights": jnp.array([0.1, 0.0], dtype=jnp.float32)}
+    with pytest.raises(ValueError, match="exact GradientJoyConfig"):
+        assess_gradient_joy(candidate, _gradient_joy_evidence(), config=bad_config)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_apply_gradient_joy_update_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    parameters = {"weights": jnp.array([1.0, 0.0], dtype=jnp.float32)}
+    candidate = {"weights": jnp.array([0.1, 0.0], dtype=jnp.float32)}
+    with pytest.raises(ValueError, match="exact GradientJoyConfig"):
+        apply_gradient_joy_update(
+            parameters, candidate, _gradient_joy_evidence(), config=bad_config  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_discrete_delightful_policy_gradient_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError, match="exact DelightfulPolicyGradientConfig"):
+        discrete_delightful_policy_gradient(
+            jnp.array([-0.5, -1.0], dtype=jnp.float32),
+            jnp.array([1.0, 0.5], dtype=jnp.float32),
+            config=bad_config,  # type: ignore[arg-type]
+        )
