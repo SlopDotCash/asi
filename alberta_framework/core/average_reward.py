@@ -666,7 +666,7 @@ class AverageRewardHordeActorCriticConfig:
             object.__setattr__(
                 self,
                 name,
-                validated_float32_scalar(name, getattr(self, name), lower=0.0),
+                _validated_nonnegative_float32_scalar(name, getattr(self, name)),
             )
         for name in ("temperature", "actor_update_clip", "logit_clip"):
             object.__setattr__(
@@ -2073,7 +2073,7 @@ class DifferentialSARSAConfig:
             object.__setattr__(
                 self,
                 name,
-                validated_float32_scalar(name, getattr(self, name), lower=0.0),
+                _validated_nonnegative_float32_scalar(name, getattr(self, name)),
             )
         for name in ("trace_decay", "epsilon_start", "epsilon_end"):
             object.__setattr__(

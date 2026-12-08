@@ -1829,3 +1829,36 @@ def test_differential_sarsa_epsilon_decay_keeps_float32_state_under_x64() -> Non
     # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
     np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
     np.testing.assert_array_equal(actual.step_count, expected.step_count)
+
+
+def test_average_reward_learning_rates_reject_values_narrowing_to_float32_zero() -> None:
+    """A positive rate that rounds to binary32 zero must fail, not freeze learning.
+
+    The sibling ``DifferentialTDConfig`` already rejects this silent collapse
+    through ``_validated_nonnegative_float32_scalar``; the actor-critic and
+    differential-SARSA configs accepted the same values, stored the positive
+    host rate, and then executed with a float32 sink of exactly zero.
+    """
+    cases: tuple[tuple[type, str], ...] = (
+        (AverageRewardHordeActorCriticConfig, "critic_step_size"),
+        (AverageRewardHordeActorCriticConfig, "average_reward_step_size"),
+        (DifferentialSARSAConfig, "q_step_size"),
+        (DifferentialSARSAConfig, "average_reward_step_size"),
+    )
+    for config_cls, field in cases:
+        with pytest.raises(
+            ValueError, match="must remain nonzero once narrowed to float32"
+        ):
+            config_cls(n_actions=2, **{field: 1e-50})
+        with pytest.raises(
+            ValueError, match="must remain nonzero once narrowed to float32"
+        ):
+            config_cls(n_actions=2, **{field: np.longdouble("1e-50")})
+        # Exact zero stays a legal way to disable the update, and a
+        # representable subnormal still narrows to a nonzero sink.
+        assert getattr(config_cls(n_actions=2, **{field: 0.0}), field) == 0.0
+        assert (
+            float(np.float32(getattr(config_cls(n_actions=2, **{field: 1e-45}), field)))
+            > 0.0
+        )
+        assert getattr(config_cls(n_actions=2, **{field: 0.01}), field) == 0.01
