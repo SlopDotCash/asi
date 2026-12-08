@@ -43,7 +43,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.optimizers import (
     Optimizer,
     OptimizerUpdate,
@@ -83,6 +86,32 @@ def _require_float32_resource(name: str, *, float32_scalars: int) -> None:
     _require_derived_int32(f"{name} scalar count", float32_scalars)
     if 4 * float32_scalars > _INT32_MAX:
         raise ValueError(f"derived {name} byte count must fit signed int32")
+
+
+_FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR = 1 << 150
+
+
+def _validated_nonnegative_float32_scalar(
+    name: str,
+    value: object,
+    *,
+    upper: float | None = None,
+) -> float:
+    """Validate a nonnegative float32 sink without losing a nonzero value.
+
+    Exact zero is a supported way to disable these updates. A positive host
+    value that rounds to binary32 zero is not: accepting it would silently
+    turn an enabled learning rate into the disabled configuration.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name,
+        value,
+        lower=0.0,
+        upper=upper,
+    )
+    if numerator != 0 and numerator * _FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _require_feature_dim(feature_dim: object) -> int:
@@ -433,8 +462,8 @@ class AdaGain(Optimizer[Any]):
         self._initial_step_size = validated_float32_scalar(
             "initial_step_size", initial_step_size, positive=True
         )
-        self._meta_step_size = validated_float32_scalar(
-            "meta_step_size", meta_step_size, lower=0.0
+        self._meta_step_size = _validated_nonnegative_float32_scalar(
+            "meta_step_size", meta_step_size
         )
         self._forgetting_rate = validated_float32_scalar(
             "forgetting_rate", forgetting_rate, lower=0.0, upper=1.0
