@@ -771,6 +771,8 @@ class PrototypeAgentConfig:
                     "option_search_control requires "
                     "oak.stomp.option_planning_backups_per_step == 0"
                 )
+        if self.dreaming is not None and type(self.dreaming) is not DreamingConfig:
+            raise ValueError("dreaming must be an exact DreamingConfig or None")
         if type(self.dream_next_observation_mode) is not str:
             raise ValueError("dream_next_observation_mode must be a string")
         if self.dream_next_observation_mode not in {
@@ -2632,7 +2634,9 @@ class PrototypeAgent:
             self._buffer = RecentObservationBuffer(
                 config.buffer_capacity, config.oak.observation_dim
             )
-            self._dreamer = GuardedDreamer(config.dreaming or DreamingConfig())
+            self._dreamer = GuardedDreamer(
+                config.dreaming if config.dreaming is not None else DreamingConfig()
+            )
         elif config.world_model_ensemble is not None:
             self._world_model_ensemble = WorldModelEnsemble(
                 config.world_model_ensemble
