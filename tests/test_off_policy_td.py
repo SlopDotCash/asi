@@ -627,6 +627,48 @@ class TestGradientTD:
         with pytest.raises(ValueError, match="ratio_clip"):
             GradientTDLinearLearner(ratio_clip=0.0)
 
+    def test_secondary_step_size_narrowing_to_float32_zero_is_rejected(self) -> None:
+        """A positive beta that rounds to binary32 zero must fail closed.
+
+        beta is narrowed to float32 at update time, so 1e-50 would be stored
+        as an enabled rate while the secondary weights silently never move
+        (the GTD correction dies and the learner degrades to semi-gradient
+        TD, still reporting update_applied=True).
+        """
+        with pytest.raises(ValueError, match="secondary_step_size"):
+            GradientTDLinearLearner(secondary_step_size=1e-50)
+        with pytest.raises(ValueError, match="secondary_step_size"):
+            GradientTDLinearLearner(secondary_step_size=np.longdouble("1e-50"))
+
+    def test_secondary_step_size_zero_and_live_small_values(self) -> None:
+        """Exact zero stays a legal disable; a live small rate still moves h.
+
+        1e-45 is still accepted (it narrows to a nonzero binary32 subnormal,
+        the same boundary as the average-reward validator), but its update
+        step flushes to zero under this VM's JAX FTZ arithmetic, so the
+        moves-the-weights assertion uses a normal-range small rate instead.
+        """
+        disabled = GradientTDLinearLearner(secondary_step_size=0.0)
+        assert disabled.secondary_step_size == 0.0
+
+        subnormal = GradientTDLinearLearner(secondary_step_size=1e-45)
+        assert subnormal.secondary_step_size == 1e-45
+
+        learner = GradientTDLinearLearner(
+            step_size=0.1, secondary_step_size=1e-30, trace_decay=0.0
+        )
+        result = learner.update(
+            learner.init(3),
+            jnp.asarray([1.0, 0.0, 0.0], dtype=jnp.float32),
+            jnp.asarray(1.0, dtype=jnp.float32),
+            jnp.asarray([0.0, 1.0, 0.0], dtype=jnp.float32),
+            jnp.asarray(0.9, dtype=jnp.float32),
+            jnp.asarray(1.0, dtype=jnp.float32),
+        )
+        assert bool(result.update_applied)
+        # (norm would square 1e-30 and underflow float32; check the max entry.)
+        assert float(jnp.max(jnp.abs(result.state.secondary_weights))) > 0.0
+
     def test_config_roundtrip_and_exports(self) -> None:
         original = GradientTDLinearLearner(
             step_size=0.02,

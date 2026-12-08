@@ -65,7 +65,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.types import Observation
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite as _floating_tree_is_finite,
@@ -132,6 +135,30 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     if not any(actual_type is allowed_type for allowed_type in _TRUSTED_REAL_TYPES):
         raise ValueError(f"{name} must be a finite real scalar")
     return validated_float32_scalar(name, value, **bounds)
+
+
+_FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR = 1 << 150
+
+
+def _validated_nonnegative_float32_scalar(name: str, value: object) -> float:
+    """Validate a nonnegative float32 sink without losing a nonzero value.
+
+    Exact zero is a supported way to disable these updates. A positive host
+    value that rounds to binary32 zero is not: accepting it would silently
+    turn an enabled secondary step size into the disabled configuration
+    (the GTD correction freezes while updates still report success).
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name,
+        value,
+        lower=0.0,
+    )
+    if (
+        numerator != 0
+        and numerator * _FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR <= denominator
+    ):
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _skip_zero_scale(scale: Array, value: Array) -> Array:
@@ -986,8 +1013,8 @@ class GradientTDLinearLearner:
     ):
         """Initialize the learner."""
         self._step_size = _validated_config_float("step_size", step_size, positive=True)
-        self._secondary_step_size = _validated_config_float(
-            "secondary_step_size", secondary_step_size, lower=0.0
+        self._secondary_step_size = _validated_nonnegative_float32_scalar(
+            "secondary_step_size", secondary_step_size
         )
         self._trace_decay = _validated_config_float(
             "trace_decay", trace_decay, lower=0.0, upper=1.0
