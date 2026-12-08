@@ -933,6 +933,20 @@ def penalized_fitness(accuracy: np.ndarray, genomes: np.ndarray | Array) -> np.n
     return result
 
 
+def _rank_by_fitness(fitness: np.ndarray) -> np.ndarray:
+    """Rank candidate indices by descending fitness, ties in discovery order.
+
+    Fitness is highly discrete (mean accuracy over a few tasks/seeds minus an
+    integer flag tax), so ties are the norm at population scale. The default
+    ``np.argsort`` quicksort leaves tied candidates in an arbitrary order
+    that may change across NumPy versions, so which tied genome survives as
+    an elite or as the archive representative would silently depend on the
+    platform. A stable sort keeps tied candidates in discovery order, making
+    elite selection and archive dedup reproducible.
+    """
+    return np.argsort(-np.asarray(fitness, dtype=np.float64), kind="stable")
+
+
 def random_genomes(key: Array, n: int) -> Array:
     """Uniform random genomes (flags ~ Bernoulli(0.5) via thresholding)."""
     n = _require_search_int("n_random", n, minimum=0)
@@ -1394,7 +1408,7 @@ def run_search(
         int(pool.shape[0]) - n_seeded
     )
 
-    order = np.argsort(-fitness)
+    order = _rank_by_fitness(fitness)
     pop_idx = order[:population]
     pop = jnp.asarray(np.stack([np.asarray(archive_genomes[i]) for i in pop_idx]))
     pop_fitness = np.asarray([archive_fitness[i] for i in pop_idx])
@@ -1408,7 +1422,7 @@ def run_search(
     generation_log: list[dict[str, Any]] = []
     for generation in range(generations):
         key_evolve, key_gen = jr.split(key_evolve)
-        elite_order = np.argsort(-pop_fitness)
+        elite_order = _rank_by_fitness(pop_fitness)
         elite_idx = elite_order[:elite]
         elites = pop[jnp.asarray(elite_idx)]
         n_children = population - elite
@@ -1477,7 +1491,7 @@ def run_search(
     archive_matrix = np.stack(archive_genomes)
     archive_fit = np.asarray(archive_fitness)
     unique: dict[bytes, int] = {}
-    for raw_index in np.argsort(-archive_fit):
+    for raw_index in _rank_by_fitness(archive_fit):
         index = int(raw_index)
         digest = archive_matrix[index].tobytes()
         if digest not in unique:
