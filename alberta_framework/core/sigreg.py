@@ -365,7 +365,9 @@ def sample_sigreg_directions(
     config: SIGRegConfig | None = None,
 ) -> Float[Array, "n_projections latent_dim"]:
     """Sample random unit directions for sliced SIGReg."""
-    cfg = config or SIGRegConfig()
+    cfg = SIGRegConfig() if config is None else config
+    if type(cfg) is not SIGRegConfig:
+        raise ValueError("config must be an exact SIGRegConfig or None")
     latent_dim = _require_int32("latent_dim", latent_dim, minimum=1)
     _require_float32_resource("SIGReg directions", cfg.n_projections * latent_dim)
     directions = jax.random.normal(
@@ -452,7 +454,9 @@ def sigreg_diagnostics(
     config: SIGRegConfig | None = None,
 ) -> SIGRegDiagnostics:
     """Return SIGReg loss plus simple latent distribution diagnostics."""
-    cfg = config or SIGRegConfig()
+    cfg = SIGRegConfig() if config is None else config
+    if type(cfg) is not SIGRegConfig:
+        raise ValueError("config must be an exact SIGRegConfig or None")
     z, dirs, _, _ = _preflight_projected_statistic(embeddings, directions)
     z = _require_finite_array(z, _EMBEDDINGS_FINITE_ERROR)
     dirs = _require_finite_array(dirs, _DIRECTIONS_FINITE_ERROR)
