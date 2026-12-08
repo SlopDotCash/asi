@@ -1829,3 +1829,21 @@ def test_differential_sarsa_epsilon_decay_keeps_float32_state_under_x64() -> Non
     # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
     np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
     np.testing.assert_array_equal(actual.step_count, expected.step_count)
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_differential_gtd_learner_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError, match="exact DifferentialGTDConfig"):
+        DifferentialGTDLearner(bad_config)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "default", 123])
+def test_differential_td_learner_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError, match="exact DifferentialTDConfig"):
+        DifferentialTDLearner(bad_config)  # type: ignore[arg-type]
