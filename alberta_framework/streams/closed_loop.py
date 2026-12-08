@@ -52,6 +52,7 @@ from jaxtyping import Float, Int
 
 from alberta_framework._float32 import round_real_to_float32
 from alberta_framework.core._float32_scalars import validated_float32_scalar_with_ratio
+from alberta_framework.core.update_safety import safe_discrete_action
 
 # Reward phases for the switching payoff schedule.
 PHASE_A = 0
@@ -562,6 +563,10 @@ class SwitchingTwoStateMDP:
             key: Accepted for API uniformity with the stochastic variant;
                 unused by these deterministic dynamics.
 
+        An out-of-range, fractional, or non-finite action is never silently
+        remapped onto a valid one: the step is a no-op returning a zero
+        observation, zero reward, and the unchanged state.
+
         Returns:
             Tuple of (observation of the new state, reward, new state).
         """
@@ -570,14 +575,28 @@ class SwitchingTwoStateMDP:
         _validate_state_contract(
             "state", state, expected_type=SwitchingTwoStateState
         )
-        action_index = jnp.clip(jnp.asarray(action, dtype=jnp.int32), 0, _TWO_STATE_ACTIONS - 1)
+        action_index, action_valid = safe_discrete_action(action, _TWO_STATE_ACTIONS)
         phase = self.phase_id(state)
         reward = self._payoffs[phase, state.state_index, action_index]
         new_state = SwitchingTwoStateState(
             state_index=action_index,
             step_count=_saturating_step_count(state.step_count),
         )
-        return self.observe(new_state), reward, new_state
+        observation = self.observe(new_state)
+        return (
+            jnp.where(action_valid, observation, jnp.zeros_like(observation)),
+            jnp.where(action_valid, reward, jnp.zeros_like(reward)),
+            cast(
+                SwitchingTwoStateState,
+                jax.tree.map(
+                    lambda proposed, current: jnp.where(
+                        action_valid, proposed, current
+                    ),
+                    new_state,
+                    state,
+                ),
+            ),
+        )
 
     def optimal_average_reward(self, phase: int) -> float:
         """Exact optimal average reward while ``phase`` payoffs are active.
@@ -883,13 +902,17 @@ class RiverSwimMDP:
             action: Discrete action in ``{LEFT_ACTION, RIGHT_ACTION}``.
             key: PRNG key consumed by the transition draw.
 
+        An out-of-range, fractional, or non-finite action is never silently
+        remapped onto a valid one: the step is a no-op returning a zero
+        observation, zero reward, and the unchanged state.
+
         Returns:
             Tuple of (observation of the new state, reward, new state).
         """
 
         _validate_state_contract("state", state, expected_type=RiverSwimState)
         key = _require_typed_threefry_key("key", key)
-        action_index = jnp.clip(jnp.asarray(action, dtype=jnp.int32), 0, 1)
+        action_index, action_valid = safe_discrete_action(action, 2)
         reward = self._rewards[state.state_index, action_index]
         next_index = jr.categorical(
             key, self._transition_logits[action_index, state.state_index]
@@ -898,7 +921,21 @@ class RiverSwimMDP:
             state_index=next_index,
             step_count=_saturating_step_count(state.step_count),
         )
-        return self.observe(new_state), reward, new_state
+        observation = self.observe(new_state)
+        return (
+            jnp.where(action_valid, observation, jnp.zeros_like(observation)),
+            jnp.where(action_valid, reward, jnp.zeros_like(reward)),
+            cast(
+                RiverSwimState,
+                jax.tree.map(
+                    lambda proposed, current: jnp.where(
+                        action_valid, proposed, current
+                    ),
+                    new_state,
+                    state,
+                ),
+            ),
+        )
 
     def policy_average_reward(self, policy: tuple[int, ...] | list[int]) -> float:
         """Exact average reward of a deterministic stationary policy.
