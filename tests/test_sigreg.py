@@ -529,3 +529,23 @@ def test_sigreg_finite_large_kernel_matches_float64_reference(samples, width, co
         )
     np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=2e-7)
     np.testing.assert_allclose(sliced, expected, rtol=2e-6, atol=2e-7)
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "cfg", 123])
+def test_sample_sigreg_directions_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    with pytest.raises(ValueError):
+        sample_sigreg_directions(jr.key(0), latent_dim=4, config=bad_config)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_config", [False, 0, 0.0, "", {}, [], "cfg", 123])
+def test_sigreg_diagnostics_rejects_falsy_or_wrong_type_config(
+    bad_config: object,
+) -> None:
+    """A falsy non-None config must fail closed instead of silently using defaults."""
+    embeddings = jnp.ones((8, 4), dtype=jnp.float32)
+    directions = jnp.eye(4, dtype=jnp.float32)
+    with pytest.raises(ValueError):
+        sigreg_diagnostics(embeddings, directions, config=bad_config)  # type: ignore[arg-type]
