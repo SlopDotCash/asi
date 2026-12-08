@@ -616,6 +616,41 @@ def test_world_model_scan_preserves_initialized_host_clocks() -> None:
     assert int(continued.state.step_count) == 4
 
 
+def test_world_model_single_step_update_preserves_exact_host_clocks() -> None:
+    """Single-step update must keep Python-float host clocks, like the scan paths.
+
+    ``1700000000.125`` and ``2**24 + 0.25`` are not representable in float32,
+    so a traced-through update would silently narrow the learner clocks
+    (birth to 1.7e9, uptime to 16777216.0).
+    """
+    model = OneStepWorldModel(
+        WorldModelConfig(observation_dim=2, n_actions=2, hidden_sizes=())
+    )
+    initial = model.init(jr.key(17))
+    state = dataclasses.replace(
+        initial,
+        learner_state=dataclasses.replace(
+            initial.learner_state,
+            birth_timestamp=1700000000.125,
+            uptime_s=2**24 + 0.25,
+        ),
+    )
+    obs = jnp.zeros((2,), dtype=jnp.float32)
+    result = model.update(
+        state, obs, jnp.array(0, dtype=jnp.int32), jnp.array(0.0, dtype=jnp.float32), obs
+    )
+    assert bool(result.update_applied)
+    assert int(result.state.step_count) == 1
+    assert type(result.state.learner_state.birth_timestamp) is float
+    assert result.state.learner_state.birth_timestamp == 1700000000.125
+    assert type(result.state.learner_state.uptime_s) is float
+    assert result.state.learner_state.uptime_s == 2**24 + 0.25
+    assert type(result.learner_result.state.birth_timestamp) is float
+    assert result.learner_result.state.birth_timestamp == 1700000000.125
+    assert type(result.learner_result.state.uptime_s) is float
+    assert result.learner_result.state.uptime_s == 2**24 + 0.25
+
+
 @pytest.mark.parametrize("compiled", [False, True])
 def test_discrete_world_models_reject_boolean_actions(compiled: bool) -> None:
     """A boolean is not an action code; JAX would silently read True as action 1."""
