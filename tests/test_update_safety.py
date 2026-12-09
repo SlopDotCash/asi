@@ -292,3 +292,37 @@ def test_actor_critic_narrow_actions_match_int32_scan(dtype) -> None:
             if jax.dtypes.issubdtype(actual.dtype, jax.dtypes.prng_key):
                 actual, reference = jax.random.key_data(actual), jax.random.key_data(reference)
             np.testing.assert_array_equal(actual, reference)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        pytest.param(True, id="python-bool-true"),
+        pytest.param(False, id="python-bool-false"),
+        pytest.param(np.bool_(True), id="numpy-bool-true"),
+        pytest.param(np.asarray(True), id="numpy-bool-array"),
+        pytest.param(
+            jnp.asarray(True, dtype=jnp.bool_), id="jax-bool-true"
+        ),
+        pytest.param(
+            jnp.asarray(False, dtype=jnp.bool_), id="jax-bool-false"
+        ),
+    ],
+)
+def test_bool_action_is_invalid_not_cast_to_zero_or_one(action: object) -> None:
+    # The float32 cast in the floating path turns True into 1.0 and False
+    # into 0.0, so without an explicit boolean gate a flag passed where an
+    # action code belongs validated as action 1 / action 0.
+    safe, valid = safe_discrete_action(action, 3)  # type: ignore[arg-type]
+    assert not bool(valid)
+    assert int(safe) == 0
+    safe, valid = safe_discrete_action(action, 3, allow_unset=True)  # type: ignore[arg-type]
+    assert not bool(valid)
+    assert int(safe) == -1
+
+
+def test_bool_action_is_invalid_under_jit() -> None:
+    action = jnp.asarray(True, dtype=jnp.bool_)
+    safe, valid = jax.jit(lambda value: safe_discrete_action(value, 3))(action)
+    assert not bool(valid)
+    assert int(safe) == 0
