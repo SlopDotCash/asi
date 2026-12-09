@@ -1254,6 +1254,9 @@ def step7_update(
         # unchanged and must not be reported as planning progress.
         rollout_accepted = planning_ready & jnp.all(rollout_updates_applied)
         rollout_td_signal = jnp.sum(rollout_td_errors)
+        # Search-control magnitude: sum of per-step |TD|, not |signed sum| —
+        # opposite-sign TD errors in one rollout must not cancel.
+        rollout_td_magnitude = jnp.sum(jnp.abs(rollout_td_errors))
         root_reward = rollout_rewards[0]
         restored_state = cast(
             DifferentialSARSAState,
@@ -1297,7 +1300,7 @@ def step7_update(
             popped_queue_priorities,
             memory_count,
             anchor_observation,
-            rollout_td_signal,
+            rollout_td_magnitude,
             config.planning_priority_propagation,
         )
         next_queue_priorities = jnp.where(
@@ -1308,7 +1311,7 @@ def step7_update(
         updated_utility_values = _update_planning_utility(
             utility_values,
             anchor_index,
-            rollout_td_signal,
+            rollout_td_magnitude,
             config.planning_utility_step_size,
         )
         next_utility_values = jnp.where(
