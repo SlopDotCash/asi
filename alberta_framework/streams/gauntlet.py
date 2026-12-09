@@ -1337,13 +1337,25 @@ def steps_to_criterion(sq_segment: Array, threshold: float) -> Array:
 
 
 def segment_slice(sq_errors: Array, segment: int, segment_length: int) -> Array:
-    """Slice per-step squared errors down to one segment (last axis)."""
+    """Slice per-step squared errors down to one segment (last axis).
+
+    The whole segment must be present in the trace: a truncated run
+    otherwise slices to a short or empty segment, and the scorecard
+    helpers built on this would silently report NaN (empty tail/window)
+    or a partial-segment mean instead of flagging the missing steps.
+    """
     if type(segment) is not int or segment < 0:
         raise ValueError("segment must be a non-negative integer")
     if type(segment_length) is not int or segment_length < 1:
         raise ValueError("segment_length must be a positive integer")
     start = segment * segment_length
-    return sq_errors[..., start : start + segment_length]
+    stop = start + segment_length
+    if sq_errors.ndim < 1 or sq_errors.shape[-1] < stop:
+        raise ValueError(
+            f"segment {segment} of length {segment_length} requires at least "
+            f"{stop} steps on the last axis, got shape {sq_errors.shape}"
+        )
+    return sq_errors[..., start:stop]
 
 
 def segment_mse(
