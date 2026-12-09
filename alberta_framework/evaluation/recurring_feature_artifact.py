@@ -521,11 +521,16 @@ def _paired_effect_payload(result: RecurringFeatureGateResult) -> dict[str, obje
                 seed_offset=2,
             )
         ),
+        # No seed recovered: there is nothing to bootstrap. Report None,
+        # like the recovery medians, so the failed run is preserved and
+        # rejected by the acceptance checks instead of crashing here.
         "retained_acquisition_minus_recurrence_steps": (
             paired_bootstrap_mean_interval(
                 recovery_differences,
                 seed_offset=3,
             )
+            if recovery_differences
+            else None
         ),
     }
 
@@ -1379,6 +1384,8 @@ def _recomputed_aggregate(
                     recovery_differences,
                     seed_offset=3,
                 )
+                if recovery_differences
+                else None
             ),
         },
     }
