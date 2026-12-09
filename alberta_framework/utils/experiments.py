@@ -664,12 +664,21 @@ def get_metric_timeseries(
     Returns:
         Tuple of ``(mean, mean - sample_std, mean + sample_std)`` arrays. A
         one-seed aggregate has zero spread and therefore a point band.
+
+    Raises:
+        ValueError: If a metric sample is non-finite, or the band itself
+            cannot be represented in float64 (finite samples whose
+            mean + sample std is past the float64 maximum).
     """
     arr = results.metric_arrays[metric]
     _require_finite_metric_array(arr, metric)
     mean = _scaled_mean(arr, axis=0)
     std = np.zeros_like(mean) if arr.shape[0] == 1 else _scaled_std(arr, axis=0)
-    return mean, mean - std, mean + std
+    with np.errstate(over="ignore", invalid="ignore"):
+        lower, upper = mean - std, mean + std
+    if not (np.all(np.isfinite(lower)) and np.all(np.isfinite(upper))):
+        raise ValueError(f"metric '{metric}' band must remain finite")
+    return mean, lower, upper
 
 
 def get_final_performance(

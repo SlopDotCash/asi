@@ -269,6 +269,23 @@ def test_seed_axis_surfaces_use_sample_standard_deviation() -> None:
     assert performance["candidate"] == pytest.approx((float(np.mean(values)), expected_std))
 
 
+def test_metric_timeseries_band_must_remain_finite() -> None:
+    # Finite samples whose mean + sample std is past float64 max: the
+    # band used to come back with an infinite upper edge (and a NumPy
+    # overflow warning) instead of failing like the other finite
+    # summary surfaces.
+    aggregate = AggregatedResults(
+        config_name="candidate",
+        seeds=[0, 1],
+        metric_arrays={"squared_error": np.asarray([[1.7e308], [0.0]])},
+        summary={},
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="band must remain finite"):
+            get_metric_timeseries(aggregate)
+
+
 def test_single_seed_surfaces_report_zero_spread() -> None:
     trajectory = np.asarray([[1.0, 2.0, 3.0]], dtype=np.float64)
     aggregate = AggregatedResults(
