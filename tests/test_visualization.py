@@ -241,3 +241,30 @@ def test_hyperparameter_heatmap_scales_mean_for_large_finite_cells() -> None:
         assert colors == ["black", "black", "black", "white"]
     finally:
         plt.close(fig)
+
+
+def test_hyperparameter_heatmap_annotation_contrast_follows_colormap() -> None:
+    # higher-is-better reverses viridis_r to viridis: the low cell is dark
+    # purple and the high cell is bright yellow, so annotation colors must
+    # invert relative to the lower-is-better default.
+    results = {}
+    for key, val in {"a_0": 0.0, "a_1": 1.0}.items():
+        agg = _make_aggregated(key, np.ones((2, 4), dtype=np.float64))
+        results[key] = agg._replace(
+            summary={
+                "squared_error": agg.summary["squared_error"]._replace(mean=val)
+            }
+        )
+    fig, ax = visualization.plot_hyperparameter_heatmap(
+        results,
+        param1_name="p1",
+        param1_values=["a"],
+        param2_name="p2",
+        param2_values=[0, 1],
+        lower_is_better=False,
+    )
+    try:
+        colors = [text.get_color() for text in ax.texts]
+        assert colors == ["white", "black"]
+    finally:
+        plt.close(fig)
