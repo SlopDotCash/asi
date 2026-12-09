@@ -84,6 +84,8 @@ def require_jax_leading_length(
         raise ValueError("name must be a nonempty exact string")
     if not isinstance(value, jax.Array):
         raise TypeError(f"{name} must be a JAX array")
+    if value.ndim == 0:
+        raise ValueError(f"{name} must have at least rank 1")
     if ranks is not None and value.ndim not in ranks:
         raise ValueError(f"{name} must have rank in {ranks}")
     return require_scan_steps(f"{name} length", value.shape[0], budget)
@@ -101,5 +103,7 @@ def require_matching_jax_leading_length(
         raise ValueError("name must be a nonempty exact string")
     if not isinstance(value, jax.Array):
         raise TypeError(f"{name} must be a JAX array")
+    if value.ndim == 0:
+        raise ValueError(f"{name} must have at least rank 1")
     if value.shape[0] != expected:
         raise ValueError(f"{name} must share the primary sequence length")
