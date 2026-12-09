@@ -700,6 +700,24 @@ def test_markdown_tables_keep_method_name_in_one_cell(name: str, display: str) -
 
 
 @pytest.mark.parametrize(
+    ("name", "display"),
+    [
+        ("candidate<br>control", "candidate&lt;br&gt;control"),
+        ("<b>candidate</b>", "&lt;b&gt;candidate&lt;/b&gt;"),
+        ("a & b", "a &amp; b"),
+    ],
+)
+def test_markdown_tables_escape_html_in_method_name(name: str, display: str) -> None:
+    summary = generate_markdown_table({name: _constant_result(name)})
+    significance = generate_significance_table(
+        _named_significance(name, "control"),
+        format="markdown",    
+    )
+    assert f"| {display} | **1.0000** ± 0.0000 | 1 |" in summary.splitlines()
+    assert f"| {display} | control | 1.000 | 0.5000 | 0.100 | No |" in significance.splitlines()
+
+
+@pytest.mark.parametrize(
     ("name", "latex_display"),
     [
         ("candidate", "candidate"),
@@ -768,7 +786,7 @@ def test_report_escapes_method_names_without_changing_record_identity(tmp_path: 
     )
 
     latex_display = r"A\&B\textbackslash{}control | 100\% candidate"
-    markdown_display = r"A&B\\control \| 100%<br>candidate"
+    markdown_display = r"A&amp;B\\control \| 100%<br>candidate"
     assert (
         rf"{latex_display} & 2.0000 $\pm$ 0.0000$^{{*}}$ & 1 \\"
         in artifacts["latex_table"].read_text(encoding="utf-8").splitlines()
