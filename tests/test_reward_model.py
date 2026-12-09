@@ -203,6 +203,7 @@ def test_rls_reward_model_rejects_non_real_or_non_finite_scalars(
     ("field", "value"),
     [
         ("forgetting", 1e-50),
+        ("forgetting", 1.0 - 1e-10),
         ("ridge", 1e-50),
         ("ridge", 1e50),
         ("error_decay", 1.0 - 1e-10),
@@ -217,6 +218,16 @@ def test_rls_reward_model_rejects_values_invalid_after_float32_narrowing(
 
     with pytest.raises(ValueError, match=field):
         RLSRewardModel(RLSRewardModelConfig.from_config(payload))
+
+
+def test_rls_reward_model_forgetting_endpoint_boundaries_stay_exact() -> None:
+    """Exact 1 and the largest float32 below 1 keep their distinct meanings."""
+    below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+
+    assert RLSRewardModelConfig(feature_dim=1, forgetting=1.0).forgetting == 1.0
+    assert RLSRewardModelConfig(feature_dim=1, forgetting=below_one).forgetting == below_one
+    with pytest.raises(ValueError, match="forgetting"):
+        RLSRewardModelConfig(feature_dim=1, forgetting=np.float64(1.0 - 1e-10))
 
 
 def test_rls_reward_model_rejects_subnormal_ridge_before_covariance_init() -> None:
