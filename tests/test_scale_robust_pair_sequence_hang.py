@@ -121,3 +121,22 @@ def test_pair_counters_reject_hostile_dimensions_without_comparison_hooks(
     with pytest.raises(TypeError, match=rf"{name} must be an exact int"):
         counter((_PAIR,), **arguments)  # type: ignore[operator]
     assert HostileInt.calls == 0
+
+
+def test_pair_counters_ignore_negative_relevant_channels() -> None:
+    pairs = ((-1, 12), (-2, 13), (0, 12))
+    assert count_relevant_context_pairs(pairs) == 1
+    assert count_relevant_context_pairs_by_task(pairs) == (1, 0)
+
+
+def test_pair_counter_total_counts_only_the_two_context_cues() -> None:
+    pairs = ((0, 14), (0, 99), (0, 12))
+    assert count_relevant_context_pairs(pairs) == 1
+    assert count_relevant_context_pairs_by_task(pairs) == (1, 0)
+
+
+def test_pair_counter_total_equals_sum_of_by_task_counts() -> None:
+    pairs = ((-1, 12), (0, 14), (1, 13), (2, 12), (8, 12), (0, 8))
+    by_task = count_relevant_context_pairs_by_task(pairs)
+    assert by_task == (1, 1)
+    assert count_relevant_context_pairs(pairs) == sum(by_task)
