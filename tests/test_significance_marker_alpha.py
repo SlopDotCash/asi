@@ -124,3 +124,36 @@ def test_unrelated_alpha_does_not_change_default_comparison_marker() -> None:
     legend = _significance_legend_markdown(results)
     assert "alpha = 0.05" in legend
     assert "p < 0.01" in legend
+
+
+def test_dynamic_legend_states_exact_tier_boundaries() -> None:
+    # A Holm-corrected alpha such as 0.05/3 is a repeating decimal. The
+    # legend must state the boundary the star count actually uses
+    # (alpha, alpha/10, alpha/100), not a six-significant-digit rounding
+    # of it: p=0.001666669 is below the printed 0.00166667 yet above
+    # alpha/10, so it earns one star where the rounded legend implies two.
+    alpha = 0.05 / 3
+    d = _dict(0.001666669, alpha)
+    assert _get_md_significance_marker("b", "a", d) == " *"
+    legend = _significance_legend_markdown(d)
+    assert f"alpha = {alpha!r}" in legend
+    assert f"p < {alpha!r}" in legend
+    assert f"p < {alpha / 10!r}" in legend
+    assert f"p < {alpha / 100!r}" in legend
+    latex = _significance_legend_latex(d)
+    assert f"alpha = {alpha!r}" in latex
+    assert f"p < {alpha / 10!r}" in latex
+    assert f"p < {alpha / 100!r}" in latex
+
+
+def test_dynamic_legend_does_not_round_alpha_to_the_default() -> None:
+    # alpha just below 0.05 is not the default threshold: its tiers scale
+    # from alpha itself (** below alpha/10, not below 0.01). Rounding the
+    # legend to six significant digits printed "alpha = 0.05" with tiers
+    # 0.005/0.0005, which no star count ever used.
+    alpha = 0.04999999
+    d = _dict(0.004, alpha)
+    legend = _significance_legend_markdown(d)
+    assert f"alpha = {alpha!r}" in legend
+    assert f"p < {alpha / 10!r}" in legend
+    assert f"p < {alpha / 100!r}" in legend
