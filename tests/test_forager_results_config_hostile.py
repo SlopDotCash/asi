@@ -117,3 +117,10 @@ def test_flatten_json_rejects_dotted_key_colliding_with_list_index() -> None:
     with pytest.raises(ValueError, match="collide"):
         _flatten_json({"a": [10], "a.[0]": 99})
     assert _flatten_json({"a": {"b": 2}, "c": [3]}) == {"a.b": 2, "c.[0]": 3}
+
+
+def test_flatten_json_rejects_empty_nested_object() -> None:
+    from alberta_framework.benchmarks.forager_results import _flatten_json
+
+    with pytest.raises(ValueError, match="empty object"):
+        _flatten_json({"a": {}, "b": 1})

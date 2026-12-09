@@ -205,6 +205,10 @@ def _merge_flattened(flattened: dict[str, Any], child: dict[str, Any]) -> dict[s
 def _flatten_json(value: Any, *, prefix: str = "") -> dict[str, Any]:
     """Match the dotted hyperparameter keys emitted by PyExpUtils v7."""
     if type(value) in (dict, MappingProxyType):
+        if prefix and not value:
+            # An empty group would vanish from the flattened identity,
+            # like the empty list rejected below.
+            raise ValueError("legacy FOV configs with empty object hyperparameters are unsupported")
         flattened: dict[str, Any] = {}
         for key, child in value.items():
             if type(key) is not str or not key:
