@@ -229,6 +229,63 @@ class TestGVFSpec:
         chex.assert_trees_all_equal(horde.gammas, jnp.asarray([0.0], dtype=jnp.float32))
         chex.assert_trees_all_equal(horde.lamdas, jnp.asarray([1.0], dtype=jnp.float32))
 
+    @pytest.mark.parametrize(
+        "value",
+        [
+            0.99999999,
+            1.0 - 2.0**-25,
+            Fraction((2**60) - 1, 2**60),
+        ],
+    )
+    @pytest.mark.parametrize("field", ["gamma", "lamda"])
+    def test_discount_and_trace_decay_below_one_must_not_narrow_to_one(
+        self,
+        field,
+        value,
+    ):
+        # The HordeSpec execution caches are float32, so a stored value below
+        # one that narrows to float32 1.0 would silently execute as exactly
+        # one (no discount / non-decaying traces) while the serialized
+        # config still claims a value below one.
+        kwargs = {
+            "name": "invalid",
+            "demon_type": DemonType.PREDICTION,
+            "gamma": 0.9,
+            "lamda": 0.8,
+            "cumulant_index": 0,
+        }
+        kwargs[field] = value
+
+        with pytest.raises(ValueError, match=field):
+            GVFSpec(**kwargs)
+
+        config = {
+            **kwargs,
+            "demon_type": "prediction",
+            "terminal_reward": 0.0,
+        }
+        with pytest.raises(ValueError, match=field):
+            GVFSpec.from_config(config)
+
+    def test_discount_and_trace_decay_accept_exact_one_and_largest_float32_below_one(
+        self,
+    ):
+        largest_below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+        spec = GVFSpec(
+            name="boundary",
+            demon_type=DemonType.PREDICTION,
+            gamma=1.0,
+            lamda=largest_below_one,
+            cumulant_index=0,
+        )
+
+        assert spec.gamma == 1.0
+        assert spec.lamda == largest_below_one
+        horde = create_horde_spec([spec])
+        chex.assert_trees_all_equal(horde.gammas, jnp.asarray([1.0], dtype=jnp.float32))
+        assert float(horde.lamdas[0]) == largest_below_one
+        assert float(horde.lamdas[0]) < 1.0
+
 
 class TestHordeSpec:
     """Tests for HordeSpec construction and serialization."""
