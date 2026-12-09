@@ -100,3 +100,20 @@ def test_flatten_json_error_does_not_invoke_hostile_string_hooks() -> None:
         _flatten_json(hostile, prefix="p")  # type: ignore[arg-type]
     assert "!r" not in str(error.value)
     assert _HostileStr.calls == 0
+
+
+def test_flatten_json_rejects_dotted_key_colliding_with_nested_key() -> None:
+    from alberta_framework.benchmarks.forager_results import _flatten_json
+
+    with pytest.raises(ValueError, match="collide"):
+        _flatten_json({"a.b": 1, "a": {"b": 2}})
+    with pytest.raises(ValueError, match="collide"):
+        _flatten_json({"a": {"b": 2}, "a.b": 1})
+
+
+def test_flatten_json_rejects_dotted_key_colliding_with_list_index() -> None:
+    from alberta_framework.benchmarks.forager_results import _flatten_json
+
+    with pytest.raises(ValueError, match="collide"):
+        _flatten_json({"a": [10], "a.[0]": 99})
+    assert _flatten_json({"a": {"b": 2}, "c": [3]}) == {"a.b": 2, "c.[0]": 3}

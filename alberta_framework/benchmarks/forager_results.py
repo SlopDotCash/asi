@@ -187,6 +187,21 @@ def _text_sha256(lines: Sequence[str]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _merge_flattened(flattened: dict[str, Any], child: dict[str, Any]) -> dict[str, Any]:
+    """Merge one flattened subtree, refusing dotted-key collisions.
+
+    A literal dotted key (``"a.b"``) and a nested path (``a`` -> ``b``)
+    flatten to the same hyperparameter name; silently keeping whichever
+    came last would drop a hyperparameter and make the flattened identity
+    (and the aperture/seed-offset checks read from it) order-dependent.
+    """
+    for key, value in child.items():
+        if key in flattened:
+            raise ValueError(f"config hyperparameter keys collide after flattening: {key!r}")
+        flattened[key] = value
+    return flattened
+
+
 def _flatten_json(value: Any, *, prefix: str = "") -> dict[str, Any]:
     """Match the dotted hyperparameter keys emitted by PyExpUtils v7."""
     if type(value) in (dict, MappingProxyType):
@@ -195,7 +210,7 @@ def _flatten_json(value: Any, *, prefix: str = "") -> dict[str, Any]:
             if type(key) is not str or not key:
                 raise ValueError("config object keys must be non-empty strings")
             child_prefix = f"{prefix}.{key}" if prefix else key
-            flattened.update(_flatten_json(child, prefix=child_prefix))
+            _merge_flattened(flattened, _flatten_json(child, prefix=child_prefix))
         return flattened
     if type(value) is list:
         if not value:
@@ -203,7 +218,7 @@ def _flatten_json(value: Any, *, prefix: str = "") -> dict[str, Any]:
         flattened = {}
         for index, child in enumerate(value):
             child_prefix = f"{prefix}.[{index}]"
-            flattened.update(_flatten_json(child, prefix=child_prefix))
+            _merge_flattened(flattened, _flatten_json(child, prefix=child_prefix))
         return flattened
     if not prefix:
         raise ValueError("config metaParameters must be an object")
