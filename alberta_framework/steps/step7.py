@@ -992,7 +992,10 @@ def _epsilon_greedy_action_probability(
     """Return the current epsilon-greedy target-policy probability."""
     q_values = agent.q_values(state, observation)
     max_q = jnp.max(q_values)
-    greedy_mask = jnp.isclose(q_values, max_q)
+    # Exact ties only, matching DifferentialSARSAAgent.select_action
+    # (``q_values == maximum``): an isclose band would credit strictly
+    # suboptimal near-tie actions with greedy probability mass.
+    greedy_mask = q_values == max_q
     greedy_count = jnp.maximum(jnp.sum(greedy_mask), 1)
     action_is_greedy = greedy_mask[action.astype(jnp.int32)]
     random_prob = state.epsilon / agent.config.n_actions
