@@ -42,12 +42,25 @@ def _set_cwd(profile: dict[str, object], cwd: str) -> None:
         "/opt/../tmp",
         "/opt/./continual-foragax-agents",
         "/opt/continual-foragax-agents/",
-        "/",
     ],
 )
 def test_noncanonical_or_scratch_cwd_is_rejected(cwd: str) -> None:
     profile = copy.deepcopy(_matched_gpu_profile())
     _set_cwd(profile, cwd)
+    with pytest.raises(ValueError, match="import-shadow isolation"):
+        validate_environment_runtime_profile(profile)
+
+
+def test_root_cwd_double_slash_trusted_source_is_rejected() -> None:
+    # "/" itself is canonical and outside the scratch roots, so it does not
+    # belong in the parametrize list above.  But the contract pins
+    # trusted_source_path to cwd + "/src", so a root cwd forces the
+    # non-canonical double-slash spelling "//src", which must be rejected
+    # (the old prefix-only checks accepted it).
+    profile = copy.deepcopy(_matched_gpu_profile())
+    _set_cwd(profile, "/")
+    shadow = profile["import_shadow_contract"]  # type: ignore[assignment]
+    assert shadow["trusted_source_path"] == "//src"
     with pytest.raises(ValueError, match="import-shadow isolation"):
         validate_environment_runtime_profile(profile)
 
