@@ -100,6 +100,13 @@ def run_arm(environment: str, arm: str, seed: int) -> dict[str, Any]:
     """One uninterrupted, fixed-budget development life in an existing MDP."""
     if type(environment) is not str or environment not in ENVIRONMENTS:
         raise ValueError(f"unknown development environment: {environment!r}")
+    if type(arm) is not str or arm not in ARMS:
+        raise ValueError(f"unknown development arm: {arm!r}")
+    # jr.key wraps modulo 2**32 (and bool True is seed 1); accepting an
+    # out-of-range seed would record an identity the RNG never used, so two
+    # recorded seeds could silently be the same paired-seed life.
+    if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
+        raise ValueError(f"seed must be an exact uint32 integer: {seed!r}")
     config = ARMS[arm]
     env: Any = (
         SwitchingTwoStateMDP(SwitchingTwoStateConfig(phase_length=PHASE_LENGTH))  # type: ignore[call-arg]

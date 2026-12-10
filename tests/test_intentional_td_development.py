@@ -48,6 +48,30 @@ def test_run_arm_rejects_unknown_environments_before_any_workload(monkeypatch, e
         campaign.run_arm(environment, "intentional", 0)
 
 
+@pytest.mark.parametrize("arm", ["bogus", "Intentional", "", 0, None, ["intentional"]])
+def test_run_arm_rejects_unknown_arms_before_any_workload(monkeypatch, arm):
+    def forbidden(config):
+        pytest.fail(f"arm {arm!r} was run as a registered arm")
+
+    monkeypatch.setattr(campaign, "RiverSwimMDP", forbidden)
+    monkeypatch.setattr(campaign, "SwitchingTwoStateMDP", forbidden)
+    with pytest.raises(ValueError, match="unknown development arm"):
+        campaign.run_arm("switching", arm, 0)
+
+
+@pytest.mark.parametrize("seed", [True, -1, 2**32, 1.0, "0", None])
+def test_run_arm_rejects_aliased_seeds_before_any_workload(monkeypatch, seed):
+    # jr.key wraps modulo 2**32 (and bool True is seed 1), so accepting these
+    # would record a seed identity different from the RNG actually used.
+    def forbidden(config):
+        pytest.fail(f"seed {seed!r} reached a workload")
+
+    monkeypatch.setattr(campaign, "RiverSwimMDP", forbidden)
+    monkeypatch.setattr(campaign, "SwitchingTwoStateMDP", forbidden)
+    with pytest.raises(ValueError, match="seed must be an exact uint32 integer"):
+        campaign.run_arm("switching", "intentional", seed)
+
+
 @pytest.fixture
 def output_cli(monkeypatch, tmp_path):
     output = tmp_path / "result.json"
