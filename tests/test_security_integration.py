@@ -122,6 +122,22 @@ def test_security_reward_uses_named_components() -> None:
     assert reward == pytest.approx(1.9)
 
 
+def test_security_reward_rejects_unknown_weight_names() -> None:
+    # Unknown component names are documented as ignored, but a mapping
+    # weight with the same unknown name used to resurrect the component
+    # into the reward, and a typo'd weight name silently zeroed the
+    # intended component instead of failing.
+    with pytest.raises(ValueError, match="unknown security reward weight"):
+        security_reward({"mystery": 100.0}, weights={"mystery": 2.0})
+    with pytest.raises(ValueError, match="unknown security reward weight"):
+        security_reward({"threat_blocked": 1.0}, weights={"threat_blockd": 5.0})
+    # A partial mapping of known names still weights only what it names.
+    assert security_reward(
+        {"threat_blocked": 1.0, "false_positive": 1.0},
+        weights={"threat_blocked": 2.0},
+    ) == pytest.approx(2.0)
+
+
 def test_feature_schema_roundtrip_and_validation() -> None:
     schema = SecurityFeatureSchema(names=("src_reputation", "dst_port_risk"))
     assert schema.feature_dim == 2
