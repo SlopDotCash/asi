@@ -336,6 +336,33 @@ def test_gradient_and_step_are_outer_jit_safe() -> None:
     assert bool(jnp.all(jnp.isnan(exposed.parameters.alpha1)))
 
 
+@pytest.mark.parametrize("labels", ([0, -1], [0, 2]))
+def test_out_of_range_labels_reject_the_update_instead_of_aliasing(labels: list[int]) -> None:
+    config = AdaLinConfig(
+        tasks=1, examples_per_task=2, batch_size=2, hidden_widths=(2, 2), classes=2
+    )
+    state = initialize_adalin_state(config, input_dim=2, classes=2, seed=2)
+    inputs = jnp.eye(2, dtype=jnp.float32)
+    targets = jnp.asarray(labels, dtype=jnp.int32)
+
+    gradients = adalin_gradients(state.parameters, inputs, targets, mechanism_enabled=True)
+    assert bool(jnp.all(jnp.isnan(gradients.bias3)))
+
+    safe, valid = jax.jit(
+        lambda current, x, y: adalin_sgd_step_transaction(
+            current, x, y, learning_rate=0.01, mechanism_enabled=True
+        )
+    )(state, inputs, targets)
+    assert not bool(valid)
+    assert int(safe.updates) == 0
+    np.testing.assert_array_equal(safe.parameters.bias3, state.parameters.bias3)
+
+    with pytest.raises(ValueError, match="non-finite"):
+        adalin_sgd_step(
+            state, inputs, targets, learning_rate=0.01, mechanism_enabled=True
+        )
+
+
 def test_protocol_keeps_paper_and_asi_schedules_and_boundaries_explicit() -> None:
     assert ADALIN_PROTOCOL["paper_pmnist_tasks"] == 400
     assert ADALIN_PROTOCOL["paper_examples_per_task"] == 10_000
