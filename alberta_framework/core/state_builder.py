@@ -830,13 +830,26 @@ class IdentityStateBuilder:
         previous_reward: Array | float,
         previous_discount: Array | float,
     ) -> tuple[IdentityStateBuilderState, Float[Array, " observation_dim"]]:
-        """Advance the counter and emit the raw observation."""
+        """Advance the counter and emit the raw observation.
+
+        Fail closed like the other builders: a non-finite observation or an
+        invalid (negative) step count leaves the state untouched and reports
+        NaN features, instead of passing the raw values through, advancing
+        the counter, or silently repairing the count to 1.
+        """
         del previous_action, previous_reward, previous_discount
         features = self.encode(state, raw_observation)
-        next_state = IdentityStateBuilderState(
+        update_applied = (state.step_count >= 0) & jnp.all(jnp.isfinite(features))
+        candidate_state = IdentityStateBuilderState(
             step_count=_saturating_int32_increment(state.step_count)
         )
-        return next_state, features
+        next_state = select_transaction(update_applied, candidate_state, state)
+        reported_features = jnp.where(
+            update_applied,
+            features,
+            jnp.full_like(features, jnp.nan),
+        )
+        return next_state, reported_features
 
     def start(
         self,
