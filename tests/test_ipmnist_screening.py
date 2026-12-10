@@ -1065,9 +1065,9 @@ class TestPerElementAdam:
         key = jr.key(2)
         param = jr.normal(jr.fold_in(key, 99), shape, jnp.float32)
         ref_param = param
-        m = jnp.zeros(shape)
-        v = jnp.zeros(shape)
-        count = jnp.zeros(shape)
+        m = jnp.zeros(shape, jnp.float32)
+        v = jnp.zeros(shape, jnp.float32)
+        count = jnp.zeros(shape, jnp.float32)
         for i in range(6):
             grad = jr.normal(jr.fold_in(key, i), shape, jnp.float32)
             step, ref_state = optimizer.update_from_gradient(
@@ -1087,7 +1087,7 @@ class TestCBPReplacement:
         age = jnp.full((h1,), 200, dtype=jnp.int32)
         opt = {n: jnp.ones((2,) + v.shape, dtype=jnp.float32) for n, v in params.items()}
         new_params, new_opt, new_util, new_age, new_acc = cbp_maybe_replace_layer(
-            params, opt, utility, age, jnp.array(0.5), _CBP_LAYERS[0], jr.key(6),
+            params, opt, utility, age, jnp.array(0.5, jnp.float32), _CBP_LAYERS[0], jr.key(6),
             replacement_rate=1.0 / h1, maturity_threshold=100,
         )
         # accumulator 0.5 + 1.0 -> fired and decremented
@@ -1118,7 +1118,7 @@ class TestCBPReplacement:
         utility = jnp.arange(1, h1 + 1, dtype=jnp.float32)
         age = jnp.full((h1,), 200, dtype=jnp.int32)
         new_params, _, new_util, new_age, new_acc = cbp_maybe_replace_layer(
-            params, None, utility, age, jnp.array(0.0), _CBP_LAYERS[0], jr.key(6),
+            params, None, utility, age, jnp.array(0.0, jnp.float32), _CBP_LAYERS[0], jr.key(6),
             replacement_rate=0.01 / h1, maturity_threshold=100,
         )
         assert float(new_acc) == pytest.approx(0.01)
@@ -1132,7 +1132,7 @@ class TestCBPReplacement:
         utility = jnp.arange(1, h1 + 1, dtype=jnp.float32)
         age = jnp.zeros((h1,), dtype=jnp.int32)
         new_params, _, _, _, new_acc = cbp_maybe_replace_layer(
-            params, None, utility, age, jnp.array(2.0), _CBP_LAYERS[0], jr.key(6),
+            params, None, utility, age, jnp.array(2.0, jnp.float32), _CBP_LAYERS[0], jr.key(6),
             replacement_rate=1.0 / h1, maturity_threshold=100,
         )
         # budget accumulates but nothing fires
@@ -3864,8 +3864,8 @@ class TestAdamElemStep:
         key = jr.key(12)
         param = jr.normal(jr.fold_in(key, 0), (4, 3), jnp.float32)
         grad = jr.normal(jr.fold_in(key, 1), (4, 3), jnp.float32)
-        m = v = jnp.zeros((4, 3))
-        count = jnp.zeros((4, 3))
+        m = v = jnp.zeros((4, 3), jnp.float32)
+        count = jnp.zeros((4, 3), jnp.float32)
         delta, m1, v1, c1 = adam_elem_step(param, m, v, count, grad, hp)
         p2, m2, v2, c2 = adam_elem_update(param, m, v, count, grad, hp)
         np.testing.assert_array_equal(np.asarray(param - delta), np.asarray(p2))
@@ -3970,7 +3970,7 @@ class TestShiftNorm:
             var=jnp.ones(d, jnp.float32),
             count=jnp.zeros(d, jnp.float32),
         )
-        fast = jnp.zeros(d)
+        fast = jnp.zeros(d, jnp.float32)
         for t in range(40):
             n_plain, plain = ema_normalize(plain, xs[t], 0.999, 1e-8)
             n_shift, shift, fast, mask = shift_adaptive_normalize(
@@ -4003,7 +4003,7 @@ class TestShiftNorm:
             var=jnp.ones(d, jnp.float32),
             count=jnp.zeros(d, jnp.float32),
         )
-        fast = jnp.zeros(d)
+        fast = jnp.zeros(d, jnp.float32)
         masks = []
         for _ in range(n_pre):
             _, state, fast, _ = shift_adaptive_normalize(
@@ -4108,7 +4108,7 @@ class TestShiftNorm:
             var=jnp.ones(d, jnp.float32),
             count=jnp.zeros(d, jnp.float32),
         )
-        f_ref = f_r0 = f_omit = jnp.zeros(d)
+        f_ref = f_r0 = f_omit = jnp.zeros(d, jnp.float32)
         any_trigger = False
         for t in range(120):
             x = jnp.asarray(xs[t])
@@ -4236,7 +4236,7 @@ class TestWarmNorm:
             var=jnp.ones(d, jnp.float32),
             count=jnp.array(0.0, jnp.float32),
         )
-        fast = jnp.zeros(d)
+        fast = jnp.zeros(d, jnp.float32)
         kw = dict(self.KW, warm_threshold=float("inf"))
         for t in range(40):
             n_plain, plain = ema_normalize(plain, xs[t], 0.999, 1e-8)
@@ -4256,7 +4256,7 @@ class TestWarmNorm:
             var=jnp.ones(d, jnp.float32),
             count=jnp.array(0.0, jnp.float32),
         )
-        fast = jnp.zeros(d)
+        fast = jnp.zeros(d, jnp.float32)
         for _ in range(300):
             _, state, fast, trig = warm_restart_normalize(state, fast, v_a, **self.KW)
             assert not bool(trig), "steady within-task stream must never trigger"
@@ -4632,7 +4632,7 @@ class TestOptimizerFloorHybrids:
                 var=jnp.ones(SMALL.input_dim, jnp.float32),
                 count=jnp.zeros(SMALL.input_dim, jnp.float32),
             ),
-            "fast": jnp.zeros(SMALL.input_dim),
+            "fast": jnp.zeros(SMALL.input_dim, jnp.float32),
         }
         param_decay = 1.0 - hp["step_size"] * hp["weight_decay"]
         key = jr.key(31)
@@ -5068,7 +5068,7 @@ class TestShiftnormGatedL2Init:
             var=jnp.ones(SMALL.input_dim, jnp.float32),
             count=jnp.zeros(SMALL.input_dim, jnp.float32),
         )
-        fast_mean = jnp.zeros(SMALL.input_dim)
+        fast_mean = jnp.zeros(SMALL.input_dim, jnp.float32)
         key = jr.key(15)
         for i in range(4):
             x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) * 2.0 + 0.5
@@ -5981,7 +5981,7 @@ class TestDiscoveredRuleFactoryWave2:
         n_classes = config.n_classes
         x_mean_gap = 100.0
         obs_value = 5.0e3
-        nb_var = jnp.full((n_classes, n_features), _DISCOVERED_NB_VAR_FLOOR)
+        nb_var = jnp.full((n_classes, n_features), _DISCOVERED_NB_VAR_FLOOR, dtype=jnp.float32)
         nb_mean = jnp.asarray(
             np.tile(
                 np.arange(n_classes, dtype=np.float64) * x_mean_gap,
@@ -7769,7 +7769,7 @@ class TestRLSHeadIdentMap:
         """
         key = jr.key(4321)
         kx, ky = jr.split(key)
-        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim)
+        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim, dtype=jnp.float32)
         x = np.asarray(
             jr.uniform(kx, (64, SMALL.input_dim), jnp.float32, -0.3, 0.3) + offsets[None, :]
         )
@@ -8357,7 +8357,7 @@ class TestRLSHeadIdentMapStepAnneal:
     def _offset_data():
         key = jr.key(4321)
         kx, ky = jr.split(key)
-        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim)
+        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim, dtype=jnp.float32)
         x = np.asarray(
             jr.uniform(kx, (64, SMALL.input_dim), jnp.float32, -0.3, 0.3)
             + offsets[None, :]
@@ -8636,7 +8636,7 @@ class TestRLSHeadIdentMapShrinkPerturb:
     def _offset_data():
         key = jr.key(4321)
         kx, ky = jr.split(key)
-        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim)
+        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim, dtype=jnp.float32)
         x = np.asarray(
             jr.uniform(kx, (64, SMALL.input_dim), jnp.float32, -0.3, 0.3)
             + offsets[None, :]
@@ -9519,7 +9519,9 @@ class TestRLSHeadIdentMapAnnealClockArithmetic:
             decay_clock=clock if decay_clock is None else jnp.array(decay_clock, jnp.int32),
             since_shift=clock if since_shift is None else jnp.array(since_shift, jnp.int32),
         )
-        _, new, _ = step_fn(params, state, jnp.zeros((d,), jnp.float32), jnp.array(0), jr.key(1))
+        _, new, _ = step_fn(
+            params, state, jnp.zeros((d,), jnp.float32), jnp.array(0, jnp.int32), jr.key(1)
+        )
         return new, seen
 
     @staticmethod
