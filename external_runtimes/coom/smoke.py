@@ -65,6 +65,7 @@ _QUALIFICATION_ROOT = Path("/opt/qualification")
 _MAX_MANIFEST_BYTES = 8192
 _MAX_RECEIPT_BYTES = 1024 * 1024
 _MAX_PROC_STATUS_BYTES = 64 * 1024
+_MAX_ELAPSED_NS = 604_800 * 1_000_000_000
 
 
 def _array_sha256(value: np.ndarray) -> str:
@@ -225,6 +226,20 @@ def _reject_constant(token: str) -> NoReturn:
     raise ValueError(f"non-finite JSON token {token}")
 
 
+def _parse_bounded_int(token: str) -> int:
+    value = int(token)
+    if not -(1 << 63) <= value <= (1 << 63) - 1:
+        raise ValueError("JSON integer exceeds signed 64-bit bounds")
+    return value
+
+
+def _parse_finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("JSON float must be finite")
+    return value
+
+
 def _exact_str(value: object, *, name: str, maximum: int = 256) -> str:
     if type(value) is not str or not 1 <= len(value.encode("utf-8")) <= maximum:
         raise ValueError(f"{name} must be a bounded exact string")
@@ -294,11 +309,16 @@ def _load_qualification_manifest() -> dict[str, object]:
     if len(raw) > _MAX_MANIFEST_BYTES:
         raise ValueError("qualification manifest exceeds its byte limit")
 
-    value = json.loads(
-        raw,
-        object_pairs_hook=_json_pairs,
-        parse_constant=_reject_constant,
-    )
+    try:
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_json_pairs,
+            parse_constant=_reject_constant,
+            parse_int=_parse_bounded_int,
+            parse_float=_parse_finite_float,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("qualification manifest must be bounded valid UTF-8 JSON") from exc
     manifest = _exact_keys(
         value,
         {
@@ -388,6 +408,8 @@ def load_receipt(path: Path) -> dict[str, object]:
             text,
             object_pairs_hook=_json_pairs,
             parse_constant=_reject_constant,
+            parse_int=_parse_bounded_int,
+            parse_float=_parse_finite_float,
         )
     except (json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("receipt input must be bounded valid JSON") from exc
@@ -865,8 +887,10 @@ def validate_receipt(receipt: object) -> None:
     ):
         raise ValueError("resource receipt differs from exact fixed-action work")
     elapsed = resources["elapsed_ns_telemetry_only"]
-    if type(elapsed) is not int or elapsed < 0:
-        raise ValueError("timing telemetry must be a nonnegative exact integer")
+    if type(elapsed) is not int or not 0 <= elapsed <= _MAX_ELAPSED_NS:
+        raise ValueError(
+            "timing telemetry must be an exact integer within the seven-day bound"
+        )
     claims = _exact_keys(
         root["claims"],
         {
