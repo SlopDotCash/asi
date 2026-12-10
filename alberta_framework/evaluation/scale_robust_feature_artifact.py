@@ -1733,6 +1733,7 @@ def _validate_phase(
     for key, expected in expected_counts.items():
         if phase.get(key) != expected:
             errors.append(f"{location}.{key} must equal {expected}")
+    sums: dict[str, float] = {}
     for key in (
         "phase_squared_error_sum",
         "early_squared_error_sum",
@@ -1742,6 +1743,35 @@ def _validate_phase(
         value_number = _finite_number(phase.get(key))
         if value_number is None or value_number < 0.0:
             errors.append(f"{location}.{key} must be finite and non-negative")
+        else:
+            sums[key] = value_number
+    if len(sums) == 4:
+        # The producer reduces one non-negative squared-error trace per
+        # phase: early is its first 200 steps, tail its last 500, and
+        # asymptotic its last 1,500. Tail is therefore a subset of
+        # asymptotic, and the disjoint early and asymptotic windows are
+        # both subsets of the full 3,000-step phase, so their sums cannot
+        # exceed the sums of the windows that contain them. Each window
+        # sum is accumulated independently in float64, so allow rounding
+        # slack proportional to the containing sum.
+        def _exceeds(part: float, whole: float) -> bool:
+            return part > whole + max(1e-12, 1e-9 * whole)
+
+        if _exceeds(
+            sums["tail_squared_error_sum"], sums["asymptotic_squared_error_sum"]
+        ):
+            errors.append(
+                f"{location}.tail_squared_error_sum exceeds the asymptotic "
+                "window that contains it"
+            )
+        if _exceeds(
+            sums["early_squared_error_sum"] + sums["asymptotic_squared_error_sum"],
+            sums["phase_squared_error_sum"],
+        ):
+            errors.append(
+                f"{location} early plus asymptotic squared-error sums exceed "
+                "the full phase sum"
+            )
 
 
 def _validate_metrics(
