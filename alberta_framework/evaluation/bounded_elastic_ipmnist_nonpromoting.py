@@ -74,6 +74,9 @@ _ARMS: dict[str, dict[str, float]] = {
     },
 }
 _INT32_MAX = 2**31 - 1
+# Seven-day telemetry bound shared by the sibling nonpromoting receipts
+# (L2-ER, C-CHAIN, noise-curvature, replay-frozen).
+_MAX_TIMING_SECONDS = 604_800.0
 
 
 def registered_bounded_elastic_hyperparameters(arm: str) -> dict[str, float]:
@@ -86,7 +89,10 @@ def registered_bounded_elastic_hyperparameters(arm: str) -> dict[str, float]:
 def _object(value: object, keys: frozenset[str], *, context: str) -> Mapping[str, Any]:
     if type(value) is not dict:
         raise ValueError(f"{context} must be an exact object")
-    if set(value) != keys:
+    raw_keys = tuple(cast(dict[object, object], value).keys())
+    if len(raw_keys) != len(keys) or any(type(key) is not str for key in raw_keys):
+        raise ValueError(f"{context} keys must be exactly {sorted(keys)}")
+    if frozenset(cast(tuple[str, ...], raw_keys)) != keys:
         raise ValueError(f"{context} keys must be exactly {sorted(keys)}")
     return cast(Mapping[str, Any], value)
 
@@ -165,7 +171,7 @@ def bounded_elastic_resource_expectations(
     persistent_bytes = parameter_bytes + (
         cbp_state_bytes if arm == "bounded_fixed_cbp" else structural_state_bytes
     )
-    return {
+    expectations = {
         "persistent_bytes": persistent_bytes,
         "peak_persistent_bytes_budget": persistent_budget,
         "peak_parameter_bytes": parameter_bytes,
@@ -178,6 +184,13 @@ def bounded_elastic_resource_expectations(
         "units_grown": grown,
         "units_pruned": pruned,
     }
+    # Every expectation is serialized into a receipt field that the validator
+    # bounds to signed int32, so a derived value outside that domain can
+    # never validate; reject it here instead of returning absurd accounting.
+    for name, derived in expectations.items():
+        if derived > _INT32_MAX:
+            raise ValueError(f"derived {name} exceeds signed int32")
+    return expectations
 
 
 def validate_bounded_elastic_development_result(payload: object) -> dict[str, object]:
@@ -219,7 +232,7 @@ def validate_bounded_elastic_development_result(payload: object) -> dict[str, ob
         ("paper_revision", PAPER_REVISION),
         ("paper_source_sha256", PAPER_SOURCE_SHA256),
     ):
-        if outer[key] != expected:
+        if type(outer[key]) is not str or outer[key] != expected:
             raise ValueError(f"{key} does not match the registered protocol")
     arm = outer["arm"]
     if type(arm) is not str or arm not in _ARMS:
@@ -299,6 +312,8 @@ def validate_bounded_elastic_development_result(payload: object) -> dict[str, ob
     timing_seconds = _float(
         resources["timing_seconds"], context="timing_seconds", nonnegative=True
     )
+    if timing_seconds > _MAX_TIMING_SECONDS:
+        raise ValueError("timing_seconds exceeds the seven-day development bound")
     if environment_steps != 0 or data_steps != observations or model_queries != 2 * observations:
         raise ValueError("step/query resources do not match the executed supervised protocol")
     if resources["timing_is_telemetry_only"] is not True:
