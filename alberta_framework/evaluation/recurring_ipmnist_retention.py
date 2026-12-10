@@ -148,6 +148,12 @@ def _finite_float(value: object, *, name: str) -> float:
     return value
 
 
+def _require_derived(name: str, actual: float, expected: float) -> None:
+    """Reject a derived field that disagrees with the values it derives from."""
+    if not math.isclose(actual, expected, rel_tol=0.0, abs_tol=1e-12):
+        raise ValueError(f"{name} must equal its derived value {expected!r}")
+
+
 def _signed_int(value: object, *, name: str, maximum: int = _INT32_MAX) -> int:
     if type(value) not in _ACTUAL_INT_TYPES:
         raise ValueError(f"{name} must be a signed integer in [{-maximum}, {maximum}]")
@@ -663,6 +669,15 @@ class PhaseOnlineSummary:
                 name="mean_post_update_one_step_plasticity",
             ),
         )
+        # The trace accuracy is binary, so mistakes and mean accuracy are
+        # two views of the same count and must agree.
+        if self.online_mistakes > self.observation_count:
+            raise ValueError("online_mistakes cannot exceed observation_count")
+        _require_derived(
+            "mean_pre_update_online_accuracy",
+            self.mean_pre_update_online_accuracy,
+            (self.observation_count - self.online_mistakes) / self.observation_count,
+        )
 
     def to_config(self) -> dict[str, object]:
         return dataclasses.asdict(self)
@@ -716,6 +731,13 @@ class SentinelProbeScore:
             _unit_float(self.accuracy, name="accuracy"),
         )
         _sha256(self.learner_state_sha256, name="learner_state_sha256")
+        if self.correct_count > self.sentinel_case_count:
+            raise ValueError("correct_count cannot exceed sentinel_case_count")
+        _require_derived(
+            "accuracy",
+            self.accuracy,
+            self.correct_count / self.sentinel_case_count,
+        )
 
     def to_config(self) -> dict[str, object]:
         return dataclasses.asdict(self)
@@ -789,6 +811,69 @@ class RecurrenceRetentionMetrics:
             self,
             "relearning_savings_mistakes",
             _signed_int(self.relearning_savings_mistakes, name="relearning_savings_mistakes"),
+        )
+        # Every remaining field is derived by _recurrence_metrics from the
+        # sentinel accuracies and the binary leading-window traces; a record
+        # whose derived values disagree cannot come from that producer.
+        if self.revisit_exposure_index <= self.first_exposure_index:
+            raise ValueError("revisit_exposure_index must exceed first_exposure_index")
+        if self.peak_before_revisit_sentinel_accuracy < max(
+            self.acquisition_end_sentinel_accuracy,
+            self.pre_revisit_sentinel_accuracy,
+        ):
+            raise ValueError(
+                "peak_before_revisit_sentinel_accuracy cannot be below the "
+                "acquisition-end or pre-revisit sentinel accuracy"
+            )
+        _require_derived(
+            "retention_change_from_acquisition",
+            self.retention_change_from_acquisition,
+            self.pre_revisit_sentinel_accuracy - self.acquisition_end_sentinel_accuracy,
+        )
+        _require_derived(
+            "peak_to_revisit_forgetting",
+            self.peak_to_revisit_forgetting,
+            max(
+                0.0,
+                self.peak_before_revisit_sentinel_accuracy
+                - self.pre_revisit_sentinel_accuracy,
+            ),
+        )
+        _require_derived(
+            "revisit_recovery",
+            self.revisit_recovery,
+            self.revisit_end_sentinel_accuracy - self.pre_revisit_sentinel_accuracy,
+        )
+        for label, mistakes, accuracy in (
+            (
+                "first_exposure",
+                self.first_exposure_leading_mistakes,
+                self.first_exposure_leading_pre_update_accuracy,
+            ),
+            (
+                "revisit",
+                self.revisit_leading_mistakes,
+                self.revisit_leading_pre_update_accuracy,
+            ),
+        ):
+            if mistakes > self.relearning_window:
+                raise ValueError(f"{label}_leading_mistakes cannot exceed relearning_window")
+            _require_derived(
+                f"{label}_leading_pre_update_accuracy",
+                accuracy,
+                (self.relearning_window - mistakes) / self.relearning_window,
+            )
+        if self.relearning_savings_mistakes != (
+            self.first_exposure_leading_mistakes - self.revisit_leading_mistakes
+        ):
+            raise ValueError(
+                "relearning_savings_mistakes must equal first minus revisit leading mistakes"
+            )
+        _require_derived(
+            "relearning_savings_accuracy",
+            self.relearning_savings_accuracy,
+            self.revisit_leading_pre_update_accuracy
+            - self.first_exposure_leading_pre_update_accuracy,
         )
 
     def to_config(self) -> dict[str, object]:
