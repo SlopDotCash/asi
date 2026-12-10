@@ -434,6 +434,32 @@ class LowCostResult:
                 raise ValueError("parameter updates differ from the frozen schedule")
             if arm.model_queries != 2 * expected_updates + profile.n_tasks:
                 raise ValueError("model queries differ from the frozen schedule")
+            # Every arm's post-activation hidden width is the profile width
+            # (deep_fourier halves preactivations and its feature map doubles
+            # them back), so the producer curves live on fixed lattices:
+            # accuracy is correct/examples_per_task, dead fraction is a count
+            # over the two hidden layers, and effective rank is exp(entropy)
+            # of the (examples_per_task, hidden_width) second hidden layer.
+            for value in arm.task_accuracy:
+                scaled = value * profile.examples_per_task
+                if not math.isclose(scaled, round(scaled), rel_tol=0.0, abs_tol=1e-9):
+                    raise ValueError("task accuracy is off the frozen accuracy lattice")
+            for value in arm.dead_unit_fraction:
+                scaled = value * (2 * profile.hidden_width)
+                if not math.isclose(scaled, round(scaled), rel_tol=0.0, abs_tol=1e-9):
+                    raise ValueError("dead fraction is off the frozen dead-unit lattice")
+            rank_cap = min(profile.examples_per_task, profile.hidden_width)
+            for dead, rank in zip(
+                arm.dead_unit_fraction, arm.effective_rank, strict=True
+            ):
+                if rank == 0.0:
+                    # A zero second hidden layer is already half the units.
+                    if dead < 0.5:
+                        raise ValueError("effective rank 0 requires a dead second layer")
+                elif not 1.0 - 1e-9 <= rank <= rank_cap * (1.0 + 1e-9):
+                    raise ValueError("effective rank exceeds the frozen layer geometry")
+                if dead == 1.0 and rank != 0.0:
+                    raise ValueError("effective rank must be 0 when every unit is dead")
             params = jax.eval_shape(
                 lambda key, width=arm.preactivation_width: _init_params(
                     key, profile.hidden_width, width
