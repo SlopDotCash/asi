@@ -55,3 +55,30 @@ def test_valid_thresholds_and_shapes_still_score() -> None:
     assert int(steps_to_criterion(_SQ, 2)) == 0
     batched = steps_to_criterion(jnp.stack([_SQ, jnp.zeros(4, dtype=jnp.float32)]), 0.2)
     np.testing.assert_array_equal(np.asarray(batched), [4, 0])
+
+
+@pytest.mark.parametrize(
+    "threshold",
+    [np.float32(2.0), np.float64(2.0), np.int64(2), jnp.asarray(2.0), jnp.asarray(2)],
+)
+def test_numpy_and_jax_scalar_thresholds_still_score(threshold: object) -> None:
+    assert int(steps_to_criterion(_SQ, threshold)) == 0  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "threshold",
+    [
+        np.bool_(True),
+        np.float32(float("nan")),
+        np.float64(float("inf")),
+        jnp.asarray(-1.0),
+        jnp.asarray(True),
+        jnp.asarray([2.0]),
+        np.asarray([2.0]),
+    ],
+)
+def test_non_real_or_non_scalar_array_thresholds_are_rejected(
+    threshold: object,
+) -> None:
+    with pytest.raises(ValueError, match="threshold"):
+        steps_to_criterion(_SQ, threshold)  # type: ignore[arg-type]

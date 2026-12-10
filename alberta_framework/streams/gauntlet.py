@@ -1338,9 +1338,19 @@ def steps_to_criterion(sq_segment: Array, threshold: float) -> Array:
             that legitimately never reached criterion -- while an infinite
             or boolean threshold is met at step 0.
     """
-    if type(threshold) not in (int, float) or not math.isfinite(threshold):
+    # Accept plain int/float plus NumPy/JAX real scalars (0-d, dtype kind
+    # float/int/uint); booleans, strings, None, and non-scalar arrays are
+    # not criteria.  No NumPy import is needed: array scalars expose
+    # ``ndim``/``dtype`` while plain numbers do not.
+    if type(threshold) in (int, float):
+        threshold_value = float(threshold)
+    elif getattr(threshold, "ndim", None) == 0 and getattr(
+        getattr(threshold, "dtype", None), "kind", None
+    ) in ("f", "i", "u"):
+        threshold_value = float(threshold)  # type: ignore[arg-type]
+    else:
         raise ValueError("threshold must be a finite, non-negative real number")
-    if threshold < 0:
+    if not math.isfinite(threshold_value) or threshold_value < 0:
         raise ValueError("threshold must be a finite, non-negative real number")
     if sq_segment.ndim not in (1, 2) or sq_segment.shape[-1] == 0:
         raise ValueError(
@@ -1348,7 +1358,7 @@ def steps_to_criterion(sq_segment: Array, threshold: float) -> Array:
             f"with seg_len >= 1, got shape {sq_segment.shape}"
         )
     smoothed = ema_smooth(jnp.atleast_2d(sq_segment))
-    below = smoothed <= threshold
+    below = smoothed <= threshold_value
     seg_len = sq_segment.shape[-1]
     first = jnp.where(jnp.any(below, axis=-1), jnp.argmax(below, axis=-1), seg_len)
     return first if sq_segment.ndim > 1 else jnp.squeeze(first)
