@@ -83,6 +83,25 @@ class TestValidation:
         with pytest.raises(ValueError, match="decay_rates"):
             HistoryFeatureExtractor(raw_dim=2, decay_rates=rates)  # type: ignore[arg-type]
 
+    def test_positive_float_decay_rate_narrowing_to_zero_is_rejected(self) -> None:
+        # Exact 0.0 is a legal decay, but a positive built-in float rate is
+        # stored verbatim, so it must not silently become 0.0 once narrowed
+        # to the float32 decay bank while to_config() still reports the
+        # positive host value.  Non-built-in reals are canonicalized to
+        # their narrowed value instead (see the JSON round-trip test), so
+        # their stored config stays honest.
+        with pytest.raises(ValueError, match="decay_rates"):
+            HistoryFeatureExtractor(raw_dim=2, decay_rates=(1e-50,))
+        canonical = HistoryFeatureExtractor(
+            raw_dim=2, decay_rates=(Fraction(1, 10**50),)
+        )
+        assert canonical.decay_rates == (0.0,)
+
+    def test_exact_zero_and_smallest_float32_decay_remain_supported(self) -> None:
+        smallest = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+        extractor = HistoryFeatureExtractor(raw_dim=2, decay_rates=(0.0, smallest))
+        assert extractor.decay_rates == (0.0, smallest)
+
     def test_scalar_class_spoofs_are_rejected_without_conversion(self) -> None:
         class Spoof:
             @property
