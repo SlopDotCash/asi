@@ -287,6 +287,41 @@ class TestSentinel:
                 inner, mode=MaskMode.FIXED, fixed_mask=mask, sentinel=sentinel
             )
 
+    @pytest.mark.parametrize("mask_prob", [1e-50, 1.0 - 1e-10])
+    def test_float_mask_prob_narrowing_to_endpoint_is_rejected(
+        self, mask_prob: float
+    ) -> None:
+        # Exact 0.0/1.0 are legal keep probabilities, but a built-in float
+        # strictly inside (0, 1) is stored verbatim and must not silently
+        # become hide-everything / keep-everything once narrowed to the
+        # float32 comparison sink.
+        inner = RandomWalkStream(feature_dim=4, drift_rate=0.0)
+        with pytest.raises(ValueError, match="mask_prob"):
+            PartialObservationWrapper(
+                inner, mode=MaskMode.RANDOM, mask_prob=mask_prob
+            )
+
+    def test_exact_mask_prob_endpoints_remain_supported(self) -> None:
+        inner = RandomWalkStream(feature_dim=4, drift_rate=0.0)
+        for mask_prob in (0.0, 1.0):
+            PartialObservationWrapper(
+                inner, mode=MaskMode.RANDOM, mask_prob=mask_prob
+            )
+
+    @pytest.mark.parametrize("sentinel", [1e-50, -1e-50])
+    def test_float_sentinel_narrowing_to_zero_is_rejected(
+        self, sentinel: float
+    ) -> None:
+        # A nonzero built-in float sentinel is stored verbatim; narrowing
+        # it to float32 0.0 at the sink makes hidden channels
+        # indistinguishable from the default zero sentinel.
+        inner = RandomWalkStream(feature_dim=4, drift_rate=0.0)
+        mask = jnp.array([True, False, True, False])
+        with pytest.raises(ValueError, match="sentinel"):
+            PartialObservationWrapper(
+                inner, mode=MaskMode.FIXED, fixed_mask=mask, sentinel=sentinel
+            )
+
     def test_rejects_non_real_sentinel(self) -> None:
         inner = RandomWalkStream(feature_dim=4, drift_rate=0.0)
         mask = jnp.array([True, False, True, False])
