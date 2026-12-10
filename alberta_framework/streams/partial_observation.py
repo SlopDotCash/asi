@@ -77,7 +77,31 @@ def _trusted_boolean_mask(name: str, value: object, feature_dim: int) -> Array:
 
 def _require_unit_interval_probability(name: str, value: object) -> float:
     """Return a canonical probability valid at the float32 execution sink."""
-    return validated_float32_scalar(name, value, lower=0.0, upper=1.0)
+    stored = validated_float32_scalar(name, value, lower=0.0, upper=1.0)
+    # Exact 0.0/1.0 are legal endpoints, but a built-in float strictly
+    # inside (0, 1) is stored verbatim and must not collapse onto an
+    # endpoint once narrowed to the float32 comparison sink, silently
+    # turning a rare-keep/rare-hide mask into hide-all/keep-all.
+    # Non-built-in reals are canonicalized to their narrowed value by the
+    # helper, so their stored value stays honest.
+    if type(value) is float and 0.0 < value < 1.0:
+        narrowed = float(np.float32(stored))
+        if narrowed == 0.0 or narrowed == 1.0:
+            raise ValueError(
+                f"{name} must remain in [0.0, 1.0] once narrowed to float32"
+            )
+    return stored
+
+
+def _require_sentinel(value: object) -> float:
+    """Return a canonical sentinel valid at the float32 execution sink."""
+    stored = validated_float32_scalar("sentinel", value)
+    # As above: a nonzero built-in float sentinel is stored verbatim, so
+    # it must not narrow to float32 0.0 at the sink, where hidden channels
+    # would become indistinguishable from the default zero sentinel.
+    if type(value) is float and value != 0.0 and float(np.float32(stored)) == 0.0:
+        raise ValueError("sentinel must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _require_mode(mode: object) -> MaskMode:
@@ -199,7 +223,7 @@ class PartialObservationWrapper[InnerStateT]:
         mode = _require_mode(mode)
         self._inner = inner
         self._mode = mode
-        self._sentinel = validated_float32_scalar("sentinel", sentinel)
+        self._sentinel = _require_sentinel(sentinel)
 
         feature_dim = _require_feature_dim(inner.feature_dim)
         self._feature_dim = feature_dim
