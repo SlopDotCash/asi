@@ -187,10 +187,30 @@ def test_archive_exact_distance_breaks_multiscale_ties_and_add_overflows() -> No
             _entry("near_ms", (1e308, 1e290), 2.0),
         ),
     )
+    # "better" is within min_latent_distance of BOTH retained entries
+    # (~1e308 < 1.5e308), so admitting it evicts both; retaining far_ms
+    # beside it would leave a pair closer than the separation threshold.
     replaced = multiscale_archive.add(_entry("better", (0.0, 0.0), 5.0))
-    assert [e.identity for e in replaced.entries] == ["far_ms", "better"]
+    assert [e.identity for e in replaced.entries] == ["better"]
 
     empty = BoundedPolicyArchive(byte_budget=1024, min_latent_distance=0.0)
     with pytest.raises(ValueError, match="query latent"):
         empty.retrieve_nearest((0.0,) * 65_537)
 
+
+
+def test_diverse_archive_replacement_preserves_min_separation() -> None:
+    # Built solely through add(): a@0 and b@9 are separated by >= 6.
+    archive = BoundedPolicyArchive(byte_budget=1024, min_latent_distance=6.0)
+    archive = archive.add(_entry("a", (0.0,), 1.0)).add(_entry("b", (9.0,), 1.0))
+    # c@4.5 is within 6.0 of BOTH retained entries. Replacing only the
+    # nearest would leave a pair 4.5 apart, below min_latent_distance.
+    improved = archive.add(_entry("c", (4.5,), 2.0))
+    assert [entry.identity for entry in improved.entries] == ["c"]
+
+
+def test_diverse_archive_candidate_must_outscore_every_close_entry() -> None:
+    archive = BoundedPolicyArchive(byte_budget=1024, min_latent_distance=6.0)
+    archive = archive.add(_entry("a", (0.0,), 1.0)).add(_entry("b", (9.0,), 3.0))
+    # c outscores a but not b, and cannot coexist with either: no admission.
+    assert archive.add(_entry("c", (4.5,), 2.0)) == archive
