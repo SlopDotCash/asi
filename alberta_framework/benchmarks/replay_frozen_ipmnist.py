@@ -156,8 +156,16 @@ def make_replay_context_learner(
         safe_count = jnp.clip(state.count, 0, REPLAY_CAPACITY)
         mask = jnp.arange(REPLAY_CAPACITY, dtype=jnp.int32) < safe_count
         similarity = state.examples @ x / jnp.sqrt(jnp.float32(x.shape[0]))
-        attention = jax.nn.softmax(jnp.where(mask, similarity, -1e30)) * mask
-        attention = attention / jnp.maximum(jnp.sum(attention), 1.0)
+        # Masked softmax over stored examples only. A finite sentinel for
+        # empty slots would outrank a stored example whose finite
+        # similarity falls below it, silently disabling the context; the
+        # peak is therefore taken over stored slots alone. An empty buffer
+        # (or similarities that all overflowed to -inf) keeps zero
+        # attention instead of NaN.
+        peak = jnp.max(jnp.where(mask, similarity, -jnp.inf))
+        safe_peak = jnp.where(jnp.isfinite(peak), peak, jnp.zeros_like(peak))
+        weights = jnp.where(mask, jnp.exp(similarity - safe_peak), jnp.zeros_like(similarity))
+        attention = weights / jnp.maximum(jnp.sum(weights), 1.0)
         context_probability = attention @ jax.nn.one_hot(
             state.labels, base.shape[0], dtype=jnp.float32
         )
