@@ -41,7 +41,9 @@ import numpy as np
 from jax import Array
 from jaxtyping import Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar_with_ratio,
+)
 
 # =============================================================================
 # Types
@@ -132,16 +134,30 @@ def _require_decay_rates(value: object) -> tuple[float, ...]:
         raise ValueError(
             f"decay_rates must contain at most {_MAX_HISTORY_DECAY_RATES} rates"
         )
-    return tuple(
-        validated_float32_scalar(
+    validated: list[float] = []
+    for index, rate in enumerate(rates):
+        stored, numerator, _ = validated_float32_scalar_with_ratio(
             f"decay_rates[{index}]",
             rate,
             lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
-        for index, rate in enumerate(rates)
-    )
+        # Exact 0.0 is a legal decay, but a positive built-in float rate is
+        # stored verbatim, so it must not collapse onto 0.0 once narrowed
+        # to the float32 decay bank: the trace would silently become a copy
+        # of the current observation while to_config() still reports the
+        # positive host value.  Non-built-in reals are canonicalized to
+        # their narrowed value by the helper, keeping the config honest.
+        # The upper end needs no such guard -- 1.0 is excluded, so the
+        # helper already rejects rates that narrow up to it.
+        if type(rate) is float and numerator > 0 and float(np.float32(stored)) == 0.0:
+            raise ValueError(
+                f"decay_rates[{index}] must remain in [0.0, 1.0) "
+                "once narrowed to float32"
+            )
+        validated.append(stored)
+    return tuple(validated)
 
 
 def _require_channels(value: object, raw_dim: int) -> tuple[int, ...] | None:
