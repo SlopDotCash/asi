@@ -125,7 +125,10 @@ def _require_finite_real(name: str, value: object) -> float:
     value_type = type(value)
     if value_type is not int and value_type is not float:
         raise ValueError(f"{name} must be a finite real number")
-    number = float(cast(int | float, value))
+    try:
+        number = float(cast(int | float, value))
+    except OverflowError:
+        raise ValueError(f"{name} must be a finite real number") from None
     if not math.isfinite(number):
         raise ValueError(f"{name} must be a finite real number")
     return number
@@ -513,11 +516,14 @@ class ReferenceLifeMetricsConfig:
     config_sha256: str = dataclasses.field(init=False)
 
     def __post_init__(self) -> None:
-        if self.schema != REFERENCE_METRICS_CONFIG_SCHEMA:
+        if type(self.schema) is not str or self.schema != REFERENCE_METRICS_CONFIG_SCHEMA:
             raise ValueError("unsupported metrics config schema")
-        if not isinstance(self.oracle_regret, bool) or not self.oracle_regret:
+        if type(self.oracle_regret) is not bool or not self.oracle_regret:
             raise ValueError("the development metric requires oracle regret")
-        if self.mode not in ("switching_two_phase", "stationary"):
+        if type(self.mode) is not str or self.mode not in (
+            "switching_two_phase",
+            "stationary",
+        ):
             raise ValueError("metrics mode must be switching_two_phase or stationary")
         object.__setattr__(self, "config_sha256", _digest_json(self.config))
 
@@ -556,7 +562,7 @@ class ReferenceLifeMetricsState:
     latest_completed_segment_reward: tuple[float | None, float | None]
 
     def __post_init__(self) -> None:
-        if self.schema != REFERENCE_LIFE_METRICS_SCHEMA:
+        if type(self.schema) is not str or self.schema != REFERENCE_LIFE_METRICS_SCHEMA:
             raise ValueError("unsupported reference-life metrics schema")
         _require_digest(self.config_sha256, name="config_sha256")
         for name in (
@@ -568,8 +574,7 @@ class ReferenceLifeMetricsState:
             value = getattr(self, name)
             if type(value) is not int or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer")
-        if self.current_phase not in (0, 1):
-            raise ValueError("current_phase must be 0 or 1")
+        _require_regime_id(self.current_phase, name="current_phase")
         pairs = (
             self.phase_event_counts,
             self.phase_reward_sums,
@@ -577,10 +582,10 @@ class ReferenceLifeMetricsState:
             self.first_completed_segment_reward,
             self.latest_completed_segment_reward,
         )
-        if any(len(values) != 2 for values in pairs):
-            raise ValueError("phase and segment metric tuples must have length two")
-        if any(value < 0 for value in self.phase_event_counts):
-            raise ValueError("phase event counts must be nonnegative")
+        if any(type(values) is not tuple or len(values) != 2 for values in pairs):
+            raise ValueError("phase and segment metric tuples must be exact pairs")
+        if any(type(value) is not int or value < 0 for value in self.phase_event_counts):
+            raise ValueError("phase event counts must be nonnegative integers")
         if self.parameter_change_events > self.accepted_events:
             raise ValueError("parameter changes cannot exceed accepted events")
         if sum(self.phase_event_counts) != self.accepted_events:
@@ -589,23 +594,39 @@ class ReferenceLifeMetricsState:
             raise ValueError("phase switches cannot exceed accepted events")
         if self.current_segment_events > self.phase_event_counts[self.current_phase]:
             raise ValueError("current segment cannot exceed its phase event count")
-        optional = (
-            *self.first_completed_segment_reward,
-            *self.latest_completed_segment_reward,
-        )
-        if any(value is not None and not math.isfinite(value) for value in optional):
-            raise ValueError("optional segment metrics must be finite when present")
-        numeric = (
-            self.reward_sum,
-            self.oracle_reward_sum,
-            self.regret_sum,
-            *self.phase_reward_sums,
-            *self.phase_regret_sums,
-            self.current_segment_reward,
-            self.current_segment_regret,
-        )
-        if not all(math.isfinite(value) for value in numeric):
-            raise ValueError("metric accumulators must be finite")
+        for name in (
+            "reward_sum",
+            "oracle_reward_sum",
+            "regret_sum",
+            "current_segment_reward",
+            "current_segment_regret",
+        ):
+            object.__setattr__(
+                self, name, _require_finite_real(name, getattr(self, name))
+            )
+        for name in ("phase_reward_sums", "phase_regret_sums"):
+            object.__setattr__(
+                self,
+                name,
+                tuple(
+                    _require_finite_real(f"{name}[{index}]", value)
+                    for index, value in enumerate(getattr(self, name))
+                ),
+            )
+        for name in (
+            "first_completed_segment_reward",
+            "latest_completed_segment_reward",
+        ):
+            object.__setattr__(
+                self,
+                name,
+                tuple(
+                    None
+                    if value is None
+                    else _require_finite_real(f"{name}[{index}]", value)
+                    for index, value in enumerate(getattr(self, name))
+                ),
+            )
 
 
 class ReferenceLifeMetricsAdapter:
@@ -619,8 +640,7 @@ class ReferenceLifeMetricsAdapter:
         return self._config
 
     def init(self, *, initial_phase: int) -> ReferenceLifeMetricsState:
-        if initial_phase not in (0, 1):
-            raise ValueError("initial_phase must be 0 or 1")
+        initial_phase = _require_regime_id(initial_phase, name="initial_phase")
         if self.config.mode == "stationary" and initial_phase != 0:
             raise ValueError("stationary metrics require regime zero")
         return ReferenceLifeMetricsState(
@@ -654,12 +674,14 @@ class ReferenceLifeMetricsAdapter:
     ) -> ReferenceLifeMetricsState:
         if state.config_sha256 != self.config.config_sha256:
             raise DecisionOwnershipError("metrics state config mismatch")
-        if phase not in (0, 1):
-            raise ValueError("phase must be 0 or 1")
+        phase = _require_regime_id(phase, name="phase")
         if self.config.mode == "stationary" and phase != 0:
             raise ValueError("stationary metrics require regime zero")
-        reward = float(reward)
-        oracle_reward = float(oracle_reward)
+        reward = _require_finite_real("reward", reward)
+        oracle_reward = _require_finite_real("oracle_reward", oracle_reward)
+        parameters_changed = _require_exact_bool(
+            "parameters_changed", parameters_changed
+        )
         regret = oracle_reward - reward
         if not all(math.isfinite(value) for value in (reward, oracle_reward, regret)):
             raise ValueError("metric inputs must be finite")
@@ -1475,7 +1497,12 @@ def _validate_riverswim_oracle(oracle_value: object) -> float:
         type(oracle_value) is not int and type(oracle_value) is not float
     ):
         raise DecisionOwnershipError("checkpoint RiverSwim oracle is invalid")
-    oracle_reward = float(oracle_value)
+    try:
+        oracle_reward = float(oracle_value)
+    except OverflowError:
+        raise DecisionOwnershipError(
+            "checkpoint RiverSwim oracle is invalid"
+        ) from None
     if not math.isfinite(oracle_reward):
         raise DecisionOwnershipError("checkpoint RiverSwim oracle is invalid")
     return oracle_reward
