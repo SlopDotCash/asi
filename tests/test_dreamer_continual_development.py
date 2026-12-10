@@ -93,6 +93,15 @@ def test_validator_rejects_promotion_and_receipt_forgery() -> None:
     forged_identity = dataclasses.replace(result.identity, lane_source_sha256="0" * 64)
     with pytest.raises(ValueError, match="current source/runtime/registries"):
         validate_result(dataclasses.replace(result, identity=forged_identity))
+    # Equality aliases of the frozen identity are not the identity: a float
+    # seed compares equal to the frozen int, and a str subclass compares
+    # equal to the schema.
+    with pytest.raises(ValueError, match="schema or frozen seed"):
+        validate_result(dataclasses.replace(result, seed=float(result.seed)))
+    with pytest.raises(ValueError, match="schema or frozen seed"):
+        validate_result(
+            dataclasses.replace(result, schema=type("Schema", (str,), {})(result.schema))
+        )
 
 
 def test_validator_replays_reported_metrics() -> None:
