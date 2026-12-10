@@ -86,32 +86,32 @@ def _phase_program(condition: str) -> tuple[PhaseWindowRecord, ...]:
     parameters: dict[int, dict[str, float]] = {}
     if condition == CONDITION_PRIMARY:
         parameters = {
-            2: {"early_mse": 10.0, "tail_mse": 0.5},
-            3: {"early_mse": 12.0, "tail_mse": 0.7},
+            2: {"phase_mse": 2.0, "early_mse": 10.0, "tail_mse": 0.5},
+            3: {"phase_mse": 2.0, "early_mse": 12.0, "tail_mse": 0.7},
             4: {"early_mse": 1.0, "tail_mse": 0.5},
             5: {"early_mse": 1.5, "tail_mse": 0.6},
-            6: {"phase_mse": 8.0, "early_mse": 20.0, "tail_mse": 4.0},
-            7: {"asymptotic_mse": 0.05},
+            6: {"phase_mse": 8.0, "early_mse": 20.0, "tail_mse": 4.0, "asymptotic_mse": 4.0},
+            7: {"tail_mse": 0.05, "asymptotic_mse": 0.05},
             8: {"early_mse": 1.0, "tail_mse": 0.05},
         }
     elif condition == CONDITION_LEGACY:
         parameters = {
-            2: {"early_mse": 10.0, "tail_mse": 1.0},
-            3: {"early_mse": 12.0, "tail_mse": 2.0},
-            4: {"early_mse": 5.0, "tail_mse": 5.0},
-            5: {"early_mse": 6.0, "tail_mse": 5.0},
-            6: {"phase_mse": 80.0, "early_mse": 120.0, "tail_mse": 40.0},
+            2: {"phase_mse": 2.0, "early_mse": 10.0, "tail_mse": 1.0},
+            3: {"phase_mse": 2.0, "early_mse": 12.0, "tail_mse": 2.0},
+            4: {"phase_mse": 3.0, "early_mse": 5.0, "tail_mse": 5.0, "asymptotic_mse": 5.0},
+            5: {"phase_mse": 3.0, "early_mse": 6.0, "tail_mse": 5.0, "asymptotic_mse": 5.0},
+            6: {"phase_mse": 80.0, "early_mse": 120.0, "tail_mse": 40.0, "asymptotic_mse": 40.0},
             7: {"asymptotic_mse": 1.0},
-            8: {"early_mse": 5.0, "tail_mse": 10.0},
+            8: {"phase_mse": 6.0, "early_mse": 5.0, "tail_mse": 10.0, "asymptotic_mse": 10.0},
         }
     elif condition == CONDITION_NO_RETENTION:
         parameters = {
-            2: {"early_mse": 10.0, "tail_mse": 0.5},
-            3: {"early_mse": 12.0, "tail_mse": 0.8},
+            2: {"phase_mse": 2.0, "early_mse": 10.0, "tail_mse": 0.5},
+            3: {"phase_mse": 2.0, "early_mse": 12.0, "tail_mse": 0.8},
             4: {"early_mse": 2.0, "tail_mse": 1.0},
             5: {"early_mse": 2.0, "tail_mse": 1.0},
-            6: {"phase_mse": 10.0, "early_mse": 24.0, "tail_mse": 5.0},
-            7: {"asymptotic_mse": 0.08},
+            6: {"phase_mse": 10.0, "early_mse": 24.0, "tail_mse": 5.0, "asymptotic_mse": 5.0},
+            7: {"tail_mse": 0.08, "asymptotic_mse": 0.08},
             8: {"early_mse": 2.0, "tail_mse": 0.5},
         }
     else:
@@ -203,6 +203,7 @@ def _report_with_primary_phase_field(
     field: str,
     value: float,
     seeds: tuple[int, ...] = EVIDENCE_SEEDS,
+    additional_fields: dict[str, float] | None = None,
 ) -> ScaleRobustFeatureReport:
     report = synthetic_report()
     changed_records: list[ConditionSeedRecord] = []
@@ -213,7 +214,7 @@ def _report_with_primary_phase_field(
         phases = list(record.phases)
         phases[phase_index] = dataclasses.replace(
             phases[phase_index],
-            **{field: value},
+            **{field: value, **(additional_fields or {})},
         )
         changed_records.append(dataclasses.replace(record, phases=tuple(phases)))
     return dataclasses.replace(report, records=tuple(changed_records))
@@ -587,6 +588,45 @@ def test_synthetic_artifact_is_valid_and_accepted_under_frozen_contract(
     assert not any("retention" in name and "savings" in name for name in names)
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "error_fragment"),
+    [
+        # Phase 0 feeds no derived metric, so only the window-subset
+        # relations can catch these rehashed primitive records: the full
+        # phase sum cannot be zero while its windows are positive, the
+        # tail window is contained in the asymptotic window, and the
+        # disjoint early plus asymptotic windows fit inside the phase.
+        ("phase_squared_error_sum", 0.0, "early plus asymptotic"),
+        ("tail_squared_error_sum", 1e12, "tail_squared_error_sum exceeds"),
+        ("early_squared_error_sum", 1e12, "early plus asymptotic"),
+    ],
+)
+def test_validator_rejects_window_sums_outside_containing_windows(
+    accepted_artifact: dict[str, object],
+    field: str,
+    value: float,
+    error_fragment: str,
+):
+    artifact = copy.deepcopy(accepted_artifact)
+    scientific = artifact["scientific_payload"]
+    assert isinstance(scientific, dict)
+    seed_records = scientific["seed_records"]
+    assert isinstance(seed_records, list)
+    conditions = seed_records[0]["conditions"]
+    assert isinstance(conditions, dict)
+    condition = next(iter(conditions.values()))
+    assert isinstance(condition, dict)
+    phase_windows = condition["phase_windows"]
+    assert isinstance(phase_windows, list)
+    phase_windows[0][field] = value
+    _rehash(artifact)
+
+    validation = validate_evidence_artifact(artifact)
+    assert not validation.valid
+    assert not validation.accepted
+    assert any(error_fragment in error for error in validation.errors)
+
+
 def test_readiness_requires_empty_unset_list(monkeypatch: pytest.MonkeyPatch):
     thresholds = scale_robust_feature_artifact._threshold_payload()
     calibration = thresholds["calibration"]
@@ -652,6 +692,14 @@ def test_new_median_error_boundaries_fail_closed(
         phase_index=phase_index,
         field=field,
         value=value,
+        # Raising the phase-6 early sum past the phase sum would make the
+        # primitive record window-inconsistent; raise the containing phase
+        # sum with it so only the acceptance boundary is exercised.
+        additional_fields=(
+            {"phase_squared_error_sum": value + 4.0 * 1_500}
+            if phase_index == 6 and field == "early_squared_error_sum"
+            else None
+        ),
     )
     artifact = build_evidence_artifact(report)
     validation = validate_evidence_artifact(artifact)
@@ -685,6 +733,11 @@ def test_new_per_seed_scale_boundaries_fail_closed(
         field=field,
         value=value,
         seeds=(EVIDENCE_SEEDS[0],),
+        additional_fields=(
+            {"phase_squared_error_sum": value + 4.0 * 1_500}
+            if field == "early_squared_error_sum"
+            else None
+        ),
     )
     artifact = build_evidence_artifact(report)
     validation = validate_evidence_artifact(artifact)
