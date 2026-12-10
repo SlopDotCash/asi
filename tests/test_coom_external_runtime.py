@@ -270,6 +270,15 @@ def test_coom_receipt_validator_rejects_hostile_provider_payloads(
     with pytest.raises(ValueError, match="claims exceed"):
         smoke.validate_receipt(hostile)
     hostile = copy.deepcopy(receipt)
+    hostile["resource_receipt"]["elapsed_ns_telemetry_only"] = 604_800 * 1_000_000_000
+    smoke.validate_receipt(hostile)
+    for elapsed in (604_800 * 1_000_000_000 + 1, 10**30):
+        hostile = copy.deepcopy(receipt)
+        hostile["resource_receipt"]["elapsed_ns_telemetry_only"] = elapsed
+        with pytest.raises(ValueError, match="seven-day bound"):
+            smoke.validate_receipt(hostile)
+
+    hostile = copy.deepcopy(receipt)
     hostile["resource_receipt"]["environment_steps"] = True
     with pytest.raises(ValueError, match="resource receipt"):
         smoke.validate_receipt(hostile)
@@ -314,6 +323,18 @@ def test_coom_retained_receipt_loader_is_bounded_and_fail_closed(tmp_path: Path)
 
     receipt.write_text("NaN", encoding="utf-8")
     with pytest.raises(ValueError, match="non-finite"):
+        smoke.load_receipt(receipt)
+
+    receipt.write_text('{"overflow":1e999}', encoding="utf-8")
+    with pytest.raises(ValueError, match="must be finite"):
+        smoke.load_receipt(receipt)
+
+    receipt.write_text('{"overflow":1180591620717411303424}', encoding="utf-8")
+    with pytest.raises(ValueError, match="signed 64-bit"):
+        smoke.load_receipt(receipt)
+
+    receipt.write_text('{"overflow":-1180591620717411303424}', encoding="utf-8")
+    with pytest.raises(ValueError, match="signed 64-bit"):
         smoke.load_receipt(receipt)
 
     receipt.write_text('{"truncated":', encoding="utf-8")
