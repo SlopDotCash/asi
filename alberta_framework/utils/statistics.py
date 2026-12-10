@@ -1023,6 +1023,53 @@ def mann_whitney_comparison(
     )
 
 
+def _matched_pairs_rank_biserial(
+    values_a: NDArray[np.float64], values_b: NDArray[np.float64]
+) -> float:
+    """Bounded matched-pairs rank-biserial correlation from exact differences.
+
+    Zero differences are discarded, matching SciPy's default Wilcoxon
+    ``zero_method="wilcox"``; tied magnitudes share their average rank.
+    The result lies in [-1, 1], reaching an endpoint exactly when every
+    nonzero pair shifts the same way.
+    """
+    differences: list[Fraction] = []
+    for left, right in zip(values_a, values_b, strict=True):
+        exact_left = (
+            Fraction(int(left))
+            if values_a.dtype.kind in "iu"
+            else Fraction.from_float(float(left))
+        )
+        exact_right = (
+            Fraction(int(right))
+            if values_b.dtype.kind in "iu"
+            else Fraction.from_float(float(right))
+        )
+        if exact_left != exact_right:
+            differences.append(exact_left - exact_right)
+    if not differences:
+        return 0.0
+    ordered = sorted(differences, key=abs)
+    positive_rank = Fraction(0)
+    negative_rank = Fraction(0)
+    index = 0
+    while index < len(ordered):
+        end = index + 1
+        while end < len(ordered) and abs(ordered[end]) == abs(ordered[index]):
+            end += 1
+        # Ranks index+1 .. end, averaged over the tie group.
+        average_rank = Fraction(index + 1 + end, 2)
+        for difference in ordered[index:end]:
+            if difference > 0:
+                positive_rank += average_rank
+            else:
+                negative_rank += average_rank
+        index = end
+    return float(
+        (positive_rank - negative_rank) / (positive_rank + negative_rank)
+    )
+
+
 def wilcoxon_comparison(
     values_a: NDArray[np.float64] | list[float],
     values_b: NDArray[np.float64] | list[float],
@@ -1039,7 +1086,10 @@ def wilcoxon_comparison(
     used here: its denominator is zero for a perfectly consistent shift, and
     unlike the paired t statistic -- which is itself infinite for that input --
     a rank statistic stays finite, so an unbounded effect size beside it
-    cannot be exported by ``_preflight_significance_results``.
+    cannot be exported by ``_preflight_significance_results``. Pooled d has
+    the same failure when both groups are constant (or its ratio overflows
+    float64); only then does the bounded matched-pairs rank-biserial
+    correlation stand in, so the reported effect stays finite.
 
     Args:
         values_a: Values for first method
@@ -1123,6 +1173,8 @@ def wilcoxon_comparison(
         raise ImportError("scipy is required for Wilcoxon test. Install with: pip install scipy")
 
     effect = cohens_d(a, b)
+    if not math.isfinite(effect):
+        effect = _matched_pairs_rank_biserial(a, b)
 
     return SignificanceResult(
         test_name="Wilcoxon signed-rank",
