@@ -203,6 +203,36 @@ class TestSwiftTDInit:
         state = SwiftTD(meta_step_size=0.0).init(feature_dim=3)
         assert state.meta_step_size == 0.0
 
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("meta_step_size", 1e-50),
+            ("trace_decay", 1e-50),
+            ("trace_decay", 1.0 - 1e-10),
+            ("step_size_decay", 1.0 - 1e-10),
+            ("meta_step_size", np.float64(1e-50)),
+            ("step_size_decay", np.longdouble(1.0 - 1e-10)),
+        ],
+    )
+    def test_rejects_values_that_narrow_to_a_legal_endpoint(self, field, value):
+        # Exact 0.0/1.0 are legal endpoints, but a host value strictly
+        # inside the interval must not silently become that endpoint once
+        # narrowed to the float32 state scalar.
+        with pytest.raises(ValueError, match=field):
+            SwiftTD(**{field: value})
+
+    def test_exact_endpoints_and_adjacent_float32_values_remain_supported(self):
+        below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+        state = SwiftTD(
+            meta_step_size=0.0, trace_decay=below_one, step_size_decay=below_one
+        ).init(feature_dim=3)
+        assert state.meta_step_size == 0.0
+        assert state.trace_decay == np.float32(below_one)
+        assert state.step_size_decay == np.float32(below_one)
+        state = SwiftTD(trace_decay=1.0, step_size_decay=1.0).init(feature_dim=3)
+        assert state.trace_decay == 1.0
+        assert state.step_size_decay == 1.0
+
     def test_config_factory_rejects_nonfinite_swifttd_values(self):
         config = SwiftTD().to_config()
         config["initial_step_size"] = math.nan

@@ -304,6 +304,16 @@ def _require_finite_config_float(
         )
     except Exception as error:
         raise ValueError(message) from error
+    # Exact endpoints are legal, but a host value strictly inside the
+    # interval must not collapse onto one once narrowed to the float32
+    # state scalar: a positive meta/trace rate becoming 0 silently
+    # disables it, and a decay below one becoming 1 never decays, while
+    # to_config() still reports the host value.
+    narrowed = float(np.float32(concrete))
+    if minimum == 0.0 and minimum_inclusive and cast(Any, value) > 0 and narrowed == 0.0:
+        raise ValueError(message)
+    if maximum == 1.0 and cast(Any, value) < 1 and narrowed == 1.0:
+        raise ValueError(message)
     return concrete
 
 
@@ -313,9 +323,16 @@ def _require_positive_normal_config_float(
     if type(value) not in _SUPPORTED_CONFIG_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real scalar in its documented range")
     try:
-        return validated_float32_scalar(name, value, lower=_FLOAT32_MIN_NORMAL, upper=maximum)
+        concrete = validated_float32_scalar(
+            name, value, lower=_FLOAT32_MIN_NORMAL, upper=maximum
+        )
     except Exception as error:
         raise ValueError(f"{name} must be a finite real scalar in its documented range") from error
+    # As above: an exact 1.0 maximum is legal, but a host value below one
+    # must not narrow to float32 1.0 and silently stop decaying.
+    if maximum == 1.0 and cast(Any, value) < 1 and float(np.float32(concrete)) == 1.0:
+        raise ValueError(f"{name} must be a finite real scalar in its documented range")
+    return concrete
 
 
 @chex.dataclass(frozen=True)
