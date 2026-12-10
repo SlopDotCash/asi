@@ -813,6 +813,36 @@ def validate_result(value: object) -> DiagnosticResult:
             or any(count > expected_steps for count in receipt.replacements_by_layer)
         ):
             raise ValueError("diagnostic curve or exact resource receipt mismatch")
+        # The producer curves live on fixed lattices set by the frozen
+        # profile: accuracy is correct/examples_per_task, dead fraction is a
+        # count over the three hidden layers, and effective rank is
+        # exp(entropy) of the (examples_per_task, hidden_width) third hidden
+        # layer, so it is 0 for a zero layer and otherwise lies in
+        # [1, min(examples, width, live third-layer columns)].  A dead count
+        # above two layers' worth forces dead third-layer columns, which cap
+        # the live columns (and a fully dead network has rank exactly 0).
+        for accuracy in arm.task_accuracy:
+            scaled = accuracy * profile.examples_per_task
+            if not math.isclose(scaled, round(scaled), rel_tol=0.0, abs_tol=1e-9):
+                raise ValueError("task accuracy is off the frozen accuracy lattice")
+        total_units = 3 * profile.hidden_width
+        for dead, rank in zip(arm.dead_unit_fraction, arm.effective_rank, strict=True):
+            scaled_dead = dead * total_units
+            dead_count = round(scaled_dead)
+            if not math.isclose(scaled_dead, dead_count, rel_tol=0.0, abs_tol=1e-9):
+                raise ValueError("dead fraction is off the frozen dead-unit lattice")
+            if rank == 0.0:
+                # A zero third hidden layer is already a third of the units.
+                if dead_count < profile.hidden_width:
+                    raise ValueError("effective rank 0 requires a dead third layer")
+            else:
+                rank_cap = min(
+                    profile.examples_per_task,
+                    profile.hidden_width,
+                    total_units - dead_count,
+                )
+                if not 1.0 - 1e-9 <= rank <= rank_cap * (1.0 + 1e-9):
+                    raise ValueError("effective rank exceeds the frozen layer geometry")
     if (
         first.task_accuracy != mechanism_off.task_accuracy
         or first.task_loss != mechanism_off.task_loss
