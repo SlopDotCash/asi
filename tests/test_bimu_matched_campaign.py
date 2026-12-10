@@ -236,6 +236,25 @@ def test_shard_validator_rejects_forged_nested_receipts_and_hostile_trees(
     with pytest.raises(ValueError, match="identity"):
         campaign.validate_bimu_shard(forged)
 
+    for field in ("wall_clock_seconds", "process_cpu_seconds"):
+        forged = copy.deepcopy(shard)
+        forged["timing"][field] = campaign.MAX_TIMING_SECONDS + 1.0
+        _resign(forged)
+        with pytest.raises(ValueError, match="timing bound"):
+            campaign.validate_bimu_shard(forged)
+
+    forged = copy.deepcopy(shard)
+    forged["result"]["timing"]["wall_clock_seconds"] = 1e308
+    _resign(forged)
+    with pytest.raises(ValueError, match="timing bound"):
+        campaign.validate_bimu_shard(forged)
+
+    at_bound = copy.deepcopy(shard)
+    at_bound["timing"]["wall_clock_seconds"] = campaign.MAX_TIMING_SECONDS
+    at_bound["timing"]["process_cpu_seconds"] = campaign.MAX_TIMING_SECONDS
+    _resign(at_bound)
+    assert campaign.validate_bimu_shard(at_bound) == at_bound
+
     hostile: object = "leaf"
     for _ in range(campaign.MAX_JSON_DEPTH + 1):
         hostile = [hostile]
@@ -1017,6 +1036,12 @@ def test_strict_loader_rejects_duplicate_keys_and_oversized_input(tmp_path: Path
     long_key.write_text('{"' + "x" * (campaign.MAX_TEXT_BYTES + 1) + '":0}', encoding="utf-8")
     with pytest.raises(ValueError, match="keys|text"):
         campaign.load_json_strict(long_key, byte_ceiling=campaign.MAX_TEXT_BYTES + 32)
+
+    for encoding in ("utf-16", "utf-32", "utf-8-sig"):
+        encoded = tmp_path / f"{encoding}.json"
+        encoded.write_bytes('{"schema":"a"}'.encode(encoding))
+        with pytest.raises(ValueError, match="strict document"):
+            campaign.load_json_strict(encoded, byte_ceiling=1024)
 
     recursive = tmp_path / "recursive.json"
     recursive.write_text("[" * 2000 + "0" + "]" * 2000, encoding="ascii")

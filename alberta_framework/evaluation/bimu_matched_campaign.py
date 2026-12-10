@@ -65,6 +65,7 @@ MAX_TEXT_BYTES: Final = 4096
 MAX_PLAN_BYTES: Final = 2 * 1024 * 1024
 MAX_SHARD_BYTES: Final = 4 * 1024 * 1024
 MAX_AGGREGATE_BYTES: Final = 32 * 1024 * 1024
+MAX_TIMING_SECONDS: Final = 604_800.0
 REGISTERED_OUTPUT_ROOT: Final = Path(__file__).resolve().parents[2]
 
 _ARMS: Final = ("memory_off", "bimu")
@@ -246,8 +247,12 @@ def load_json_strict(path: Path, *, byte_ceiling: int) -> dict[str, object]:
     if before_identity != after_identity or len(raw) != after.st_size:
         _fail("JSON input changed while being read")
     try:
+        # Decode explicitly: json.loads on bytes silently auto-detects
+        # UTF-16/UTF-32 (and strips a UTF-8 BOM), so the same document
+        # could be admitted under several byte encodings even though every
+        # campaign artifact is published as UTF-8.
         value = json.loads(
-            raw,
+            raw.decode("utf-8"),
             object_pairs_hook=_json_object_pairs,
             parse_constant=lambda token: _fail(f"invalid JSON constant: {token}"),
         )
@@ -534,8 +539,13 @@ def run_bimu_shard(
 
 
 def _finite_nonnegative_float(value: object, label: str) -> float:
-    if type(value) is not float or not math.isfinite(value) or value < 0.0:
-        _fail(f"{label} must be one finite nonnegative float")
+    if (
+        type(value) is not float
+        or not math.isfinite(value)
+        or value < 0.0
+        or value > MAX_TIMING_SECONDS
+    ):
+        _fail(f"{label} must be one finite float within the seven-day timing bound")
     return value
 
 
@@ -643,6 +653,8 @@ def validate_bimu_shard(value: object) -> dict[str, object]:
         _fail("shard result does not match its arm/seed spec")
     if resolved["dataset_sha256"] != FROZEN_BIMU_MATCHED_PLAN.dataset_sha256:
         _fail("shard result dataset identity drifted")
+    result_timing = cast(dict[str, object], resolved["timing"])
+    _finite_nonnegative_float(result_timing["wall_clock_seconds"], "result wall timing")
     expected_initial, expected_schedule = _expected_fixed_identities(FROZEN_BIMU_MATCHED_PLAN, seed)
     if resolved["initial_state_sha256"] != expected_initial:
         _fail("shard initial-state identity drifted")
