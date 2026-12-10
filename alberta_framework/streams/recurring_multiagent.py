@@ -43,6 +43,7 @@ import jax.random as jr
 from jax import Array
 from jaxtyping import Bool, Float, Int, PRNGKeyArray
 
+from alberta_framework._strict_json import _exact_json_equal
 from alberta_framework.core._float32_scalars import validated_float32_scalar
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
@@ -1070,6 +1071,6 @@ def load_recurring_two_agent_checkpoint(
     world._require_state_contract(state)
     if not bool(jax.device_get(world.state_is_valid(state))):
         raise ValueError("restored recurring two-agent state is invalid")
-    if world.resource_budget.to_dict() != metadata.get("memory_accounting"):
+    if not _exact_json_equal(world.resource_budget.to_dict(), metadata.get("memory_accounting")):
         raise ValueError("recurring two-agent checkpoint resource contract does not match")
     return world, state

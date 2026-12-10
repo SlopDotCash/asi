@@ -1046,3 +1046,52 @@ def test_generator_resource_manager_preserves_finite_extreme_convex_baseline() -
     np.testing.assert_array_equal(result.advantages[:19], 0.0)
     np.testing.assert_array_equal(result.advantages[19], -10.0)
     assert float(manager.weights(result.state)[19]) < float(manager.weights(state)[19])
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_generator_exp3_centers_overflowed_importance_estimate_before_clipping(sign: float) -> None:
+    count = 4
+    manager = GeneratorMetaResourceManager(
+        policy_names=tuple(f"p{index}" for index in range(count)),
+        op_ids=tuple(range(count)),
+        parent_modes=(0,) * count,
+        replacement_multipliers=(1.0,) * count,
+        promotion_margin_multipliers=(1.0,) * count,
+        candidate_min_age_multipliers=(1.0,) * count,
+        imprint_scales=(0.0,) * count,
+        learning_rate=0.5,
+        discount=1.0,
+        exploration=0.0,
+        advantage_clip=2.75e38,
+        update_rule="exp3",
+    )
+    result = manager.update(
+        manager.init(),
+        jnp.asarray([0.0, sign * 1e38, 0.0, 0.0], dtype=jnp.float32),
+        selected_action=1,
+    )
+    assert bool(result.update_applied)
+    expected = sign * np.asarray([-1e38, 2.75e38, -1e38, -1e38], dtype=np.float32)
+    np.testing.assert_allclose(np.asarray(result.advantages), expected, rtol=1e-6)
+
+
+def test_hedge_regret_bound_avoids_intermediate_overflow_and_underflow() -> None:
+    finite_large = finite_candidate_hedge_regret_bound(
+        2,
+        1,
+        learning_rate=1e308,
+        loss_bound=2.0,
+    )
+    assert math.isclose(finite_large, 5e307, rel_tol=1e-12)
+
+    rate = math.ldexp(1.0, 1020)
+    first_term = math.log(2) / rate
+    second_term = math.ldexp(1.0, -1049)
+    expected = first_term + second_term
+    assert expected > first_term
+    assert finite_candidate_hedge_regret_bound(
+        2,
+        2**30,
+        learning_rate=rate,
+        loss_bound=math.ldexp(1.0, -1048),
+    ) == expected

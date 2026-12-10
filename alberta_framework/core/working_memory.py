@@ -568,22 +568,25 @@ class WorkingMemoryFeaturizer:
         fast_trace = traces[fast_index]
         raw_diff = value - fast_trace
         surprise = _root_mean_square(raw_diff)
-        temperature = jnp.asarray(self._config.gate_temperature, dtype=jnp.float32)
-        raw_logit = (surprise - threshold) / temperature
         half_diff = jnp.ldexp(value, -1) - jnp.ldexp(fast_trace, -1)
-        half_surprise = _root_mean_square(half_diff)
-        half_threshold = jnp.ldexp(threshold, -1)
-        half_delta = half_surprise - half_threshold
-        scaled_logit = jnp.where(
-            half_delta == 0.0,
-            jnp.asarray(0.0, dtype=jnp.float32),
-            2.0 * (half_delta / temperature),
-        )
+        half_delta = _root_mean_square(half_diff) - jnp.ldexp(threshold, -1)
         endpoints_finite = jnp.all(jnp.isfinite(value)) & jnp.all(
             jnp.isfinite(fast_trace)
         )
         use_scaled = endpoints_finite & (~jnp.all(jnp.isfinite(raw_diff)))
-        return jax.nn.sigmoid(jnp.where(use_scaled, scaled_logit, raw_logit))
+        margin = jnp.where(use_scaled, half_delta, surprise - threshold)
+
+        temperature = jnp.asarray(self._config.gate_temperature, dtype=jnp.float32)
+        quotient = margin / temperature
+        direct_logit = jnp.where(use_scaled, 2.0 * quotient, quotient)
+        # For huge temperatures, the float32 reciprocal can flush to zero.
+        temp_mant, temp_exp = jnp.frexp(temperature)
+        exponent_logit = jnp.ldexp(margin, use_scaled.astype(jnp.int32) - temp_exp) / temp_mant
+        use_exponent_div = temperature > jnp.asarray(
+            1.0 / _FLOAT32_MIN_NORMAL, dtype=jnp.float32
+        )
+        gate = jax.nn.sigmoid(jnp.where(use_exponent_div, exponent_logit, direct_logit))
+        return jnp.where(endpoints_finite, gate, 0.0)
 
     @staticmethod
     def _update_trace_bank(

@@ -195,6 +195,42 @@ class TestAdaGain:
         chex.assert_trees_all_equal(result.weight_delta, expected)
         chex.assert_trees_all_equal(result.new_state.gradient_trace, state.gradient_trace)
 
+    @pytest.mark.parametrize("compiled", [False, True])
+    @pytest.mark.parametrize("trace_field", ["gradient_trace", "bias_gradient_trace"])
+    @pytest.mark.parametrize("poison_value", [jnp.inf, -jnp.inf])
+    def test_zero_meta_config_does_not_relax_nonzero_persisted_meta_step_size(
+        self,
+        compiled: bool,
+        trace_field: str,
+        poison_value: float,
+    ) -> None:
+        """A nonzero persisted meta_step_size still consumes and validates traces."""
+        optimizer = AdaGain(
+            initial_step_size=0.05,
+            meta_step_size=0.0,
+            forgetting_rate=1.0,
+        )
+        poison = (
+            jnp.full(2, poison_value, dtype=jnp.float32)
+            if trace_field == "gradient_trace"
+            else jnp.asarray(poison_value, dtype=jnp.float32)
+        )
+        state = optimizer.init(feature_dim=2).replace(
+            meta_step_size=jnp.asarray(0.5, dtype=jnp.float32),
+            **{trace_field: poison},
+        )
+        update = jax.jit(optimizer.update) if compiled else optimizer.update
+        result = update(
+            state,
+            jnp.asarray(1.0, dtype=jnp.float32),
+            jnp.asarray([0.5, -0.25], dtype=jnp.float32),
+        )
+
+        assert not bool(result.update_applied)
+        chex.assert_trees_all_equal(result.new_state, state)
+        chex.assert_trees_all_equal(result.weight_delta, jnp.zeros(2, dtype=jnp.float32))
+        chex.assert_trees_all_equal(result.bias_delta, jnp.asarray(0.0, dtype=jnp.float32))
+
 
 # =============================================================================
 # Adam
@@ -928,3 +964,91 @@ def test_rmsprop_unrepresentable_weighted_square_still_rejected(compiled, value)
     assert not bool(result.update_applied)
     chex.assert_trees_all_equal(result.new_state, state)
     chex.assert_trees_all_equal(result.step, jnp.zeros(1, dtype=jnp.float32))
+
+
+class TestFloat64InputsUnderX64:
+    """Default-dtype caller inputs must not promote the float32 optimizer state.
+
+    Under ``JAX_ENABLE_X64=1`` the caller arrays used throughout this module
+    (``jnp.ones(n)``, ``jnp.array(1.0)``, NumPy observations) are float64. Mixed
+    with the float32 ``init``/``init_for_shape`` state they promoted the candidate
+    moments to float64 while the refused ``select_transaction`` branch returned the
+    float32 ``state``, so ``jnp.lax.cond`` raised instead of committing. The compute
+    entries pin float32, so an x64 run from default-dtype inputs is identical to the
+    default float32 run. In default mode the inputs are already float32 and this is a
+    no-op guard.
+    """
+
+    @staticmethod
+    def _float32(value: Any) -> Any:
+        return None if value is None else jnp.asarray(value, dtype=jnp.float32)
+
+    @staticmethod
+    def _assert_matches_float32_run(result: Any, expected: Any) -> None:
+        chex.assert_trees_all_equal_dtypes(result, expected)
+        for leaf in jax.tree.leaves(result):
+            if jnp.issubdtype(leaf.dtype, jnp.floating):
+                assert leaf.dtype == jnp.float32
+        chex.assert_trees_all_equal(result, expected)
+
+    @pytest.mark.parametrize("compiled", [False, True])
+    @pytest.mark.parametrize(
+        "make_optimizer",
+        [
+            pytest.param(lambda: AdaGain(), id="adagain"),
+            pytest.param(lambda: Adam(step_size=0.01), id="adam"),
+            pytest.param(lambda: RMSprop(step_size=0.01), id="rmsprop"),
+            pytest.param(lambda: NADALINE(step_size=0.01), id="nadaline"),
+        ],
+    )
+    def test_linear_update_from_float64_inputs_matches_float32_run(
+        self, make_optimizer: Any, compiled: bool
+    ) -> None:
+        optimizer = make_optimizer()
+        state = optimizer.init(4)
+        update = jax.jit(optimizer.update) if compiled else optimizer.update
+        observation = jnp.asarray([1.0, -2.0, 0.5, 4.0], dtype=jnp.float64)
+        error = jnp.asarray(1.0, dtype=jnp.float64)
+
+        expected = update(state, self._float32(error), self._float32(observation))
+        result = update(state, error, observation)
+
+        self._assert_matches_float32_run(result, expected)
+        assert bool(result.update_applied)
+
+    @pytest.mark.parametrize("compiled", [False, True])
+    @pytest.mark.parametrize(
+        "error_kind", ["gradient", "error_gradient", "error_gradient_decay"]
+    )
+    def test_adam_gradient_path_from_float64_inputs_matches_float32_run(
+        self, error_kind: str, compiled: bool
+    ) -> None:
+        weight_decay = 0.1 if error_kind == "error_gradient_decay" else 0.0
+        optimizer = Adam(step_size=0.01, weight_decay=weight_decay)
+        state = optimizer.init_for_shape((2, 2))
+        update = optimizer.update_from_gradient
+        if compiled:
+            update = jax.jit(update)
+        gradient = jnp.asarray([[1.0, -2.0], [0.5, 3.0]], dtype=jnp.float64)
+        error = None if error_kind == "gradient" else jnp.asarray(1.0, dtype=jnp.float64)
+        param = jnp.asarray([[0.5, -0.25], [1.0, 2.0]], dtype=jnp.float64) if weight_decay else None
+
+        expected = update(
+            state, self._float32(gradient), self._float32(error), self._float32(param)
+        )
+        result = update(state, gradient, error, param)
+
+        self._assert_matches_float32_run(result, expected)
+        step = result[0]
+        assert bool(jnp.all(jnp.isfinite(step))) and bool(jnp.any(step != 0))
+
+    def test_rmsprop_gradient_path_from_float64_inputs_commits(self) -> None:
+        optimizer = RMSprop(step_size=0.01)
+        state = optimizer.init_for_shape((3,))
+        step, new_state = optimizer.update_from_gradient(
+            state,
+            jnp.asarray([1.0, -2.0, 0.5], dtype=jnp.float64),
+            jnp.asarray(1.0, dtype=jnp.float64),
+        )
+        assert step.dtype == jnp.float32 and bool(jnp.any(step != 0))
+        chex.assert_trees_all_equal_dtypes(new_state, state)

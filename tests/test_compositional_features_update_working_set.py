@@ -107,7 +107,7 @@ def test_legal_compositional_init_and_update_identity_is_unchanged() -> None:
     ("n_features", "n_tasks", "candidate_count", "resource_contexts", "feature_dim"),
     [(4, 1, 0, 1, 1), (7, 3, 2, 4, 2)],
 )
-def test_update_working_set_formula_matches_every_returned_array(
+def test_update_working_set_formula_matches_traced_update_arrays(
     n_features: int,
     n_tasks: int,
     candidate_count: int,
@@ -121,17 +121,11 @@ def test_update_working_set_formula_matches_every_returned_array(
         generator_resource_contexts=resource_contexts,
     )
     state = learner.init(feature_dim, jr.key(0))
-    first_result = learner.update(
-        state,
-        jnp.zeros((feature_dim,), dtype=jnp.float32),
-        jnp.zeros((n_tasks,), dtype=jnp.float32),
-    )
-    source_state = first_result.state
-    result = learner.update(
-        source_state,
-        jnp.zeros((feature_dim,), dtype=jnp.float32),
-        jnp.zeros((n_tasks,), dtype=jnp.float32),
-    )
+    update = jax.jit(learner.update)
+    observation = jnp.zeros((feature_dim,), dtype=jnp.float32)
+    targets = jnp.zeros((n_tasks,), dtype=jnp.float32)
+    source_state = update(state, observation, targets).state
+    result = update(source_state, observation, targets)
     expected = _update_working_set_bytes(
         n_features,
         n_tasks,

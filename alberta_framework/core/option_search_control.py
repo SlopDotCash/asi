@@ -1171,7 +1171,7 @@ class OptionSearchControl:
             candidate_update_finite=update_finite_log,
             trace_isolation_preserved=trace_isolation_log,
             applied=applied_log,
-            applied_count=jnp.sum(applied_log.astype(jnp.int32)),
+            applied_count=jnp.sum(applied_log, dtype=jnp.int32),
         )
         return OptionSearchControlResult(
             state=final_state,

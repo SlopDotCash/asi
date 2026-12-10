@@ -191,8 +191,9 @@ def test_scan_terminated_contract_accepts_jit_tracers(continuous: bool) -> None:
 
 def test_discrete_scan_working_set_formula_has_exact_byte_boundary() -> None:
     # Two 56-byte carry trees plus a 912-byte reusable workspace, including
-    # the scalar prior-discount cursor in every named state buffer.
-    last_legal = (2**31 - 1 - 1_024) // 38
+    # the scalar prior-discount cursor in every named state buffer. The
+    # 39 bytes per step include the truncation flag.
+    last_legal = (2**31 - 1 - 1_024) // 39
     actor_critic_module._require_discrete_scan_resources(
         n_actions=1, feature_dim=1, num_steps=last_legal
     )
@@ -204,8 +205,9 @@ def test_discrete_scan_working_set_formula_has_exact_byte_boundary() -> None:
 
 def test_continuous_scan_working_set_formula_has_exact_byte_boundary() -> None:
     # Two 68-byte carry trees (Gaussian sample and discount cursor included)
-    # plus a 1040-byte reusable workspace.
-    last_legal = (2**31 - 1 - 1_176) // 42
+    # plus a 1040-byte reusable workspace. The 43 bytes per step include
+    # the truncation flag.
+    last_legal = (2**31 - 1 - 1_176) // 43
     actor_critic_module._require_continuous_scan_resources(
         action_dim=1, feature_dim=1, num_steps=last_legal
     )
@@ -218,8 +220,8 @@ def test_continuous_scan_working_set_formula_has_exact_byte_boundary() -> None:
 @pytest.mark.parametrize(
     ("continuous", "exact_bytes"),
     [
-        (False, 4_450),
-        (True, 5_182),
+        (False, 4_457),
+        (True, 5_189),
     ],
 )
 def test_scan_working_set_formula_covers_multidimensional_terms(
@@ -228,7 +230,7 @@ def test_scan_working_set_formula_covers_multidimensional_terms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # At action count 3, feature count 5, and horizon 7, these are the exact
-    # conservative-envelope byte totals, including both retained carry trees.
+    # conservative-envelope totals include both carry trees and seven flag bytes.
     monkeypatch.setattr(actor_critic_module, "_INT32_MAX", exact_bytes)
     if continuous:
         helper = actor_critic_module._require_continuous_scan_resources

@@ -512,6 +512,22 @@ class XDistShiftStream:
         """Return whether target noise is enabled."""
         return self._noise_in_target
 
+    def _draw_scales(self, key: Array) -> Array:
+        upper_exclusive = jnp.nextafter(
+            jnp.asarray(self._scale_max, dtype=jnp.float32),
+            jnp.asarray(self._scale_min, dtype=jnp.float32),
+        )
+        return jnp.minimum(
+            jr.uniform(
+                key,
+                (self._feature_dim,),
+                minval=self._scale_min,
+                maxval=self._scale_max,
+                dtype=jnp.float32,
+            ),
+            upper_exclusive,
+        )
+
     def init(self, key: Array) -> XDistShiftState:
         """Initialize stream state.
 
@@ -530,13 +546,7 @@ class XDistShiftStream:
         relevant_w = jr.normal(k_w, (self._num_relevant,), dtype=jnp.float32)
         weights = jnp.zeros(self._feature_dim, dtype=jnp.float32)
         weights = weights.at[: self._num_relevant].set(relevant_w)
-        initial_scales = jr.uniform(
-            k_scales,
-            (self._feature_dim,),
-            minval=self._scale_min,
-            maxval=self._scale_max,
-            dtype=jnp.float32,
-        )
+        initial_scales = self._draw_scales(k_scales)
         return XDistShiftState(
             key=key,
             true_weights=weights,
@@ -562,13 +572,7 @@ class XDistShiftStream:
         should_change = (state.step_count > 0) & (
             state.step_count % self._scale_change_interval == 0
         )
-        candidate_scales = jr.uniform(
-            k_scales,
-            (self._feature_dim,),
-            minval=self._scale_min,
-            maxval=self._scale_max,
-            dtype=jnp.float32,
-        )
+        candidate_scales = self._draw_scales(k_scales)
         new_scales = jnp.where(should_change, candidate_scales, state.current_scales)
 
         # Sample latent z ~ N(0, 1), then form x = s * z.

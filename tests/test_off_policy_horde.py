@@ -618,6 +618,52 @@ def test_zero_outgoing_discount_does_not_hide_required_poisoned_trace(
         _assert_learning_state_equal(result.state, state)
 
 
+def test_mixed_incoming_discounts_poisoned_zero_decay_trace_does_not_block() -> None:
+    """A poisoned trace on a zero-incoming-discount demon must not block the rest.
+
+    The checked-state finiteness gate zeroes a carried head trace only when
+    that demon's trace decays to zero. The decay is per demon, so with mixed
+    incoming discounts a poisoned trace on the zero-decay demon must not
+    reject the update for the demon whose trace is still consumed.
+    """
+    learner = _history_learner(n_demons=2)
+    first = _history_step(learner, _zeroed_history_state(learner), 0, [0.0, 0.0], [0.5, 0.0])
+    assert bool(first.update_applied)
+    np.testing.assert_array_equal(first.state.previous_discounts, [0.5, 0.0])
+    state = first.state.replace(
+        head_traces=(
+            first.state.head_traces[0],
+            (
+                jnp.full_like(first.state.head_traces[1][0], jnp.inf),
+                jnp.full_like(first.state.head_traces[1][1], jnp.inf),
+            ),
+        )
+    )
+    result = _history_step(learner, state, 1, [1.0, 1.0], [0.0, 0.0])
+    assert bool(result.update_applied)
+    for leaf in jax.tree.leaves(result.state.head_traces[1]):
+        chex.assert_tree_all_finite(leaf)
+
+
+def test_mixed_incoming_discounts_poisoned_consumed_trace_still_rejects() -> None:
+    """A poisoned trace on a demon whose trace is still consumed still rejects."""
+    learner = _history_learner(n_demons=2)
+    first = _history_step(learner, _zeroed_history_state(learner), 0, [0.0, 0.0], [0.5, 0.0])
+    assert bool(first.update_applied)
+    state = first.state.replace(
+        head_traces=(
+            (
+                jnp.full_like(first.state.head_traces[0][0], jnp.inf),
+                jnp.full_like(first.state.head_traces[0][1], jnp.inf),
+            ),
+            first.state.head_traces[1],
+        )
+    )
+    result = _history_step(learner, state, 1, [1.0, 1.0], [0.0, 0.0])
+    assert not bool(result.update_applied)
+    _assert_learning_state_equal(result.state, state)
+
+
 def test_pickle_and_public_scan_preserve_discount_history() -> None:
     learner = _history_learner()
     initial = _zeroed_history_state(learner)
@@ -1031,6 +1077,39 @@ def test_replacing_zero_grad_does_not_multiply_inf_trunk_trace() -> None:
         chex.assert_tree_all_finite(trace)
 
 
+def test_accumulating_inf_trunk_trace_does_not_block_update() -> None:
+    """Accumulating mode also rebuilds the trunk trace from the current gradient.
+
+    The carried trunk trace is never consumed in either trace mode (the
+    wrapped learner has gamma=lamda=0), so a poisoned carried trunk trace
+    must not fail the finiteness gate in accumulating mode either.
+    """
+    learner = OffPolicyHordeLearner(
+        _spec(gammas=(0.0, 0.0)),
+        hidden_sizes=(3,),
+        optimizer=LMS(step_size=0.01),
+        trace_mode=TraceMode.ACCUMULATING,
+        sparsity=0.0,
+    )
+    state = learner.init(2, jax.random.key(1))
+    state = state.replace(
+        trunk_traces=tuple(jnp.full_like(trace, jnp.inf) for trace in state.trunk_traces)
+    )
+    raw = jnp.asarray(0.0, dtype=jnp.float32) * jnp.asarray(jnp.inf, dtype=jnp.float32)
+    assert not bool(jnp.isfinite(raw))
+
+    result = learner.update_with_ratios(
+        state,
+        jnp.array([1.0, 0.0], dtype=jnp.float32),
+        jnp.array([0.5, -0.25], dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+        jnp.array([1.0, 1.0], dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    for trace in result.state.trunk_traces:
+        chex.assert_tree_all_finite(trace)
+
+
 def test_nonlinear_shared_gtd_horde_integer_validation() -> None:
     spec = _spec()
 
@@ -1253,3 +1332,46 @@ def test_off_policy_horde_ratio_clip_scalars_reject_booleans_and_nans() -> None:
     assert learner._ratio_clip == 2.0
     assert learner._trace_ratio_clip == 1.0
     assert learner._min_behavior_probability == 1e-6
+
+
+def test_float64_observation_keeps_float32_predictions_under_x64() -> None:
+    """A float64 observation must not widen the float32 predictions under x64."""
+
+    learner = OffPolicyHordeLearner(_spec(), hidden_sizes=(8,))
+    with jax.enable_x64():
+        state = learner.init(feature_dim=2, key=jax.random.key(271))
+        observation = jnp.array([0.25, -0.5], dtype=jnp.float32)
+        expected = learner.predict(state, observation)
+        actual = learner.predict(state, observation.astype(jnp.float64))
+
+    assert expected.dtype == jnp.float32
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    chex.assert_trees_all_close(actual, expected)
+
+
+def test_float64_caller_inputs_match_float32_inputs_under_x64() -> None:
+    """Float64 caller arrays must not promote the float32 learner state under x64.
+
+    Under ``jax_enable_x64`` un-coerced float64 observation, cumulant, and
+    next-observation arrays promote the head and trunk leaves inside the
+    committed transaction branch of ``update_with_ratios_and_discounts`` while
+    the refused branch returns the float32 ``state`` unchanged, so
+    ``jnp.lax.cond`` raises instead of either committing or refusing the step.
+    Pinning the caller arrays at the learner entry keeps every branch float32
+    and makes the step identical to the float32-input step.
+    """
+    float32_inputs = (
+        jnp.array([0.25, -0.5], dtype=jnp.float32),
+        jnp.array([1.0, 0.5], dtype=jnp.float32),
+        jnp.array([-0.75, 0.125], dtype=jnp.float32),
+        jnp.array([0.9, 0.8], dtype=jnp.float32),
+    )
+    learner = OffPolicyHordeLearner(_spec(), hidden_sizes=(8,))
+    with jax.enable_x64():
+        state = learner.init(feature_dim=2, key=jax.random.key(271))
+        expected = learner.update_with_ratios(state, *float32_inputs).state
+        float64_inputs = jax.tree.map(lambda leaf: leaf.astype(jnp.float64), float32_inputs)
+        actual = learner.update_with_ratios(state, *float64_inputs).state
+
+    chex.assert_trees_all_equal_dtypes(actual, expected)
+    chex.assert_trees_all_close(actual, expected)
