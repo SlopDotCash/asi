@@ -510,25 +510,37 @@ class RecurringFeatureVariantEvidence:
 
     @property
     def median_acquisition_recovery_steps(self) -> float:
-        """Median recovery length for first A/B/C occurrences."""
+        """Median recovery length for first A/B/C occurrences.
+
+        A ``None`` recovery is censored evidence -- the phase ended before
+        recovery -- so it enters the median as ``inf`` (the same fail-closed
+        treatment as a missing held-out NMSE head) instead of being dropped,
+        which would let a minority of fast recoveries hide a majority that
+        never recovered.
+        """
         values = [
-            recovery.acquisition_steps
+            math.inf
+            if recovery.acquisition_steps is None
+            else float(recovery.acquisition_steps)
             for seed in self.seeds
             for recovery in seed.task_recovery
-            if recovery.task in CRITICAL_TASKS and recovery.acquisition_steps is not None
+            if recovery.task in CRITICAL_TASKS
         ]
         return float(statistics.median(values)) if values else math.inf
 
     @property
     def median_recurrence_recovery_steps(self) -> float:
-        """Median recovery length over later A/B/C occurrences."""
+        """Median recovery length over later A/B/C occurrences.
+
+        Censored (``None``) recurrences enter as ``inf``; see
+        :attr:`median_acquisition_recovery_steps`.
+        """
         values = [
-            step
+            math.inf if step is None else float(step)
             for seed in self.seeds
             for recovery in seed.task_recovery
             if recovery.task in CRITICAL_TASKS
             for step in recovery.recurrence_steps
-            if step is not None
         ]
         return float(statistics.median(values)) if values else math.inf
 
