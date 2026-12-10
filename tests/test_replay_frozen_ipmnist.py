@@ -410,3 +410,30 @@ def test_context_attention_ignores_empty_slots_below_finite_similarity() -> None
         params, state, jnp.array([1.0, 0.0, 0.0, 0.0]), jnp.asarray(0), jr.key(5)
     )
     assert float(metrics[1]) < 1e-5
+
+
+def test_context_attention_concentrates_on_positive_infinite_similarity() -> None:
+    from alberta_framework.benchmarks.replay_frozen_ipmnist import replay_hyperparameters
+
+    params = init_mlp_params(jr.key(4), _config())
+    params = {name: jnp.zeros_like(value) for name, value in params.items()}
+    init, step = make_replay_context_learner(
+        replay_hyperparameters(replay_update=0.0, context=1.0)
+    )
+    state = init(params)
+    # Two stored examples: label 0 whose similarity to x overflows
+    # float32 to +inf (3e38 * 2 / sqrt(4)), and label 1 at similarity
+    # 0. The softmax limit puts all attention on the +inf slot, so the
+    # loss for y=0 is ~0; exp(+inf) / max(inf, 1) would be NaN instead.
+    examples = jnp.zeros_like(state.examples).at[0, 0].set(3e38)
+    labels = jnp.zeros_like(state.labels).at[1].set(1)
+    state = state.replace(
+        examples=examples,
+        labels=labels,
+        count=jnp.asarray(2, dtype=jnp.int32),
+    )
+    _, _, metrics = step(
+        params, state, jnp.array([2.0, 0.0, 0.0, 0.0]), jnp.asarray(0), jr.key(5)
+    )
+    assert bool(jnp.isfinite(metrics[1]))
+    assert float(metrics[1]) < 1e-5

@@ -161,10 +161,17 @@ def make_replay_context_learner(
         # similarity falls below it, silently disabling the context; the
         # peak is therefore taken over stored slots alone. An empty buffer
         # (or similarities that all overflowed to -inf) keeps zero
-        # attention instead of NaN.
+        # attention instead of NaN. A similarity that overflowed to +inf
+        # takes the softmax limit instead: all attention on the stored
+        # +inf slots equally, where exp(+inf) / max(inf, 1) would be NaN.
         peak = jnp.max(jnp.where(mask, similarity, -jnp.inf))
         safe_peak = jnp.where(jnp.isfinite(peak), peak, jnp.zeros_like(peak))
         weights = jnp.where(mask, jnp.exp(similarity - safe_peak), jnp.zeros_like(similarity))
+        weights = jnp.where(
+            peak == jnp.inf,
+            (mask & (similarity == jnp.inf)).astype(weights.dtype),
+            weights,
+        )
         attention = weights / jnp.maximum(jnp.sum(weights), 1.0)
         context_probability = attention @ jax.nn.one_hot(
             state.labels, base.shape[0], dtype=jnp.float32
