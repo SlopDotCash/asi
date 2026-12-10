@@ -38,6 +38,8 @@ import jax.random as jr
 import numpy as np
 from jax import Array
 
+from alberta_framework.core._float32_scalars import validated_float32_scalar
+
 PAPER_REVISION: Final = "arXiv:2605.30198v1"
 OFFICIAL_CODE_URL: Final = (
     "https://github.com/kellian-cottart/active-continual-learning-bayesianbinn"
@@ -136,6 +138,21 @@ def _finite_float(
     return resolved
 
 
+def _positive_float32_float(value: object, name: str) -> float:
+    """Validate an exact positive float that the float32 kernels can represent.
+
+    A host-finite positive that narrows to float32 infinity or zero must
+    fail closed here: downstream it would silently collapse Concrete
+    weights to zero (infinite temperature) or erase the scaled gradient
+    while the update transaction still reports ``valid=True`` (underflowed
+    likelihood/gradient multipliers).  The original host value is returned
+    unchanged so protocol payloads stay canonical.
+    """
+    resolved = _finite_float(value, name, positive=True)
+    validated_float32_scalar(name, resolved, positive=True)
+    return resolved
+
+
 def _stream_key(root: Array, domain: int, index: int = 0) -> Array:
     """Derive a domain-separated key from a semantic domain and local index."""
     return jr.fold_in(jr.fold_in(root, domain), index)
@@ -177,13 +194,13 @@ class BiMUConfig:
         _exact_positive_int(self.train_samples, "train_samples")
         _exact_positive_int(self.test_samples, "test_samples")
         _exact_positive_int(self.query_samples, "query_samples", minimum=2)
-        _finite_float(self.temperature, "temperature", positive=True)
-        _finite_float(self.likelihood_multiplier, "likelihood_multiplier", positive=True)
-        _finite_float(self.kl_multiplier, "kl_multiplier", positive=True)
-        _finite_float(self.alpha_max, "alpha_max", positive=True)
+        _positive_float32_float(self.temperature, "temperature")
+        _positive_float32_float(self.likelihood_multiplier, "likelihood_multiplier")
+        _positive_float32_float(self.kl_multiplier, "kl_multiplier")
+        _positive_float32_float(self.alpha_max, "alpha_max")
         if self.memory_window is not None:
             _exact_positive_int(self.memory_window, "memory_window")
-        _finite_float(self.gradient_scale, "gradient_scale", positive=True)
+        _positive_float32_float(self.gradient_scale, "gradient_scale")
         _finite_float(self.query_threshold, "query_threshold", lower=0.0, upper=1.0)
         if self.trainable_scalar_count > _MAX_VECTOR_ELEMENTS:
             raise ValueError("BiMU trainable state exceeds the development allocation bound")
@@ -316,7 +333,7 @@ def sample_binary_weights(natural_parameter: object, key: Array) -> Array:
 def concrete_binary_weights(natural_parameter: object, key: Array, *, temperature: float) -> Array:
     """Draw the paper's differentiable binary Concrete/Gumbel relaxation."""
     state = _floating_array(natural_parameter, name="natural_parameter")
-    _finite_float(temperature, "temperature", positive=True)
+    _positive_float32_float(temperature, "temperature")
     epsilon = jnp.asarray(1e-7, dtype=state.dtype)
     uniform = jr.uniform(key, state.shape, dtype=state.dtype)
     uniform = jnp.clip(uniform, epsilon, 1.0 - epsilon)
@@ -347,10 +364,10 @@ def bimu_update_transaction(
     prior = _floating_array(prior_natural_parameter, name="prior_natural_parameter")
     if state.shape != gradient.shape or state.shape != prior.shape:
         raise ValueError("state, gradient, and prior must have identical shapes")
-    _finite_float(alpha_max, "alpha_max", positive=True)
-    _finite_float(likelihood_multiplier, "likelihood_multiplier", positive=True)
-    _finite_float(kl_multiplier, "kl_multiplier", positive=True)
-    _finite_float(gradient_scale, "gradient_scale", positive=True)
+    _positive_float32_float(alpha_max, "alpha_max")
+    _positive_float32_float(likelihood_multiplier, "likelihood_multiplier")
+    _positive_float32_float(kl_multiplier, "kl_multiplier")
+    _positive_float32_float(gradient_scale, "gradient_scale")
     if memory_window is not None:
         _exact_positive_int(memory_window, "memory_window")
         if memory_window > _INT32_MAX:
@@ -1037,14 +1054,14 @@ def _payload_config(value: object) -> BiMUConfig:
         train_samples=_exact_positive_int(payload["train_samples"], "train_samples"),
         test_samples=_exact_positive_int(payload["test_samples"], "test_samples"),
         query_samples=_exact_positive_int(payload["query_samples"], "query_samples", minimum=2),
-        temperature=_finite_float(payload["temperature"], "temperature", positive=True),
-        likelihood_multiplier=_finite_float(
-            payload["likelihood_multiplier"], "likelihood_multiplier", positive=True
+        temperature=_positive_float32_float(payload["temperature"], "temperature"),
+        likelihood_multiplier=_positive_float32_float(
+            payload["likelihood_multiplier"], "likelihood_multiplier"
         ),
-        kl_multiplier=_finite_float(payload["kl_multiplier"], "kl_multiplier", positive=True),
-        alpha_max=_finite_float(payload["alpha_max"], "alpha_max", positive=True),
+        kl_multiplier=_positive_float32_float(payload["kl_multiplier"], "kl_multiplier"),
+        alpha_max=_positive_float32_float(payload["alpha_max"], "alpha_max"),
         memory_window=memory_window,
-        gradient_scale=_finite_float(payload["gradient_scale"], "gradient_scale", positive=True),
+        gradient_scale=_positive_float32_float(payload["gradient_scale"], "gradient_scale"),
         query_threshold=_finite_float(
             payload["query_threshold"], "query_threshold", lower=0.0, upper=1.0
         ),
