@@ -93,6 +93,19 @@ def _arm(
         accuracy = np.asarray(payload["per_task_accuracy"], dtype=np.float64)
         values.append(float(np.mean(accuracy)))
     ipmnist_screening_module._validate_screening_arm_contract(name, per_seed)
+    # Consistency within the arm is not identity: legacy v1 shards skip the
+    # registered base-learner/hyperparameter checks in load_shard, so an arm
+    # whose seeds all agree on unregistered values would otherwise be
+    # published under this arm's name. Apply the same registered-identity
+    # gate as the screening merge path.
+    registry = {
+        **ipmnist_screening_module.SCREENING_REGISTRY,
+        **ipmnist_screening_module._ARCHIVED_RLS_HEAD_REGISTRY,
+    }
+    ipmnist_screening_module._require_registered_base_learner(name, per_seed, registry)
+    ipmnist_screening_module._require_registered_hyperparameters(
+        name, per_seed, registry
+    )
     return {"per_seed": values, "mean": float(np.mean(values))}, reference_config
 
 

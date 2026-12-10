@@ -1122,6 +1122,58 @@ def test_rule_summary_rejects_hyperparameter_drift_within_an_arm(
         )
 
 
+def test_rule_summary_rejects_consistent_unregistered_base_learner(
+    tmp_path: Path,
+) -> None:
+    screen = tmp_path / "screen"
+    for name in SCREEN_ARMS:
+        for seed in (0, 1):
+            _rule_shard(
+                screen / f"{name}_seed{seed}.json",
+                name=name,
+                seed=seed,
+                accuracy=0.8,
+            )
+    for seed in (0, 1):
+        path = screen / f"{SCREEN_ARMS[0]}_seed{seed}.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["base_learner"] = "some_other_learner"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="records base_learner"):
+        build_legacy_rule_discovery_summary(
+            screen,
+            tmp_path / "confirm",
+            seeds=(0, 1),
+        )
+
+
+def test_rule_summary_rejects_consistent_unregistered_hyperparameters(
+    tmp_path: Path,
+) -> None:
+    screen = tmp_path / "screen"
+    for name in SCREEN_ARMS:
+        for seed in (0, 1):
+            _rule_shard(
+                screen / f"{name}_seed{seed}.json",
+                name=name,
+                seed=seed,
+                accuracy=0.8,
+            )
+    for seed in (0, 1):
+        path = screen / f"{SCREEN_ARMS[0]}_seed{seed}.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["hyperparameters"]["step_size"] *= 2.0
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="records hyperparameters"):
+        build_legacy_rule_discovery_summary(
+            screen,
+            tmp_path / "confirm",
+            seeds=(0, 1),
+        )
+
+
 def test_rule_summary_rejects_shape_drift_within_an_arm(tmp_path: Path) -> None:
     screen = tmp_path / "screen"
     for name in SCREEN_ARMS:
