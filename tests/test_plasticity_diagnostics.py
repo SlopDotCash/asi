@@ -148,6 +148,42 @@ def test_exact_resource_receipts_and_validator_reject_forgery() -> None:
         validate_result(dataclasses.asdict(result))
 
 
+def test_validator_rejects_curves_outside_producer_geometry() -> None:
+    # contract-smoke: 4 examples/task, hidden width 8. Accuracy is a
+    # correct/4 ratio, dead fraction a count over the three hidden layers
+    # (3*8 units), and effective rank exp(entropy) of the (4, 8) third
+    # hidden layer: 0 for a zero layer, else in [1, min(4, 8)] and no more
+    # than the live third-layer columns the dead count leaves possible.
+    result = run_diagnostic(*_fixture(), seed=FROZEN_SEEDS[0])
+    candidate = result.arms[2]
+    assert candidate.dead_unit_fraction[0] < 1.0 / 3.0
+    assert all(rank > 0.0 for rank in candidate.effective_rank)
+    mutations: list[tuple[dict[str, tuple[float, ...]], str]] = [
+        ({"task_accuracy": (0.3, 0.3)}, "accuracy lattice"),
+        ({"dead_unit_fraction": (0.1, 0.1)}, "dead-unit lattice"),
+        ({"effective_rank": (999.0, 999.0)}, "effective rank"),
+        ({"effective_rank": (0.5, 0.5)}, "effective rank"),
+        # Rank 0 needs the whole third layer dead (dead >= 1/3); the
+        # candidate's dead fraction is below that. A fully dead network
+        # (dead = 1) conversely has rank exactly 0.
+        ({"effective_rank": (0.0, 0.0)}, "effective rank"),
+        ({"dead_unit_fraction": (1.0, 1.0)}, "effective rank"),
+        # 23 of 24 units dead leaves at most one live third-layer column,
+        # so rank 4 cannot occur even though it fits min(4, 8).
+        (
+            {"dead_unit_fraction": (23.0 / 24.0, 23.0 / 24.0), "effective_rank": (4.0, 4.0)},
+            "effective rank",
+        ),
+    ]
+    for mutation, message in mutations:
+        forged = dataclasses.replace(
+            result,
+            arms=(*result.arms[:2], dataclasses.replace(candidate, **mutation)),
+        )
+        with pytest.raises(ValueError, match=message):
+            validate_result(forged)
+
+
 def test_dead_unit_fraction_is_normalized_over_three_hidden_layers() -> None:
     profile = PROFILES["contract-smoke"]
     width = profile.hidden_width
