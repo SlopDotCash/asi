@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from alberta_framework.evaluation.recurring_ipmnist_retention import (
@@ -235,3 +237,54 @@ def test_recurring_ipmnist_retention_report_validation() -> None:
             sentinel_scores=(_make_dummy_sentinel_score(),),
             recurrence=_make_dummy_recurrence(),
         )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"online_mistakes": 1001},
+        {"online_mistakes": 0},
+        {"mean_pre_update_online_accuracy": 1.0},
+    ],
+)
+def test_phase_online_summary_rejects_inconsistent_derived_fields(
+    changes: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="online_mistakes|mean_pre_update_online_accuracy"):
+        dataclasses.replace(_make_dummy_phase_summary(), **changes)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"correct_count": 101},
+        {"correct_count": 0},
+        {"accuracy": 0.0},
+    ],
+)
+def test_sentinel_probe_score_rejects_inconsistent_derived_fields(
+    changes: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="correct_count|accuracy"):
+        dataclasses.replace(_make_dummy_sentinel_score(), **changes)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"revisit_exposure_index": 0},
+        {"peak_before_revisit_sentinel_accuracy": 0.5},
+        {"retention_change_from_acquisition": 999.0},
+        {"peak_to_revisit_forgetting": -5.0},
+        {"revisit_recovery": 999.0},
+        {"first_exposure_leading_mistakes": 201},
+        {"revisit_leading_mistakes": 0},
+        {"relearning_savings_mistakes": 999},
+        {"relearning_savings_accuracy": 999.0},
+    ],
+)
+def test_recurrence_metrics_reject_inconsistent_derived_fields(
+    changes: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError):
+        dataclasses.replace(_make_dummy_recurrence(), **changes)  # type: ignore[arg-type]
