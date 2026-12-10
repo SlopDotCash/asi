@@ -444,6 +444,18 @@ def test_cumulant_discovery_rejects_exact_nonzero_float32_underflow(field: str) 
         CumulantDiscovery(raw_dim=4, **{field: tiny})
 
 
+@pytest.mark.parametrize("field", ["replacement_rate", "gamma"])
+def test_cumulant_discovery_rejects_below_one_float32_endpoint(field: str) -> None:
+    # 1 - 1e-9 is below one on the host but narrows to float32 1.0, which
+    # would silently make replacement certain / the TD discount undiscounted.
+    with pytest.raises(ValueError, match="remain below 1"):
+        CumulantDiscovery(raw_dim=4, **{field: 1.0 - 1e-9})
+    # The exact endpoint and the largest float32 below it stay legal.
+    CumulantDiscovery(raw_dim=4, **{field: 1.0})
+    largest_below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    CumulantDiscovery(raw_dim=4, **{field: largest_below_one})
+
+
 def test_cumulant_discovery_resource_formula_matches_state() -> None:
     discovery = CumulantDiscovery(raw_dim=5, n_candidates=3)
     state = discovery.init(jr.key(0))
