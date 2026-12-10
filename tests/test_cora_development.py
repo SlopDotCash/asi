@@ -112,6 +112,23 @@ def test_validator_rejects_promotion_metric_and_resource_forgery() -> None:
         validate_result(dataclasses.replace(result, arms=(forged_resource, *result.arms[1:])))
     with pytest.raises(ValueError, match="exact CORADevelopmentResult"):
         validate_result(dataclasses.asdict(result))
+    # Equality aliases of the frozen identity are not the identity: a float
+    # seed/cycle count and float task targets compare equal to the frozen
+    # ints, and a str subclass compares equal to the schema.
+    with pytest.raises(ValueError, match="schema or frozen seed"):
+        validate_result(dataclasses.replace(result, seed=float(result.seed)))
+    with pytest.raises(ValueError, match="schema or frozen seed"):
+        validate_result(
+            dataclasses.replace(result, schema=type("Schema", (str,), {})(result.schema))
+        )
+    with pytest.raises(ValueError, match="task sequence"):
+        validate_result(dataclasses.replace(result, cycles=float(result.cycles)))
+    with pytest.raises(ValueError, match="task sequence"):
+        validate_result(
+            dataclasses.replace(
+                result, task_targets=tuple(float(target) for target in result.task_targets)
+            )
+        )
 
 
 @pytest.mark.parametrize("seed", [True, -1, 0, FROZEN_SEEDS[-1] + 1])

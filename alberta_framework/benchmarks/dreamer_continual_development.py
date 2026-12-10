@@ -145,7 +145,12 @@ class DevelopmentResult:
     dreamer_parity_claimed: bool = False
 
     def __post_init__(self) -> None:
-        if self.schema != SCHEMA or self.seed not in FROZEN_SEEDS:
+        if (
+            type(self.schema) is not str
+            or self.schema != SCHEMA
+            or type(self.seed) is not int
+            or self.seed not in FROZEN_SEEDS
+        ):
             raise ValueError("schema or frozen seed mismatch")
         _exact_int(self.steps_per_task, "steps_per_task", 1, MAX_STEPS_PER_TASK)
         _exact_int(self.replay_capacity, "replay_capacity", 1, 64)
