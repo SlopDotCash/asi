@@ -188,6 +188,34 @@ class TestResultContract:
                         result, arms=(*result.arms[:index], forged, *result.arms[index + 1 :])
                     )
 
+    @pytest.mark.parametrize(
+        ("field", "value", "message"),
+        [
+            # contract-smoke: 4 examples/task, hidden width 8. Accuracy is a
+            # correct/4 ratio, dead fraction a count over the two hidden
+            # layers (2*8 units), and effective rank exp(entropy) of the
+            # (4, 8) second hidden layer: 0 for a zero layer, else in
+            # [1, min(4, 8)].
+            ("task_accuracy", (0.3, 0.3), "accuracy lattice"),
+            ("dead_unit_fraction", (0.1, 0.1), "dead-unit lattice"),
+            ("effective_rank", (999.0, 999.0), "effective rank"),
+            ("effective_rank", (0.5, 0.5), "effective rank"),
+            # A zero second hidden layer (rank 0) already contributes half
+            # the dead units; a fully dead pair of layers has rank 0.
+            ("effective_rank", (0.0, 0.0), "effective rank"),
+            ("dead_unit_fraction", (1.0, 1.0), "effective rank"),
+        ],
+    )
+    def test_result_rejects_curves_outside_producer_geometry(
+        self, field: str, value: tuple[float, ...], message: str
+    ) -> None:
+        images, labels = _fixture()
+        result = run_comparator(images, labels)
+        forged = dataclasses.replace(result.arms[0], **{field: value})
+
+        with pytest.raises(ValueError, match=message):
+            dataclasses.replace(result, arms=(forged, *result.arms[1:]))
+
     def test_arm_binds_mechanism_flag_to_roster(self) -> None:
         with pytest.raises(ValueError, match="mechanism flag"):
             LowCostArmResult(
