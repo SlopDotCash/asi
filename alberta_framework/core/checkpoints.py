@@ -381,6 +381,31 @@ def _require_json_safe_metadata(metadata: dict[str, Any]) -> None:
         if "maximum JSON nesting depth" not in str(exc):
             raise
         raise ValueError("checkpoint metadata exceeds the JSON nesting limit") from exc
+    # ``json.dumps`` coerces non-string object keys (``1`` becomes ``"1"``,
+    # ``True`` becomes ``"true"``), so nested mappings must meet the same exact-string
+    # key contract as the top level or distinct entries collapse on reload.
+    # The walk is iterative and visits each container once, so shared or
+    # cyclic structures cannot make it loop; cycles still fail in dumps.
+    pending: list[object] = [metadata]
+    visited: set[int] = set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            if id(value) in visited:
+                continue
+            visited.add(id(value))
+            for key, item in dict.items(value):
+                if type(key) is not str:
+                    raise ValueError(
+                        "checkpoint metadata keys must be exact strings "
+                        "at every nesting level"
+                    )
+                pending.append(item)
+        elif isinstance(value, (list, tuple)):
+            if id(value) in visited:
+                continue
+            visited.add(id(value))
+            pending.extend(value)
     try:
         serialized = json.dumps(metadata, allow_nan=False)
     except RecursionError as exc:
