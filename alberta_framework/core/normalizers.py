@@ -71,6 +71,27 @@ def _validated_finite_real(name: str, value: object) -> float:
     return number
 
 
+def _validated_float32_unit_rate(name: str, value: object) -> float:
+    """Validate a ``[0, 1]`` rate at both the host and float32 domains.
+
+    The stored float32 rate selects the estimator class: ``1.0`` is the
+    cumulative fail-stop (EMA) or static-after-first (streaming) estimator
+    and ``0.0`` discards all history, while an interior rate is a
+    bounded-recency estimator. An interior host rate that narrows to either
+    float32 endpoint would silently run a different estimator than the one
+    configured, so it is refused; the exact endpoints and interior rates
+    that stay interior once narrowed remain legal.
+    """
+    rate = _validated_finite_real(name, value)
+    if not 0.0 <= rate <= 1.0:
+        raise ValueError(f"{name} must be in [0, 1]")
+    if 0.0 < rate < 1.0 and float(np.float32(rate)) in (0.0, 1.0):
+        raise ValueError(
+            f"{name} must not be an interior rate that narrows to a float32 endpoint"
+        )
+    return rate
+
+
 NORMALIZER_STATE_SCHEMA = "alberta.normalizer-state.v2"
 WELFORD_ESTIMATOR_SCHEMA = "alberta.welford-cumulative-float32-fail-stop-at-2p24.v2"
 BOUNDED_RECENCY_ESTIMATOR_SEMANTICS = "bounded-recency"
@@ -556,10 +577,7 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
                 prior-regularized moments with no exponential forgetting.
         """
         super().__init__(epsilon=epsilon)
-        decay = _validated_finite_real("decay", decay)
-        if not 0.0 <= decay <= 1.0:
-            raise ValueError("decay must be in [0, 1]")
-        self._decay = decay
+        self._decay = _validated_float32_unit_rate("decay", decay)
 
     def to_config(self) -> dict[str, Any]:
         """Serialize configuration to dict."""
@@ -864,10 +882,7 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
     def __init__(self, epsilon: float = 1e-5, momentum: float = 0.99):
         """Initialize the streaming BatchNorm-style normalizer."""
         super().__init__(epsilon=epsilon)
-        momentum = _validated_finite_real("momentum", momentum)
-        if not 0.0 <= momentum <= 1.0:
-            raise ValueError("momentum must be in [0, 1]")
-        self._momentum = momentum
+        self._momentum = _validated_float32_unit_rate("momentum", momentum)
 
     def to_config(self) -> dict[str, Any]:
         """Serialize configuration to dict."""
