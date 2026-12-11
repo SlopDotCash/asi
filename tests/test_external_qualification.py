@@ -214,3 +214,16 @@ def test_plan_revalidates_forged_nested_revision() -> None:
     object.__setattr__(revision, "commit", "invalid-\ud800")
     with pytest.raises(ValueError, match="valid Unicode"):
         ExternalQualificationPlan(1, "lane", ("paper",), (revision,), ("gate",))
+
+
+def test_plan_counts_issue_digits_in_aggregate_byte_limit() -> None:
+    # The issue number is the only plan field whose serialized size was not
+    # charged against the aggregate byte limit: a 9001-digit issue alone
+    # exceeds the 8192-byte budget yet was accepted.
+    with pytest.raises(ValueError, match="aggregate UTF-8 byte limit"):
+        ExternalQualificationPlan(10**9000, "lane", ("paper",), (), ("gate",))
+    with pytest.raises(ValueError, match="aggregate UTF-8 byte limit"):
+        ExternalQualificationPlan(10**100000, "lane", ("paper",), (), ("gate",))
+    # Digits that fit inside the budget remain accepted.
+    plan = ExternalQualificationPlan(10**100, "lane", ("paper",), (), ("gate",))
+    assert plan.issue == 10**100
