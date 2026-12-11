@@ -16,7 +16,10 @@ def real_number(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a real number")
-    return float(cast("int | float", value))
+    try:
+        return float(cast("int | float", value))
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a real number") from exc
 
 
 def finite_real(name: str, value: object) -> float:
@@ -25,7 +28,10 @@ def finite_real(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a finite real number")
-    numeric = float(cast("int | float", value))
+    try:
+        numeric = float(cast("int | float", value))
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite real number") from exc
     if not math.isfinite(numeric):
         raise ValueError(f"{name} must be a finite real number")
     return numeric
@@ -45,10 +51,18 @@ def validate_interval_bounds(
 ) -> None:
     """Validate ordering and the open-unit confidence domain."""
 
+    lower = finite_real("lower", lower)
+    upper = finite_real("upper", upper)
+    confidence_level = finite_real("confidence_level", confidence_level)
     if lower > upper:
         raise ValueError("lower must not exceed upper")
     if not 0.0 < confidence_level < 1.0:
         raise ValueError("confidence_level must lie in (0, 1)")
 
 
-__all__ = ["finite_real", "nonnegative_finite_real", "validate_interval_bounds"]
+__all__ = [
+    "finite_real",
+    "nonnegative_finite_real",
+    "real_number",
+    "validate_interval_bounds",
+]
