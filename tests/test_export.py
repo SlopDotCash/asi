@@ -567,6 +567,25 @@ def test_atomic_publish_failure_preserves_destination_and_removes_temporary_file
     assert list(tmp_path.iterdir()) == [path]
 
 
+@pytest.mark.parametrize("stem", ["a" * 236, "é" * 118])
+def test_export_publishes_to_a_long_valid_filename(stem: str, tmp_path: Path) -> None:
+    # Both stems make a 240-byte destination name: valid under a 255-byte
+    # component limit, but too long once the staging suffix is appended.
+    try:
+        name_max = os.pathconf(tmp_path, "PC_NAME_MAX")
+    except (OSError, ValueError):
+        name_max = 255
+    if name_max < 240:
+        pytest.skip(f"filesystem component limit {name_max} is below 240 bytes")
+    path = tmp_path / f"{stem}.csv"
+    assert len(path.name.encode("utf-8")) == 240
+
+    export_to_csv({"candidate": _constant_result("candidate")}, path)
+
+    assert "candidate" in path.read_text(encoding="utf-8")
+    assert list(tmp_path.iterdir()) == [path]
+
+
 @pytest.mark.parametrize("field", ["mean", "std"])
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
 def test_display_tables_reject_nonfinite_summaries(field: str, value: float) -> None:
