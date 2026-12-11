@@ -543,6 +543,52 @@ def _finite_vector(value: object, *, name: str) -> np.ndarray[Any, np.dtype[np.f
     return array
 
 
+def _accuracy_vector(value: object, *, name: str) -> np.ndarray[Any, Any]:
+    vector = _finite_vector(value, name=name)
+    if vector.size == 0 or not bool(np.all((0.0 <= vector) & (vector <= 1.0))):
+        raise ValueError(f"{name} must be a non-empty accuracy vector in [0, 1]")
+    return vector
+
+
+def _validate_confirm_reference(
+    reference: dict[str, Any], *, path: Path, n_values: int
+) -> None:
+    """Bind one confirmation shard to the sigma0 producer identity.
+
+    Only the seed and the accuracy vector were checked before, so a bare
+    ``{"seed": ..., "per_task_accuracy": [...]}`` file -- or a shard from a
+    different arm, mechanism, or protocol -- could serve as the confirmation
+    reference for the full sigma0 ceiling run.  Fields the historical v1
+    shards always carry are required; identity fields that only some shards
+    record must agree with the producer when present.
+    """
+    if reference.get("schema") not in (
+        "alberta.ipmnist_screening.shard.v1",
+        "alberta.ipmnist_screening.shard.v2",
+    ):
+        raise ValueError(f"{path} has an unsupported screening shard schema")
+    config = reference.get("config")
+    if type(config) is not dict:
+        raise ValueError(f"{path} lacks a valid config")
+    if type(config.get("n_tasks")) is not int or config["n_tasks"] != n_values:
+        raise ValueError(f"{path} config n_tasks disagrees with per_task_accuracy")
+    if config.get("task_length") != 5_000:
+        raise ValueError(f"{path} config task_length must equal 5000")
+    if reference.get("config_name", "sigma0_ndecay099") != "sigma0_ndecay099":
+        raise ValueError(f"{path} config_name does not identify the sigma0 arm")
+    if reference.get("base_learner", "upgd_w") != "upgd_w":
+        raise ValueError(f"{path} base_learner does not identify the sigma0 arm")
+    if reference.get("noise_mode", "step") != "step":
+        raise ValueError(f"{path} noise_mode must be 'step' for the sigma0 arm")
+    policy = reference.get("evidence_policy")
+    if policy is not None and policy != {
+        "development_only": True,
+        "evidence_class": "development_screening_diagnostic",
+        "scientific_promotion_allowed": False,
+    }:
+        raise ValueError(f"{path} violates the permanently nonpromoting policy")
+
+
 def validate_confirm_alignment(
     runs: Sequence[dict[str, Any]],
     confirm_dir: Path,
@@ -556,10 +602,31 @@ def validate_confirm_alignment(
     delta while rejecting a score-relevant disagreement; relative tolerance is
     deliberately zero so the gate does not widen with accuracy magnitude.
     """
+    if type(runs) not in (list, tuple) or not runs:
+        raise ValueError("confirm alignment requires a non-empty exact list of runs")
     per_seed: dict[str, Any] = {}
     maximum = 0.0
+    seen_seeds: set[int] = set()
     for run in runs:
-        seed = cast(int, run["seed"])
+        if type(run) is not dict:
+            raise ValueError("confirm alignment runs must be exact dictionaries")
+        seed = require_jax_seed(run.get("seed"), name="ceiling run seed")
+        if seed in seen_seeds:
+            raise ValueError(f"duplicate ceiling seed {seed} in confirm alignment")
+        seen_seeds.add(seed)
+        observed = _accuracy_vector(
+            run.get("per_task_accuracy"), name="per_task_accuracy"
+        )
+        for field, expected_value in (
+            ("tag", "full_sigma0_ndecay099"),
+            ("spec_name", "sigma0_ndecay099"),
+            ("perm_mode", "protocol"),
+            ("n_tasks", int(observed.size)),
+        ):
+            if field in run and run[field] != expected_value:
+                raise ValueError(
+                    f"ceiling run {field} does not identify the full sigma0 run"
+                )
         reference_path = confirm_dir / f"sigma0_ndecay099_seed{seed}.json"
         reference = _json_object(reference_path)
         reference_seed = require_jax_seed(
@@ -567,10 +634,14 @@ def validate_confirm_alignment(
         )
         if reference_seed != seed:
             raise ValueError(f"{reference_path} seed does not match ceiling seed {seed}")
+        expected = _accuracy_vector(
+            reference.get("per_task_accuracy"), name="reference"
+        )
+        _validate_confirm_reference(
+            reference, path=reference_path, n_values=int(expected.size)
+        )
         if input_paths is not None:
             input_paths.append(reference_path)
-        observed = _finite_vector(run["per_task_accuracy"], name="per_task_accuracy")
-        expected = _finite_vector(reference["per_task_accuracy"], name="reference")
         if observed.shape != expected.shape:
             raise ValueError(f"ceiling and confirm shapes differ for seed {seed}")
         max_delta = float(np.max(np.abs(observed - expected), initial=0.0))

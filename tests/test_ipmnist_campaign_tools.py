@@ -967,6 +967,124 @@ def test_confirm_alignment_requires_matching_canonical_reference_seed(
         )
 
 
+def _confirm_reference(tmp_path: Path, mutate: Any = None) -> Path:
+    confirm = tmp_path / "confirm"
+    path = confirm / "sigma0_ndecay099_seed0.json"
+    _shard(path, seed=0, accuracy=0.8)
+    if mutate is not None:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        mutate(payload)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    return confirm
+
+
+def test_confirm_alignment_rejects_matching_out_of_domain_vectors(
+    tmp_path: Path,
+) -> None:
+    confirm = _confirm_reference(
+        tmp_path, lambda payload: payload.update(per_task_accuracy=[2.0, 2.0])
+    )
+    with pytest.raises(ValueError):
+        validate_confirm_alignment(
+            [{"seed": 0, "per_task_accuracy": [2.0, 2.0]}], confirm
+        )
+
+
+def test_confirm_alignment_accepts_producer_shaped_reference(tmp_path: Path) -> None:
+    confirm = _confirm_reference(tmp_path)
+    result = validate_confirm_alignment(
+        [{"seed": 0, "per_task_accuracy": [0.8, 0.8]}], confirm
+    )
+    assert result["per_seed"] == {"0": {"n_values": 2, "max_abs_delta": 0.0}}
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        [],
+        [{"seed": True, "per_task_accuracy": [0.8, 0.8]}],
+        [{"seed": "/../../outside", "per_task_accuracy": [0.8, 0.8]}],
+        [
+            {"seed": 0, "per_task_accuracy": [0.8, 0.8]},
+            {"seed": 0, "per_task_accuracy": [0.8, 0.8]},
+        ],
+        [{"seed": 0, "per_task_accuracy": []}],
+        [{"seed": 0, "per_task_accuracy": [2.0, 2.0]}],
+        [{"seed": 0, "per_task_accuracy": [0.8, 0.8], "tag": "full_other"}],
+        [{"seed": 0, "per_task_accuracy": [0.8, 0.8], "spec_name": "other"}],
+        [{"seed": 0, "per_task_accuracy": [0.8, 0.8], "perm_mode": "same"}],
+        [{"seed": 0, "per_task_accuracy": [0.8, 0.8], "n_tasks": 3}],
+        [{"per_task_accuracy": [0.8, 0.8]}],
+        [{"seed": 0}],
+    ],
+    ids=[
+        "empty",
+        "bool-seed",
+        "traversal-seed",
+        "duplicate-seed",
+        "empty-vector",
+        "accuracy-above-one",
+        "tag-mismatch",
+        "spec-mismatch",
+        "perm-mode-mismatch",
+        "n-tasks-mismatch",
+        "missing-seed",
+        "missing-vector",
+    ],
+)
+def test_confirm_alignment_rejects_unbound_runs(
+    tmp_path: Path, runs: list[dict[str, Any]]
+) -> None:
+    confirm = _confirm_reference(tmp_path)
+    with pytest.raises(ValueError):
+        validate_confirm_alignment(runs, confirm)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda payload: payload.pop("schema"),
+        lambda payload: payload.update(schema="other"),
+        lambda payload: payload.pop("config"),
+        lambda payload: payload["config"].update(n_tasks=3),
+        lambda payload: payload["config"].update(task_length=10),
+        lambda payload: payload.update(config_name="other"),
+        lambda payload: payload.update(base_learner="adamw"),
+        lambda payload: payload.update(noise_mode="pool"),
+        lambda payload: payload.update(
+            evidence_policy={
+                "development_only": False,
+                "evidence_class": "scientific_evidence",
+                "scientific_promotion_allowed": True,
+            }
+        ),
+        lambda payload: payload.update(per_task_accuracy=[2.0, 2.0]),
+        lambda payload: payload.update(per_task_accuracy=[]),
+    ],
+    ids=[
+        "missing-schema",
+        "wrong-schema",
+        "missing-config",
+        "config-n-tasks",
+        "config-task-length",
+        "config-name",
+        "base-learner",
+        "noise-mode",
+        "promoting-policy",
+        "accuracy-above-one",
+        "empty-vector",
+    ],
+)
+def test_confirm_alignment_rejects_unbound_reference(
+    tmp_path: Path, mutate: Any
+) -> None:
+    confirm = _confirm_reference(tmp_path, mutate)
+    with pytest.raises(ValueError):
+        validate_confirm_alignment(
+            [{"seed": 0, "per_task_accuracy": [0.8, 0.8]}], confirm
+        )
+
+
 @pytest.mark.parametrize(
     "payload",
     [
