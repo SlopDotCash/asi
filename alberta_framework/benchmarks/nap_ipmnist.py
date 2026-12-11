@@ -610,8 +610,15 @@ def validate_result(value: object) -> NaPResult:
         + profile.hidden_width * profile.hidden_width
         + profile.hidden_width * N_CLASSES
     )
-    initial_state = _init_state(jr.key(0, impl="threefry2x32"), profile.hidden_width)
+    # Every arm starts from the same seeded initialization: the producer splits
+    # the frozen seed once and derives its initial state from the second key.
+    _, init_key = jr.split(jr.key(value.seed, impl="threefry2x32"))
+    initial_state = _init_state(init_key, profile.hidden_width)
     expected_state_bytes = sum(np.asarray(leaf).nbytes for leaf in jax.tree.leaves(initial_state))
+    expected_initial_norms = (
+        float(jnp.linalg.norm(initial_state.w1)),
+        float(jnp.linalg.norm(initial_state.w2)),
+    )
     for arm in value.arms:
         if type(arm) is not NaPArmResult or type(arm.receipt) is not NaPReceipt:
             raise ValueError("arms and receipts must have exact types")
@@ -651,6 +658,52 @@ def validate_result(value: object) -> NaPResult:
             for name, expected_value in expected.items()
         ):
             raise ValueError("NaP curve or exact resource receipt mismatch")
+        if any(
+            not math.isclose(initial, expected, rel_tol=2e-6, abs_tol=2e-6)
+            for initial, expected in zip(
+                arm.initial_hidden_norms, expected_initial_norms, strict=True
+            )
+        ):
+            raise ValueError("NaP initial hidden norms drifted from the seeded initialization")
+        # Bind each task curve to the geometry of the values the producer can
+        # emit.  Accuracy and loss average the same pre-update logits: a wrong
+        # step has a rival class at least as probable as the label, so its
+        # cross-entropy is at least log(2), while a correct step puts at least
+        # 1 / N_CLASSES on the label, capping a perfect task at log(N_CLASSES).
+        # Dead units are an exact count over both hidden layers, and the
+        # effective rank of the second hidden layer is either zero (that whole
+        # layer dead, so at least half of all units are dead) or exp(entropy)
+        # over at most min(examples, alive second-layer units) singular values.
+        for accuracy, loss, dead, rank in zip(
+            arm.task_accuracy,
+            arm.task_loss,
+            arm.dead_unit_fraction,
+            arm.effective_rank,
+            strict=True,
+        ):
+            correct = accuracy * profile.examples_per_task
+            dead_count = dead * 2 * profile.hidden_width
+            if not math.isclose(correct, round(correct), abs_tol=1e-9) or not math.isclose(
+                dead_count, round(dead_count), abs_tol=1e-9
+            ):
+                raise ValueError("NaP accuracy/dead-unit curves are off their count lattices")
+            slack = 1e-6 * max(1.0, loss)
+            if loss + slack < (1.0 - accuracy) * math.log(2.0) or (
+                round(correct) == profile.examples_per_task
+                and loss > math.log(N_CLASSES) + slack
+            ):
+                raise ValueError("NaP task loss is inconsistent with task accuracy geometry")
+            rank_cap = min(
+                profile.examples_per_task,
+                profile.hidden_width,
+                2 * profile.hidden_width * (1.0 - dead),
+            )
+            if (
+                (rank != 0.0 and rank < 1.0 - 1e-9)
+                or rank > rank_cap * (1.0 + 1e-9) + 1e-9
+                or (rank == 0.0 and dead < 0.5)
+            ):
+                raise ValueError("NaP effective rank is inconsistent with dead-unit geometry")
         if project and any(
             not math.isclose(final, initial, rel_tol=2e-6, abs_tol=2e-6)
             for initial, final in zip(
