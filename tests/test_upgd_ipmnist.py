@@ -1546,6 +1546,44 @@ def test_ipmnist_run_result_rejects_hostile_scalar_and_seed_containers() -> None
         _legal_ipmnist_run_result(seeds=(0, 0))
 
 
+def test_ipmnist_run_result_binds_accuracy_accounting() -> None:
+    """Headline/per-task accuracy must be the means of the executed steps."""
+    per_task = np.array([[0.25, 0.5]])
+    with pytest.raises(ValueError, match="average_online_accuracy must equal"):
+        _legal_ipmnist_run_result(
+            per_task_accuracy=per_task,
+            average_online_accuracy=np.array([0.99]),
+        )
+    debug = {
+        "initial_params": {"w1": np.zeros((1, TINY.input_dim, TINY.hidden1))},
+        "permutations": np.zeros((1, TINY.n_tasks, TINY.input_dim), dtype=np.int32),
+        "example_indices": np.zeros(
+            (1, TINY.n_tasks, TINY.task_length), dtype=np.int32
+        ),
+    }
+    with pytest.raises(ValueError, match="zero or one"):
+        _legal_ipmnist_run_result(
+            per_task_accuracy=np.full((1, TINY.n_tasks), 0.5),
+            average_online_accuracy=np.array([0.5]),
+            per_step_accuracy=np.full(
+                (1, TINY.n_tasks, TINY.task_length), 0.5
+            ),
+            **debug,
+        )
+    with pytest.raises(ValueError, match="per_task_accuracy must equal"):
+        _legal_ipmnist_run_result(
+            per_task_accuracy=per_task,
+            average_online_accuracy=np.array([0.375]),
+            per_step_accuracy=np.zeros((1, TINY.n_tasks, TINY.task_length)),
+            **debug,
+        )
+    legal = _legal_ipmnist_run_result(
+        per_task_accuracy=per_task,
+        average_online_accuracy=np.array([0.375]),
+    )
+    assert legal.average_online_accuracy[0] == pytest.approx(0.375)
+
+
 def test_zero_decay_recovers_utility_overflow_from_finite_updates() -> None:
     params = {"w": jnp.array([2.0, 1.0], dtype=jnp.float32)}
     state = LeanUPGDState(utility={"w": jnp.zeros(2)}, step=jnp.asarray(0, dtype=jnp.int32))
