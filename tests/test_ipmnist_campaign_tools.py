@@ -25,12 +25,14 @@ from alberta_framework.benchmarks.ipmnist_ceiling import (
     run_arm_per_step,
     run_batch_reference,
 )
+from alberta_framework.benchmarks.ipmnist_screening import screening_spec
 from alberta_framework.benchmarks.rule_discovery_summary import (
     CHAMPION,
     SCREEN_ARMS,
     build_legacy_rule_discovery_summary,
     build_rule_discovery_summary,
 )
+from alberta_framework.benchmarks.upgd_ipmnist import IPMNISTConfig
 
 pytestmark = pytest.mark.unit
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -760,6 +762,40 @@ def test_ceiling_confirm_alignment_rejects_delta_above_frozen_tolerance(
         validate_confirm_alignment([run], confirm)
 
 
+def _ceiling_provenance(
+    *, spec_name: str = "sigma0_ndecay099", seed: int = 0,
+    permutation_mode: str = "identity", n_tasks: int = 1,
+) -> dict[str, Any]:
+    """Producer-shaped ceiling provenance bound to one stationary run."""
+    spec = screening_spec(spec_name)
+    return {
+        "schema": "asi.ipmnist.ceiling_run_provenance.v1",
+        "runtime": {"python": "3.12"},
+        "sources": {"ceiling_runner": {"sha256": "0" * 64}},
+        "environment_specifications": {"pyproject.toml": {"sha256": "0" * 64}},
+        "dataset": {
+            "name": "mnist_784",
+            "version": 1,
+            "train_observations": {"sha256": "0" * 64},
+            "train_labels": {"sha256": "0" * 64},
+        },
+        "schedule": {
+            "derivation": "jr.split(root,3)[1]; per-task fold_in permutations/samples",
+            "permutations": {"sha256": "0" * 64},
+            "example_indices": {"sha256": "0" * 64},
+        },
+        "inputs": {
+            "spec_name": spec.name,
+            "base_learner": spec.base_learner,
+            "mechanism": spec.mechanism,
+            "hyperparameters": dict(sorted(spec.hyperparameters.items())),
+            "seed": seed,
+            "permutation_mode": permutation_mode,
+            "config": IPMNISTConfig(n_tasks=n_tasks).to_config(),
+        },
+    }
+
+
 def test_ceiling_publication_refuses_to_replace_existing_bytes(tmp_path: Path) -> None:
     per_step = np.ones((1, 5000), dtype=np.uint8)
     per_task = np.asarray([1.0], dtype=np.float64)
@@ -773,7 +809,7 @@ def test_ceiling_publication_refuses_to_replace_existing_bytes(tmp_path: Path) -
         per_step=per_step,
         per_task=per_task,
         wall_seconds=1.0,
-        provenance={"schema": "asi.ipmnist.ceiling_run_provenance.v1"},
+        provenance=_ceiling_provenance(),
     )
     before = artifact_path.read_bytes()
     with np.load(artifact_path, allow_pickle=False) as archive:
@@ -797,7 +833,7 @@ def test_ceiling_publication_refuses_to_replace_existing_bytes(tmp_path: Path) -
             per_step=per_step,
             per_task=per_task,
             wall_seconds=1.0,
-            provenance={"schema": "asi.ipmnist.ceiling_run_provenance.v1"},
+            provenance=_ceiling_provenance(),
         )
 
     assert artifact_path.read_bytes() == before
@@ -827,7 +863,7 @@ def test_ceiling_publisher_rejects_hostile_identity_and_scalar_contracts(
         "per_step": np.ones((1, 5000), dtype=np.uint8),
         "per_task": np.ones(1, dtype=np.float64),
         "wall_seconds": 1.0,
-        "provenance": {"schema": "asi.ipmnist.ceiling_run_provenance.v1"},
+        "provenance": _ceiling_provenance(),
     }
     arguments.update(override)
     with pytest.raises(ValueError):
@@ -859,10 +895,48 @@ def test_ceiling_publisher_rejects_invalid_accuracy_arrays(
             per_step=per_step,
             per_task=per_task,
             wall_seconds=1.0,
-            provenance={"schema": "asi.ipmnist.ceiling_run_provenance.v1"},
+            provenance=_ceiling_provenance(),
         )
     assert not (tmp_path / "out").exists()
 
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda prov: prov["inputs"].update(spec_name="other_spec"),
+        lambda prov: prov["inputs"].update(seed=999),
+        lambda prov: prov["inputs"].update(seed=True),
+        lambda prov: prov["inputs"].update(permutation_mode="protocol"),
+        lambda prov: prov["inputs"].update(base_learner="adamw"),
+        lambda prov: prov["inputs"].update(mechanism="other"),
+        lambda prov: prov["inputs"]["hyperparameters"].update(step_size=0.5),
+        lambda prov: prov["inputs"]["config"].update(n_tasks=200),
+        lambda prov: prov["inputs"]["config"].update(task_length=1),
+        lambda prov: prov.pop("inputs"),
+        lambda prov: prov.pop("schedule"),
+        lambda prov: prov["dataset"].update(name="other"),
+        lambda prov: prov.update(extra={}),
+    ],
+)
+def test_ceiling_publisher_rejects_provenance_describing_another_run(
+    tmp_path: Path, mutate: Any
+) -> None:
+    provenance = _ceiling_provenance()
+    mutate(provenance)
+    with pytest.raises(ValueError, match="provenance"):
+        _publish_run(
+            tmp_path / "out",
+            tag="stationary_sigma0_ndecay099",
+            spec_name="sigma0_ndecay099",
+            seed=0,
+            permutation_mode="identity",
+            n_tasks=1,
+            per_step=np.ones((1, 5000), dtype=np.uint8),
+            per_task=np.ones(1, dtype=np.float64),
+            wall_seconds=1.0,
+            provenance=provenance,
+        )
+    assert not (tmp_path / "out").exists()
 
 def _write_legacy_ceiling_run(
     root: Path,
@@ -944,7 +1018,7 @@ def test_ceiling_analyzer_rejects_tampered_maintained_metadata(
         "per_task_accuracy": [1.0],
         "mean_accuracy": 1.0,
         "wall_clock_seconds": 1.0,
-        "provenance": {"schema": "asi.ipmnist.ceiling_run_provenance.v1"},
+        "provenance": _ceiling_provenance(),
     }
     payload.update(override)
     np.savez_compressed(
