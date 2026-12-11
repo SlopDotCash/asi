@@ -1262,3 +1262,65 @@ def test_label_emnist_result_rejects_hostile_scalar_and_seed_containers() -> Non
         _legal_label_emnist_run_result(seeds=())
     with pytest.raises(ValueError, match="unique"):
         _legal_label_emnist_run_result(seeds=(0, 0))
+
+
+def _legal_debug_fields() -> dict[str, object]:
+    return {
+        "per_step_accuracy": np.zeros((1, TINY.n_tasks, TINY.task_length)),
+        "initial_params": {
+            "w1": np.zeros((1, TINY.input_dim, TINY.hidden1)),
+            "b1": np.zeros((1, TINY.hidden1)),
+            "w2": np.zeros((1, TINY.hidden1, TINY.hidden2)),
+            "b2": np.zeros((1, TINY.hidden2)),
+            "w3": np.zeros((1, TINY.hidden2, TINY.n_classes)),
+            "b3": np.zeros((1, TINY.n_classes)),
+        },
+        "label_permutations": np.broadcast_to(
+            np.arange(TINY.n_classes, dtype=np.int32), (1, TINY.n_tasks, TINY.n_classes)
+        ).copy(),
+        "example_indices": np.broadcast_to(
+            np.arange(TINY.task_length, dtype=np.int32),
+            (1, TINY.n_tasks, TINY.task_length),
+        ).copy(),
+    }
+
+
+def test_label_emnist_debug_fields_bind_to_producer_geometry() -> None:
+    legal = _legal_label_emnist_run_result(**_legal_debug_fields())
+    assert legal.label_permutations is not None
+
+    def mutated(**changes: object) -> dict[str, object]:
+        fields = _legal_debug_fields()
+        fields.update(changes)
+        return fields
+
+    bad_permutations = np.asarray(_legal_debug_fields()["label_permutations"]).copy()
+    bad_permutations[0, 0] = [0, 0, 0, 0, 99]
+    with pytest.raises(ValueError, match="label_permutations"):
+        _legal_label_emnist_run_result(**mutated(label_permutations=bad_permutations))
+
+    duplicate_examples = np.asarray(_legal_debug_fields()["example_indices"]).copy()
+    duplicate_examples[0, 0] = 0
+    with pytest.raises(ValueError, match="example_indices"):
+        _legal_label_emnist_run_result(**mutated(example_indices=duplicate_examples))
+
+    negative_examples = np.asarray(_legal_debug_fields()["example_indices"]).copy()
+    negative_examples[0, 0, 0] = -5
+    with pytest.raises(ValueError, match="example_indices"):
+        _legal_label_emnist_run_result(**mutated(example_indices=negative_examples))
+
+    with pytest.raises(ValueError, match="initial_params"):
+        _legal_label_emnist_run_result(
+            **mutated(initial_params={"anything": np.zeros((1, 7, 7))})
+        )
+    wrong_shape = dict(_legal_debug_fields()["initial_params"])  # type: ignore[arg-type]
+    wrong_shape["w1"] = np.zeros((1, TINY.hidden1, TINY.input_dim))
+    with pytest.raises(ValueError, match="initial_params"):
+        _legal_label_emnist_run_result(**mutated(initial_params=wrong_shape))
+
+    with pytest.raises(ValueError, match="per_step_accuracy"):
+        _legal_label_emnist_run_result(
+            **mutated(
+                per_step_accuracy=np.full((1, TINY.n_tasks, TINY.task_length), 2.0)
+            )
+        )
