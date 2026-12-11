@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import os
 import platform
+import stat
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -13,13 +15,61 @@ from typing import Any
 import numpy as np
 
 
+def _hash_stable_regular_file(
+    path: Path, *, follow_symlinks: bool
+) -> tuple[str, int]:
+    """Hash one regular file through a single descriptor, or fail closed.
+
+    The byte count and digest must describe the same snapshot: stat-then-hash
+    by path lets a file that grows, shrinks, or is replaced in between yield
+    an identity whose ``bytes`` and ``sha256`` describe different contents,
+    and opening a FIFO by path blocks forever.  ``O_NONBLOCK`` makes the
+    non-regular check reachable, and the descriptor is re-stated after the
+    read so any change during hashing is rejected instead of recorded.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    if not follow_symlinks:
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno is not None and exc.errno == getattr(os, "ELOOP", -1):
+            raise ValueError(
+                f"provenance input is not a regular file: {path}"
+            ) from exc
+        raise
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError(f"provenance input is not a regular file: {path}")
+        digest = hashlib.sha256()
+        total = 0
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+            total += len(chunk)
+        final = os.fstat(descriptor)
+        stable_fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+        if total != opened.st_size or any(
+            getattr(opened, field) != getattr(final, field)
+            for field in stable_fields
+        ):
+            raise ValueError(f"provenance input changed while being hashed: {path}")
+        # The recorded path must still name the hashed inode.
+        current = os.stat(path) if follow_symlinks else os.lstat(path)
+        if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+            raise ValueError(f"provenance input changed while being hashed: {path}")
+        return digest.hexdigest(), total
+    finally:
+        os.close(descriptor)
+
+
 def sha256_file(path: Path) -> str:
     """Hash one regular input file without loading it all at once."""
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return _hash_stable_regular_file(path, follow_symlinks=True)[0]
 
 
 def file_identity(path: Path, *, relative_to: Path | None = None) -> dict[str, Any]:
@@ -31,10 +81,11 @@ def file_identity(path: Path, *, relative_to: Path | None = None) -> dict[str, A
             name = str(resolved.relative_to(relative_to.resolve(strict=True)))
         except ValueError:
             pass
-    metadata = resolved.stat()
-    if not resolved.is_file():
-        raise ValueError(f"provenance input is not a regular file: {resolved}")
-    return {"path": name, "bytes": metadata.st_size, "sha256": sha256_file(resolved)}
+    # ``resolved`` has no symlink final component unless it was swapped after
+    # resolution; refusing to follow one keeps the recorded path bound to the
+    # hashed inode.
+    digest, total = _hash_stable_regular_file(resolved, follow_symlinks=False)
+    return {"path": name, "bytes": total, "sha256": digest}
 
 
 def input_file_identities(
