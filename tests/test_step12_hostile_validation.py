@@ -300,7 +300,7 @@ def test_smoke_record_requires_exact_config_and_agent_config_identities() -> Non
         "augmented_obs_shape": (1, 8),
         "cortex_td_errors_shape": (1,),
         "finite": True,
-        "agent_config": {},
+        "agent_config": Step12IAConfig().to_ia_config().to_config(),
     }
     with pytest.raises(TypeError, match="config must be an exact"):
         Step12SmokeResult(**{**legal, "config": object()})  # type: ignore[arg-type]
