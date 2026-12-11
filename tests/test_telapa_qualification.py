@@ -61,6 +61,33 @@ def test_latent_descriptor_is_jittable_and_deterministic() -> None:
     np.testing.assert_array_equal(eager, jnp.asarray([0.5, 0.5, 0.5, 0.5]))
 
 
+def test_latent_descriptor_rejects_unaligned_phase_streams() -> None:
+    observations = jnp.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=jnp.float32)
+    actions = jnp.asarray([1, 0], dtype=jnp.int32)
+    rewards = jnp.asarray([1.0, 0.0], dtype=jnp.float32)
+    # Each stream describes the same phase steps; a length or rank drift
+    # must not silently average a different set of steps per coordinate.
+    for bad_observations, bad_actions, bad_rewards in (
+        (observations, jnp.asarray([1, 0, 1], dtype=jnp.int32), rewards),
+        (observations, actions, jnp.asarray([1.0], dtype=jnp.float32)),
+        (jnp.ones((3, 2), dtype=jnp.float32), actions, rewards),
+        (observations, actions, jnp.ones((2, 3), dtype=jnp.float32)),
+        (observations[:, 0], actions, rewards),
+        (observations, actions[:, None], rewards),
+        (
+            jnp.zeros((0, 2), dtype=jnp.float32),
+            jnp.zeros((0,), dtype=jnp.int32),
+            jnp.zeros((0,), dtype=jnp.float32),
+        ),
+    ):
+        with pytest.raises(ValueError, match="one aligned phase"):
+            rollout_latent_descriptor(bad_observations, bad_actions, bad_rewards)
+    with pytest.raises(ValueError, match="one aligned phase"):
+        jax.jit(rollout_latent_descriptor)(
+            observations, jnp.asarray([1], dtype=jnp.int32), rewards
+        )
+
+
 def test_overflowing_reward_mean_stays_finite() -> None:
     observations = jnp.asarray([[0.0, 1.0], [1.0, 0.0]], dtype=jnp.float32)
     actions = jnp.asarray([0, 1], dtype=jnp.int32)

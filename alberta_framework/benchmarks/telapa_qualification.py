@@ -324,6 +324,20 @@ def rollout_latent_descriptor(
 ) -> Array:
     """Return a fixed behavioral descriptor from one phase of live experience."""
 
+    # Shapes are static under jit, so this binds the three streams to the
+    # same phase steps at trace time instead of averaging different step
+    # sets into different descriptor coordinates.
+    if (
+        observations.ndim != 2
+        or observations.shape[0] == 0
+        or observations.shape[1] == 0
+        or actions.shape != (observations.shape[0],)
+        or rewards.shape != (observations.shape[0],)
+    ):
+        raise ValueError(
+            "observations, actions, and rewards must describe one aligned phase: "
+            "(steps, observation_width), (steps,), and (steps,) with steps >= 1"
+        )
     return jnp.stack(
         (
             _finite_mean(observations[:, 0]),
