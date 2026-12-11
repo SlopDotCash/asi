@@ -202,3 +202,46 @@ def test_permuted_encoder_control_is_not_a_latent_relabeling() -> None:
             jnp.sort(jnp.asarray(transfer.encoder_bias)),  # type: ignore[attr-defined]
         )
     )
+
+
+@pytest.mark.parametrize(
+    "index, changes",
+    [
+        (0, {"return_sum": 999.0}),
+        (0, {"return_sum": -1.0}),
+        (0, {"return_sum": 2.5}),
+        (0, {"late_return_sum": 5.0}),
+        (0, {"return_sum": 0.0, "late_return_sum": 4.0}),
+        (0, {"return_sum": 8.0, "late_return_sum": 0.0}),
+        (0, {"mean_prediction_loss": None}),
+        (5, {"mean_prediction_loss": 1.0}),
+        (6, {"mean_prediction_loss": 0.0}),
+    ],
+)
+def test_return_and_loss_receipts_must_match_producer_geometry(
+    result: lane.JEPATransferResult,
+    index: int,
+    changes: dict[str, object],
+) -> None:
+    # Default SwitchingTwoStateMDP payoffs are exactly 0.0/1.0 per step, so
+    # the tiny protocol (8 steps, late window 4) only admits integer return
+    # counts, and only the five model arms report a prediction loss.
+    arms = list(result.arms)
+    with pytest.raises(ValueError):
+        arms[index] = dataclasses.replace(arms[index], **changes)
+        dataclasses.replace(result, arms=tuple(arms))
+
+
+def test_decision_off_return_must_reduce_to_mechanism_off(
+    result: lane.JEPATransferResult,
+) -> None:
+    decision_off, mechanism_off = result.arms[4], result.arms[5]
+    assert decision_off.return_sum == mechanism_off.return_sum
+    assert decision_off.late_return_sum == mechanism_off.late_return_sum
+    forged_value = 0.0 if mechanism_off.return_sum != 0.0 else 1.0
+    arms = list(result.arms)
+    arms[4] = dataclasses.replace(
+        decision_off, return_sum=forged_value, late_return_sum=forged_value
+    )
+    with pytest.raises(ValueError, match="reduce exactly"):
+        dataclasses.replace(result, arms=tuple(arms))
