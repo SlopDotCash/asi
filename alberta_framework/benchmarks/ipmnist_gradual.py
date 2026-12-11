@@ -40,6 +40,9 @@ _INT32_MAX = 2**31 - 1
 _MAX_ARRAY_ELEMENTS = 1_000_000
 _MAX_RESOURCE_BYTES = 256 * 1024 * 1024
 _MAX_RUN_STEPS = 1_000_000
+# build_schedule shuffles the full dataset once per task; cap that work so
+# receipt validation can recompute the schedule identity in bounded time.
+_MAX_SCHEDULE_SHUFFLE_ELEMENTS = 64_000_000
 _PRNG_IMPLEMENTATION = "threefry2x32"
 _PAIR_RESULT_SCHEMA = "asi.ipmnist.gradual-input-pair.result.v1"
 _ADAMW_IDENTITY = tuple(sorted(ADAMW_PROTOCOL_HYPERPARAMETERS.items()))
@@ -341,6 +344,26 @@ class GradualInputPairResult:
             if type(getattr(self, name)) is not int or getattr(self, name) != expected:
                 raise ValueError(f"{name} must equal {expected}")
 
+        if config.n_steps > _MAX_RUN_STEPS:
+            raise ValueError("run horizon exceeds the 1000000-step ceiling")
+        if expected_persistent_bytes > _MAX_RESOURCE_BYTES:
+            raise ValueError("complete persistent numeric state exceeds 256 MiB")
+        if config.n_tasks * dataset_rows > _MAX_SCHEDULE_SHUFFLE_ELEMENTS:
+            raise ValueError("schedule shuffle work exceeds its bounded domain")
+        # Both schedule digests are deterministic functions of the receipt's
+        # own seed, config, and dataset_rows (Threefry root split three
+        # ways, middle key driving build_schedule), so they are not free
+        # identity fields. The bounds above cap the recomputation.
+        expected_schedule, expected_order = _expected_schedule_sha256(
+            seed, config, dataset_rows
+        )
+        if self.schedule_sha256 != expected_schedule:
+            raise ValueError("schedule_sha256 does not bind the seed/config schedule")
+        if self.example_order_sha256 != expected_order:
+            raise ValueError(
+                "example_order_sha256 does not bind the seed/config example order"
+            )
+
         object.__setattr__(self, "seed", seed)
         object.__setattr__(self, "config", config)
         object.__setattr__(self, "transition_steps", width)
@@ -358,6 +381,25 @@ def _array_sha256(domain: bytes, *values: Array) -> str:
         digest.update(str(raw.shape).encode("ascii"))
         digest.update(raw.tobytes(order="C"))
     return f"sha256:{digest.hexdigest()}"
+
+
+def _expected_schedule_sha256(
+    seed: int, config: IPMNISTConfig, dataset_rows: int
+) -> tuple[str, str]:
+    """Recompute the deterministic schedule identities for one seed.
+
+    Mirrors the runner exactly: a Threefry root key for the seed, split
+    three ways, with the middle key driving ``build_schedule``.
+    """
+    root = jr.key(seed, impl=_PRNG_IMPLEMENTATION)
+    _, key_schedule, _ = jr.split(root, 3)
+    schedule = build_schedule(key_schedule, config, dataset_rows)
+    return (
+        _array_sha256(b"asi.ipmnist.gradual.permutations.v1\0", schedule.permutations),
+        _array_sha256(
+            b"asi.ipmnist.gradual.example-order.v1\0", schedule.example_indices
+        ),
+    )
 
 
 def _numeric_tree_bytes(value: object) -> int:
@@ -436,6 +478,8 @@ def run_gradual_input_pair(
     )
     if aggregate_persistent_bytes > _MAX_RESOURCE_BYTES:
         raise ValueError("aggregate persistent numeric allocation exceeds 256 MiB")
+    if checked_config.n_tasks * int(raw_x.shape[0]) > _MAX_SCHEDULE_SHUFFLE_ELEMENTS:
+        raise ValueError("schedule shuffle work exceeds its bounded domain")
     resolved_x, resolved_y = validated_ipmnist_data(
         cast(np.ndarray | Array, data_x),
         cast(np.ndarray | Array, data_y),

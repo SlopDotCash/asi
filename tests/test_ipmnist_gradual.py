@@ -322,3 +322,32 @@ def test_gradual_ipmnist_accepts_all_numpy_integer_families() -> None:
         dtype_type = np.dtype(code).type
         cfg = GradualTransitionConfig(mode="input_interpolation", transition_steps=dtype_type(10))
         assert cfg.transition_steps == 10
+
+
+def test_gradual_pair_result_binds_schedule_hashes_to_seed_and_config() -> None:
+    """Schedule identities are recomputed, not accepted as free hash fields."""
+    result = run_gradual_input_pair(
+        np.arange(8, dtype=np.float32).reshape(4, 2),
+        np.asarray([0, 1, 0, 1], dtype=np.int32),
+        learner_name="adamw_control",
+        seed=4,
+        config=IPMNISTConfig(
+            n_tasks=2, task_length=4, input_dim=2, hidden1=2, hidden2=2, n_classes=2
+        ),
+        transition_steps=2,
+    )
+    with pytest.raises(ValueError, match="schedule_sha256"):
+        replace(result, schedule_sha256="sha256:" + "0" * 64)
+    with pytest.raises(ValueError, match="example_order_sha256"):
+        replace(result, example_order_sha256="sha256:" + "f" * 64)
+    # A genuine digest pair for another seed is equally foreign here.
+    other = run_gradual_input_pair(
+        np.arange(8, dtype=np.float32).reshape(4, 2),
+        np.asarray([0, 1, 0, 1], dtype=np.int32),
+        learner_name="adamw_control",
+        seed=5,
+        config=result.config,
+        transition_steps=2,
+    )
+    with pytest.raises(ValueError, match="schedule_sha256"):
+        replace(result, schedule_sha256=other.schedule_sha256)
