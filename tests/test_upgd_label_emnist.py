@@ -1262,3 +1262,74 @@ def test_label_emnist_result_rejects_hostile_scalar_and_seed_containers() -> Non
         _legal_label_emnist_run_result(seeds=())
     with pytest.raises(ValueError, match="unique"):
         _legal_label_emnist_run_result(seeds=(0, 0))
+
+
+def test_label_emnist_emission_binds_hyperparameters_and_plan() -> None:
+    plan = build_plan_payload(TINY, [0, 1], DATASET_META)
+    legal_shard = _legal_label_emnist_run_result()
+    payload = partial_payload(legal_shard, plan["plan_sha256"])
+    assert payload["learner"] == "adamw"
+
+    # Shard emission must not publish records merge_partials then refuses:
+    # incomplete/unknown/out-of-domain hyperparameters, unknown learners,
+    # or a plan hash that is not a SHA-256 hex digest.
+    for overrides in (
+        {"hyperparameters": {}},
+        {"hyperparameters": {"step_size": 0.001}},
+        {"hyperparameters": {**ADAMW_PROTOCOL_HYPERPARAMETERS, "step_size": -1.0}},
+        {"hyperparameters": {**ADAMW_PROTOCOL_HYPERPARAMETERS, "bogus": 1.0}},
+        {"learner": "bogus_learner"},
+    ):
+        with pytest.raises(ValueError, match="hyperparameter|learner"):
+            partial_payload(
+                _legal_label_emnist_run_result(**overrides), plan["plan_sha256"]
+            )
+    with pytest.raises(ValueError, match="plan_sha256"):
+        partial_payload(legal_shard, "not-a-hash")
+
+    def two_seed_result(**overrides: object) -> LabelEMNISTRunResult:
+        fields: dict[str, object] = {
+            "seeds": (0, 1),
+            "per_task_accuracy": np.zeros((2, TINY.n_tasks)),
+            "per_task_loss": np.zeros((2, TINY.n_tasks)),
+            "per_task_plasticity": np.zeros((2, TINY.n_tasks)),
+            "average_online_accuracy": np.zeros((2,)),
+        }
+        fields.update(overrides)
+        return _legal_label_emnist_run_result(**fields)
+
+    coverage = {
+        "planned_shard_count": 4,
+        "merged_shard_count": 2,
+        "complete": False,
+        "missing_pairs": [["upgd_w", 0], ["upgd_w", 1]],
+    }
+    artifact = build_artifact(plan, {"adamw": two_seed_result()}, coverage)
+    assert artifact["plan_sha256"] == plan["plan_sha256"]
+    assert set(artifact["learners"]) == {"adamw"}
+
+    # The artifact stamps the plan hash, so its learners and coverage must
+    # be the planned ones, not arbitrary records under a borrowed hash.
+    for results, bad_coverage in (
+        ({"bogus_learner": two_seed_result(learner="bogus_learner")}, coverage),
+        ({"adamw": two_seed_result(seeds=(0, 99))}, coverage),
+        (
+            {
+                "adamw": two_seed_result(
+                    hyperparameters={
+                        **ADAMW_PROTOCOL_HYPERPARAMETERS,
+                        "step_size": 0.5,
+                    }
+                )
+            },
+            coverage,
+        ),
+        ({"adamw": two_seed_result()}, {**coverage, "complete": True}),
+        ({"adamw": two_seed_result()}, {**coverage, "merged_shard_count": 999}),
+    ):
+        with pytest.raises(ValueError, match="plan|coverage|learner|seed|hyperparameter"):
+            build_artifact(plan, results, bad_coverage)
+
+    forged_plan = {**plan, "plan_sha256": "f" * 64}
+    with pytest.raises(ValueError, match="plan_sha256"):
+        build_artifact(forged_plan, {"adamw": two_seed_result()}, coverage)

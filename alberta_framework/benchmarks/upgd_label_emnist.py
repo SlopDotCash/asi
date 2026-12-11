@@ -1310,10 +1310,33 @@ def load_plan(path: Path) -> dict[str, Any]:
     return payload
 
 
+def _require_resolved_hyperparameters(result: LabelEMNISTRunResult) -> None:
+    """Require emission records to carry the complete resolved arm.
+
+    ``run_label_emnist`` stores ``resolve_hyperparameters`` output and the
+    shard validator demands that complete, in-domain configuration, so
+    emission must not publish records its own merge path then refuses.
+    """
+    resolved = resolve_hyperparameters(result.learner, dict(result.hyperparameters))
+    if sorted(resolved) != sorted(result.hyperparameters) or any(
+        resolved[name].hex() != result.hyperparameters[name].hex() for name in resolved
+    ):
+        raise ValueError(
+            "hyperparameters must list the complete resolved learner configuration"
+        )
+
+
 def partial_payload(
     result: LabelEMNISTRunResult, plan_sha256: str
 ) -> dict[str, Any]:
     """Serialize one single-seed run shard bound to its plan hash."""
+    _require_resolved_hyperparameters(result)
+    if (
+        type(plan_sha256) is not str
+        or len(plan_sha256) != 64
+        or any(character not in "0123456789abcdef" for character in plan_sha256)
+    ):
+        raise ValueError("plan_sha256 must be a lowercase SHA-256 hex digest")
     seeds = require_unique_jax_seeds(result.seeds, name="result seeds")
     if len(seeds) != 1:
         raise ValueError("a v1 partial must contain exactly one seed")
@@ -1480,6 +1503,63 @@ def build_artifact(
     """Assemble the permanently nonpromoting merge artifact."""
     if not results:
         raise ValueError("at least one learner result is required")
+    # The artifact stamps the plan hash, so bind its contents to that plan:
+    # the hash must match the plan body, every learner result must be a
+    # planned arm (identity, hyperparameters, config, seeds), and coverage
+    # must be exactly the planned-minus-present accounting merge_partials
+    # produces, not arbitrary records under a borrowed hash.
+    body = plan.get("plan") if type(plan) is dict else None
+    if type(body) is not dict:
+        raise ValueError("plan must carry a plan body object")
+    try:
+        body_sha256 = canonical_json_sha256(body)
+    except (TypeError, ValueError) as error:
+        raise ValueError("plan body must be canonical JSON") from error
+    if plan.get("plan_sha256") != body_sha256:
+        raise ValueError("plan_sha256 does not match the plan body")
+    planned_learners = body.get("learner_ids")
+    planned_seeds = body.get("seed_ids")
+    planned_hyperparameters = body.get("hyperparameters")
+    planned_config = body.get("config")
+    if (
+        type(planned_learners) is not list
+        or type(planned_seeds) is not list
+        or type(planned_hyperparameters) is not dict
+        or type(planned_config) is not dict
+    ):
+        raise ValueError("plan body must list planned learners, seeds, and arms")
+    plan_config = {key: value for key, value in planned_config.items() if key != "n_steps"}
+    present_pairs: set[tuple[str, int]] = set()
+    for learner, result in results.items():
+        if learner != result.learner or learner not in planned_learners:
+            raise ValueError(f"learner '{learner}' is not a planned plan arm")
+        planned_hp = _validated_float_hyperparameters(
+            planned_hyperparameters.get(learner), learner, context="plan"
+        )
+        if sorted(planned_hp) != sorted(result.hyperparameters) or any(
+            planned_hp[name].hex() != result.hyperparameters[name].hex()
+            for name in planned_hp
+        ):
+            raise ValueError(f"hyperparameters for '{learner}' differ from the plan")
+        if result.config.to_config() != plan_config:
+            raise ValueError(f"config for '{learner}' differs from the plan")
+        if list(result.seeds) != sorted(result.seeds) or any(
+            seed not in planned_seeds for seed in result.seeds
+        ):
+            raise ValueError(f"seeds for '{learner}' are not planned plan seeds")
+        present_pairs.update((learner, seed) for seed in result.seeds)
+    planned_pairs = {
+        (learner, seed) for learner in planned_learners for seed in planned_seeds
+    }
+    missing_pairs = sorted(planned_pairs - present_pairs)
+    expected_coverage = {
+        "planned_shard_count": len(planned_pairs),
+        "merged_shard_count": len(present_pairs),
+        "complete": not missing_pairs,
+        "missing_pairs": [[learner, seed] for learner, seed in missing_pairs],
+    }
+    if coverage != expected_coverage:
+        raise ValueError("coverage does not match the planned shard accounting")
     summaries = {learner: summarize_result(result) for learner, result in results.items()}
     manifest = []
     for path_value in sorted(Path(p) for p in partial_paths):
