@@ -134,7 +134,16 @@ def _records_and_shape_fields() -> tuple[tuple[object, tuple[str, ...]], ...]:
         ),
         (
             Step11SmokeResult(
-                Step11OaKConfig(), 8, 0, (8,), (8,), (8,), (8, 0), True, 0, {}
+                Step11OaKConfig(),
+                8,
+                0,
+                (8,),
+                (8,),
+                (8,),
+                (8, 0),
+                True,
+                0,
+                Step11OaKConfig().to_oak_config().to_config(),
             ),
             (
                 "td_errors_shape",
