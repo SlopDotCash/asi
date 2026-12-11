@@ -312,6 +312,12 @@ def test_smoke_result_binds_learner_config_to_its_config() -> None:
     exact["config"]["step_size"] = 123.0
     assert result.learner_config["config"]["step_size"] == config.step_size
 
+    # Mutating through the record itself must not rewrite it either.
+    with pytest.raises(TypeError):
+        result.learner_config["config"]["step_size"] = 123.0  # type: ignore[index]
+    assert result.learner_config["config"]["step_size"] == config.step_size
+    assert result.to_dict()["learner_config"]["config"]["step_size"] == config.step_size  # type: ignore[index]
+
     mismatched = make_step5_td_learner(config).to_config()
     mismatched["config"]["step_size"] = 9.9
     with pytest.raises(ValueError, match="learner_config must match"):

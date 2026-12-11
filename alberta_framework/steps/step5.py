@@ -24,7 +24,9 @@ References:
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from types import MappingProxyType
 from numbers import Integral
 from typing import Any, cast
 
@@ -199,7 +201,7 @@ class Step5SmokeResult:
     td_errors_shape: tuple[int, ...]
     average_rewards_shape: tuple[int, ...]
     finite: bool
-    learner_config: dict[str, Any]
+    learner_config: Mapping[str, Any]
 
     def __post_init__(self) -> None:
         if type(self) is not Step5SmokeResult:
@@ -232,12 +234,16 @@ class Step5SmokeResult:
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation."""
-        payload = asdict(self)
-        payload["config"] = self.config.to_dict()
-        payload["predictions_shape"] = list(self.predictions_shape)
-        payload["td_errors_shape"] = list(self.td_errors_shape)
-        payload["average_rewards_shape"] = list(self.average_rewards_shape)
-        return payload
+        return {
+            "config": self.config.to_dict(),
+            "steps": self.steps,
+            "seed": self.seed,
+            "predictions_shape": list(self.predictions_shape),
+            "td_errors_shape": list(self.td_errors_shape),
+            "average_rewards_shape": list(self.average_rewards_shape),
+            "finite": self.finite,
+            "learner_config": _thaw_json(self.learner_config),
+        }
 
 
 def _trusted_array(
@@ -361,17 +367,36 @@ def _exact_json_matches(actual: object, expected: object) -> bool:
     return True
 
 
+def _freeze_json(value: Any) -> Any:
+    """Deep-freeze a closed JSON tree: dicts become mapping proxies, lists tuples."""
+    if type(value) is dict:
+        return MappingProxyType({key: _freeze_json(child) for key, child in value.items()})
+    if type(value) is list:
+        return tuple(_freeze_json(child) for child in value)
+    return value
+
+
+def _thaw_json(value: Any) -> Any:
+    """Inverse of :func:`_freeze_json`, for JSON-serializable output."""
+    if isinstance(value, Mapping):
+        return {key: _thaw_json(child) for key, child in value.items()}
+    if type(value) is tuple:
+        return [_thaw_json(child) for child in value]
+    return value
+
+
 def _validated_learner_config(
     config: Step5AverageRewardTDConfig,
     value: object,
-) -> dict[str, Any]:
+) -> Mapping[str, Any]:
     """Bind the recorded learner identity to the record's own config.
 
     The closed-JSON walk runs first so hostile leaves never reach an
     equality hook; its node budget also stops a shared-subtree payload
     from expanding exponentially before the projection comparison.  The
-    fresh projection is stored, so later mutation of the caller's dict
-    cannot rewrite the frozen record.
+    fresh projection is stored deep-frozen (mapping proxies / tuples), so
+    neither mutation of the caller's dict nor mutation through the record
+    itself can rewrite the frozen record.
     """
     _require_closed_json_object("learner_config", value)
     expected = make_step5_td_learner(config).to_config()
@@ -379,7 +404,7 @@ def _validated_learner_config(
         raise ValueError(
             "learner_config must match the exact Step5AverageRewardTDConfig projection"
         )
-    return expected
+    return _freeze_json(expected)
 
 
 def _state_feature_dim(state: DifferentialTDState) -> int:
