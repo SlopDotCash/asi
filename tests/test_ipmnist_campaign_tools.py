@@ -31,6 +31,7 @@ from alberta_framework.benchmarks.rule_discovery_summary import (
     build_legacy_rule_discovery_summary,
     build_rule_discovery_summary,
 )
+from alberta_framework.benchmarks.upgd_ipmnist import IPMNISTConfig
 
 pytestmark = pytest.mark.unit
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -981,6 +982,129 @@ def test_ceiling_analyzer_rejects_invalid_batch_summary(
 ) -> None:
     ceiling = tmp_path / "ceiling"
     ceiling.mkdir()
+    (ceiling / "batch_reference_seed0.json").write_text(
+        json.dumps(payload), encoding="utf-8"
+    )
+    with pytest.raises(ValueError):
+        build_ceiling_summary(ceiling, tmp_path / "confirm")
+
+
+def _batch_reference_payload(*, maintained: bool = False) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "schema": "alberta.ipmnist_ceiling.batch_reference.v1",
+        "evidence_class": "development_screening_diagnostic",
+        "development_only": True,
+        "seed": 0,
+        "epochs": 3,
+        "batch_size": 128,
+        "optimizer": "adam(1e-3)",
+        "architecture": "784-300-150-10 ReLU (protocol init)",
+        "test_accuracy_final": 0.97,
+        "test_accuracy_best": 0.98,
+        "train_accuracy_20k": 0.99,
+        "test_curve": [0.90, 0.98, 0.97],
+        "wall_clock_seconds": 42.0,
+    }
+    if maintained:
+        payload["schema"] = "asi.ipmnist_ceiling.batch_reference.v2"
+        payload["scientific_promotion_allowed"] = False
+        payload["provenance"] = {
+            "schema": "asi.ipmnist.ceiling_batch_provenance.v1",
+            "runtime": {"python": "3.12"},
+            "sources": {"ceiling_runner": {"sha256": "0" * 64}},
+            "environment_specifications": {"pyproject.toml": {"sha256": "0" * 64}},
+            "dataset": {
+                "name": "mnist_784",
+                "version": 1,
+                "observations": {"sha256": "0" * 64},
+                "labels": {"sha256": "0" * 64},
+                "split": {"train_rows": 60_000, "test_rows": 10_000},
+            },
+            "schedule": {
+                "kind": "numpy.default_rng epoch permutation",
+                "seed": 0,
+                "epochs": 3,
+                "batch_size": 128,
+                "epoch_order_sha256": "0" * 64,
+            },
+            "inputs": {
+                "config": IPMNISTConfig(n_tasks=1).to_config(),
+                "optimizer": "adam(1e-3)",
+            },
+        }
+    return payload
+
+
+@pytest.mark.parametrize("maintained", [False, True])
+def test_ceiling_analyzer_accepts_bound_batch_reference(
+    tmp_path: Path, maintained: bool
+) -> None:
+    ceiling = tmp_path / "ceiling"
+    ceiling.mkdir()
+    (ceiling / "batch_reference_seed0.json").write_text(
+        json.dumps(_batch_reference_payload(maintained=maintained)),
+        encoding="utf-8",
+    )
+    report = build_ceiling_summary(ceiling, tmp_path / "confirm")
+    assert report["batch_reference"]["per_seed"] == [0.98]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda run: run.update(test_accuracy_best=0.99),
+        lambda run: run.update(test_accuracy_final=0.98),
+        lambda run: run.update(test_curve=[0.90, 0.98]),
+        lambda run: run.update(test_curve=[0.90, True, 0.97]),
+        lambda run: run.update(epochs=30),
+        lambda run: run.update(
+            batch_size=32, epochs=30, test_curve=[0.98] + [0.97] * 29
+        ),
+        lambda run: run.update(optimizer="sgd"),
+        lambda run: run.update(architecture="other"),
+        lambda run: run.update(evidence_class="scientific_evidence"),
+        lambda run: run.update(extra=1),
+        lambda run: run.pop("test_curve"),
+        lambda run: run.update(train_accuracy_20k=1.1),
+        lambda run: run.update(wall_clock_seconds=-1.0),
+    ],
+)
+def test_ceiling_analyzer_rejects_unbound_batch_reference(
+    tmp_path: Path, mutate: Any
+) -> None:
+    ceiling = tmp_path / "ceiling"
+    ceiling.mkdir()
+    payload = _batch_reference_payload()
+    mutate(payload)
+    (ceiling / "batch_reference_seed0.json").write_text(
+        json.dumps(payload), encoding="utf-8"
+    )
+    with pytest.raises(ValueError):
+        build_ceiling_summary(ceiling, tmp_path / "confirm")
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda run: run["provenance"]["schedule"].update(seed=999),
+        lambda run: run["provenance"]["schedule"].update(epochs=30),
+        lambda run: run["provenance"]["schedule"].update(epoch_order_sha256="zz"),
+        lambda run: run["provenance"]["inputs"].update(optimizer="sgd"),
+        lambda run: run["provenance"]["inputs"]["config"].update(n_tasks=200),
+        lambda run: run["provenance"]["dataset"].update(
+            split={"train_rows": 1, "test_rows": 1}
+        ),
+        lambda run: run.update(scientific_promotion_allowed=True),
+        lambda run: run.pop("provenance"),
+    ],
+)
+def test_ceiling_analyzer_rejects_unbound_maintained_batch_provenance(
+    tmp_path: Path, mutate: Any
+) -> None:
+    ceiling = tmp_path / "ceiling"
+    ceiling.mkdir()
+    payload = _batch_reference_payload(maintained=True)
+    mutate(payload)
     (ceiling / "batch_reference_seed0.json").write_text(
         json.dumps(payload), encoding="utf-8"
     )
