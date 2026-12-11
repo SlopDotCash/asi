@@ -60,6 +60,28 @@ def _exact_int(value: object, name: str, low: int, high: int) -> int:
     return result
 
 
+# The frozen catalog rows, declared before BenchmarkSpec so its validator can
+# bind every spec to exactly one row (CATALOG below is built from these).
+_CATALOG_ROWS = (
+    (
+        "split_mnist", 5, 10, False, False, "MNIST train split, labels 0..9",
+        "fixed class pairs (0,1)..(8,9); no task ID; no augmentation", False,
+    ),
+    (
+        "rotated_mnist", 5, 10, False, False, "MNIST train split, labels 0..9",
+        "fixed 0/45/90/135/180 degree nearest-neighbor rotations; no task ID", False,
+    ),
+    (
+        "split_cifar100", 20, 100, False, False, "CIFAR-100 train split, fine labels",
+        "fixed ascending five-class experiences; no crop/flip; no task ID", False,
+    ),
+    (
+        "ipmnist", 200, 10, False, False, "OpenML mnist_784 v1 first 60,000 rows",
+        "seeded fresh pixel permutation per 5,000-example task", False,
+    ),
+)
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class BenchmarkSpec:
     benchmark_id: str
@@ -85,26 +107,14 @@ class BenchmarkSpec:
                 raise ValueError(f"{name} must be a bounded exact string")
         if type(self.external_parity) is not bool:
             raise ValueError("external_parity must be an exact bool")
+        # A benchmark_id names one frozen catalog row: task/class counts, the
+        # information available to the learner, the canonical dataset, the
+        # native transform, and the parity claim are not caller choices.
+        if dataclasses.astuple(self) not in _CATALOG_ROWS:
+            raise ValueError("benchmark spec differs from the frozen catalog")
 
 
-CATALOG = (
-    BenchmarkSpec(
-        "split_mnist", 5, 10, False, False, "MNIST train split, labels 0..9",
-        "fixed class pairs (0,1)..(8,9); no task ID; no augmentation", False,
-    ),
-    BenchmarkSpec(
-        "rotated_mnist", 5, 10, False, False, "MNIST train split, labels 0..9",
-        "fixed 0/45/90/135/180 degree nearest-neighbor rotations; no task ID", False,
-    ),
-    BenchmarkSpec(
-        "split_cifar100", 20, 100, False, False, "CIFAR-100 train split, fine labels",
-        "fixed ascending five-class experiences; no crop/flip; no task ID", False,
-    ),
-    BenchmarkSpec(
-        "ipmnist", 200, 10, False, False, "OpenML mnist_784 v1 first 60,000 rows",
-        "seeded fresh pixel permutation per 5,000-example task", False,
-    ),
-)
+CATALOG = tuple(BenchmarkSpec(*row) for row in _CATALOG_ROWS)
 
 
 def benchmark_spec(benchmark_id: object) -> BenchmarkSpec:

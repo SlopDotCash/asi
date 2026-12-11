@@ -236,3 +236,26 @@ def test_replay_buffer_never_exceeds_the_reported_peak() -> None:
 
     assert max(observed) == 2
     assert arm.receipt.peak_replay_bytes == max(observed) * (4 * 4 + 4)
+
+
+def test_benchmark_spec_is_bound_to_the_frozen_catalog() -> None:
+    for spec in native_suite.CATALOG:
+        assert native_suite.BenchmarkSpec(*dataclasses.astuple(spec)) == spec
+        assert native_suite.benchmark_spec(spec.benchmark_id) == spec
+    split_mnist = native_suite.benchmark_spec("split_mnist")
+    for field, value in (
+        ("n_tasks", 200),
+        ("n_classes", 100),
+        ("boundary_available_to_learner", True),
+        ("task_id_available_to_learner", True),
+        ("canonical_dataset", "some other dataset"),
+        ("native_transform", "task ID given to the learner"),
+        ("external_parity", True),
+    ):
+        with pytest.raises(ValueError, match="catalog"):
+            dataclasses.replace(split_mnist, **{field: value})
+    # A genuine catalog row relabelled with another benchmark's identity.
+    with pytest.raises(ValueError, match="catalog"):
+        dataclasses.replace(
+            native_suite.benchmark_spec("ipmnist"), benchmark_id="split_mnist"
+        )
