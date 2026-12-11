@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 
 import jax
@@ -444,3 +445,46 @@ def test_result_receipt_carries_exact_correct_counts_from_float32_task_means() -
     )
     with pytest.raises(ValueError, match="float32 mean of correct flags"):
         l2er_development_result_payload(off_lattice, outcome="inconclusive")
+
+
+def test_result_validator_binds_mean_loss_to_accuracy_geometry() -> None:
+    """Accuracy and CE loss share the same pre-update logits per step.
+
+    A correct step has p_y >= 1/n_classes (loss <= log(n_classes)); an
+    incorrect step has a rival with p >= p_y (loss >= log(2)). Receipts
+    outside that geometry cannot come from the runner.
+    """
+    payload = l2er_development_result_payload(
+        _result("l2er_combined"), outcome="inconclusive"
+    )
+    # _result geometry: 100 observations, n_classes=2, accuracy 0.6.
+    impossible = [
+        (1.0, 999.0),
+        (1.0, math.log(2.0) + 0.1),
+        (0.0, 0.0),
+        (0.6, 0.1),
+        (0.6, 0.4 * math.log(2.0) - 0.01),
+        (0.99, 0.0),
+    ]
+    for accuracy, mean_loss in impossible:
+        hostile = deepcopy(payload)
+        metrics = hostile["metrics"]
+        assert isinstance(metrics, dict)
+        metrics["mean_online_accuracy"] = accuracy
+        metrics["mean_loss"] = mean_loss
+        with pytest.raises(ValueError, match="mean_loss"):
+            validate_l2er_development_result(hostile)
+
+    # The exact geometric boundaries remain admissible.
+    for accuracy, mean_loss in [
+        (1.0, math.log(2.0)),
+        (0.0, math.log(2.0)),
+        (0.6, 0.4 * math.log(2.0)),
+        (0.6, 999.0),  # incorrect-step loss is unbounded above
+    ]:
+        boundary = deepcopy(payload)
+        metrics = boundary["metrics"]
+        assert isinstance(metrics, dict)
+        metrics["mean_online_accuracy"] = accuracy
+        metrics["mean_loss"] = mean_loss
+        validate_l2er_development_result(boundary)
