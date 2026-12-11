@@ -327,17 +327,30 @@ def run_and_publish(
     n_tasks: int | None = None,
 ) -> Path:
     """Run one stationary, carried, or full ceiling shard."""
+    if not isinstance(output_dir, Path):
+        raise ValueError("output_dir must be a pathlib.Path")
+    spec_name = _safe_output_tag(spec_name)
+    screening_spec(spec_name)
+    seed = require_jax_seed(seed)
+    if n_tasks is not None and type(n_tasks) is not int:
+        raise ValueError("n_tasks must be a built-in integer or None")
     if mode == "stationary":
+        if n_tasks is not None and n_tasks != 1:
+            raise ValueError("n_tasks must be 1 for a stationary run")
         tasks, permutation_mode, tag = 1, "identity", f"stationary_{spec_name}"
     elif mode == "carried":
         tasks = 60 if n_tasks is None else n_tasks
+        if tasks < 10:
+            raise ValueError("n_tasks must be at least 10 for a carried run")
+        if tasks * 5_000 > 2**31 - 1:
+            raise ValueError("n_tasks exceeds the signed-int32 run-horizon bound")
         permutation_mode, tag = "same", f"carried_{spec_name}"
     elif mode == "full":
+        if n_tasks is not None and n_tasks != 200:
+            raise ValueError("n_tasks must be 200 for a full run")
         tasks, permutation_mode, tag = 200, "protocol", f"full_{spec_name}"
     else:
         raise ValueError("mode must be stationary, carried, or full")
-    if tasks <= 0:
-        raise ValueError("n_tasks must be positive")
     artifact_path = output_dir / f"{tag}_seed{seed}.npz"
     if artifact_path.exists():
         raise FileExistsError(f"refusing to replace {tag} seed {seed} in {output_dir}")
@@ -524,10 +537,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("mode", choices=("stationary", "carried", "full", "batch"))
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--spec", default="sigma0_ndecay099")
+    parser.add_argument("--spec")
     parser.add_argument("--n-tasks", type=int)
-    parser.add_argument("--epochs", type=int, default=30)
-    parser.add_argument("--batch-size", type=int, default=128)
+    parser.add_argument("--epochs", type=int)
+    parser.add_argument("--batch-size", type=int)
     return parser
 
 
@@ -535,19 +548,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run one explicitly addressed, permanently nonpromoting ceiling shard."""
     args = _parser().parse_args(argv)
     if args.mode == "batch":
+        if args.spec is not None or args.n_tasks is not None:
+            raise ValueError("--spec and --n-tasks are ignored by batch mode")
         print(
             run_batch_reference(
                 args.output_dir,
                 seed=args.seed,
-                epochs=args.epochs,
-                batch_size=args.batch_size,
+                epochs=30 if args.epochs is None else args.epochs,
+                batch_size=128 if args.batch_size is None else args.batch_size,
             )
         )
     else:
+        if args.epochs is not None or args.batch_size is not None:
+            raise ValueError("--epochs and --batch-size are ignored outside batch mode")
         path = run_and_publish(
             args.output_dir,
             mode=args.mode,
-            spec_name=args.spec,
+            spec_name="sigma0_ndecay099" if args.spec is None else args.spec,
             seed=args.seed,
             n_tasks=args.n_tasks,
         )
