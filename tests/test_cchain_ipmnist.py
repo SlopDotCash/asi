@@ -232,16 +232,19 @@ def test_wide_finite_logit_mse_does_not_rollback_valid_churn_update(
 ) -> None:
     params = {name: jnp.zeros_like(value) for name, value in _params().items()}
     params["b3"] = jnp.asarray([2.0e19, 0.0], dtype=jnp.float32)
+    # The second retained reference cancels the wide logit, so the masked
+    # mean (not the unnormalized sum) is the wide finite value under test.
+    params["w1"] = params["w1"].at[0, 0].set(1.0)
+    params["w2"] = params["w2"].at[0, 0].set(1.0)
+    params["w3"] = params["w3"].at[0, 0].set(-2.0e19)
     spec = screening_spec("cchain_full")
     init_fn, step_fn = spec.factory(spec.hyperparameters)
     state = init_fn(params)
     state = state.replace(
         snapshot_params={name: jnp.zeros_like(value) for name, value in params.items()},
-        reference_examples=state.reference_examples.at[0].set(
-            jnp.zeros((_config().input_dim,), dtype=jnp.float32)
-        ),
-        reference_count=jnp.asarray(1, dtype=jnp.int32),
-        reference_cursor=jnp.asarray(1, dtype=jnp.int32),
+        reference_examples=state.reference_examples.at[1, 0].set(1.0),
+        reference_count=jnp.asarray(2, dtype=jnp.int32),
+        reference_cursor=jnp.asarray(2, dtype=jnp.int32),
         update_count=jnp.asarray(2, dtype=jnp.int32),
     )
     evaluate = jax.jit(step_fn) if use_jit else step_fn
@@ -257,7 +260,7 @@ def test_wide_finite_logit_mse_does_not_rollback_valid_churn_update(
     assert int(next_state.update_count) == 3
     assert int(next_state.diagnostic_count) == 1
     assert np.isfinite(float(next_state.cumulative_logit_mse))
-    assert np.isclose(float(next_state.cumulative_logit_mse), 2.0e38, rtol=1.0e-6)
+    assert np.isclose(float(next_state.cumulative_logit_mse), 1.0e38, rtol=1.0e-6)
 
 
 def test_hostile_state_is_rejected_eager_and_cannot_commit_under_jit() -> None:
@@ -456,3 +459,70 @@ def test_hyperparameter_gate_rejects_unregistered_semantics(
     hp.update(override)
     with pytest.raises(ValueError):
         make_cchain_learner(hp)
+
+
+def test_state_counters_windows_and_coefficient_are_producer_bound() -> None:
+    params = _params()
+    spec = screening_spec("cchain_full")
+    init_fn, step_fn = spec.factory(spec.hyperparameters)
+    state = init_fn(params)
+    x, y = _data()
+    for index in range(3):
+        params, state, _ = step_fn(
+            params, state, jnp.asarray(x[index]), jnp.asarray(y[index]), jr.key(index)
+        )
+    # Three committed updates: two warmup updates, then one diagnostic update.
+    assert int(state.update_count) == 3
+    assert int(state.reference_count) == 3
+    assert int(state.reference_cursor) == 3
+    assert int(state.diagnostic_count) == 1
+    assert int(state.coefficient_window_count) == 1
+    assert int(state.coefficient_window_cursor) == 1
+    assert float(state.coefficient) == 1.0
+
+    hostile_states = [
+        state.replace(update_count=jnp.asarray(4, dtype=jnp.int32)),
+        state.replace(reference_count=jnp.asarray(2, dtype=jnp.int32)),
+        state.replace(reference_cursor=jnp.asarray(2, dtype=jnp.int32)),
+        state.replace(diagnostic_count=jnp.asarray(2, dtype=jnp.int32)),
+        state.replace(coefficient_window_count=jnp.asarray(2, dtype=jnp.int32)),
+        state.replace(coefficient_window_cursor=jnp.asarray(2, dtype=jnp.int32)),
+        # The adaptive coefficient cannot move before the ten-diagnostic delay.
+        state.replace(coefficient=jnp.asarray(2.0, dtype=jnp.float32)),
+        state.replace(task_loss_window=state.task_loss_window.at[0].set(-1.0)),
+        state.replace(churn_loss_window=state.churn_loss_window.at[1].set(1.0)),
+        state.replace(
+            reference_examples=state.reference_examples.at[3].set(
+                jnp.ones_like(state.reference_examples[3])
+            )
+        ),
+    ]
+    for hostile in hostile_states:
+        with pytest.raises(ValueError, match="state"):
+            step_fn(params, hostile, jnp.asarray(x[3]), jnp.asarray(y[3]), jr.key(3))
+        compiled_params, compiled_state, _ = jax.jit(step_fn)(
+            params, hostile, jnp.asarray(x[3]), jnp.asarray(y[3]), jr.key(3)
+        )
+        for name in params:
+            assert jnp.array_equal(compiled_params[name], params[name])
+        assert int(compiled_state.update_count) == int(hostile.update_count)
+
+    # Cumulative diagnostics are exactly zero until the first diagnostic update.
+    warmup_params = _params()
+    warmup_state = init_fn(warmup_params)
+    for index in range(2):
+        warmup_params, warmup_state, _ = step_fn(
+            warmup_params,
+            warmup_state,
+            jnp.asarray(x[index]),
+            jnp.asarray(y[index]),
+            jr.key(index),
+        )
+    assert int(warmup_state.diagnostic_count) == 0
+    hostile = warmup_state.replace(
+        cumulative_probability_kl=jnp.asarray(1.0, dtype=jnp.float32)
+    )
+    with pytest.raises(ValueError, match="state"):
+        step_fn(
+            warmup_params, hostile, jnp.asarray(x[2]), jnp.asarray(y[2]), jr.key(2)
+        )
