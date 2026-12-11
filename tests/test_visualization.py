@@ -42,6 +42,32 @@ def test_publication_style_can_switch_latex_off_and_back_on() -> None:
     assert plt.rcParams["text.usetex"] is True
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"font_size": 22, "style": 123}, "style"),
+        ({"style": None}, "style"),
+        ({"font_size": 10**400}, "font_size"),
+        ({"figure_width": 10**400}, "figure_width"),
+        ({"figure_height": 10**400}, "figure_height"),
+    ],
+)
+def test_publication_style_rejects_invalid_options_without_mutating_style(
+    kwargs: dict[str, Any],
+    message: str,
+) -> None:
+    style_before = dict(visualization._current_style)
+    font_size_before = plt.rcParams["font.size"]
+    figsize_before = tuple(plt.rcParams["figure.figsize"])
+
+    with pytest.raises(ValueError, match=message):
+        visualization.set_publication_style(**kwargs)
+
+    assert visualization._current_style == style_before
+    assert plt.rcParams["font.size"] == font_size_before
+    assert tuple(plt.rcParams["figure.figsize"]) == figsize_before
+
+
 def test_default_publication_style_renders_without_latex_after_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
