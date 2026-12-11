@@ -444,12 +444,52 @@ def validate_adamo_diagnostic(payload: object) -> dict[str, object]:
                 raise ValueError("diagnostic task index mismatch")
             _digest(snapshot.get("parameter_sha256"), "parameter_sha256")
             _digest(snapshot.get("learner_state_sha256"), "learner_state_sha256")
-            for metric in (
-                "jacobian_min_singular_value", "jacobian_max_singular_value",
-                "jacobian_mean_singular_value", "jacobian_condition_number_clipped_1e12",
-                "jacobian_rms_distance_from_one", "weight_gram_penalty",
+            metrics = {
+                metric: _finite(snapshot.get(metric), metric)
+                for metric in (
+                    "jacobian_min_singular_value", "jacobian_max_singular_value",
+                    "jacobian_mean_singular_value",
+                    "jacobian_condition_number_clipped_1e12",
+                    "jacobian_rms_distance_from_one", "weight_gram_penalty",
+                )
+            }
+            # The producer derives every Jacobian summary from one singular-value
+            # vector of length min(n_classes, input_dim), so the summaries must
+            # be jointly realizable by such a vector, not merely finite.
+            minimum = metrics["jacobian_min_singular_value"]
+            maximum = metrics["jacobian_max_singular_value"]
+            mean = metrics["jacobian_mean_singular_value"]
+            rms = metrics["jacobian_rms_distance_from_one"]
+            singular_count = min(config.n_classes, config.input_dim)
+            spread = maximum - minimum
+            slack = 1e-9 * max(1.0, maximum)
+            if (
+                minimum > maximum
+                or mean < minimum + spread / singular_count - slack
+                or mean > maximum - spread / singular_count + slack
             ):
-                _finite(snapshot.get(metric), metric)
+                raise ValueError("diagnostic singular-value ordering mismatch")
+            expected_condition = (
+                1e12 if minimum == 0.0 else min(maximum / minimum, 1e12)
+            )
+            if not math.isclose(
+                metrics["jacobian_condition_number_clipped_1e12"],
+                expected_condition,
+                rel_tol=1e-9,
+                abs_tol=1e-9,
+            ):
+                raise ValueError("diagnostic condition number mismatch")
+            rms_lower = abs(mean - 1.0)
+            if singular_count > 1:
+                # Both extrema are attained by the producer's singular vector.
+                rms_lower = max(
+                    rms_lower,
+                    math.hypot(minimum - 1.0, maximum - 1.0)
+                    / math.sqrt(singular_count),
+                )
+            rms_upper = max(abs(minimum - 1.0), abs(maximum - 1.0))
+            if rms < rms_lower - slack or rms > rms_upper + slack:
+                raise ValueError("diagnostic singular-value RMS mismatch")
         resources = arm.get("resources")
         if type(resources) is not dict or set(resources) != {
             "observations", "updates", "data_steps", "environment_steps", "model_queries",
