@@ -155,3 +155,25 @@ def test_main_passes_explicit_final_window_to_config() -> None:
     assert "_explicit_int_or_default(" in source
     assert "args.final_window, protocol.final_window_steps" in source
     assert "args.final_window or protocol.final_window_steps" not in source
+
+
+def test_hidden_sizes_accept_repeated_layer_widths() -> None:
+    args = forager_cli._parser().parse_args(
+        (
+            "--hidden-sizes",
+            "64,64",
+            "--actor-hidden-sizes",
+            "128,128",
+            "--critic-hidden-sizes",
+            "32,32,32",
+        )
+    )
+    assert args.hidden_sizes == (64, 64)
+    assert args.actor_hidden_sizes == (128, 128)
+    assert args.critic_hidden_sizes == (32, 32, 32)
+
+
+def test_seeds_still_reject_duplicates() -> None:
+    with pytest.raises(SystemExit) as error:
+        forager_cli._parser().parse_args(("--seeds", "1,1"))
+    assert error.value.code == 2
