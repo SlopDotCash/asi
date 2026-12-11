@@ -375,10 +375,86 @@ def _validated_state(
             minimum = 1.0 if name == "coefficient" else 0.0
             if not math.isfinite(numeric) or numeric < minimum:
                 raise ValueError(f"state.{name} is outside the protocol domain")
+    windows: dict[str, Array] = {}
     for name in ("task_loss_window", "churn_loss_window"):
         window = _array(getattr(trusted, name), name=f"state.{name}", rank=1)
         if window.shape != (int(hp["coefficient_window"]),):
             raise ValueError(f"state.{name} shape does not match the protocol")
+        windows[name] = window
+    # Bind the counters, windows, and coefficient to the only producer
+    # trajectory: init_fn starts every counter at zero and each committed
+    # full_step advances update_count by one, retains one more reference
+    # (capped at capacity), and -- once the snapshot warmup has passed --
+    # records exactly one diagnostic/window entry.  A state whose fields
+    # disagree cannot have been produced, however plausible each field is
+    # in isolation; accepting it would let a forged diagnostic_count or
+    # coefficient rewrite the receipt diagnostics downstream.
+    scalar_fields = (
+        "reference_count",
+        "reference_cursor",
+        "update_count",
+        "coefficient_window_count",
+        "coefficient_window_cursor",
+        "diagnostic_count",
+        "coefficient",
+        "cumulative_probability_kl",
+        "cumulative_logit_mse",
+    )
+    if not any(
+        isinstance(getattr(trusted, name), core.Tracer) for name in scalar_fields
+    ) and not isinstance(examples, core.Tracer):
+        capacity = int(hp["reference_capacity"])
+        window_size = int(hp["coefficient_window"])
+        update_count = int(trusted.update_count)
+        diagnostic_count = int(trusted.diagnostic_count)
+        expected = {
+            "reference_count": min(update_count, capacity),
+            "reference_cursor": update_count % capacity,
+            "diagnostic_count": max(
+                update_count - int(hp["snapshot_warmup_updates"]), 0
+            ),
+            "coefficient_window_count": min(diagnostic_count, window_size),
+            "coefficient_window_cursor": diagnostic_count % window_size,
+        }
+        for name, expected_value in expected.items():
+            if int(getattr(trusted, name)) != expected_value:
+                raise ValueError(
+                    f"state.{name} disagrees with the committed update count"
+                )
+        if diagnostic_count == 0 and (
+            float(trusted.cumulative_probability_kl) != 0.0
+            or float(trusted.cumulative_logit_mse) != 0.0
+        ):
+            raise ValueError(
+                "state cumulative diagnostics precede the first diagnostic update"
+            )
+        coefficient_can_move = (
+            hp["churn_enabled"] == 1.0
+            and hp["adaptive_coefficient"] == 1.0
+            and diagnostic_count >= int(hp["coefficient_delay"])
+        )
+        if not coefficient_can_move and float(trusted.coefficient) != float(
+            hp["initial_coefficient"]
+        ):
+            raise ValueError(
+                "state.coefficient moved before the adaptive coefficient delay"
+            )
+        window_count = int(trusted.coefficient_window_count)
+        for name, window in windows.items():
+            if isinstance(window, core.Tracer):
+                continue
+            values = np.asarray(window)
+            if bool(np.any(values < 0.0)) or bool(
+                np.any(values[window_count:] != 0.0)
+            ):
+                raise ValueError(
+                    f"state.{name} holds entries no committed update wrote"
+                )
+        reference_count = int(trusted.reference_count)
+        if bool(np.any(np.asarray(examples)[reference_count:] != 0.0)):
+            raise ValueError(
+                "state.reference_examples holds rows no committed update wrote"
+            )
     if type(trusted.optimizer_state) is not dict or frozenset(
         trusted.optimizer_state
     ) != _PARAMETER_KEYS:
@@ -456,6 +532,71 @@ def make_cchain_learner(
             & (checked_state.cumulative_logit_mse >= 0.0)
             & (checked_state.diagnostic_count >= 0)
             & (checked_state.diagnostic_count < _INT32_MAX)
+            # The same producer binding as _validated_state, traced: the
+            # counters are functions of update_count, cumulative diagnostics
+            # start at the first diagnostic update, the coefficient cannot
+            # move before its delay (or at all outside the adaptive arm),
+            # and unwritten window/reference slots stay exactly zero.
+            & (
+                checked_state.reference_count
+                == jnp.minimum(checked_state.update_count, capacity)
+            )
+            & (checked_state.reference_cursor == checked_state.update_count % capacity)
+            & (
+                checked_state.diagnostic_count
+                == jnp.maximum(checked_state.update_count - warmup, 0)
+            )
+            & (
+                checked_state.coefficient_window_count
+                == jnp.minimum(checked_state.diagnostic_count, window_size)
+            )
+            & (
+                checked_state.coefficient_window_cursor
+                == checked_state.diagnostic_count % window_size
+            )
+            & (
+                (checked_state.diagnostic_count > 0)
+                | (
+                    (checked_state.cumulative_probability_kl == 0.0)
+                    & (checked_state.cumulative_logit_mse == 0.0)
+                )
+            )
+            & (
+                (
+                    (hp["churn_enabled"] == 1.0)
+                    & (hp["adaptive_coefficient"] == 1.0)
+                    & (checked_state.diagnostic_count >= delay)
+                )
+                | (checked_state.coefficient == hp["initial_coefficient"])
+            )
+            & jnp.all(checked_state.task_loss_window >= 0.0)
+            & jnp.all(checked_state.churn_loss_window >= 0.0)
+            & jnp.all(
+                jnp.where(
+                    jnp.arange(window_size, dtype=jnp.int32)
+                    >= checked_state.coefficient_window_count,
+                    checked_state.task_loss_window == 0.0,
+                    True,
+                )
+            )
+            & jnp.all(
+                jnp.where(
+                    jnp.arange(window_size, dtype=jnp.int32)
+                    >= checked_state.coefficient_window_count,
+                    checked_state.churn_loss_window == 0.0,
+                    True,
+                )
+            )
+            & jnp.all(
+                jnp.where(
+                    (
+                        jnp.arange(capacity, dtype=jnp.int32)
+                        >= checked_state.reference_count
+                    )[:, None],
+                    checked_state.reference_examples == 0.0,
+                    True,
+                )
+            )
         )
         safe_reference_count = jnp.clip(checked_state.reference_count, 0, capacity)
         safe_reference_cursor = jnp.clip(
