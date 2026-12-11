@@ -550,7 +550,12 @@ def validate_result(
         "expected CLEAR plan",
     )
     receipt = _receipt_from_plan(plan["dataset_receipt"])
-    if plan != qualification_plan(receipt):
+    reviewed_plan = qualification_plan(receipt)
+    # == alone admits scalar aliases (256.0 for 256, False for seed 0,
+    # 0/1 for the promotion flags) that canonicalize -- and digest --
+    # differently from the reviewed plan, so a result bound to the alias
+    # digest would validate against a plan that is not the reviewed one.
+    if plan != reviewed_plan or _canonical(plan) != _canonical(reviewed_plan):
         raise ClearQualificationError("expected plan differs from the reviewed protocol")
     budget = _object(plan["resource_budget_per_axis"], "expected resource budget")
     _keys(

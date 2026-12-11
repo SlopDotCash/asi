@@ -451,3 +451,54 @@ def test_decode_still_rejects_invalid_json() -> None:
     with pytest.raises(ClearQualificationError, match="not valid JSON|JSON"):
         _decode(b"{", limit=1 << 20, label="dataset manifest")
 
+
+
+def test_result_rejects_expected_plan_scalar_aliases() -> None:
+    plan = _result_plan()
+    budget = plan["resource_budget_per_axis"]
+    assert isinstance(budget, dict)
+    result = {
+        "schema_version": SCHEMA,
+        "plan_sha256": _plan_sha256(plan),
+        "status": "completed-development",
+        "promotion_authorized": False,
+        "negative_retained": True,
+        "accuracy_matrix": [[0.5 for _ in range(10)] for _ in range(10)],
+        "metrics": {
+            "accuracy": 0.5,
+            "in_domain": 0.5,
+            "next_domain": 0.5,
+            "forward_transfer": 0.5,
+            "backward_transfer": 0.5,
+        },
+        "resource_receipts": {
+            "persistent_bytes": 1,
+            "archive_bytes": 2,
+            "training_observations": budget["training_observations"],
+            "data_samples_read": budget["data_samples_read"],
+            "optimizer_updates": budget["optimizer_updates"],
+            "model_queries": budget["model_queries"],
+            "environment_steps": 0,
+            "wall_seconds_telemetry": 6,
+        },
+    }
+    assert validate_result(json.dumps(result).encode(), expected_plan=plan) == result
+    # Each alias is == the reviewed value but canonicalizes (and digests)
+    # differently: a float batch size, a bool seed, int promotion flags.
+    aliases = []
+    float_batch = json.loads(json.dumps(plan))
+    float_batch["control_config"]["batch_size"] = 256.0
+    aliases.append(float_batch)
+    bool_seed = json.loads(json.dumps(plan))
+    bool_seed["axes"][0]["seed"] = False
+    aliases.append(bool_seed)
+    int_promotion = json.loads(json.dumps(plan))
+    int_promotion["promotion_authorized"] = 0
+    int_promotion["negative_retention_required"] = 1
+    aliases.append(int_promotion)
+    for alias_plan in aliases:
+        assert alias_plan == plan
+        assert _plan_sha256(alias_plan) != _plan_sha256(plan)
+        alias_result = {**result, "plan_sha256": _plan_sha256(alias_plan)}
+        with pytest.raises(ClearQualificationError, match="reviewed protocol"):
+            validate_result(json.dumps(alias_result).encode(), expected_plan=alias_plan)
