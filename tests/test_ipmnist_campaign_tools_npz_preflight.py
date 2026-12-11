@@ -10,8 +10,40 @@ import numpy as np
 import pytest
 
 from alberta_framework.benchmarks.ipmnist_campaign_tools import build_ceiling_summary
+from alberta_framework.benchmarks.ipmnist_screening import screening_spec
+from alberta_framework.benchmarks.upgd_ipmnist import IPMNISTConfig
 
 pytestmark = pytest.mark.unit
+
+
+def _stored_provenance(n_tasks: int) -> dict[str, object]:
+    spec = screening_spec("sigma0_ndecay099")
+    return {
+        "schema": "asi.ipmnist.ceiling_run_provenance.v1",
+        "runtime": {"python": "3.12"},
+        "sources": {"ceiling_runner": {"sha256": "0" * 64}},
+        "environment_specifications": {"pyproject.toml": {"sha256": "0" * 64}},
+        "dataset": {
+            "name": "mnist_784",
+            "version": 1,
+            "train_observations": {"sha256": "0" * 64},
+            "train_labels": {"sha256": "0" * 64},
+        },
+        "schedule": {
+            "derivation": "jr.split(root,3)[1]; per-task fold_in permutations/samples",
+            "permutations": {"sha256": "0" * 64},
+            "example_indices": {"sha256": "0" * 64},
+        },
+        "inputs": {
+            "spec_name": spec.name,
+            "base_learner": spec.base_learner,
+            "mechanism": spec.mechanism,
+            "hyperparameters": dict(sorted(spec.hyperparameters.items())),
+            "seed": 0,
+            "permutation_mode": "identity",
+            "config": IPMNISTConfig(n_tasks=n_tasks).to_config(),
+        },
+    }
 
 
 def _valid_metadata(*, n_tasks: int = 1) -> str:
@@ -29,7 +61,7 @@ def _valid_metadata(*, n_tasks: int = 1) -> str:
         "per_task_accuracy": [1.0] * n_tasks,
         "mean_accuracy": 1.0,
         "wall_clock_seconds": 1.0,
-        "provenance": {"schema": "asi.ipmnist.ceiling_run_provenance.v1"},
+        "provenance": _stored_provenance(n_tasks),
     }
     return json.dumps(payload)
 
