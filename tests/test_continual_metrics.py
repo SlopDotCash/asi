@@ -632,3 +632,40 @@ def test_running_mean_averages_finite_values_even_if_the_sum_would_overflow() ->
         compute_running_mean([large, large, large, -large], window_size=3),
         [np.nan, np.nan, large, large / 3],
     )
+
+
+def test_summary_forgetting_covers_negative_backward_transfer() -> None:
+    """Peak-to-final forgetting cannot be below the first-to-final drop.
+
+    The peak trajectory value is at least the first-post-exposure value, so
+    per-task forgetting is at least ``max(0, -backward_transfer)`` in either
+    sign convention. A summary claiming zero forgetting alongside a large
+    negative transfer describes no possible performance matrix.
+    """
+    base = dict(
+        final_performance=0.5,
+        prequential_performance=0.0,
+        stability_gap_mean=0.0,
+        stability_gap_max=0.0,
+        per_task_final_performance=np.array([0.0, 1.0]),
+    )
+    with pytest.raises(ValueError, match="forgetting"):
+        ContinualLearningSummary(
+            **base,
+            mean_forgetting=0.5,
+            max_forgetting=1.0,
+            backward_transfer=-4.5,
+            per_task_forgetting=np.array([0.0, 1.0]),
+            per_task_backward_transfer=np.array([-10.0, 1.0]),
+        )
+    # Boundary: forgetting exactly equal to the first-to-final drop, and a
+    # positive transfer with zero forgetting, are both realizable.
+    summary = ContinualLearningSummary(
+        **base,
+        mean_forgetting=5.0,
+        max_forgetting=10.0,
+        backward_transfer=-4.5,
+        per_task_forgetting=np.array([10.0, 0.0]),
+        per_task_backward_transfer=np.array([-10.0, 1.0]),
+    )
+    assert summary.mean_forgetting == 5.0
