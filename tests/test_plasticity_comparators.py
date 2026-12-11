@@ -506,3 +506,38 @@ def test_smooth_leaky_training_gradient_is_finite_in_saturation_tails(
     np.testing.assert_allclose(derivatives[jnp.asarray([0, 4])], expected_tails, rtol=1e-6)
     if arm.endswith("_off"):
         np.testing.assert_array_equal(derivatives, jnp.ones_like(values))
+
+
+def test_comparator_protocol_is_bound_to_predeclared_provenance() -> None:
+    for name in PAPER_REVISIONS:
+        record = protocol(name, persistent_bytes=8)
+        assert ComparatorProtocol(
+            name=record.name,
+            paper=record.paper,
+            adaptation=record.adaptation,
+            mechanism_off=record.mechanism_off,
+            persistent_bytes=record.persistent_bytes,
+            environment_or_data_steps=record.environment_or_data_steps,
+            model_queries=record.model_queries,
+            timing_telemetry_seconds=record.timing_telemetry_seconds,
+        ) == record
+    nap = protocol("nap")
+    base = {
+        "name": nap.name,
+        "paper": nap.paper,
+        "adaptation": nap.adaptation,
+        "mechanism_off": nap.mechanism_off,
+        "persistent_bytes": 0,
+        "environment_or_data_steps": 0,
+        "model_queries": 0,
+        "timing_telemetry_seconds": 0.0,
+    }
+    for forged in (
+        {**base, "name": "not_a_comparator"},
+        {**base, "paper": "arXiv:0000.00000v1"},
+        {**base, "paper": PAPER_REVISIONS["adamo"]},
+        {**base, "adaptation": "no adaptation; exact paper reproduction"},
+        {**base, "mechanism_off": "mechanism cannot be turned off"},
+    ):
+        with pytest.raises(ValueError, match="predeclared|unknown plasticity comparator"):
+            ComparatorProtocol(**forged)

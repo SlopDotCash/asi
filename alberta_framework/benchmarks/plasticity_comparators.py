@@ -27,6 +27,50 @@ _MAX_PROTOCOL_STRING_BYTES: Final[int] = 4_096
 _MAX_PROTOCOL_CONTAINER_ITEMS: Final[int] = 4_096
 
 
+PAPER_REVISIONS: Final[Mapping[str, str]] = MappingProxyType({
+    "l2_er": "arXiv:2509.22335v3",
+    "adamo": "arXiv:2606.09762v1",
+    "intentional_updates": "arXiv:2604.19033v1",
+    "growing_elastic": "arXiv:2608.01475v1",
+    "utility_pull": "ASI protocol extension; no paper claimed",
+    "nap": "arXiv:2407.01800v1",
+    "c_chain": "arXiv:2506.00592v1",
+    "smooth_leaky": "arXiv:2509.22562v4",
+    "aid": "arXiv:2502.01342v2",
+    "deep_fourier": "arXiv:2410.20634v1",
+    "noise_curvature": "arXiv:2509.19698v3",
+})
+
+
+_ADAPTATIONS: Final[Mapping[str, str]] = MappingProxyType({
+    "l2_er": "streaming feature windows replace paper minibatches",
+    "adamo": "dense matrices only; task moments exclude isometry gradient",
+    "intentional_updates": "batch-size-one supervised and TD/control scalar kernels",
+    "growing_elastic": "static maximum shape with an active-unit mask",
+    "utility_pull": "utility-scaled interpolation toward retained initialization",
+    "nap": "projection kernel; caller supplies normalized architecture",
+    "c_chain": "caller supplies disjoint reference predictions",
+    "smooth_leaky": "deterministic activation kernel",
+    "aid": "Threefry-keyed simplified interval dropout",
+    "deep_fourier": "concatenated sine/cosine at every selected layer",
+    "noise_curvature": "caller supplies independently estimated layer indicators",
+})
+
+_MECHANISM_OFF: Final[Mapping[str, str]] = MappingProxyType({
+    "l2_er": "l2_strength=rank_strength=0",
+    "adamo": "isometry_strength=0",
+    "intentional_updates": "use caller fixed step size",
+    "growing_elastic": "growth=pruning=0",
+    "utility_pull": "strength=0",
+    "nap": "projection_enabled=False",
+    "c_chain": "strength=0",
+    "smooth_leaky": "alpha=1",
+    "aid": "relu_probability=1",
+    "deep_fourier": "feature_enabled=False",
+    "noise_curvature": "scheduler_enabled=False",
+})
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class ComparatorProtocol:
     """Immutable development-only binding for one comparator mechanism."""
@@ -74,21 +118,17 @@ class ComparatorProtocol:
             raise ValueError("timing_telemetry_seconds must be finite and nonnegative")
         if self.development_only is not True or self.scientific_promotion_allowed is not False:
             raise ValueError("comparator protocols are permanently nonpromoting")
-
-
-PAPER_REVISIONS: Final[Mapping[str, str]] = MappingProxyType({
-    "l2_er": "arXiv:2509.22335v3",
-    "adamo": "arXiv:2606.09762v1",
-    "intentional_updates": "arXiv:2604.19033v1",
-    "growing_elastic": "arXiv:2608.01475v1",
-    "utility_pull": "ASI protocol extension; no paper claimed",
-    "nap": "arXiv:2407.01800v1",
-    "c_chain": "arXiv:2506.00592v1",
-    "smooth_leaky": "arXiv:2509.22562v4",
-    "aid": "arXiv:2502.01342v2",
-    "deep_fourier": "arXiv:2410.20634v1",
-    "noise_curvature": "arXiv:2509.19698v3",
-})
+        # The name names one predeclared comparator: its paper revision,
+        # adaptation, and mechanism-off reduction are frozen provenance, not
+        # caller choices. Only the accounting fields above are caller-reported.
+        if self.name not in PAPER_REVISIONS:
+            raise ValueError("unknown plasticity comparator")
+        if (
+            self.paper != PAPER_REVISIONS[self.name]
+            or self.adaptation != _ADAPTATIONS[self.name]
+            or self.mechanism_off != _MECHANISM_OFF[self.name]
+        ):
+            raise ValueError("comparator protocol differs from its predeclared provenance")
 
 
 def protocol(
@@ -102,37 +142,11 @@ def protocol(
     """Construct the predeclared matched protocol for a supported arm."""
     if type(name) is not str or name not in PAPER_REVISIONS:
         raise ValueError("unknown plasticity comparator")
-    adaptations = {
-        "l2_er": "streaming feature windows replace paper minibatches",
-        "adamo": "dense matrices only; task moments exclude isometry gradient",
-        "intentional_updates": "batch-size-one supervised and TD/control scalar kernels",
-        "growing_elastic": "static maximum shape with an active-unit mask",
-        "utility_pull": "utility-scaled interpolation toward retained initialization",
-        "nap": "projection kernel; caller supplies normalized architecture",
-        "c_chain": "caller supplies disjoint reference predictions",
-        "smooth_leaky": "deterministic activation kernel",
-        "aid": "Threefry-keyed simplified interval dropout",
-        "deep_fourier": "concatenated sine/cosine at every selected layer",
-        "noise_curvature": "caller supplies independently estimated layer indicators",
-    }
-    off = {
-        "l2_er": "l2_strength=rank_strength=0",
-        "adamo": "isometry_strength=0",
-        "intentional_updates": "use caller fixed step size",
-        "growing_elastic": "growth=pruning=0",
-        "utility_pull": "strength=0",
-        "nap": "projection_enabled=False",
-        "c_chain": "strength=0",
-        "smooth_leaky": "alpha=1",
-        "aid": "relu_probability=1",
-        "deep_fourier": "feature_enabled=False",
-        "noise_curvature": "scheduler_enabled=False",
-    }
     return ComparatorProtocol(
         name=name,
         paper=PAPER_REVISIONS[name],
-        adaptation=adaptations[name],
-        mechanism_off=off[name],
+        adaptation=_ADAPTATIONS[name],
+        mechanism_off=_MECHANISM_OFF[name],
         persistent_bytes=persistent_bytes,
         environment_or_data_steps=environment_or_data_steps,
         model_queries=model_queries,
