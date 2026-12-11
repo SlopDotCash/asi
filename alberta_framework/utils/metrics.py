@@ -330,6 +330,15 @@ class ContinualLearningSummary:
         for name, value in expected.items():
             if getattr(self, name) != value:
                 raise ValueError(f"{name} must match its per-task record")
+        # The trajectory peak is at least the first-post-exposure value, so
+        # peak-to-final forgetting covers any first-to-final drop: in the
+        # sign-normalized convention, forgetting >= max(0, -transfer) per
+        # task. Rounded subtraction is monotone, so producer values satisfy
+        # this exactly in both higher- and lower-is-better modes.
+        if np.any(forgetting < np.maximum(0.0, -transfer)):
+            raise ValueError(
+                "per-task forgetting must cover negative backward transfer"
+            )
         if self.stability_gap_mean < 0.0 or self.stability_gap_max < self.stability_gap_mean:
             raise ValueError("stability gap summaries must be ordered and non-negative")
         object.__setattr__(self, "per_task_final_performance", final)
