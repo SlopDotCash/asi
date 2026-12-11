@@ -14,6 +14,7 @@ from alberta_framework.security import (
     ThroughputMeasurement,
     security_rollout_step_to_oracle_experience,
     to_security_gym_action,
+    validate_security_oracle_experience,
     validate_security_rollout,
 )
 
@@ -190,3 +191,43 @@ def test_rollout_consumers_reject_forged_hostile_action_without_hooks() -> None:
         security_rollout_step_to_oracle_experience(step)
     assert _HostileInt.calls == 0
 
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("names", ("first", "first")),
+        ("names", "xy"),
+        ("names", (1, 2)),
+        ("names", ()),
+        ("names", ["first", "second"]),
+        ("version", 1),
+        ("dtype", None),
+    ],
+    ids=[
+        "duplicate-names",
+        "string-names",
+        "non-string-names",
+        "empty-names",
+        "list-names",
+        "non-string-version",
+        "non-string-dtype",
+    ],
+)
+def test_schema_consumers_reject_mutated_schema(
+    field: str, value: object
+) -> None:
+    """Validators revalidate step records; the schema must not be trusted either."""
+    schema = SecurityFeatureSchema(names=("first", "second"))
+    object.__setattr__(schema, field, value)
+    step = _legal_step()
+    record = security_rollout_step_to_oracle_experience(step)
+
+    with pytest.raises(ValueError):
+        validate_security_rollout([step], schema)
+    with pytest.raises(ValueError):
+        validate_security_oracle_experience([record], schema)
+    with pytest.raises(ValueError):
+        schema.validate_observation((0.0, 1.0))
+    with pytest.raises(ValueError):
+        schema.to_dict()

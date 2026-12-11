@@ -326,6 +326,24 @@ def security_reward(
     return reward
 
 
+def _require_canonical_schema(
+    schema: SecurityFeatureSchema,
+) -> SecurityFeatureSchema:
+    """Reconstruct a schema before a consumer trusts its frozen fields.
+
+    Step and oracle records are revalidated on every public consumer, but the
+    schema was trusted after construction: mutating ``names`` to duplicates,
+    a bare string, or non-strings (or ``version``/``dtype`` to non-strings)
+    still validated observations and rollouts against a schema identity the
+    constructor would have rejected.
+    """
+    return SecurityFeatureSchema(
+        names=schema.names,
+        version=schema.version,
+        dtype=schema.dtype,
+    )
+
+
 @dataclasses.dataclass(frozen=True)
 class SecurityFeatureSchema:
     """Versioned flat feature schema for rlsecd/security-gym observations."""
@@ -353,6 +371,7 @@ class SecurityFeatureSchema:
 
     def validate_observation(self, observation: Sequence[float]) -> None:
         """Raise ``ValueError`` if an observation does not match this schema."""
+        schema = _require_canonical_schema(self)
         actual_type: type[object] = type(observation)
         values: list[object]
         if actual_type is list or actual_type is tuple:
@@ -364,21 +383,22 @@ class SecurityFeatureSchema:
             values = array.tolist()
         else:
             raise ValueError("observation must be an exact list, tuple, or array")
-        if len(values) != self.feature_dim:
+        if len(values) != schema.feature_dim:
             raise ValueError(
                 f"observation length {len(values)} does not match "
-                f"schema feature_dim {self.feature_dim}"
+                f"schema feature_dim {schema.feature_dim}"
             )
         for index, value in enumerate(values):
             _require_finite_real(f"observation[{index}]", value)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable schema mapping."""
+        schema = _require_canonical_schema(self)
         payload = {
-            "version": self.version,
-            "dtype": self.dtype,
-            "names": list(self.names),
-            "feature_dim": self.feature_dim,
+            "version": schema.version,
+            "dtype": schema.dtype,
+            "names": list(schema.names),
+            "feature_dim": schema.feature_dim,
         }
         _require_rfc_json_mapping(payload, name="security feature schema")
         return payload
@@ -672,6 +692,7 @@ def validate_security_oracle_experience(
         raise ValueError("oracle experience records must be an exact list or tuple")
     if type(schema) is not SecurityFeatureSchema:
         raise ValueError("schema must be an exact SecurityFeatureSchema")
+    schema = _require_canonical_schema(schema)
     for idx, record in enumerate(records):
         if type(record) is not SecurityOracleExperience:
             raise ValueError(f"invalid oracle experience {idx}: wrong record type")
@@ -795,6 +816,7 @@ def validate_security_rollout(
         raise ValueError("security rollout steps must be an exact list or tuple")
     if type(schema) is not SecurityFeatureSchema:
         raise ValueError("schema must be an exact SecurityFeatureSchema")
+    schema = _require_canonical_schema(schema)
     for idx, step in enumerate(steps):
         if type(step) is not SecurityRolloutStep:
             raise ValueError(f"invalid rollout step {idx}: wrong record type")
