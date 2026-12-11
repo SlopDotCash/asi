@@ -164,6 +164,24 @@ def test_code_revision_requires_credential_free_url_and_full_commit() -> None:
         ExternalCodeRevision("https://github.com/org/repo.git", "A" * 40)
 
 
+@pytest.mark.parametrize(
+    "duplicate_repository",
+    [
+        "https://github.com/org/repo.git",
+        # GitHub owner/repository names are case-insensitive, so this is the
+        # same pinned source spelled differently, not a second revision.
+        "https://github.com/ORG/REPO.git",
+    ],
+)
+def test_plan_rejects_duplicate_code_revisions(duplicate_repository: str) -> None:
+    revisions = (
+        ExternalCodeRevision("https://github.com/org/repo.git", "a" * 40),
+        ExternalCodeRevision(duplicate_repository, "a" * 40),
+    )
+    with pytest.raises(ValueError, match="code_revisions must not contain duplicates"):
+        ExternalQualificationPlan(1, "lane", ("paper",), revisions, ("gate",))
+
+
 def test_completed_gates_must_be_known_and_unique() -> None:
     with pytest.raises(ValueError, match="subset"):
         ExternalQualificationPlan(1, "lane", ("paper",), (), ("known",), ("unknown",))
