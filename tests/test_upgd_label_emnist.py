@@ -1262,3 +1262,43 @@ def test_label_emnist_result_rejects_hostile_scalar_and_seed_containers() -> Non
         _legal_label_emnist_run_result(seeds=())
     with pytest.raises(ValueError, match="unique"):
         _legal_label_emnist_run_result(seeds=(0, 0))
+
+
+def test_label_emnist_run_result_binds_accuracy_accounting() -> None:
+    """Headline/per-task accuracy must be the means of the executed steps."""
+    per_task = np.array([[0.25, 0.5, 0.75]])
+    with pytest.raises(ValueError, match="average_online_accuracy must equal"):
+        _legal_label_emnist_run_result(
+            per_task_accuracy=per_task,
+            average_online_accuracy=np.array([0.99]),
+        )
+    debug = {
+        "initial_params": {"w1": np.zeros((1, TINY.input_dim, TINY.hidden1))},
+        "label_permutations": np.tile(
+            np.arange(TINY.n_classes, dtype=np.int32), (1, TINY.n_tasks, 1)
+        ),
+        "example_indices": np.zeros(
+            (1, TINY.n_tasks, TINY.task_length), dtype=np.int32
+        ),
+    }
+    with pytest.raises(ValueError, match="zero or one"):
+        _legal_label_emnist_run_result(
+            per_task_accuracy=np.full((1, TINY.n_tasks), 0.5),
+            average_online_accuracy=np.array([0.5]),
+            per_step_accuracy=np.full(
+                (1, TINY.n_tasks, TINY.task_length), 0.5
+            ),
+            **debug,
+        )
+    with pytest.raises(ValueError, match="per_task_accuracy must equal"):
+        _legal_label_emnist_run_result(
+            per_task_accuracy=per_task,
+            average_online_accuracy=np.array([0.5]),
+            per_step_accuracy=np.zeros((1, TINY.n_tasks, TINY.task_length)),
+            **debug,
+        )
+    legal = _legal_label_emnist_run_result(
+        per_task_accuracy=per_task,
+        average_online_accuracy=np.array([0.5]),
+    )
+    assert legal.average_online_accuracy[0] == pytest.approx(0.5)
