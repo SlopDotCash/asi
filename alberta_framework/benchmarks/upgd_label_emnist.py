@@ -613,6 +613,42 @@ class LabelEMNISTRunResult:
                     array_value
                 ).all():
                     raise ValueError("initial_params arrays must contain finite floating values")
+            # Bind debug contents to producer geometry, not just shapes:
+            # build_schedule emits true label permutations and without-
+            # replacement example rows, init_mlp_params emits exactly the
+            # per-seed MLP tensors, and per-step accuracy is an indicator.
+            if np.any((self.per_step_accuracy < 0.0) | (self.per_step_accuracy > 1.0)):
+                raise ValueError("per_step_accuracy must lie in [0, 1]")
+            if not np.all(
+                np.sort(self.label_permutations, axis=2)
+                == np.arange(self.config.n_classes, dtype=np.int32)
+            ):
+                raise ValueError(
+                    "label_permutations rows must be permutations of range(n_classes)"
+                )
+            if np.any(self.example_indices < 0) or np.any(
+                np.diff(np.sort(self.example_indices, axis=2), axis=2) == 0
+            ):
+                raise ValueError(
+                    "example_indices rows must be distinct non-negative dataset rows"
+                )
+            n_seeds = len(self.seeds)
+            expected_param_shapes = {
+                "w1": (n_seeds, self.config.input_dim, self.config.hidden1),
+                "b1": (n_seeds, self.config.hidden1),
+                "w2": (n_seeds, self.config.hidden1, self.config.hidden2),
+                "b2": (n_seeds, self.config.hidden2),
+                "w3": (n_seeds, self.config.hidden2, self.config.n_classes),
+                "b3": (n_seeds, self.config.n_classes),
+            }
+            if set(self.initial_params) != set(expected_param_shapes) or any(
+                self.initial_params[name].shape != param_shape
+                for name, param_shape in expected_param_shapes.items()
+            ):
+                raise ValueError(
+                    "initial_params must hold exactly the per-seed MLP tensors "
+                    "w1/b1/w2/b2/w3/b3 for this config"
+                )
         object.__setattr__(
             self,
             "wall_clock_seconds",
