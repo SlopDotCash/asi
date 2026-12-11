@@ -163,6 +163,27 @@ def _require_gauntlet_loop_steps(name: str, value: object) -> int:
     return value
 
 
+def _require_reinit_segment_length(
+    reinit_each_segment: object, segment_length: object
+) -> int:
+    """Validate the oracle-reset schedule before any learner/stream init.
+
+    The scan index is int32, so the reset period must be an exact positive
+    int32 integer: ``0``/``True`` would reset at every step, a negative or
+    fractional period resets on an unintended schedule, and a truthy
+    non-bool flag would silently enable the oracle baseline.
+    """
+    if type(reinit_each_segment) is not bool:
+        raise ValueError("reinit_each_segment must be an exact bool")
+    if segment_length is None:
+        if reinit_each_segment:
+            raise ValueError("segment_length is required when reinit_each_segment=True")
+        return 1
+    if type(segment_length) is not int or not 1 <= segment_length <= _INT32_MAX:
+        raise ValueError(f"segment_length must be an integer in [1, {_INT32_MAX}]")
+    return segment_length
+
+
 def _require_array(
     value: Any,
     *,
@@ -1235,9 +1256,9 @@ def run_gauntlet(
             (``27_000``).
     """
     num_steps = _require_gauntlet_loop_steps("num_steps", num_steps)
-    if reinit_each_segment and segment_length is None:
-        raise ValueError("segment_length is required when reinit_each_segment=True")
-    resolved_segment_length = 1 if segment_length is None else segment_length
+    resolved_segment_length = _require_reinit_segment_length(
+        reinit_each_segment, segment_length
+    )
 
     init_state = learner.init(stream.feature_dim) if learner_state is None else learner_state
     stream_state = stream.init(key)
@@ -1289,6 +1310,7 @@ def run_gauntlet_batched(
         Squared errors of shape ``(n_seeds, num_steps)``.
     """
     num_steps = _require_gauntlet_loop_steps("num_steps", num_steps)
+    _require_reinit_segment_length(reinit_each_segment, segment_length)
 
     def one_seed(key: Array) -> Array:
         _, sq = run_gauntlet(

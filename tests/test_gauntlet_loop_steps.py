@@ -101,3 +101,44 @@ def test_rejects_numpy_and_subclass_step_counts_without_index_hooks() -> None:
         _require_gauntlet_loop_steps("num_steps", np.int64(10))
     with pytest.raises(ValueError, match="num_steps must be an integer in"):
         _require_gauntlet_loop_steps("num_steps", _HostileInt(10))
+
+
+@pytest.mark.parametrize("segment_length", [0, -3, 2.5, True, "3", 2**31])
+def test_reinit_segment_length_must_be_positive_int32(
+    segment_length: object,
+) -> None:
+    # 0/True would reset the learner at every step, -3/2.5 reset on an
+    # unintended schedule; all must fail before learner/stream init.
+    with pytest.raises(ValueError, match="segment_length must be an integer in"):
+        run_gauntlet(
+            cast(Any, object()),
+            cast(Any, object()),
+            12,
+            jr.key(0),
+            reinit_each_segment=True,
+            segment_length=cast(Any, segment_length),
+        )
+
+
+def test_reinit_flag_must_be_exact_bool() -> None:
+    with pytest.raises(ValueError, match="reinit_each_segment must be an exact bool"):
+        run_gauntlet(
+            cast(Any, object()),
+            cast(Any, object()),
+            12,
+            jr.key(0),
+            reinit_each_segment=cast(Any, "yes"),
+            segment_length=3,
+        )
+
+
+def test_batched_reinit_segment_length_validated_before_vmap() -> None:
+    with pytest.raises(ValueError, match="segment_length must be an integer in"):
+        run_gauntlet_batched(
+            cast(Any, object()),
+            cast(Any, object()),
+            12,
+            cast(Any, object()),
+            reinit_each_segment=True,
+            segment_length=0,
+        )
