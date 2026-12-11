@@ -525,3 +525,61 @@ def test_protocol_records_estimator_differences_and_nonpromotion() -> None:
     assert OPTIMIZATION_READINESS_PROTOCOL["resource_receipts_are_authenticated"] is False
     assert OPTIMIZATION_READINESS_PROTOCOL["metrics_are_recomputed_by_this_module"] is False
     assert OPTIMIZATION_READINESS_PROTOCOL["outcomes_are_derived_by_this_module"] is False
+
+
+def test_receipt_records_cannot_be_forged_by_direct_construction() -> None:
+    from dataclasses import replace
+
+    receipt = validate_development_result(_result_payload())
+    # Caller-reported telemetry and identity labels remain free within bounds.
+    assert replace(receipt.resources, timing_seconds=2.5).timing_seconds == 2.5
+    assert replace(receipt.protocol, checkpoint="checkpoint-0043").seed == 7
+
+    forged_protocols = [
+        {"seed": -1},
+        {"seed": True},
+        {"checkpoint": ""},
+        {"observations": 1_291_023},
+        {"mini_batch_size": 5},
+        {"updates": 129},
+        {"future_gain_step_size": 0.5},
+        {"sampling_provenance": "verified"},
+        {"allowed_boundary_information": ("held_out_answers",)},
+        {"allowed_task_information": ["current_validation_inputs"]},
+    ]
+    for changes in forged_protocols:
+        with pytest.raises(ValueError):
+            replace(receipt.protocol, **changes)  # type: ignore[arg-type]
+
+    forged_resources = [
+        {"persistent_bytes": -1},
+        {"peak_working_set_bytes": 4095},
+        {"timing_seconds": float("nan")},
+        {"timing_seconds": -1.0},
+    ]
+    for changes in forged_resources:
+        with pytest.raises(ValueError):
+            replace(receipt.resources, **changes)  # type: ignore[arg-type]
+
+    forged_receipts = [
+        {"comparison_id": ""},
+        {"reported_outcome": "promoted"},
+        {"optimization_readiness": -0.25},
+        {"gradient_norm": float("inf")},
+        {"representation_energy_rank_0_99": 10_001},
+        {"curvature_energy_rank_0_99": 17},
+        {"future_relative_loss_reduction": 1.0001},
+        {"resources": replace(receipt.resources, parameter_updates=127)},
+        {"resources": replace(receipt.resources, data_steps=1_291_023)},
+        {"resources": replace(receipt.resources, model_queries=1_291_023)},
+        {
+            "resources": replace(
+                receipt.resources,
+                persistent_bytes=16_511,
+                peak_working_set_bytes=16_511,
+            )
+        },
+    ]
+    for changes in forged_receipts:
+        with pytest.raises(ValueError):
+            replace(receipt, **changes)  # type: ignore[arg-type]
