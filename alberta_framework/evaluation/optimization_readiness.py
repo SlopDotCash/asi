@@ -153,6 +153,87 @@ class ProspectiveDevelopmentProtocol:
     allowed_boundary_information: tuple[str, ...]
     allowed_task_information: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        # The record itself carries the pinned Appendix C.1 identities that
+        # validate_development_result enforces on payloads, so a protocol
+        # forged by direct construction cannot bypass them.
+        _strict_nonnegative_int(self.seed, name="seed", maximum=_UINT32_MAX)
+        _strict_string(self.checkpoint, name="checkpoint")
+        _strict_string(self.task, name="task")
+        for name in (
+            "updates",
+            "observations",
+            "full_validation_observations",
+            "mini_batch_size",
+            "diagnostic_batch_count",
+            "future_gain_steps",
+            "future_gain_rollout_count",
+            "future_gain_batch_size",
+            "parameter_count",
+        ):
+            _strict_nonnegative_int(getattr(self, name), name=name, positive=True)
+        _strict_finite_float(
+            self.future_gain_step_size,
+            name="future_gain_step_size",
+            nonnegative=True,
+        )
+        _strict_string(self.sampling_provenance, name="sampling_provenance")
+        for name in ("allowed_boundary_information", "allowed_task_information"):
+            value = getattr(self, name)
+            if type(value) is not tuple or len(value) > _MAX_INFORMATION_ITEMS:
+                raise ValueError(f"{name} must be a bounded exact tuple")
+            for item in value:
+                _strict_string(item, name=f"{name} item")
+            if len(set(value)) != len(value):
+                raise ValueError(f"{name} must not contain duplicates")
+        if (
+            self.full_validation_observations != _APPENDIX_C1_VALIDATION_OBSERVATIONS
+            or self.mini_batch_size != _APPENDIX_C1_BATCH_SIZE
+            or self.diagnostic_batch_count != _APPENDIX_C1_BATCH_COUNT
+            or self.future_gain_rollout_count != _APPENDIX_C1_ROLLOUT_COUNT
+            or self.future_gain_batch_size != _APPENDIX_C1_BATCH_SIZE
+            or self.future_gain_steps not in _APPENDIX_C1_GAIN_STEPS
+            or self.future_gain_step_size != 1e-3
+            or self.sampling_provenance != _SAMPLING_PROVENANCE
+        ):
+            raise ValueError("diagnostic and rollout sampling must match pinned Appendix C.1")
+        if self.allowed_boundary_information != _PERMITTED_BOUNDARY_INFORMATION:
+            raise ValueError(
+                "allowed_boundary_information exceeds the frozen protocol"
+            )
+        if self.allowed_task_information != _PERMITTED_TASK_INFORMATION:
+            raise ValueError("allowed_task_information exceeds the frozen protocol")
+        rollout_updates = _checked_product(
+            "future-gain updates",
+            self.future_gain_steps,
+            self.future_gain_rollout_count,
+        )
+        if self.updates != rollout_updates:
+            raise ValueError("updates must equal future-gain steps times rollout count")
+        expected_observations = _checked_sum(
+            "prospective observations",
+            self.full_validation_observations,
+            _checked_product(
+                "diagnostic mini-batch observations",
+                self.mini_batch_size,
+                self.diagnostic_batch_count,
+            ),
+            _checked_product(
+                "future-gain training observations",
+                rollout_updates,
+                self.future_gain_batch_size,
+            ),
+            _checked_product(
+                "future-gain terminal validation observations",
+                self.future_gain_rollout_count,
+                self.full_validation_observations,
+            ),
+        )
+        if self.observations != expected_observations:
+            raise ValueError(
+                "observations must equal the pinned diagnostic and rollout charges"
+            )
+
 
 @dataclass(frozen=True)
 class ResourceReceipt:
@@ -165,6 +246,30 @@ class ResourceReceipt:
     model_queries: int
     parameter_updates: int
     timing_seconds: float
+
+    def __post_init__(self) -> None:
+        _strict_nonnegative_int(
+            self.persistent_bytes,
+            name="persistent_bytes",
+            maximum=_MAX_PERSISTENT_BYTES,
+        )
+        _strict_nonnegative_int(
+            self.peak_working_set_bytes,
+            name="peak_working_set_bytes",
+            maximum=_MAX_WORKING_SET_BYTES,
+        )
+        for name in (
+            "environment_steps",
+            "data_steps",
+            "model_queries",
+            "parameter_updates",
+        ):
+            _strict_nonnegative_int(getattr(self, name), name=name)
+        _strict_finite_float(
+            self.timing_seconds, name="timing_seconds", nonnegative=True
+        )
+        if self.peak_working_set_bytes < self.persistent_bytes:
+            raise ValueError("peak_working_set_bytes must cover persistent_bytes")
 
 
 @dataclass(frozen=True)
@@ -182,6 +287,71 @@ class DevelopmentResultReceipt:
     parameter_norm: float
     future_relative_loss_reduction: float
     reported_outcome: str
+
+    def __post_init__(self) -> None:
+        # Cross-field identities mirror validate_development_result so the
+        # receipt record cannot be forged around the payload validator.
+        _strict_string(self.comparison_id, name="comparison_id")
+        _strict_string(self.arm_id, name="arm_id")
+        if type(self.protocol) is not ProspectiveDevelopmentProtocol:
+            raise ValueError("protocol must be an exact ProspectiveDevelopmentProtocol")
+        if type(self.resources) is not ResourceReceipt:
+            raise ValueError("resources must be an exact ResourceReceipt")
+        _strict_string(self.reported_outcome, name="reported_outcome")
+        if self.reported_outcome not in {"supported", "rejected", "inconclusive"}:
+            raise ValueError(
+                "reported_outcome must be supported, rejected, or inconclusive"
+            )
+        for name in ("optimization_readiness", "gradient_norm", "parameter_norm"):
+            _strict_finite_float(getattr(self, name), name=name, nonnegative=True)
+        _strict_nonnegative_int(
+            self.representation_energy_rank_0_99,
+            name="representation_energy_rank_0_99",
+        )
+        if (
+            self.representation_energy_rank_0_99
+            > self.protocol.full_validation_observations
+        ):
+            raise ValueError(
+                "representation_energy_rank_0_99 exceeds the validation row count"
+            )
+        _strict_nonnegative_int(
+            self.curvature_energy_rank_0_99, name="curvature_energy_rank_0_99"
+        )
+        if self.curvature_energy_rank_0_99 > self.protocol.parameter_count:
+            raise ValueError("curvature_energy_rank_0_99 exceeds parameter_count")
+        _strict_finite_float(
+            self.future_relative_loss_reduction,
+            name="future_relative_loss_reduction",
+        )
+        if self.future_relative_loss_reduction > 1.0:
+            raise ValueError("future_relative_loss_reduction cannot exceed one")
+        if self.resources.parameter_updates != self.protocol.updates:
+            raise ValueError("parameter_updates must equal protocol updates")
+        if (
+            _checked_sum(
+                "environment/data steps",
+                self.resources.environment_steps,
+                self.resources.data_steps,
+            )
+            != self.protocol.observations
+        ):
+            raise ValueError(
+                "environment_steps plus data_steps must equal observations"
+            )
+        if self.resources.model_queries != self.protocol.observations:
+            raise ValueError("model_queries must equal charged prospective observations")
+        minimum_working_set_bytes = _checked_product(
+            "diagnostic gradient bytes",
+            self.protocol.diagnostic_batch_count + 1,
+            self.protocol.parameter_count,
+            _FLOAT64_BYTES,
+            maximum=_MAX_WORKING_SET_BYTES,
+        )
+        if self.resources.peak_working_set_bytes < minimum_working_set_bytes:
+            raise ValueError(
+                "peak_working_set_bytes is below the bound diagnostic gradients"
+            )
 
 
 def _finite_array(
