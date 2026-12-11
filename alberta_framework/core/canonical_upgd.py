@@ -550,6 +550,8 @@ class CanonicalUPGD:
     """Functional, JIT-compatible first-order UPGD PyTree transform."""
 
     def __init__(self, config: CanonicalUPGDConfig | None = None):
+        if config is not None and type(config) is not CanonicalUPGDConfig:
+            raise ValueError("config must be an actual CanonicalUPGDConfig or None")
         self._config = CanonicalUPGDConfig() if config is None else config
 
     @property
@@ -1405,6 +1407,8 @@ class AlbertaAdaUPGD:
     """
 
     def __init__(self, config: AlbertaAdaUPGDConfig | None = None):
+        if config is not None and type(config) is not AlbertaAdaUPGDConfig:
+            raise ValueError("config must be an actual AlbertaAdaUPGDConfig or None")
         self._config = AlbertaAdaUPGDConfig() if config is None else config
 
     @property
@@ -2194,6 +2198,8 @@ class OfficialAdaUPGD:
     """
 
     def __init__(self, config: OfficialAdaUPGDConfig | None = None):
+        if config is not None and type(config) is not OfficialAdaUPGDConfig:
+            raise ValueError("config must be an actual OfficialAdaUPGDConfig or None")
         self._config = OfficialAdaUPGDConfig() if config is None else config
 
     @property
