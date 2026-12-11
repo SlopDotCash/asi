@@ -1322,8 +1322,9 @@ def test_step11_oak_rejects_adversarial_ratio_floats(ratio: tuple[int, int]) -> 
 
 
 def _legal_step11_smoke_result(**overrides: object) -> Step11SmokeResult:
+    config = Step11OaKConfig(subtask_specs=(_SPEC0,))
     payload: dict[str, object] = {
-        "config": Step11OaKConfig(subtask_specs=(_SPEC0,)),
+        "config": config,
         "steps": 8,
         "seed": 0,
         "td_errors_shape": (8,),
@@ -1332,7 +1333,7 @@ def _legal_step11_smoke_result(**overrides: object) -> Step11SmokeResult:
         "utility_emas_shape": (8, 1),
         "finite": True,
         "option_termination_count": 0,
-        "agent_config": {"ok": True},
+        "agent_config": config.to_oak_config().to_config(),
     }
     payload.update(overrides)
     return Step11SmokeResult(**payload)  # type: ignore[arg-type]
@@ -1398,6 +1399,35 @@ def test_step11_smoke_result_canonicalizes_supported_numpy_integer_identities() 
     )
     assert type(result.steps) is int
     assert type(result.option_termination_count) is int
+
+
+def test_step11_smoke_result_binds_agent_config_to_its_config() -> None:
+    """The record must not attest an agent identity its config contradicts."""
+    legal = _legal_step11_smoke_result()
+    assert legal.agent_config == legal.config.to_oak_config().to_config()
+
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step11_smoke_result(agent_config={"ok": True})
+    other = Step11OaKConfig(subtask_specs=(_SPEC0,), epsilon_base=0.5)
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step11_smoke_result(agent_config=other.to_oak_config().to_config())
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step11_smoke_result(agent_config={"nested": object()})
+    bool_alias = legal.config.to_oak_config().to_config()
+    bool_alias["stomp"]["observation_dim"] = True
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step11_smoke_result(agent_config=bool_alias)
+
+    # Caller mutation after construction cannot rewrite the frozen record,
+    # and neither can mutating the dict handed out by to_dict().
+    supplied = legal.config.to_oak_config().to_config()
+    record = _legal_step11_smoke_result(agent_config=supplied)
+    supplied["utility_ema_decay"] = 0.5
+    assert record.agent_config["utility_ema_decay"] != 0.5
+    handed_out = record.to_dict()["agent_config"]
+    assert isinstance(handed_out, dict)
+    handed_out["utility_ema_decay"] = 0.5
+    assert record.agent_config["utility_ema_decay"] != 0.5
 
 
 @pytest.mark.parametrize("implementation", ["rbg", "unsafe_rbg"])
