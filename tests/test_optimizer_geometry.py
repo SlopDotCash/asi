@@ -596,3 +596,60 @@ def test_flad_noise_component_scale_freedom() -> None:
     )
     assert bool(valid_zero)
     np.testing.assert_array_equal(safe_zero, jnp.asarray(delta))
+
+
+def test_orthogonal_correction_rejects_flushed_update_or_basis() -> None:
+    from alberta_framework.evaluation.optimizer_geometry import (
+        orthogonal_correction_transaction,
+    )
+
+    subnormal = np.float32(2.938736e-39)
+    update = jnp.asarray(np.array([subnormal, subnormal], dtype=np.float32))
+    basis = jnp.array([[1.0, 0.0]], dtype=jnp.float32)
+    assert float(jnp.max(jnp.abs(update))) == 0.0
+    assert bool(_nonzero_magnitude_bits(update))
+
+    flushed_basis = jnp.asarray(np.array([[subnormal, 0.0]], dtype=np.float32))
+    normal_update = jnp.array([1.0, 1.0], dtype=jnp.float32)
+    assert float(jnp.max(jnp.abs(flushed_basis))) == 0.0
+    assert bool(_nonzero_magnitude_bits(flushed_basis))
+
+    for evaluate in (
+        orthogonal_correction_transaction,
+        jax.jit(orthogonal_correction_transaction),
+    ):
+        safe, valid = evaluate(update, basis)
+        assert not bool(valid)
+        np.testing.assert_array_equal(safe, jnp.zeros_like(update))
+        safe, valid = evaluate(normal_update, flushed_basis)
+        assert not bool(valid)
+        np.testing.assert_array_equal(safe, jnp.zeros_like(normal_update))
+
+    with pytest.raises(ValueError, match="orthogonal correction must be finite"):
+        orthogonal_correction(update, basis)
+
+    # Exact zeros keep the mechanism-off reduction, including an empty basis.
+    zero = jnp.zeros(2, dtype=jnp.float32)
+    safe, valid = orthogonal_correction_transaction(zero, basis)
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, zero)
+    safe, valid = orthogonal_correction_transaction(
+        normal_update, jnp.zeros((0, 2), dtype=jnp.float32)
+    )
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, normal_update)
+
+
+def test_flad_rejects_a_perturbation_the_backend_flushed() -> None:
+    subnormal = np.float32(2.938736e-39)
+    perturbation = jnp.asarray(np.array([subnormal, subnormal], dtype=np.float32))
+    gradient = jnp.array([1.0, 0.0], dtype=jnp.float32)
+    assert float(jnp.max(jnp.abs(perturbation))) == 0.0
+    assert bool(_nonzero_magnitude_bits(perturbation))
+
+    for evaluate in (flad_noise_component_transaction, jax.jit(flad_noise_component_transaction)):
+        safe, valid = evaluate(perturbation, gradient)
+        assert not bool(valid)
+        np.testing.assert_array_equal(safe, jnp.zeros_like(perturbation))
+    with pytest.raises(ValueError, match="FLAD decomposition must be finite"):
+        flad_noise_component(perturbation, gradient)

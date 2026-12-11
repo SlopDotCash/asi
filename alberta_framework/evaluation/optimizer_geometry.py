@@ -112,6 +112,18 @@ def _trusted_array(value: object, *, name: str) -> Array:
     return result
 
 
+def _flushed_entirely(value: Array) -> Array:
+    """Report a non-empty array whose entries the backend flushed to zero.
+
+    Same witness as the spectral-sign and FLAD-gradient guards: the magnitude
+    bits say an entry exists while every float comparison reads zero, so any
+    arithmetic answer would certify a value the backend no longer holds.
+    """
+    if value.size == 0:
+        return jnp.asarray(False)
+    return _nonzero_magnitude_bits(value) & (jnp.max(jnp.abs(value)) == 0.0)
+
+
 def orthogonal_correction_transaction(update: Array, protected_basis: Array) -> tuple[Array, Array]:
     """Return a finite orthogonal correction and caller-visible validity bit."""
     vector = _trusted_array(update, name="update")
@@ -132,6 +144,11 @@ def orthogonal_correction_transaction(update: Array, protected_basis: Array) -> 
         & jnp.all(jnp.isfinite(coordinates))
         & jnp.all(jnp.isfinite(projection))
         & jnp.all(jnp.isfinite(candidate))
+        # A flushed update would be certified as the exact zero correction,
+        # and a flushed basis as a projection that removed nothing; both
+        # launder a nonzero input into a valid-looking answer.
+        & jnp.logical_not(_flushed_entirely(vector))
+        & jnp.logical_not(_flushed_entirely(basis))
     )
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
     return safe, valid
@@ -278,6 +295,10 @@ def flad_noise_component_transaction(perturbation: Array, gradient: Array) -> tu
         & jnp.all(jnp.isfinite(projection))
         & jnp.all(jnp.isfinite(candidate))
         & jnp.logical_not(destroyed)
+        # The perturbation gets the same guard as the gradient: a flushed
+        # perturbation would otherwise be certified as an exact zero noise
+        # component instead of the component it actually carries.
+        & jnp.logical_not(_flushed_entirely(delta))
     )
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
     return safe, valid
