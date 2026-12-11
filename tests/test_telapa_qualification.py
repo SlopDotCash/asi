@@ -182,6 +182,35 @@ def test_validator_rejects_hostile_or_promoting_payloads(
         validate_result(payload)
 
 
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    (
+        ("paper_mechanism", "x"),
+        ("development_adapter", "PPO MAP-Elites learned embedder, paper parity"),
+        ("protocol_differences", ["no differences"] * 5),
+        ("protocol_differences", [""] * 5),
+        ("paper_metrics", ["x"] * 4),
+        # Non-list JSON forms must not alias onto the frozen tuple fields
+        # via tuple("abcde") / tuple({...}) conversion.
+        ("protocol_differences", "abcde"),
+        ("protocol_differences", {key: 1 for key in "abcde"}),
+        ("paper_metrics", "abcd"),
+    ),
+)
+def test_validator_rejects_rewritten_catalog_provenance(
+    field: str, replacement: object
+) -> None:
+    # validate_result derives the expected paper-registry identity from the
+    # supplied catalog, so shape-only catalog checks would accept a rewritten
+    # provenance record carrying a recomputed self-consistent identity.
+    payload = copy.deepcopy(_result())
+    payload["catalog"][field] = replacement
+    with pytest.raises(ValueError, match="catalog|protocol differences"):
+        validate_result(payload)
+    with pytest.raises(ValueError, match="catalog|protocol differences"):
+        TeLAPACatalogEntry(**{field: replacement}).validate()  # type: ignore[arg-type]
+
+
 def test_validator_rejects_nan_extra_fields_and_unbounded_config() -> None:
     payload = _result()
     payload["extra"] = True
