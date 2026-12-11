@@ -105,12 +105,18 @@ class ExternalQualificationPlan:
             )
             total_bytes += sum(len(value.encode("utf-8")) for value in validated)
             validated_groups.append((name, validated))
+        code_revision_identities: list[tuple[str, str]] = []
         for revision in self.code_revisions:
             if type(revision) is not ExternalCodeRevision:
                 raise ValueError("code_revisions entries must be exact ExternalCodeRevision values")
             total_bytes += _validate_code_revision(revision)
+            # GitHub owner/repository names are case-insensitive, so identity
+            # is the lowercased clone URL plus the pinned commit.
+            code_revision_identities.append((revision.repository.lower(), revision.commit))
         if total_bytes > _MAX_PLAN_UTF8_BYTES:
             raise ValueError("qualification plan exceeds its aggregate UTF-8 byte limit")
+        if len(code_revision_identities) != len(set(code_revision_identities)):
+            raise ValueError("code_revisions must not contain duplicates")
         for name, values in validated_groups:
             if len(values) != len(set(values)):
                 raise ValueError(f"{name} must not contain duplicates")
