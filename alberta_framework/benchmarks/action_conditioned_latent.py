@@ -196,6 +196,8 @@ class ActionLatentArmReceipt:
         model_arm = self.arm_id.startswith("latent_")
         if model_arm != (self.model_updates > 0):
             raise ValueError("model updates disagree with arm mechanism")
+        if model_arm != (self.mean_prequential_loss is not None):
+            raise ValueError("mean_prequential_loss disagrees with arm mechanism")
         if self.negative_outcome_retained is not True:
             raise ValueError("negative outcomes must remain retained")
 
@@ -239,6 +241,8 @@ class ActionLatentResult:
                 or not 0.0 <= arm.late_return_sum <= float(self.protocol.phase_length)
                 or not arm.late_return_sum.is_integer()
                 or arm.late_return_sum > arm.return_sum
+                or arm.return_sum - arm.late_return_sum
+                > float(self.protocol.steps - self.protocol.phase_length)
             ):
                 raise ValueError("arm returns differ from the exact environment reward lattice")
         by_seed = {
@@ -252,6 +256,7 @@ class ActionLatentResult:
                 decision_off.action_sha256 != mechanism_off.action_sha256
                 or decision_off.reward_sha256 != mechanism_off.reward_sha256
                 or decision_off.return_sum != mechanism_off.return_sum
+                or decision_off.late_return_sum != mechanism_off.late_return_sum
             ):
                 raise ValueError("decision-off must have exact mechanism-off control parity")
             eligible_decisions = sum(
