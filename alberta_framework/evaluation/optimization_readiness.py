@@ -131,6 +131,59 @@ class OptimizationReadiness:
     batch_count: int
     parameter_count: int
 
+    def __post_init__(self) -> None:
+        for name in (
+            "gradient_squared_norm",
+            "expected_batch_gradient_squared_norm",
+            "gradient_strength",
+            "gradient_reliability",
+            "optimization_readiness",
+            "gradient_norm",
+        ):
+            value = getattr(self, name)
+            if type(value) is not float or not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be an exact finite float >= 0")
+        # Retained squared norms are zero or normal float64 values; the
+        # producer rejects a nonzero source whose square underflows.
+        for name in ("gradient_squared_norm", "expected_batch_gradient_squared_norm"):
+            value = getattr(self, name)
+            if 0.0 < value < _FLOAT64_SMALLEST_NORMAL:
+                raise ValueError(f"{name} must be zero or a normal float64 squared norm")
+        if type(self.batch_count) is not int or type(self.parameter_count) is not int:
+            raise ValueError("batch_count and parameter_count must be exact integers")
+        max_elements = _MAX_ARRAY_BYTES // _FLOAT64_BYTES
+        if (
+            not 1 <= self.parameter_count <= max_elements
+            or not 1 <= self.batch_count <= max_elements // self.parameter_count
+        ):
+            raise ValueError("batch_count and parameter_count exceed the bounded payload")
+        if self.gradient_norm != math.sqrt(self.gradient_squared_norm):
+            raise ValueError("gradient_norm must equal sqrt(gradient_squared_norm)")
+        if self.gradient_squared_norm == 0.0 and (
+            self.gradient_strength != 0.0 or self.gradient_reliability != 0.0
+        ):
+            raise ValueError("a zero gradient has zero strength and reliability")
+        if self.expected_batch_gradient_squared_norm == 0.0:
+            if self.gradient_reliability != 0.0:
+                raise ValueError("reliability is zero when the expected squared norm is zero")
+        elif self.gradient_reliability != (
+            self.gradient_squared_norm / self.expected_batch_gradient_squared_norm
+        ):
+            raise ValueError(
+                "gradient_reliability must equal the squared-norm ratio"
+            )
+        # The producer reports strength alone (mechanism off), the
+        # strength-reliability product, or the defined degenerate zero.
+        if self.optimization_readiness not in (
+            0.0,
+            self.gradient_strength,
+            self.gradient_strength * self.gradient_reliability,
+        ):
+            raise ValueError(
+                "optimization_readiness must be zero, gradient_strength, or "
+                "gradient_strength * gradient_reliability"
+            )
+
 
 @dataclass(frozen=True)
 class ProspectiveDevelopmentProtocol:
