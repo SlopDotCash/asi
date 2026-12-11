@@ -239,6 +239,26 @@ def validate_l2er_development_result(payload: object) -> dict[str, object]:
         )
     if normalized_metrics["mean_plasticity"] > 1.0:
         raise ValueError("mean_plasticity must lie in [0,1]")
+    # Accuracy and loss come from the same pre-update logits: the runner
+    # scores argmax(logits) == y and charges -log_softmax(logits)[y] per
+    # step. A correct step has p_y >= 1/n_classes, so its loss is at most
+    # log(n_classes); an incorrect step has a rival class with p >= p_y
+    # (argmax ties break to the earlier index), so 2*p_y <= 1 and its loss
+    # is at least log(2). The mean therefore obeys both bounds below; the
+    # tolerance only absorbs float32 per-step/per-task rounding.
+    accuracy = normalized_metrics["mean_online_accuracy"]
+    mean_loss = normalized_metrics["mean_loss"]
+    incorrect_floor = (1.0 - accuracy) * math.log(2.0)
+    if mean_loss < incorrect_floor - 1e-6 * max(1.0, incorrect_floor):
+        raise ValueError(
+            "mean_loss is below the cross-entropy floor implied by mean_online_accuracy"
+        )
+    if accuracy == 1.0:
+        correct_ceiling = math.log(float(n_classes))
+        if mean_loss > correct_ceiling + 1e-6 * max(1.0, correct_ceiling):
+            raise ValueError(
+                "mean_loss exceeds the cross-entropy ceiling for perfect accuracy"
+            )
 
     resources = _object(
         outer["resources"],
