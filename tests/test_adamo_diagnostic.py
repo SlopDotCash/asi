@@ -108,6 +108,42 @@ def test_hostile_receipts_fail_closed(
         validate_adamo_diagnostic(hostile)
 
 
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        (lambda value: value.update(
+            jacobian_min_singular_value=value["jacobian_max_singular_value"] + 1.0),
+         "singular-value ordering"),
+        (lambda value: value.update(
+            jacobian_mean_singular_value=value["jacobian_max_singular_value"] + 1.0),
+         "singular-value ordering"),
+        (lambda value: value.update(jacobian_condition_number_clipped_1e12=999999.0),
+         "condition number"),
+        (lambda value: value.update(jacobian_condition_number_clipped_1e12=0.5),
+         "condition number"),
+        (lambda value: value.update(jacobian_rms_distance_from_one=100.0),
+         "singular-value RMS"),
+        (lambda value: value.update(jacobian_rms_distance_from_one=0.0),
+         "singular-value RMS"),
+        (lambda value: value.update(
+            jacobian_min_singular_value=1.0,
+            jacobian_max_singular_value=1.0,
+            jacobian_mean_singular_value=1.0,
+            jacobian_condition_number_clipped_1e12=7.0,
+            jacobian_rms_distance_from_one=5.0,
+        ), "condition number"),
+    ],
+)
+def test_jacobian_summaries_must_come_from_one_singular_vector(
+    receipt: dict[str, object], mutation: object, message: str,
+) -> None:
+    hostile = copy.deepcopy(receipt)
+    # Mutate a non-control arm so the inert-reduction check cannot mask this.
+    mutation(hostile["arms"][2]["post_task_diagnostics"][0])
+    with pytest.raises(ValueError, match=message):
+        validate_adamo_diagnostic(hostile)
+
+
 def test_hostile_scalar_alias_and_unfrozen_seed_are_rejected(
     receipt: dict[str, object], tiny_data: tuple[np.ndarray, np.ndarray],
 ) -> None:
