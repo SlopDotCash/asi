@@ -166,6 +166,36 @@ def test_validator_rejects_returns_outside_the_environment_lattice(
         validate_action_latent_payload(forged)
 
 
+def test_validator_rejects_metrics_no_producer_arm_can_emit(lane_result) -> None:
+    # Only latent arms train a model, so only they record a prequential loss;
+    # mechanism-off and the SARSA control always record None.
+    for index, loss in ((0, None), (4, 0.0), (5, 1.0)):
+        forged = copy.deepcopy(lane_result.to_payload())
+        forged["arms"][index]["mean_prequential_loss"] = loss  # type: ignore[index]
+        with pytest.raises(ValueError, match="mean_prequential_loss disagrees"):
+            validate_action_latent_payload(forged)
+    # late_return_sum is the last phase_length of steps rewards, so the
+    # pre-late remainder cannot exceed steps - phase_length (8 - 4 = 4 here).
+    forged = copy.deepcopy(lane_result.to_payload())
+    forged["arms"][0].update(return_sum=8.0, late_return_sum=0.0)  # type: ignore[index,union-attr]
+    with pytest.raises(ValueError, match="reward lattice"):
+        validate_action_latent_payload(forged)
+    # Decision-off shares mechanism-off's exact reward transcript (the hashes
+    # already must match), so its late return cannot drift from the control's.
+    decision_off = lane_result.arms[3]
+    alternate_late = next(
+        value
+        for value in (0.0, 1.0, 2.0, 3.0, 4.0)
+        if value != decision_off.late_return_sum
+        and value <= decision_off.return_sum
+        and decision_off.return_sum - value <= 4.0
+    )
+    forged = copy.deepcopy(lane_result.to_payload())
+    forged["arms"][3]["late_return_sum"] = alternate_late  # type: ignore[index]
+    with pytest.raises(ValueError, match="mechanism-off control parity"):
+        validate_action_latent_payload(forged)
+
+
 def test_paper_registry_is_immutable() -> None:
     with pytest.raises(TypeError):
         PINNED_RESEARCH["new"] = "mutable"  # type: ignore[index]
