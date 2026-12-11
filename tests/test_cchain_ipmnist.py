@@ -243,6 +243,10 @@ def test_wide_finite_logit_mse_does_not_rollback_valid_churn_update(
         reference_count=jnp.asarray(1, dtype=jnp.int32),
         reference_cursor=jnp.asarray(1, dtype=jnp.int32),
         update_count=jnp.asarray(2, dtype=jnp.int32),
+        optimizer_state={
+            name: leaf.replace(t=jnp.asarray(2.0, dtype=jnp.float32))
+            for name, leaf in state.optimizer_state.items()
+        },
     )
     evaluate = jax.jit(step_fn) if use_jit else step_fn
 
@@ -275,6 +279,52 @@ def test_hostile_state_is_rejected_eager_and_cannot_commit_under_jit() -> None:
     for name in params:
         assert jnp.array_equal(compiled_params[name], params[name])
     assert int(compiled_state.reference_cursor) == 99
+
+
+def test_forged_optimizer_state_is_rejected_eager_and_cannot_commit_under_jit() -> None:
+    params = _params()
+    spec = screening_spec("cchain_full")
+    init_fn, step_fn = spec.factory(spec.hyperparameters)
+    state = init_fn(params)
+    x, y = _data()
+    leaf = state.optimizer_state["w1"]
+
+    def forged(**changes: object) -> CChainState:
+        optimizer_state = dict(state.optimizer_state)
+        optimizer_state["w1"] = leaf.replace(**changes)  # type: ignore[arg-type]
+        return state.replace(optimizer_state=optimizer_state)
+
+    hostile_states = [
+        forged(t=jnp.asarray(999.0, dtype=jnp.float32)),
+        forged(step_size=jnp.asarray(10.0, dtype=jnp.float32)),
+        forged(beta1=jnp.asarray(0.5, dtype=jnp.float32)),
+        forged(beta2=jnp.asarray(0.5, dtype=jnp.float32)),
+        forged(eps=jnp.asarray(1.0, dtype=jnp.float32)),
+        forged(v=jnp.full_like(leaf.v, -1.0)),
+        forged(m=jnp.ones_like(leaf.m)),
+    ]
+    for hostile in hostile_states:
+        with pytest.raises(ValueError, match="optimizer_state"):
+            step_fn(params, hostile, jnp.asarray(x[0]), jnp.asarray(y[0]), jr.key(0))
+        compiled_params, compiled_state, _ = jax.jit(step_fn)(
+            params, hostile, jnp.asarray(x[0]), jnp.asarray(y[0]), jr.key(0)
+        )
+        for name in params:
+            assert jnp.array_equal(compiled_params[name], params[name])
+        assert int(compiled_state.update_count) == 0
+    # Shape/type forgeries are trace-time structure, so both paths raise.
+    for hostile in (
+        forged(m=jnp.zeros((9, 9), dtype=jnp.float32)),
+        state.replace(
+            optimizer_state={**state.optimizer_state, "w1": jnp.zeros_like(params["w1"])}
+        ),
+    ):
+        with pytest.raises(ValueError, match="optimizer_state"):
+            step_fn(params, hostile, jnp.asarray(x[0]), jnp.asarray(y[0]), jr.key(0))
+        with pytest.raises(ValueError, match="optimizer_state"):
+            jax.jit(step_fn)(
+                params, hostile, jnp.asarray(x[0]), jnp.asarray(y[0]), jr.key(0)
+            )
 
 
 def test_registered_mechanism_changes_the_post_warmup_trajectory() -> None:
