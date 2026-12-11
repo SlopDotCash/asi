@@ -1290,6 +1290,30 @@ def test_nonnegative_average_reward_float32_sinks_preserve_zero_and_minsubnormal
     assert horde.to_config()["average_reward_step_size"] == smallest_float32
 
 
+def test_trace_decay_below_one_must_not_narrow_to_float32_one() -> None:
+    # 0.99999999 is below 1 on the host but rounds to exactly 1.0 at the
+    # float32 sink, silently turning a decaying eligibility trace into a
+    # non-decaying one. Exact 1.0 and the largest float32 below 1 stay legal.
+    below_one = 0.99999999
+    assert float(np.float32(below_one)) == 1.0
+    with pytest.raises(ValueError, match="trace_decay must remain below 1"):
+        DifferentialTDConfig(trace_decay=below_one)
+    with pytest.raises(ValueError, match="trace_decay must remain below 1"):
+        DifferentialGTDConfig(trace_decay=below_one)
+    with pytest.raises(ValueError, match="trace_decay must remain below 1"):
+        DifferentialSARSAConfig(n_actions=2, trace_decay=below_one)
+    with pytest.raises(ValueError, match="trace_decay must remain below 1"):
+        AverageRewardHordeLearner(n_demons=2, trace_decay=below_one)
+
+    largest_below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    assert DifferentialTDConfig(trace_decay=1.0).trace_decay == 1.0
+    assert DifferentialTDConfig(trace_decay=largest_below_one).trace_decay == largest_below_one
+    assert (
+        DifferentialSARSAConfig(n_actions=2, trace_decay=largest_below_one).trace_decay
+        == largest_below_one
+    )
+
+
 def test_average_reward_horde_rejects_nonzero_float32_underflow() -> None:
     with pytest.raises(ValueError, match="average_reward_step_size must remain nonzero"):
         AverageRewardHordeLearner(n_demons=2, average_reward_step_size=2.0**-150)
