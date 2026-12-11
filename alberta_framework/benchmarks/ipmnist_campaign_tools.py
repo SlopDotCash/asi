@@ -26,6 +26,7 @@ from alberta_framework._strict_json import (
     load_strict_json_object_from_text,
 )
 from alberta_framework.benchmarks.ipmnist_provenance import analysis_provenance
+from alberta_framework.benchmarks.upgd_ipmnist import IPMNISTConfig
 
 DEFAULT_BASE = "upgd_ema_norm_sigma0"
 DEFAULT_ARMS = (
@@ -599,6 +600,148 @@ def validate_confirm_alignment(
         "per_seed": per_seed,
     }
 
+_BATCH_REFERENCE_COMMON_KEYS = frozenset(
+    (
+        "architecture",
+        "batch_size",
+        "development_only",
+        "epochs",
+        "evidence_class",
+        "optimizer",
+        "schema",
+        "seed",
+        "test_accuracy_best",
+        "test_accuracy_final",
+        "test_curve",
+        "train_accuracy_20k",
+        "wall_clock_seconds",
+    )
+)
+
+
+def _validated_batch_reference(
+    run: dict[str, Any], *, seed: int, path: Path
+) -> None:
+    """Bind a batch-reference record to the curve and protocol it claims.
+
+    The summary averages ``test_accuracy_best`` as the converged minibatch
+    reference.  The producer derives that score from a per-epoch test curve
+    under a fixed optimizer, architecture, and update budget, and the
+    maintained schema additionally binds provenance inputs and schedule.
+    A bare seed/score pair, or a best score the stored curve never reached,
+    must not enter the ceiling summary under that identity.  The legacy v1
+    records already stored under ``outputs/`` carry no provenance and remain
+    readable under their exact key set.
+    """
+    schema = run.get("schema")
+    if schema == "alberta.ipmnist_ceiling.batch_reference.v1":
+        expected_keys = _BATCH_REFERENCE_COMMON_KEYS
+    elif schema == "asi.ipmnist_ceiling.batch_reference.v2":
+        expected_keys = _BATCH_REFERENCE_COMMON_KEYS | {
+            "provenance",
+            "scientific_promotion_allowed",
+        }
+        if run.get("scientific_promotion_allowed") is not False:
+            raise ValueError(f"{path} violates the permanently nonpromoting policy")
+    else:
+        raise ValueError(f"{path} has an unsupported batch-reference schema")
+    if frozenset(run) != expected_keys:
+        raise ValueError(f"{path} batch-reference record has unexpected fields")
+    if (
+        run["evidence_class"] != "development_screening_diagnostic"
+        or run["development_only"] is not True
+    ):
+        raise ValueError(f"{path} violates the permanently nonpromoting policy")
+    if run["optimizer"] != "adam(1e-3)" or run["architecture"] != (
+        "784-300-150-10 ReLU (protocol init)"
+    ):
+        raise ValueError(f"{path} batch reference must use the protocol optimizer")
+    epochs = run["epochs"]
+    batch_size = run["batch_size"]
+    if type(epochs) is not int or not 1 <= epochs <= 30:
+        raise ValueError(f"{path} epochs must be a built-in integer in [1, 30]")
+    if type(batch_size) is not int or not 32 <= batch_size <= 60_000:
+        raise ValueError(f"{path} batch_size must be a built-in integer in [32, 60000]")
+    if epochs * (60_000 // batch_size) > 50_000:
+        raise ValueError(f"{path} batch run exceeds the optimizer-update bound")
+    curve = run["test_curve"]
+    if type(curve) is not list or len(curve) != epochs:
+        raise ValueError(f"{path} test_curve must hold one value per epoch")
+    values = _finite_vector(curve, name="test_curve")
+    if not bool(np.all((0.0 <= values) & (values <= 1.0))):
+        raise ValueError(f"{path} test_curve values must lie in [0, 1]")
+    best = _finite_scalar(run["test_accuracy_best"], name="test_accuracy_best")
+    final = _finite_scalar(run["test_accuracy_final"], name="test_accuracy_final")
+    train = _finite_scalar(run["train_accuracy_20k"], name="train_accuracy_20k")
+    wall = _finite_scalar(run["wall_clock_seconds"], name="wall_clock_seconds")
+    if not 0.0 <= train <= 1.0 or wall < 0.0:
+        raise ValueError(f"{path} batch-reference scalars are outside their domains")
+    if round(best, 5) != round(float(values.max()), 5):
+        raise ValueError(f"{path} test_accuracy_best disagrees with test_curve")
+    if round(final, 5) != round(float(values[-1]), 5):
+        raise ValueError(f"{path} test_accuracy_final disagrees with test_curve")
+    if schema != "asi.ipmnist_ceiling.batch_reference.v2":
+        return
+    provenance = run["provenance"]
+    if type(provenance) is not dict or frozenset(provenance) != frozenset(
+        (
+            "schema",
+            "runtime",
+            "sources",
+            "environment_specifications",
+            "dataset",
+            "schedule",
+            "inputs",
+        )
+    ):
+        raise ValueError(f"{path} lacks maintained batch provenance")
+    if provenance["schema"] != "asi.ipmnist.ceiling_batch_provenance.v1":
+        raise ValueError(f"{path} lacks maintained batch provenance")
+    for section in ("runtime", "sources", "environment_specifications"):
+        if type(provenance[section]) is not dict or not provenance[section]:
+            raise ValueError(f"{path} provenance.{section} must be a non-empty dictionary")
+    dataset = provenance["dataset"]
+    if (
+        type(dataset) is not dict
+        or frozenset(dataset)
+        != frozenset(("name", "version", "observations", "labels", "split"))
+        or dataset["name"] != "mnist_784"
+        or type(dataset["version"]) is not int
+        or dataset["version"] != 1
+        or type(dataset["observations"]) is not dict
+        or not dataset["observations"]
+        or type(dataset["labels"]) is not dict
+        or not dataset["labels"]
+        or dataset["split"] != {"train_rows": 60_000, "test_rows": 10_000}
+    ):
+        raise ValueError(f"{path} provenance.dataset must identify the MNIST split")
+    schedule = provenance["schedule"]
+    digest = schedule.get("epoch_order_sha256") if type(schedule) is dict else None
+    if (
+        type(schedule) is not dict
+        or frozenset(schedule)
+        != frozenset(("kind", "seed", "epochs", "batch_size", "epoch_order_sha256"))
+        or schedule["kind"] != "numpy.default_rng epoch permutation"
+        or type(schedule["seed"]) is not int
+        or schedule["seed"] != seed
+        or schedule["epochs"] != epochs
+        or schedule["batch_size"] != batch_size
+        or type(digest) is not str
+        or len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+    ):
+        raise ValueError(f"{path} provenance.schedule must bind the batch schedule")
+    inputs = provenance["inputs"]
+    if (
+        type(inputs) is not dict
+        or frozenset(inputs) != frozenset(("config", "optimizer"))
+        or inputs["optimizer"] != "adam(1e-3)"
+        or type(inputs["config"]) is not dict
+        or inputs["config"] != IPMNISTConfig(n_tasks=1).to_config()
+        or any(type(value) is not int for value in inputs["config"].values())
+    ):
+        raise ValueError(f"{path} provenance.inputs must bind the batch protocol")
+
 
 def build_ceiling_summary(ceiling_dir: Path, confirm_dir: Path) -> dict[str, Any]:
     """Recompute the maintained ceiling/error-budget summary from raw runs."""
@@ -667,11 +810,7 @@ def build_ceiling_summary(ceiling_dir: Path, confirm_dir: Path) -> dict[str, Any
         if path.name != f"batch_reference_seed{seed}.json":
             raise ValueError(f"{path} filename disagrees with payload seed")
         batch_seeds.add(seed)
-        best_score = _finite_scalar(
-            run.get("test_accuracy_best"), name="test_accuracy_best"
-        )
-        if not 0.0 <= best_score <= 1.0:
-            raise ValueError(f"{path} test_accuracy_best is outside [0, 1]")
+        _validated_batch_reference(run, seed=seed, path=path)
         batch.append(run)
     input_paths.extend(batch_paths)
     if batch:
