@@ -33,6 +33,24 @@ def _bounded_exact_string(value: object, *, name: str, maximum_bytes: int) -> st
     return value
 
 
+def _decimal_digit_count(value: int) -> int:
+    """Exact decimal digit count of a positive int, without ``str(value)``.
+
+    ``str`` conversion is capped (4300 digits by default), so counting digits
+    through it would crash on exactly the oversized values being measured.
+    Callers must first reject values whose bit length alone proves the digit
+    count exceeds the plan byte budget, keeping the powers below small.
+    """
+    if value < 10:
+        return 1
+    digits = int(value.bit_length() * 0.3010299956639812) + 1
+    while 10 ** (digits - 1) > value:
+        digits -= 1
+    while 10**digits <= value:
+        digits += 1
+    return digits
+
+
 def _validate_code_revision(revision: ExternalCodeRevision) -> int:
     repository = _bounded_exact_string(
         revision.repository, name="repository", maximum_bytes=_MAX_REPOSITORY_BYTES
@@ -88,7 +106,12 @@ class ExternalQualificationPlan:
         if len(self.completed_gates) > _MAX_GATES:
             raise ValueError("completed_gates contains too many entries")
 
-        total_bytes = len(lane_id.encode("utf-8"))
+        # Charge the issue number's decimal digits to the aggregate budget
+        # like every other field.  A bit length above 27214 means at least
+        # 8193 digits (2**27214 > 10**8192), already over budget alone.
+        if self.issue.bit_length() > 27_214:
+            raise ValueError("qualification plan exceeds its aggregate UTF-8 byte limit")
+        total_bytes = len(lane_id.encode("utf-8")) + _decimal_digit_count(self.issue)
         validated_groups: list[tuple[str, tuple[str, ...]]] = []
         for name, values, maximum_bytes in (
             ("paper_revisions", self.paper_revisions, _MAX_REFERENCE_BYTES),
