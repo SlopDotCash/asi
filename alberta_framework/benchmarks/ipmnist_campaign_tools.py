@@ -26,6 +26,8 @@ from alberta_framework._strict_json import (
     load_strict_json_object_from_text,
 )
 from alberta_framework.benchmarks.ipmnist_provenance import analysis_provenance
+from alberta_framework.benchmarks.ipmnist_screening import screening_spec
+from alberta_framework.benchmarks.upgd_ipmnist import IPMNISTConfig
 
 DEFAULT_BASE = "upgd_ema_norm_sigma0"
 DEFAULT_ARMS = (
@@ -447,12 +449,6 @@ def _ceiling_runs(
         )
         if wall_seconds < 0:
             raise ValueError(f"{path} wall_clock_seconds must be nonnegative")
-        provenance = payload.get("provenance")
-        if (
-            type(provenance) is not dict
-            or provenance.get("schema") != "asi.ipmnist.ceiling_run_provenance.v1"
-        ):
-            raise ValueError(f"{path} lacks maintained run provenance")
         seed = require_jax_seed(payload.get("seed"), name=f"{path} seed")
         if seed in runs:
             raise ValueError(f"duplicate ceiling seed {seed} for {prefix}")
@@ -461,11 +457,101 @@ def _ceiling_runs(
         tag = _safe_identifier(payload.get("tag"), name=f"{path} tag")
         if tag != prefix:
             raise ValueError(f"{path} tag disagrees with requested prefix")
+        _validated_ceiling_provenance(payload, path=path)
         payload["per_step"] = _validated_ceiling_run(payload, per_step, path=path)
         if input_paths is not None:
             input_paths.append(path)
         runs[seed] = payload
     return runs
+
+def _validated_ceiling_provenance(payload: dict[str, Any], *, path: Path) -> None:
+    """Bind stored ceiling provenance to the run identity it describes.
+
+    The maintained producer records the resolved screening spec, seed,
+    permutation mode, and protocol config under ``provenance.inputs``.  A
+    schema string alone would let the analyzer summarize a run whose
+    provenance describes a different arm, seed, or schedule family than the
+    payload and filename claim.
+    """
+    provenance = payload.get("provenance")
+    if type(provenance) is not dict or frozenset(provenance) != frozenset(
+        (
+            "schema",
+            "runtime",
+            "sources",
+            "environment_specifications",
+            "dataset",
+            "schedule",
+            "inputs",
+        )
+    ):
+        raise ValueError(f"{path} lacks maintained run provenance")
+    if provenance["schema"] != "asi.ipmnist.ceiling_run_provenance.v1":
+        raise ValueError(f"{path} lacks maintained run provenance")
+    for section in ("runtime", "sources", "environment_specifications"):
+        if type(provenance[section]) is not dict or not provenance[section]:
+            raise ValueError(f"{path} provenance.{section} must be a non-empty dictionary")
+    dataset = provenance["dataset"]
+    if (
+        type(dataset) is not dict
+        or frozenset(dataset)
+        != frozenset(("name", "version", "train_observations", "train_labels"))
+        or dataset["name"] != "mnist_784"
+        or type(dataset["version"]) is not int
+        or dataset["version"] != 1
+        or type(dataset["train_observations"]) is not dict
+        or not dataset["train_observations"]
+        or type(dataset["train_labels"]) is not dict
+        or not dataset["train_labels"]
+    ):
+        raise ValueError(f"{path} provenance.dataset must identify the MNIST train split")
+    schedule = provenance["schedule"]
+    if (
+        type(schedule) is not dict
+        or frozenset(schedule)
+        != frozenset(("derivation", "permutations", "example_indices"))
+        or schedule["derivation"]
+        != "jr.split(root,3)[1]; per-task fold_in permutations/samples"
+        or type(schedule["permutations"]) is not dict
+        or not schedule["permutations"]
+        or type(schedule["example_indices"]) is not dict
+        or not schedule["example_indices"]
+    ):
+        raise ValueError(f"{path} provenance.schedule must identify the derived schedule")
+    spec_name = _safe_identifier(payload.get("spec_name"), name=f"{path} spec_name")
+    n_tasks = payload.get("n_tasks")
+    if type(n_tasks) is not int or n_tasks <= 0:
+        raise ValueError(f"{path} has invalid n_tasks")
+    inputs = provenance["inputs"]
+    spec = screening_spec(spec_name)
+    if (
+        type(inputs) is not dict
+        or frozenset(inputs)
+        != frozenset(
+            (
+                "spec_name",
+                "base_learner",
+                "mechanism",
+                "hyperparameters",
+                "seed",
+                "permutation_mode",
+                "config",
+            )
+        )
+        or inputs["spec_name"] != spec.name
+        or inputs["base_learner"] != spec.base_learner
+        or inputs["mechanism"] != spec.mechanism
+        or type(inputs["hyperparameters"]) is not dict
+        or inputs["hyperparameters"] != dict(sorted(spec.hyperparameters.items()))
+        or any(type(value) is not float for value in inputs["hyperparameters"].values())
+        or type(inputs["seed"]) is not int
+        or inputs["seed"] != payload.get("seed")
+        or inputs["permutation_mode"] != payload.get("perm_mode")
+        or type(inputs["config"]) is not dict
+        or inputs["config"] != IPMNISTConfig(n_tasks=n_tasks).to_config()
+        or any(type(value) is not int for value in inputs["config"].values())
+    ):
+        raise ValueError(f"{path} provenance.inputs must bind the stored run identity")
 
 
 def _validated_ceiling_run(
