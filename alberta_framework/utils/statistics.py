@@ -18,6 +18,7 @@ from alberta_framework._scan_resources import (
     require_parallel_count,
     require_step_units,
 )
+from alberta_framework._seed_validation import require_unique_jax_seeds
 from alberta_framework.core._float32_scalars import validated_float32_scalar
 
 if TYPE_CHECKING:
@@ -1289,8 +1290,10 @@ def pairwise_comparisons(
         ValueError: If ``alpha`` is not a finite probability strictly between
             0 and 1, ``test`` or ``correction`` is unknown (even when fewer than
             two methods leave nothing to compare), ``window`` is not positive, a
-            metric has no steps, seed identities are duplicated, seeds do not match
-            metric rows, seeds
+            metric has no steps, a record's config_name disagrees with its key,
+            the requested metric is missing, the metric trace is not a
+            two-dimensional floating seed-by-step array, seed identities are
+            not canonical unique JAX seeds, seeds do not match metric rows, seeds
             differ between methods used by a paired test, or ``window`` exceeds
             the shortest trace while trace lengths differ between methods.
             Paired rows are aligned by seed identity; Mann-Whitney samples
@@ -1307,35 +1310,61 @@ def pairwise_comparisons(
     alpha_value = _require_alpha(alpha)
     window = _require_positive_int("window", window)
 
+    _require_exact_str("metric", metric)
+    if type(results) is not dict:
+        raise ValueError("results must be an exact dictionary")
     names = list(results.keys())
     n = len(names)
 
-    # Extract final values for each method
+    # Extract final values for each method. AggregatedResults is a plain
+    # NamedTuple, so the record identity (config name, canonical seed list,
+    # seed-by-step floating trace for the requested metric) is validated
+    # here, mirroring the export preflight, instead of crashing on a missing
+    # metric or mis-shaped trace or silently comparing mislabeled records.
     metric_arrays: dict[str, NDArray[np.float64]] = {}
     seeds_by_name: dict[str, list[int]] = {}
     for name, agg in results.items():
+        _require_exact_str("name", name)
         if not isinstance(agg, AggregatedResults):
             raise TypeError(f"Expected AggregatedResults, got {type(agg)}")
-        arr = agg.metric_arrays[metric]
-        _require_exact_str("name", name)
-        if len(set(agg.seeds)) != len(agg.seeds):
-            raise ValueError(f"AggregatedResults '{name}' contains duplicate seeds")
-        _require_exact_str("name", name)
-        _require_exact_str("metric", metric)
-        if len(agg.seeds) != arr.shape[0]:
+        _require_exact_str("aggregate config_name", agg.config_name)
+        if agg.config_name != name:
             raise ValueError(
-                f"AggregatedResults '{name}' seed count ({len(agg.seeds)}) does not match "
+                f"AggregatedResults '{name}' config_name must match its dictionary key"
+            )
+        seeds = require_unique_jax_seeds(
+            agg.seeds, name=f"AggregatedResults '{name}' seeds"
+        )
+        if type(agg.metric_arrays) is not dict:
+            raise ValueError(
+                f"AggregatedResults '{name}' metric_arrays must be an exact dictionary"
+            )
+        if metric not in agg.metric_arrays:
+            raise ValueError(
+                f"AggregatedResults '{name}' must contain requested metric '{metric}'"
+            )
+        arr = agg.metric_arrays[metric]
+        if (
+            type(arr) is not np.ndarray
+            or arr.ndim != 2
+            or not np.issubdtype(arr.dtype, np.floating)
+        ):
+            raise ValueError(
+                f"AggregatedResults '{name}' metric '{metric}' must be real "
+                "numeric samples in a two-dimensional floating seed-by-step array"
+            )
+        if len(seeds) != arr.shape[0]:
+            raise ValueError(
+                f"AggregatedResults '{name}' seed count ({len(seeds)}) does not match "
                 f"metric rows ({arr.shape[0]}) for '{metric}'"
             )
-        _require_exact_str("name", name)
-        _require_exact_str("metric", metric)
         if arr.shape[1] == 0:
             raise ValueError(
                 f"AggregatedResults '{name}' must contain at least one metric step "
                 f"for '{metric}'"
             )
         metric_arrays[name] = arr
-        seeds_by_name[name] = agg.seeds
+        seeds_by_name[name] = list(seeds)
 
     if n < 2:
         return {}
