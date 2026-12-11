@@ -409,6 +409,35 @@ class TestStep1StreamsValidation:
         with pytest.raises(ValueError, match="drift_rate_w must be non-negative"):
             AlbertaPlanStep1Stream(drift_rate_w=Fraction(*ratio))
 
+    @pytest.mark.parametrize(
+        "field", ["drift_rate_w", "drift_rate_b", "noise_std"]
+    )
+    @pytest.mark.parametrize("value", [1e-50, Fraction(1, 2**200)])
+    def test_alberta_plan_step1_rejects_positive_rates_narrowing_to_zero(
+        self, field: str, value: float | Fraction
+    ) -> None:
+        # A positive drift/noise rate below the float32 subnormal range
+        # executes as exact zero in the float32 step kernel, silently
+        # turning the stream stationary / noise-free while the constructor
+        # recorded a positive rate. Exact zero and the smallest float32
+        # subnormal remain legal.
+        with pytest.raises(
+            ValueError, match=f"{field} must not be a positive value"
+        ):
+            AlbertaPlanStep1Stream(**{field: value})
+        assert getattr(AlbertaPlanStep1Stream(**{field: 0.0}), field) == 0.0
+        smallest_subnormal = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+        stream = AlbertaPlanStep1Stream(**{field: smallest_subnormal})
+        assert getattr(stream, field) == smallest_subnormal
+
+    def test_xdist_shift_rejects_positive_noise_narrowing_to_zero(self) -> None:
+        with pytest.raises(
+            ValueError, match="noise_std must not be a positive value"
+        ):
+            XDistShiftStream(feature_dim=4, num_relevant=2, noise_std=1e-50)
+        stream = XDistShiftStream(feature_dim=4, num_relevant=2, noise_std=0.0)
+        assert stream.noise_std == 0.0
+
     def test_alberta_plan_step1_rejects_spoofed_int_class(self) -> None:
         class SpoofedIntFloat(float):
             class_calls = 0
