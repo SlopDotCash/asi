@@ -910,6 +910,19 @@ class IPMNISTRunResult:
             raise ValueError("per_task_plasticity must lie in [0, 1]")
         if np.any((self.average_online_accuracy < 0.0) | (self.average_online_accuracy > 1.0)):
             raise ValueError("average_online_accuracy must lie in [0, 1]")
+        # Tasks have equal length, so the headline average is exactly the
+        # per-task mean (producer: per_task_accuracy.mean(axis=1)); a record
+        # whose headline disagrees with its own per-task curve would report
+        # a summary number no executed task produced.
+        if not np.allclose(
+            self.average_online_accuracy,
+            self.per_task_accuracy.mean(axis=1),
+            rtol=0.0,
+            atol=1e-6,
+        ):
+            raise ValueError(
+                "average_online_accuracy must equal the mean of per_task_accuracy"
+            )
         debug_values = (
             self.per_step_accuracy,
             self.initial_params,
@@ -930,6 +943,19 @@ class IPMNISTRunResult:
                 or not np.isfinite(self.per_step_accuracy).all()
             ):
                 raise ValueError("per_step_accuracy must match the exact float32 step shape")
+            # Each step records one pre-update prediction, so values are
+            # binary and their per-task mean is the per-task accuracy.
+            if not np.all((self.per_step_accuracy == 0.0) | (self.per_step_accuracy == 1.0)):
+                raise ValueError("per_step_accuracy values must be zero or one")
+            if not np.allclose(
+                self.per_task_accuracy,
+                self.per_step_accuracy.mean(axis=2),
+                rtol=0.0,
+                atol=1e-6,
+            ):
+                raise ValueError(
+                    "per_task_accuracy must equal the mean of per_step_accuracy"
+                )
             assert self.permutations is not None
             assert self.example_indices is not None
             if type(self.permutations) is not np.ndarray or self.permutations.shape != (
