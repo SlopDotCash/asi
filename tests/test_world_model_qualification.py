@@ -127,6 +127,28 @@ def test_world_model_smoke_result_revalidates_nested_arms(
         dataclasses.replace(result)
 
 
+def test_world_model_smoke_result_binds_trace_schedule_and_latent_bytes() -> None:
+    result = run_native_world_model_smoke(seed=0, steps=4)
+    assert result.actions == (0, 1, 0, 1)
+    for actions in ((1, 0, 1, 0), (0, 0, 0, 0), (1, 1, 1, 1)):
+        with pytest.raises(ValueError, match="alternating trace schedule"):
+            dataclasses.replace(result, actions=actions)
+
+    enabled, disabled = result.arms[1], result.arms[2]
+    assert enabled.persistent_bytes > disabled.persistent_bytes
+    equal_bytes = dataclasses.replace(enabled, persistent_bytes=disabled.persistent_bytes)
+    with pytest.raises(ValueError, match="mechanism-off twin"):
+        dataclasses.replace(result, arms=(result.arms[0], equal_bytes, disabled, result.arms[3]))
+    swapped = (
+        result.arms[0],
+        dataclasses.replace(enabled, persistent_bytes=disabled.persistent_bytes),
+        dataclasses.replace(disabled, persistent_bytes=enabled.persistent_bytes),
+        result.arms[3],
+    )
+    with pytest.raises(ValueError, match="mechanism-off twin"):
+        dataclasses.replace(result, arms=swapped)
+
+
 def test_world_model_smoke_result_binds_arm_metrics_and_step_count() -> None:
     result = run_native_world_model_smoke(seed=0, steps=2)
     wrong_metric = dataclasses.replace(result.arms[0], metric_space="latent_prediction_mse")
