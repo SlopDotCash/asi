@@ -40,6 +40,7 @@ from alberta_framework.benchmarks.upgd_ipmnist import (
     cross_entropy_loss,
     mlp_logits,
 )
+from alberta_framework.core.baseline_optimizers import AdamParamState
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite,
     select_transaction,
@@ -383,6 +384,57 @@ def _validated_state(
         trusted.optimizer_state
     ) != _PARAMETER_KEYS:
         raise ValueError("optimizer_state must match the protocol parameter tree")
+    update_count = trusted.update_count
+    host_update_count = (
+        None if isinstance(update_count, core.Tracer) else int(update_count)
+    )
+    for name in sorted(_PARAMETER_KEYS):
+        leaf = trusted.optimizer_state[name]
+        if type(leaf) is not AdamParamState:
+            raise ValueError(
+                f"optimizer_state.{name} must be an exact AdamParamState"
+            )
+        for moment in ("m", "v"):
+            array = _array(
+                getattr(leaf, moment), name=f"optimizer_state.{name}.{moment}"
+            )
+            if array.shape != params[name].shape or array.dtype != jnp.dtype(
+                jnp.float32
+            ):
+                raise ValueError(
+                    f"optimizer_state.{name}.{moment} must match the float32 "
+                    "protocol parameter shape"
+                )
+            if not isinstance(array, core.Tracer):
+                if moment == "v" and not bool(jnp.all(array >= 0.0)):
+                    raise ValueError(
+                        f"optimizer_state.{name}.v must be nonnegative"
+                    )
+                if host_update_count == 0 and bool(jnp.any(array != 0.0)):
+                    raise ValueError(
+                        f"optimizer_state.{name}.{moment} must be zero before "
+                        "the first update"
+                    )
+        for scalar_name in ("t", "step_size", "beta1", "beta2", "eps"):
+            scalar = _scalar_array(
+                getattr(leaf, scalar_name),
+                name=f"optimizer_state.{name}.{scalar_name}",
+                dtype=np.dtype(np.float32),
+            )
+            if isinstance(scalar, core.Tracer):
+                continue
+            if scalar_name == "t":
+                if host_update_count is not None and float(scalar) != float(
+                    host_update_count
+                ):
+                    raise ValueError(
+                        f"optimizer_state.{name}.t must equal update_count"
+                    )
+            elif float(scalar) != float(np.float32(hp[scalar_name])):
+                raise ValueError(
+                    f"optimizer_state.{name}.{scalar_name} must match the "
+                    "matched AdamW protocol constant"
+                )
     return trusted
 
 
@@ -457,6 +509,21 @@ def make_cchain_learner(
             & (checked_state.diagnostic_count >= 0)
             & (checked_state.diagnostic_count < _INT32_MAX)
         )
+        for name in sorted(_PARAMETER_KEYS):
+            leaf = checked_state.optimizer_state[name]
+            state_valid = (
+                state_valid
+                & (leaf.t == checked_state.update_count.astype(jnp.float32))
+                & (leaf.step_size == np.float32(hp["step_size"]))
+                & (leaf.beta1 == np.float32(hp["beta1"]))
+                & (leaf.beta2 == np.float32(hp["beta2"]))
+                & (leaf.eps == np.float32(hp["eps"]))
+                & jnp.all(leaf.v >= 0.0)
+                & (
+                    (checked_state.update_count > 0)
+                    | (jnp.all(leaf.m == 0.0) & jnp.all(leaf.v == 0.0))
+                )
+            )
         safe_reference_count = jnp.clip(checked_state.reference_count, 0, capacity)
         safe_reference_cursor = jnp.clip(
             checked_state.reference_cursor, 0, capacity - 1
