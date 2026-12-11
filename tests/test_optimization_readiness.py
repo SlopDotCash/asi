@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from alberta_framework.evaluation.optimization_readiness import (
     OPTIMIZATION_READINESS_PROTOCOL,
+    OptimizationReadiness,
     energy_rank,
     estimate_appendix_c1_optimization_readiness,
     estimate_optimization_readiness,
@@ -525,3 +527,49 @@ def test_protocol_records_estimator_differences_and_nonpromotion() -> None:
     assert OPTIMIZATION_READINESS_PROTOCOL["resource_receipts_are_authenticated"] is False
     assert OPTIMIZATION_READINESS_PROTOCOL["metrics_are_recomputed_by_this_module"] is False
     assert OPTIMIZATION_READINESS_PROTOCOL["outcomes_are_derived_by_this_module"] is False
+
+
+def test_optimization_readiness_record_binds_producer_identities() -> None:
+    report = estimate_optimization_readiness(
+        loss=2.0,
+        full_validation_gradient=np.asarray([1.0, 0.0]),
+        batch_gradients=np.asarray([[1.0, 0.0], [3.0, 0.0]], dtype=np.float64),
+    )
+    assert replace(report) == report
+    # Degenerate and mechanism-off producer reductions remain constructible.
+    zero = estimate_optimization_readiness(
+        loss=0.0,
+        full_validation_gradient=np.zeros(2),
+        batch_gradients=np.zeros((1, 2)),
+    )
+    assert replace(zero) == zero
+    strength_only = estimate_optimization_readiness(
+        loss=2.0,
+        full_validation_gradient=np.asarray([2.0]),
+        batch_gradients=np.asarray([[1.0], [3.0]]),
+        include_reliability=False,
+    )
+    assert replace(strength_only) == strength_only
+    for field, value in (
+        ("gradient_squared_norm", -1.0),
+        ("expected_batch_gradient_squared_norm", 0.0),
+        ("gradient_strength", 5.0),
+        ("gradient_reliability", 9.0),
+        ("optimization_readiness", 123.0),
+        ("gradient_norm", 999.0),
+        ("batch_count", 0),
+        ("parameter_count", -3),
+    ):
+        with pytest.raises(ValueError):
+            replace(report, **{field: value})
+    with pytest.raises(ValueError):
+        OptimizationReadiness(
+            gradient_squared_norm=1.0,
+            expected_batch_gradient_squared_norm=0.0,
+            gradient_strength=0.5,
+            gradient_reliability=9.0,
+            optimization_readiness=4.5,
+            gradient_norm=1.0,
+            batch_count=1,
+            parameter_count=1,
+        )
