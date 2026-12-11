@@ -215,11 +215,13 @@ def _publish_run(
         )
     ):
         raise ValueError("per_task must match the per_step task means")
-    if (
-        type(provenance) is not dict
-        or provenance.get("schema") != "asi.ipmnist.ceiling_run_provenance.v1"
-    ):
-        raise ValueError("provenance must use the maintained ceiling-run schema")
+    _validate_run_provenance(
+        provenance,
+        spec_name=spec_name,
+        seed=seed,
+        permutation_mode=permutation_mode,
+        n_tasks=n_tasks,
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
     artifact_path = output_dir / f"{tag}_seed{seed}.npz"
     if artifact_path.exists():
@@ -255,6 +257,99 @@ def _publish_run(
     _atomic_publish(artifact_path, write_archive)
     return artifact_path
 
+
+def _validate_run_provenance(
+    provenance: object,
+    *,
+    spec_name: str,
+    seed: int,
+    permutation_mode: str,
+    n_tasks: int,
+) -> None:
+    """Bind published provenance to the run identity it claims to describe.
+
+    The producer records the resolved screening spec, seed, permutation mode,
+    and protocol config under ``inputs``; a schema string alone would let a
+    run publish provenance describing a different arm, seed, or schedule
+    family than the payload and filename claim.
+    """
+    if type(provenance) is not dict or frozenset(provenance) != frozenset(
+        (
+            "schema",
+            "runtime",
+            "sources",
+            "environment_specifications",
+            "dataset",
+            "schedule",
+            "inputs",
+        )
+    ):
+        raise ValueError("provenance must use the maintained ceiling-run schema")
+    if provenance["schema"] != "asi.ipmnist.ceiling_run_provenance.v1":
+        raise ValueError("provenance must use the maintained ceiling-run schema")
+    for section in ("runtime", "sources", "environment_specifications"):
+        if type(provenance[section]) is not dict or not provenance[section]:
+            raise ValueError(f"provenance.{section} must be a non-empty exact dictionary")
+    dataset = provenance["dataset"]
+    if (
+        type(dataset) is not dict
+        or frozenset(dataset)
+        != frozenset(("name", "version", "train_observations", "train_labels"))
+        or dataset["name"] != "mnist_784"
+        or type(dataset["version"]) is not int
+        or dataset["version"] != 1
+        or type(dataset["train_observations"]) is not dict
+        or not dataset["train_observations"]
+        or type(dataset["train_labels"]) is not dict
+        or not dataset["train_labels"]
+    ):
+        raise ValueError("provenance.dataset must identify the MNIST train split")
+    schedule = provenance["schedule"]
+    if (
+        type(schedule) is not dict
+        or frozenset(schedule)
+        != frozenset(("derivation", "permutations", "example_indices"))
+        or schedule["derivation"]
+        != "jr.split(root,3)[1]; per-task fold_in permutations/samples"
+        or type(schedule["permutations"]) is not dict
+        or not schedule["permutations"]
+        or type(schedule["example_indices"]) is not dict
+        or not schedule["example_indices"]
+    ):
+        raise ValueError("provenance.schedule must identify the derived schedule")
+    inputs = provenance["inputs"]
+    spec = screening_spec(spec_name)
+    expected_config = IPMNISTConfig(n_tasks=n_tasks).to_config()
+    if (
+        type(inputs) is not dict
+        or frozenset(inputs)
+        != frozenset(
+            (
+                "spec_name",
+                "base_learner",
+                "mechanism",
+                "hyperparameters",
+                "seed",
+                "permutation_mode",
+                "config",
+            )
+        )
+        or inputs["spec_name"] != spec.name
+        or inputs["base_learner"] != spec.base_learner
+        or inputs["mechanism"] != spec.mechanism
+        or type(inputs["hyperparameters"]) is not dict
+        or inputs["hyperparameters"] != dict(sorted(spec.hyperparameters.items()))
+        or any(
+            type(value) is not float for value in inputs["hyperparameters"].values()
+        )
+        or type(inputs["seed"]) is not int
+        or inputs["seed"] != seed
+        or inputs["permutation_mode"] != permutation_mode
+        or type(inputs["config"]) is not dict
+        or inputs["config"] != expected_config
+        or any(type(value) is not int for value in inputs["config"].values())
+    ):
+        raise ValueError("provenance.inputs must bind the published run identity")
 
 def _safe_output_tag(value: object) -> str:
     if type(value) is not str or not value:
