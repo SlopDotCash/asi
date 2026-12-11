@@ -1494,6 +1494,34 @@ def _legal_ipmnist_run_result(**overrides: object) -> IPMNISTRunResult:
     return IPMNISTRunResult(**payload)  # type: ignore[arg-type]
 
 
+def test_artifact_and_shard_emission_require_resolved_hyperparameters(tmp_path) -> None:
+    """Emission must not publish configurations the shard merge then rejects."""
+    legal = _legal_ipmnist_run_result()
+    assert build_artifact({"adamw": legal}, TINY, tmp_path)["learners"]["adamw"][
+        "hyperparameters"
+    ] == dict(ADAMW_PROTOCOL_HYPERPARAMETERS)
+    assert partial_payload(legal)["hyperparameters"] == dict(
+        ADAMW_PROTOCOL_HYPERPARAMETERS
+    )
+
+    unresolved = [
+        _legal_ipmnist_run_result(hyperparameters={}),
+        _legal_ipmnist_run_result(hyperparameters={"step_size": 0.001}),
+        _legal_ipmnist_run_result(
+            hyperparameters={**ADAMW_PROTOCOL_HYPERPARAMETERS, "step_size": -1.0}
+        ),
+        _legal_ipmnist_run_result(
+            hyperparameters={**ADAMW_PROTOCOL_HYPERPARAMETERS, "bogus": 1.0}
+        ),
+        _legal_ipmnist_run_result(learner="bogus_learner"),
+    ]
+    for result in unresolved:
+        with pytest.raises(ValueError, match="hyperparameters"):
+            build_artifact({result.learner: result}, TINY, tmp_path)
+        with pytest.raises(ValueError, match="hyperparameters"):
+            partial_payload(result)
+
+
 def test_ipmnist_run_result_rejects_leftover_identities() -> None:
     """Public IPMNIST result records must not keep leftover bool/NaN identities."""
 

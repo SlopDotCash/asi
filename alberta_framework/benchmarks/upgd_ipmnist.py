@@ -985,6 +985,26 @@ def resolve_hyperparameters(
     return merged
 
 
+def _require_resolved_hyperparameters(result: IPMNISTRunResult) -> None:
+    """Require a result's learner/hyperparameters to be one resolved configuration.
+
+    ``run_ipmnist`` always stores the complete output of
+    :func:`resolve_hyperparameters`, and the shard validator
+    (:func:`_validated_partial_payload`) demands exactly that complete
+    configuration.  Artifact/shard emission must fail closed on anything
+    else instead of publishing a record its own merge path then rejects.
+    """
+    try:
+        resolved = resolve_hyperparameters(result.learner, dict(result.hyperparameters))
+    except ValueError as exc:
+        raise ValueError(f"{result.learner}: invalid hyperparameters: {exc}") from exc
+    if resolved != result.hyperparameters:
+        raise ValueError(
+            f"{result.learner}: hyperparameters must contain the complete "
+            "learner configuration"
+        )
+
+
 def run_ipmnist(
     data_x: np.ndarray | Array,
     data_y: np.ndarray | Array,
@@ -1348,6 +1368,7 @@ def _validate_result_set(
             raise ValueError(f"result key '{host_learner3}' does not match payload learner")
         if result.config != config:
             raise ValueError(f"{learner}: result config does not match artifact config")
+        _require_resolved_hyperparameters(result)
         require_unique_jax_seeds(result.seeds, name=f"{learner} seeds")
 
 
@@ -1492,6 +1513,7 @@ def partial_payload(result: IPMNISTRunResult) -> dict[str, Any]:
             "only exact per-step noise results may become v2 shards; got "
             f"noise_mode='{host_nm}' (screening-only approximation)"
         )
+    _require_resolved_hyperparameters(result)
     return {
         "schema": PARTIAL_SCHEMA,
         "schema_version": 2,
