@@ -332,6 +332,25 @@ def test_manifest_rejects_duplicate_paths_and_unknown_fields(tmp_path: Path) -> 
         verify_dataset_manifest(json.dumps(payload).encode(), root=tmp_path)
 
 
+@pytest.mark.parametrize("alias", ["hardlink", "symlinked-directory"])
+def test_manifest_rejects_one_archive_reached_through_two_paths(
+    tmp_path: Path, alias: str
+) -> None:
+    payload = json.loads(_manifest(tmp_path))
+    archive = tmp_path / "clear100-local.zip"
+    if alias == "hardlink":
+        os.link(archive, tmp_path / "alias.zip")
+        alias_path = "alias.zip"
+    else:
+        (tmp_path / "link").symlink_to(tmp_path, target_is_directory=True)
+        alias_path = "link/clear100-local.zip"
+    payload["archives"].append(
+        {**payload["archives"][0], "role": "alias", "path": alias_path}
+    )
+    with pytest.raises(ClearQualificationError, match="archive files must be unique"):
+        verify_dataset_manifest(json.dumps(payload).encode(), root=tmp_path)
+
+
 def test_result_validator_enforces_receipts_nonpromotion_and_negative_retention() -> None:
     plan = _result_plan()
     plan_sha = _plan_sha256(plan)
