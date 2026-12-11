@@ -182,3 +182,35 @@ def test_runtime_and_plan_fail_closed(runtime) -> None:
     with pytest.raises(ValueError, match="development seed"):
         ContinualWorldSmokePlan(runtime=runtime, seed=0)
     assert len(protocol_gap_record()) >= 8
+
+
+def test_receipt_binds_frozen_action_and_task_schedule_hashes(receipt, runtime) -> None:
+    """Fixed-action/schedule digests are protocol constants, not free fields."""
+    with pytest.raises(ValueError, match="action_sha256"):
+        dataclasses.replace(receipt, action_sha256="0" * 64)
+    with pytest.raises(ValueError, match="task_index_sha256"):
+        dataclasses.replace(receipt, task_index_sha256="f" * 64)
+    forged = copy.deepcopy(receipt.payload())
+    forged["action_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="action_sha256"):
+        validate_smoke_payload(forged)
+    # A -0.0 action entry equals the fixed action numerically but hashes
+    # to a different trace identity; the builder must fail closed.
+    plan = ContinualWorldSmokePlan(runtime=runtime)
+    horizon = len(CW20_TASKS) * plan.steps_per_task
+    negative_zero = np.zeros((horizon, 4), dtype=np.float32)
+    negative_zero[0, 0] = -0.0
+    with pytest.raises(ValueError, match="action_sha256"):
+        build_smoke_receipt(
+            plan,
+            actions=negative_zero,
+            observations=_official_observations(plan),
+            rewards=np.zeros(horizon, dtype=np.float32),
+            successes=np.zeros(horizon, dtype=np.bool_),
+            task_indices=np.repeat(
+                np.arange(len(CW20_TASKS), dtype=np.int32), plan.steps_per_task
+            ),
+            persistent_environment_numeric_bytes=1,
+            timing_ns=0,
+            outcome="rejected",
+        )
