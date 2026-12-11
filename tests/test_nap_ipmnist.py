@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -167,6 +168,65 @@ def test_validator_rejects_provenance_information_and_promotion_forgery(
     assert callable(mutation)
     with pytest.raises(ValueError, match=match):
         validate_result(mutation(_result()))
+
+
+def test_validator_binds_arm_curves_and_initial_radii_to_producer_geometry() -> None:
+    result = _result()
+    arm = result.arms[2]  # normalization_only: outside the mechanism-off equality
+
+    def mutated(**changes: object) -> NaPResult:
+        arms = list(result.arms)
+        arms[2] = dataclasses.replace(arm, **changes)  # type: ignore[arg-type]
+        return dataclasses.replace(result, arms=tuple(arms))
+
+    impossible = (
+        # Accuracy is a correct count over 4 examples; dead units a count over 16.
+        mutated(task_accuracy=(0.1, arm.task_accuracy[1])),
+        mutated(dead_unit_fraction=(0.1, arm.dead_unit_fraction[1])),
+        # Accuracy/loss share pre-update logits: perfect accuracy caps the mean
+        # cross-entropy at log(10); zero accuracy floors it at log(2).
+        mutated(task_accuracy=(1.0, arm.task_accuracy[1]), task_loss=(999.0, arm.task_loss[1])),
+        mutated(task_accuracy=(0.0, arm.task_accuracy[1]), task_loss=(0.0, arm.task_loss[1])),
+        # Effective rank is 0 or exp(entropy) >= 1 over at most 4 singular values,
+        # and rank 0 means the whole second hidden layer is dead.
+        mutated(effective_rank=(0.5, arm.effective_rank[1])),
+        mutated(effective_rank=(99.0, arm.effective_rank[1])),
+        mutated(effective_rank=(0.0, arm.effective_rank[1])),
+        mutated(dead_unit_fraction=(1.0, arm.dead_unit_fraction[1])),
+        mutated(
+            dead_unit_fraction=(0.875, arm.dead_unit_fraction[1]),
+            effective_rank=(3.0, arm.effective_rank[1]),
+        ),
+        # Every arm starts from the one seeded initialization.
+        mutated(initial_hidden_norms=(999.0, 999.0)),
+    )
+    for forged in impossible:
+        with pytest.raises(ValueError, match="geometry|lattices|seeded initialization"):
+            validate_result(forged)
+    forged_all = dataclasses.replace(
+        result,
+        arms=tuple(
+            dataclasses.replace(
+                entry,
+                initial_hidden_norms=(999.0, 888.0),
+                final_hidden_norms=(999.0, 888.0)
+                if entry.projection_enabled
+                else entry.final_hidden_norms,
+            )
+            for entry in result.arms
+        ),
+    )
+    with pytest.raises(ValueError, match="seeded initialization"):
+        validate_result(forged_all)
+    # Exact producer boundaries remain accepted.
+    validate_result(
+        mutated(
+            task_accuracy=(1.0, 0.0),
+            task_loss=(math.log(10.0), math.log(2.0)),
+            dead_unit_fraction=(0.5, 0.875),
+            effective_rank=(0.0, 2.0),
+        )
+    )
 
 
 def test_validator_rejects_hostile_receipt_and_arm_types() -> None:
