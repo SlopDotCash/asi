@@ -307,6 +307,7 @@ def verify_dataset_manifest(raw: bytes, *, root: Path) -> ClearDatasetReceipt:
     root_resolved = root.resolve(strict=True)
     archives: list[ArchiveIdentity] = []
     seen_paths: set[str] = set()
+    seen_files: set[tuple[int, int]] = set()
     for index, value in enumerate(archive_values):
         item = _object(value, f"archive {index}")
         _keys(item, {"role", "path", "size_bytes", "sha256"}, f"archive {index}")
@@ -324,7 +325,16 @@ def verify_dataset_manifest(raw: bytes, *, root: Path) -> ClearDatasetReceipt:
             or not path.resolve().is_relative_to(root_resolved)
         ):
             raise ClearQualificationError("archive must be a regular file below the dataset root")
-        if path.stat().st_size != size:
+        metadata = path.lstat()
+        # Distinct path strings can still name one physical archive (a
+        # hardlink, or a symlinked intermediate directory resolving back
+        # inside the root); counting it twice would inflate archive_bytes
+        # and bind the receipt to a dataset that is not on disk.
+        file_identity = (metadata.st_dev, metadata.st_ino)
+        if file_identity in seen_files:
+            raise ClearQualificationError("archive files must be unique")
+        seen_files.add(file_identity)
+        if metadata.st_size != size:
             raise ClearQualificationError("archive size does not match the manifest")
         actual = hashlib.sha256()
         with path.open("rb") as stream:
