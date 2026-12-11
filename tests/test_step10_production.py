@@ -986,8 +986,9 @@ def test_subtasks_from_feature_scores_integrates_with_stomp() -> None:
 
 
 def _legal_step10_smoke_result(**overrides: object) -> Step10SmokeResult:
+    config = Step10STOMPConfig(subtask_specs=(_SPEC1,))
     payload: dict[str, object] = {
-        "config": Step10STOMPConfig(subtask_specs=(_SPEC1,)),
+        "config": config,
         "steps": 8,
         "seed": 0,
         "td_errors_shape": (8,),
@@ -997,7 +998,7 @@ def _legal_step10_smoke_result(**overrides: object) -> Step10SmokeResult:
         "pseudo_rewards_shape": (8,),
         "finite": True,
         "option_termination_count": 0,
-        "agent_config": {"ok": True},
+        "agent_config": config.to_stomp_config().to_config(),
     }
     payload.update(overrides)
     return Step10SmokeResult(**payload)  # type: ignore[arg-type]
@@ -1035,3 +1036,41 @@ def test_step10_smoke_result_rejects_leftover_identities() -> None:
     assert '"seed": true' not in dumped
     assert '"finite": 1' not in dumped
     assert '"option_termination_count": true' not in dumped
+
+
+def test_step10_smoke_result_binds_agent_config_shapes_and_count_to_its_config() -> None:
+    """The record must not attest an agent identity its config contradicts."""
+    legal = _legal_step10_smoke_result()
+    assert legal.agent_config == legal.config.to_stomp_config().to_config()
+
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step10_smoke_result(agent_config={"ok": True})
+    other = Step10STOMPConfig(subtask_specs=(_SPEC1,), epsilon_base=0.5)
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step10_smoke_result(
+            agent_config=other.to_stomp_config().to_config()
+        )
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step10_smoke_result(agent_config={"nested": object()})
+    bool_alias = legal.config.to_stomp_config().to_config()
+    bool_alias["observation_dim"] = True
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step10_smoke_result(agent_config=bool_alias)
+
+    # Caller mutation after construction cannot rewrite the frozen record,
+    # and neither can mutating the dict handed out by to_dict().
+    supplied = legal.config.to_stomp_config().to_config()
+    record = _legal_step10_smoke_result(agent_config=supplied)
+    supplied["epsilon_base"] = 0.9
+    assert record.agent_config["epsilon_base"] != 0.9
+    handed_out = record.to_dict()["agent_config"]
+    assert isinstance(handed_out, dict)
+    handed_out["epsilon_base"] = 0.9
+    assert record.agent_config["epsilon_base"] != 0.9
+
+    with pytest.raises(ValueError, match="pseudo_rewards_shape"):
+        _legal_step10_smoke_result(pseudo_rewards_shape=(8, 1))
+    with pytest.raises(ValueError, match="td_errors_shape"):
+        _legal_step10_smoke_result(td_errors_shape=(8, 999))
+    with pytest.raises(ValueError, match="option_termination_count"):
+        _legal_step10_smoke_result(option_termination_count=9)
