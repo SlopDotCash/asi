@@ -219,8 +219,13 @@ class TransferArmReceipt:
             if type(value) is not float or not math.isfinite(value):
                 raise ValueError(f"{name} must be an exact finite float")
         loss = self.mean_prediction_loss
-        if loss is not None and (type(loss) is not float or not math.isfinite(loss) or loss < 0):
-            raise ValueError("mean_prediction_loss must be finite and nonnegative or None")
+        # Only the five model arms run a predictor and report a loss; the
+        # mechanism-off and SARSA controls never produce one.
+        if self.arm_id in FROZEN_ARM_IDS[:5]:
+            if type(loss) is not float or not math.isfinite(loss) or loss < 0:
+                raise ValueError("model arms must report a finite nonnegative loss")
+        elif loss is not None:
+            raise ValueError("control arms must not report a prediction loss")
         for name in ("action_sha256", "reward_sha256"):
             value = getattr(self, name)
             if (
@@ -279,9 +284,29 @@ class JEPATransferResult:
             if (
                 decision_off.action_sha256 != mechanism_off.action_sha256
                 or decision_off.reward_sha256 != mechanism_off.reward_sha256
+                or decision_off.return_sum != mechanism_off.return_sum
+                or decision_off.late_return_sum != mechanism_off.late_return_sum
             ):
                 raise ValueError("decision-off must reduce exactly to mechanism-off")
+            self._validate_return_receipts(group)
             self._validate_resource_schedule(group)
+
+    def _validate_return_receipts(self, group: tuple[TransferArmReceipt, ...]) -> None:
+        # The producer builds SwitchingTwoStateMDP with its default payoff
+        # matrices, so every step reward is exactly 0.0 or 1.0.  The return
+        # sums are therefore integer counts: the late sum covers the final
+        # phase_length rewards and the remainder covers the steps before it.
+        steps = self.protocol.steps
+        late_steps = self.protocol.phase_length
+        for arm in group:
+            for name, value, bound in (
+                ("return_sum", arm.return_sum, steps),
+                ("late_return_sum", arm.late_return_sum, late_steps),
+            ):
+                if value != int(value) or not 0.0 <= value <= bound:
+                    raise ValueError(f"{name} must be an integer count in [0, {bound}]")
+            if not 0.0 <= arm.return_sum - arm.late_return_sum <= steps - late_steps:
+                raise ValueError("early return must fit the steps before the late window")
         if (
             self.development_only is not True
             or self.scientific_promotion_allowed is not False
