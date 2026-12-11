@@ -1397,7 +1397,7 @@ class TestPairwiseComparisons:
         malformed = _make_seeded_aggregated("malformed", [0, 0, 1], [0.0, 1.0, 2.0])
         valid = _make_seeded_aggregated("valid", [10, 11, 12], [3.0, 4.0, 5.0])
 
-        with pytest.raises(ValueError, match="duplicate seeds"):
+        with pytest.raises(ValueError, match="unique seeds"):
             pairwise_comparisons({"malformed": malformed, "valid": valid}, test="mann_whitney")
 
     def test_seed_count_must_match_metric_rows(self) -> None:
@@ -1405,6 +1405,84 @@ class TestPairwiseComparisons:
 
         with pytest.raises(ValueError, match="seed count.*metric rows"):
             pairwise_comparisons({"malformed": malformed})
+
+    @pytest.mark.parametrize(
+        "malformed",
+        [
+            AggregatedResults(
+                config_name="other",
+                seeds=[0, 1, 2],
+                metric_arrays={"squared_error": np.ones((3, 2))},
+                summary={},
+            ),
+            AggregatedResults(
+                config_name="malformed",
+                seeds=[0.0, 1.0, 2.0],  # type: ignore[list-item]
+                metric_arrays={"squared_error": np.ones((3, 2))},
+                summary={},
+            ),
+            AggregatedResults(
+                config_name="malformed",
+                seeds=[-1, 1, 2],
+                metric_arrays={"squared_error": np.ones((3, 2))},
+                summary={},
+            ),
+            AggregatedResults(
+                config_name="malformed",
+                seeds=[0, 1, 2],
+                metric_arrays={"other_metric": np.ones((3, 2))},
+                summary={},
+            ),
+            AggregatedResults(
+                config_name="malformed",
+                seeds=[0, 1, 2],
+                metric_arrays={"squared_error": np.ones(3)},
+                summary={},
+            ),
+            AggregatedResults(
+                config_name="malformed",
+                seeds=[0, 1, 2],
+                metric_arrays={"squared_error": np.ones((3, 2, 1))},
+                summary={},
+            ),
+            AggregatedResults(
+                config_name="malformed",
+                seeds=[0, 1, 2],
+                metric_arrays={"squared_error": [[1.0, 2.0]] * 3},  # type: ignore[dict-item]
+                summary={},
+            ),
+            AggregatedResults(
+                config_name="malformed",
+                seeds=[0, 1, 2],
+                metric_arrays={"squared_error": np.ones((3, 2), dtype=bool)},
+                summary={},
+            ),
+            AggregatedResults(
+                config_name="malformed",
+                seeds=[0, 1, 2],
+                metric_arrays={"squared_error": np.ones((3, 2), dtype=np.int64)},
+                summary={},
+            ),
+        ],
+    )
+    def test_malformed_aggregate_record_rejected(
+        self, malformed: AggregatedResults
+    ) -> None:
+        valid = AggregatedResults(
+            config_name="valid",
+            seeds=[0, 1, 2],
+            metric_arrays={
+                "squared_error": np.asarray([[3.0, 3.0], [4.0, 4.0], [5.0, 5.0]])
+            },
+            summary={},
+        )
+
+        with pytest.raises(ValueError):
+            pairwise_comparisons({"malformed": malformed, "valid": valid}, window=2)
+
+    def test_unhashable_metric_rejected(self) -> None:
+        with pytest.raises(ValueError, match="metric must be an exact string"):
+            pairwise_comparisons(self._results(), metric=["squared_error"])  # type: ignore[arg-type]
 
     def test_mann_whitney_accepts_distinct_seed_sets(self) -> None:
         a = _make_seeded_aggregated("a", [0, 1, 2], [0.0, 1.0, 2.0])
