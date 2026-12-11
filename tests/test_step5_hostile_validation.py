@@ -294,3 +294,38 @@ def test_smoke_result_requires_closed_json_learner_config_without_hooks() -> Non
 
     with pytest.raises(ValueError, match="floats must be finite"):
         Step5SmokeResult(**payload, learner_config={"bad": float("nan")})
+
+
+def test_smoke_result_binds_learner_config_to_its_config() -> None:
+    config = Step5AverageRewardTDConfig()
+    payload = {
+        "config": config,
+        "steps": 1,
+        "seed": 0,
+        "predictions_shape": (1,),
+        "td_errors_shape": (1,),
+        "average_rewards_shape": (1,),
+        "finite": True,
+    }
+    exact = make_step5_td_learner(config).to_config()
+    result = Step5SmokeResult(**payload, learner_config=exact)
+    exact["config"]["step_size"] = 123.0
+    assert result.learner_config["config"]["step_size"] == config.step_size
+
+    mismatched = make_step5_td_learner(config).to_config()
+    mismatched["config"]["step_size"] = 9.9
+    with pytest.raises(ValueError, match="learner_config must match"):
+        Step5SmokeResult(**payload, learner_config=mismatched)
+    with pytest.raises(ValueError, match="learner_config must match"):
+        Step5SmokeResult(**payload, learner_config={"ok": True})
+
+    bool_alias = make_step5_td_learner(config).to_config()
+    bool_alias["config"]["step_size"] = True
+    with pytest.raises(ValueError, match="learner_config must match"):
+        Step5SmokeResult(**payload, learner_config=bool_alias)
+
+    shared: list[object] = [1]
+    for _ in range(20):
+        shared = [shared, shared]
+    with pytest.raises(ValueError, match="smoke config node limit"):
+        Step5SmokeResult(**payload, learner_config={"dag": shared})

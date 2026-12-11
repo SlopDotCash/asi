@@ -7,7 +7,11 @@ import json
 import numpy as np
 import pytest
 
-from alberta_framework.steps.step5 import Step5AverageRewardTDConfig, Step5SmokeResult
+from alberta_framework.steps.step5 import (
+    Step5AverageRewardTDConfig,
+    Step5SmokeResult,
+    make_step5_td_learner,
+)
 
 
 def _legal_step5_smoke_result(**overrides: object) -> Step5SmokeResult:
@@ -19,7 +23,7 @@ def _legal_step5_smoke_result(**overrides: object) -> Step5SmokeResult:
         "td_errors_shape": (8,),
         "average_rewards_shape": (8,),
         "finite": True,
-        "learner_config": {"ok": True},
+        "learner_config": make_step5_td_learner(Step5AverageRewardTDConfig()).to_config(),
     }
     payload.update(overrides)
     return Step5SmokeResult(**payload)  # type: ignore[arg-type]
