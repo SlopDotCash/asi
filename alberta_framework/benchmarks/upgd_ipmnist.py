@@ -940,6 +940,26 @@ class IPMNISTRunResult:
                 len(self.seeds), self.config.n_tasks, self.config.task_length
             ) or self.example_indices.dtype != np.int32:
                 raise ValueError("example_indices must match the exact int32 schedule shape")
+            # Bind debug fields to the schedule/parameter geometry the
+            # producer (build_schedule / init_mlp_params) actually emits:
+            # each permutation row is a true permutation of the input
+            # coordinates, example rows are distinct non-negative dataset
+            # rows (sampled without replacement), and initial_params holds
+            # exactly the per-seed MLP tensors for this config.
+            if np.any(
+                np.sort(self.permutations, axis=2)
+                != np.arange(self.config.input_dim, dtype=np.int32)
+            ):
+                raise ValueError(
+                    "permutations rows must each permute range(input_dim) exactly"
+                )
+            sorted_examples = np.sort(self.example_indices, axis=2)
+            if np.any(sorted_examples < 0) or np.any(
+                np.diff(sorted_examples, axis=2) <= 0
+            ):
+                raise ValueError(
+                    "example_indices rows must hold distinct non-negative dataset rows"
+                )
             if type(self.initial_params) is not dict or not self.initial_params:
                 raise ValueError("initial_params must be one non-empty exact dictionary")
             for name, array_value in self.initial_params.items():
@@ -949,6 +969,23 @@ class IPMNISTRunResult:
                     array_value
                 ).all():
                     raise ValueError("initial_params arrays must contain finite floating values")
+            n_seeds = len(self.seeds)
+            expected_param_shapes = {
+                "w1": (n_seeds, self.config.input_dim, self.config.hidden1),
+                "b1": (n_seeds, self.config.hidden1),
+                "w2": (n_seeds, self.config.hidden1, self.config.hidden2),
+                "b2": (n_seeds, self.config.hidden2),
+                "w3": (n_seeds, self.config.hidden2, self.config.n_classes),
+                "b3": (n_seeds, self.config.n_classes),
+            }
+            if set(self.initial_params) != set(expected_param_shapes) or any(
+                self.initial_params[name].shape != shape
+                for name, shape in expected_param_shapes.items()
+            ):
+                raise ValueError(
+                    "initial_params must hold exactly the per-seed MLP tensors "
+                    "for the config (w1/b1/w2/b2/w3/b3)"
+                )
         object.__setattr__(
             self,
             "wall_clock_seconds",

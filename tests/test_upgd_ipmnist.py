@@ -1494,6 +1494,43 @@ def _legal_ipmnist_run_result(**overrides: object) -> IPMNISTRunResult:
     return IPMNISTRunResult(**payload)  # type: ignore[arg-type]
 
 
+def test_ipmnist_run_result_binds_debug_schedule_geometry() -> None:
+    """Debug fields must match the schedule/MLP geometry the producer emits."""
+    config = IPMNISTConfig(
+        n_tasks=2, task_length=3, input_dim=4, hidden1=5, hidden2=3, n_classes=2
+    )
+    debug: dict[str, object] = {
+        "config": config,
+        "per_step_accuracy": np.zeros((1, 2, 3)),
+        "initial_params": {
+            "w1": np.zeros((1, 4, 5)),
+            "b1": np.zeros((1, 5)),
+            "w2": np.zeros((1, 5, 3)),
+            "b2": np.zeros((1, 3)),
+            "w3": np.zeros((1, 3, 2)),
+            "b3": np.zeros((1, 2)),
+        },
+        "permutations": np.array([[[0, 1, 2, 3], [3, 2, 1, 0]]], dtype=np.int32),
+        "example_indices": np.array([[[0, 1, 2], [2, 1, 0]]], dtype=np.int32),
+    }
+    assert _legal_ipmnist_run_result(**debug).permutations is not None
+
+    bad_permutations = np.array([[[0, 0, 0, 99], [-1, -1, -1, -1]]], dtype=np.int32)
+    with pytest.raises(ValueError, match="permute range"):
+        _legal_ipmnist_run_result(**{**debug, "permutations": bad_permutations})
+    bad_examples = np.array([[[-5, -5, -5], [0, 0, 0]]], dtype=np.int32)
+    with pytest.raises(ValueError, match="distinct non-negative"):
+        _legal_ipmnist_run_result(**{**debug, "example_indices": bad_examples})
+    with pytest.raises(ValueError, match="per-seed MLP tensors"):
+        _legal_ipmnist_run_result(
+            **{**debug, "initial_params": {"anything": np.zeros((1, 7, 7))}}
+        )
+    wrong_shape = dict(debug["initial_params"])  # type: ignore[arg-type]
+    wrong_shape["w1"] = np.zeros((1, 5, 4))
+    with pytest.raises(ValueError, match="per-seed MLP tensors"):
+        _legal_ipmnist_run_result(**{**debug, "initial_params": wrong_shape})
+
+
 def test_ipmnist_run_result_rejects_leftover_identities() -> None:
     """Public IPMNIST result records must not keep leftover bool/NaN identities."""
 
