@@ -86,7 +86,15 @@ def _require_finite_real(value: Any, path: str) -> float:
     value_type = type(value)
     if value_type is not int and value_type is not float:
         raise ForagerMatchedCandidateUniverseError(f"{path} must be a finite number")
-    number = float(cast("int | float", value))
+    try:
+        number = float(cast("int | float", value))
+    except OverflowError as error:
+        # A JSON integer larger than the float range is not a finite
+        # number here; it must fail with the domain error like every
+        # other malformed value, not escape as OverflowError.
+        raise ForagerMatchedCandidateUniverseError(
+            f"{path} must be a finite number"
+        ) from error
     if not math.isfinite(number):
         raise ForagerMatchedCandidateUniverseError(f"{path} must be a finite number")
     return number

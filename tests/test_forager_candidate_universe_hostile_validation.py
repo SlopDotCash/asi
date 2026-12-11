@@ -127,3 +127,26 @@ def test_local_candidate_generation_binding_artifact_tuple_validation() -> None:
             source_inventory_sha256="f" * 64,
             artifacts=[BoundJsonArtifact(role="plan", path="plan.json", sha256="a" * 64)],  # type: ignore[arg-type]
         )
+
+
+def test_finite_real_rejects_huge_int_as_domain_error() -> None:
+    # A JSON integer past the float range (10**400) is an exact int, so it
+    # passes the type gate; converting it must fail with the domain error
+    # like every other non-finite value, not leak OverflowError.
+    for value in (10**400, -(10**400)):
+        with pytest.raises(
+            ForagerMatchedCandidateUniverseError,
+            match="open_development_aggregate_mean must be a finite number",
+        ):
+            universe.ScreenedArmDecision(
+                screen_id="dqn_common_control_v3",
+                configuration="configs/x",
+                configuration_sha256="a" * 64,
+                open_development_rank=1,
+                open_development_aggregate_mean=value,  # type: ignore[arg-type]
+                disposition="registered_horizon_transform",
+                registered_candidate_ids=("a",),
+                rationale="r",
+            )
+    assert universe._require_finite_real(0.5, "value") == 0.5
+    assert universe._require_finite_real(2, "value") == 2.0
