@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from alberta_framework.utils.statistics import (
+    SignificanceResult,
     bootstrap_ci,
     compute_statistics,
     ttest_comparison,
@@ -117,3 +118,24 @@ def test_valid_confidence_and_alpha_pass() -> None:
     assert 0.0 < s.mean < 10.0
     res = ttest_comparison([0.9, 0.8, 0.85], [0.5, 0.6, 0.55], alpha=0.05)
     assert 0.0 <= res.p_value <= 1.0
+
+
+@pytest.mark.parametrize(
+    "field", ["statistic", "p_value", "alpha", "effect_size"]
+)
+def test_significance_result_rejects_huge_int_fields_as_value_error(
+    field: str,
+) -> None:
+    kwargs: dict[str, object] = {
+        "test_name": "paired t-test",
+        "statistic": 1.0,
+        "p_value": 0.01,
+        "significant": True,
+        "alpha": 0.05,
+        "effect_size": 0.5,
+        "method_a": "a",
+        "method_b": "b",
+    }
+    kwargs[field] = 10**400
+    with pytest.raises(ValueError, match=field):
+        SignificanceResult(**kwargs)  # type: ignore[arg-type]
