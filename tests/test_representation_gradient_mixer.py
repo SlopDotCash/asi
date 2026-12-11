@@ -377,6 +377,46 @@ def test_active_subnormal_source_rejects_instead_of_reporting_a_zero_update() ->
         assert not bool(result.diagnostics.behavior_valid)
 
 
+def test_wide_source_narrowing_to_float32_zero_rejects_like_a_subnormal() -> None:
+    config = RepresentationGradientMixerConfig(
+        representation_dim=2,
+        mode="behavior_only",
+    )
+    # A nonzero float64 coordinate below half the smallest float32
+    # subnormal narrows to exact float32 zero.  It must not slip past the
+    # subnormal rejection above and report a valid applied zero update.
+    behavior = np.asarray([-1e-50, 0.0], dtype=np.float64)
+    world = np.zeros((2,), dtype=np.float64)
+
+    result = mix_representation_gradients(config, behavior, world)
+
+    np.testing.assert_array_equal(
+        result.gradient,
+        jnp.zeros((2,), dtype=jnp.float32),
+    )
+    assert not bool(result.valid)
+    assert not bool(result.applied)
+    assert bool(result.rejected)
+    assert bool(result.zero_output)
+    assert not bool(result.diagnostics.behavior_valid)
+
+    # Host Python floats are float64 too and collapse the same way.
+    list_result = mix_representation_gradients(config, [-1e-50, 0.0], world)
+    assert not bool(list_result.valid)
+    assert bool(list_result.rejected)
+    assert not bool(list_result.diagnostics.behavior_valid)
+
+    # A genuinely zero wide source remains a valid zero update.
+    zero_result = mix_representation_gradients(
+        config,
+        np.zeros((2,), dtype=np.float64),
+        world,
+    )
+    assert bool(zero_result.valid)
+    assert bool(zero_result.applied)
+    assert not bool(zero_result.rejected)
+
+
 def test_masked_or_zero_weight_invalid_source_is_recorded_without_poisoning_output() -> None:
     invalid_world = jnp.asarray([jnp.nan, jnp.inf], dtype=jnp.float32)
     behavior = jnp.asarray([1.0, -2.0], dtype=jnp.float32)
