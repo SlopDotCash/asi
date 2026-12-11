@@ -238,6 +238,20 @@ class TeLAPACatalogEntry:
             or any(type(value) is not str for value in self.paper_metrics)
         ):
             raise ValueError("protocol differences must remain explicit")
+        # The catalog is a frozen provenance record, and validate_result
+        # derives the expected paper-registry identity from the supplied
+        # catalog. Checking only shape/type here would let a payload rewrite
+        # the mechanism, adapter, protocol differences, or paper metrics and
+        # then recompute a self-consistent identity over the forgery, so the
+        # descriptive fields must match the frozen record exactly.
+        frozen = TeLAPACatalogEntry()
+        if (
+            self.paper_mechanism != frozen.paper_mechanism
+            or self.development_adapter != frozen.development_adapter
+            or self.protocol_differences != frozen.protocol_differences
+            or self.paper_metrics != frozen.paper_metrics
+        ):
+            raise ValueError("TeLAPA catalog provenance text drift")
         if type(self.timing_policy) is not str or self.timing_policy != "telemetry_only":
             raise ValueError("timing cannot be a decision axis")
         if (
@@ -639,13 +653,20 @@ def validate_result(value: object) -> None:
     catalog_payload = dict(
         _require_exact_keys(root["catalog"], set(asdict(TeLAPACatalogEntry())), "catalog")
     )
-    catalog_payload["protocol_differences"] = tuple(catalog_payload["protocol_differences"])
-    catalog_payload["paper_metrics"] = tuple(catalog_payload["paper_metrics"])
+    # Require the exact JSON list form the producer emits before converting
+    # to tuples: tuple("abcde") or tuple({...}) would otherwise alias a
+    # string/object payload onto the frozen tuple fields.
+    for field in ("protocol_differences", "paper_metrics"):
+        if type(catalog_payload[field]) is not list:
+            raise ValueError(f"catalog {field} must be an exact list")
+        catalog_payload[field] = tuple(catalog_payload[field])
     catalog = TeLAPACatalogEntry(**catalog_payload)
     catalog.validate()
     config_payload = dict(
         _require_exact_keys(root["config"], set(asdict(TeLAPASmokeConfig())), "config")
     )
+    if type(config_payload["seeds"]) is not list:
+        raise ValueError("config seeds must be an exact list")
     config_payload["seeds"] = tuple(config_payload["seeds"])
     config = TeLAPASmokeConfig(**config_payload)
     require_current_identity(
