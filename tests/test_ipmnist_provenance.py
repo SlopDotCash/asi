@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -60,3 +62,70 @@ def test_array_identity_keeps_c_order_bytes_for_fortran_layout() -> None:
         "dtype": "<i4",
         "sha256": hashlib.sha256(values.tobytes(order="C")).hexdigest(),
     }
+
+
+def test_file_identity_binds_bytes_and_hash_of_one_snapshot(tmp_path: Path) -> None:
+    from alberta_framework.benchmarks.ipmnist_provenance import file_identity
+
+    path = tmp_path / "input.bin"
+    path.write_bytes(b"abc")
+    assert file_identity(path) == {
+        "path": str(path.resolve()),
+        "bytes": 3,
+        "sha256": hashlib.sha256(b"abc").hexdigest(),
+    }
+    link = tmp_path / "link.bin"
+    link.symlink_to(path)
+    assert file_identity(link)["sha256"] == hashlib.sha256(b"abc").hexdigest()
+
+
+def test_sha256_file_rejects_non_regular_files(tmp_path: Path) -> None:
+
+    from alberta_framework.benchmarks.ipmnist_provenance import sha256_file
+
+    with pytest.raises(ValueError, match="regular file"):
+        sha256_file(tmp_path)
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    with pytest.raises(ValueError, match="regular file"):
+        sha256_file(fifo)
+
+
+def test_file_identity_rejects_file_changed_while_hashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import alberta_framework.benchmarks.ipmnist_provenance as provenance
+
+    path = tmp_path / "input.bin"
+    path.write_bytes(b"\0" * (2 * 1024 * 1024))
+    real_sha256 = hashlib.sha256
+    mutated = False
+
+    class MutatingDigest:
+        def __init__(self) -> None:
+            self._digest = real_sha256()
+
+        def update(self, chunk: bytes) -> None:
+            nonlocal mutated
+            self._digest.update(chunk)
+            if not mutated:
+                mutated = True
+                with path.open("ab") as stream:
+                    stream.write(b"appended while hashing")
+
+        def hexdigest(self) -> str:
+            return self._digest.hexdigest()
+
+    monkeypatch.setattr(provenance.hashlib, "sha256", MutatingDigest)
+    with pytest.raises(ValueError, match="changed while"):
+        provenance.file_identity(path)
+
+
+def test_sha256_file_follows_symlink_to_regular_file(tmp_path: Path) -> None:
+    from alberta_framework.benchmarks.ipmnist_provenance import sha256_file
+
+    path = tmp_path / "input.bin"
+    path.write_bytes(b"abc")
+    link = tmp_path / "link.bin"
+    link.symlink_to(path)
+    assert sha256_file(link) == hashlib.sha256(b"abc").hexdigest()
