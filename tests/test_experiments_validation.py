@@ -461,6 +461,47 @@ def test_aggregate_metrics_rejects_duplicate_seed_identities() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "poison",
+    [True, "1.0", float("nan"), float("inf"), 10**400, None, [1.0]],
+    ids=("bool", "string", "nan", "inf", "huge-int", "none", "list"),
+)
+def test_aggregate_metrics_rejects_mutated_metric_samples(poison: object) -> None:
+    """A validated record's mutable history must not smuggle non-float samples."""
+    run = _single_run(0, [1.0, 2.0])
+    run.metrics_history[0]["squared_error"] = poison  # type: ignore[assignment]
+    with pytest.raises(ValueError):
+        aggregate_metrics([run, _single_run(1, [3.0, 4.0])])
+
+
+def test_aggregate_metrics_rejects_forged_or_non_record_runs() -> None:
+    forged = tuple.__new__(
+        SingleRunResult,
+        (
+            "candidate",
+            0,
+            [{"squared_error": True}],
+            _single_run(0, [1.0]).final_state,
+        ),
+    )
+    with pytest.raises(ValueError):
+        aggregate_metrics([forged])
+    with pytest.raises(ValueError, match="exact SingleRunResult"):
+        aggregate_metrics([{"config_name": "candidate"}])  # type: ignore[list-item]
+    with pytest.raises(ValueError, match="exact list"):
+        aggregate_metrics((_single_run(0, [1.0]),))  # type: ignore[arg-type]
+
+
+def test_aggregate_metrics_uses_canonical_history_copies() -> None:
+    run = _single_run(0, [1, 2])  # type: ignore[list-item]
+    result = aggregate_metrics([run, _single_run(1, [3.0, 4.0])])
+    assert result.metric_arrays["squared_error"].dtype == np.float64
+    np.testing.assert_array_equal(
+        result.metric_arrays["squared_error"],
+        np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float64),
+    )
+
+
 def _flat_trace(name: str, value: float) -> AggregatedResults:
     return AggregatedResults(
         config_name=name,

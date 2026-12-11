@@ -446,46 +446,69 @@ def aggregate_metrics(results: list[SingleRunResult]) -> AggregatedResults:
             identities, drifts in metric keys, or any metric sample is
             non-finite.
     """
+    if type(results) is not list:
+        raise ValueError("results must be an exact list of SingleRunResult records")
     if not results:
         raise ValueError("Cannot aggregate empty results list")
 
-    config_names = sorted(
-        {_require_exact_str("config_name", r.config_name) for r in results}
-    )
+    # SingleRunResult validates at construction, but its metrics_history is a
+    # mutable list of dicts and the tuple record can be forged without
+    # __new__.  Revalidate every record and aggregate only the canonical
+    # copies, so a mutated or forged history cannot smuggle boolean, string,
+    # or otherwise non-float64 samples into the aggregate under a validated
+    # config/seed identity.
+    records: list[tuple[str, int, list[dict[str, float]]]] = []
+    for result in results:
+        if type(result) is not SingleRunResult:
+            raise ValueError("results must contain exact SingleRunResult records")
+        if type(result.final_state) is not LearnerState:
+            raise TypeError("final_state must be an exact LearnerState")
+        try:
+            history = _require_metrics_history(result.metrics_history)
+        except OverflowError as exc:
+            raise ValueError("metric samples must be finite builtin numbers") from exc
+        records.append(
+            (
+                _require_exact_str("config_name", result.config_name),
+                require_jax_seed(result.seed, name="seed"),
+                history,
+            )
+        )
+
+    config_names = sorted({record[0] for record in records})
     if len(config_names) != 1:
         raise ValueError(
             f"aggregate_metrics requires runs from one configuration; got {config_names}"
         )
     config_name = config_names[0]
-    seeds = [require_jax_seed(r.seed, name="seed") for r in results]
+    seeds = [record[1] for record in records]
     if len(set(seeds)) != len(seeds):
         raise ValueError(f"aggregate_metrics requires unique seed identities; got {seeds}")
-    step_counts = {len(r.metrics_history) for r in results}
+    step_counts = {len(record[2]) for record in records}
     if len(step_counts) != 1:
         raise ValueError("aggregate_metrics requires one matched step count")
 
     # Get all metric keys from first result
     if any(
-        not r.metrics_history
-        or any(set(metrics) != set(results[0].metrics_history[0]) for metrics in r.metrics_history)
-        for r in results
+        any(set(metrics) != set(records[0][2][0]) for metrics in record[2])
+        for record in records
     ):
         raise ValueError("all runs must contain the same metric keys at every step")
-    metric_keys = list(results[0].metrics_history[0].keys())
+    metric_keys = list(records[0][2][0].keys())
 
     # Build metric arrays: (n_seeds, n_steps)
     metric_arrays: dict[str, NDArray[np.float64]] = {}
     for key in metric_keys:
         arrays = []
-        for r in results:
-            values = np.array([m[key] for m in r.metrics_history])
+        for record in records:
+            values = np.array([m[key] for m in record[2]], dtype=np.float64)
             arrays.append(values)
         metric_arrays[key] = np.stack(arrays)
         _require_finite_metric_array(metric_arrays[key], key)
 
     # Compute summary statistics for final values (mean of last 100 steps)
     summary: dict[str, MetricSummary] = {}
-    n_seeds = len(results)
+    n_seeds = len(records)
     for key in metric_keys:
         # Use mean of last 100 steps as the final value
         window = min(100, metric_arrays[key].shape[1])
