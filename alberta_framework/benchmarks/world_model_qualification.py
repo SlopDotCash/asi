@@ -106,6 +106,8 @@ class WorldModelSmokeResult:
             raise ValueError("actions must be an exact tuple with one item per step")
         if any(type(action) is not int or action not in (0, 1) for action in self.actions):
             raise ValueError("actions must contain exact binary integers")
+        if self.actions != tuple(index % 2 for index in range(steps)):
+            raise ValueError("actions must match the frozen alternating trace schedule")
         if type(self.arms) is not tuple or len(self.arms) != 4:
             raise ValueError("smoke result must contain the four frozen arms")
         if any(type(arm) is not WorldModelSmokeArm for arm in self.arms):
@@ -121,6 +123,10 @@ class WorldModelSmokeResult:
             raise ValueError("smoke arms and metric spaces differ from the frozen roster")
         if any(arm.environment_steps != steps for arm in self.arms):
             raise ValueError("every smoke arm must match the outer step count")
+        if self.arms[1].persistent_bytes <= self.arms[2].persistent_bytes:
+            raise ValueError(
+                "latent interaction arm must persist more state than its mechanism-off twin"
+            )
         if type(self.development_only) is not bool or self.development_only is not True:
             raise ValueError("smoke result must remain development-only")
         if (type(self.scientific_promotion_allowed) is not bool
