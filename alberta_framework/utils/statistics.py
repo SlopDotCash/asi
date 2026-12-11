@@ -75,20 +75,7 @@ def _require_extended_statistic(name: str, value: object) -> float:
     return result
 
 
-class StatisticalSummary(NamedTuple):
-    """Summary statistics for a set of values.
-
-    Attributes:
-        mean: Arithmetic mean
-        std: Standard deviation
-        sem: Standard error of the mean
-        ci_lower: Lower bound of confidence interval
-        ci_upper: Upper bound of confidence interval
-        median: Median value
-        iqr: Interquartile range
-        n_seeds: Number of samples
-    """
-
+class _StatisticalSummaryTuple(NamedTuple):
     mean: float
     std: float
     sem: float
@@ -97,6 +84,101 @@ class StatisticalSummary(NamedTuple):
     median: float
     iqr: float
     n_seeds: int
+
+
+class StatisticalSummary(_StatisticalSummaryTuple):
+    """Summary statistics for a set of values.
+
+    Attributes:
+        mean: Arithmetic mean
+        std: Standard deviation
+        sem: Standard error of the mean (``std / sqrt(n_seeds)``)
+        ci_lower: Lower bound of confidence interval
+        ci_upper: Upper bound of confidence interval
+        median: Median value
+        iqr: Interquartile range
+        n_seeds: Number of samples
+    """
+
+    __slots__ = ()
+
+    def __new__(
+        cls,
+        mean: float,
+        std: float,
+        sem: float,
+        ci_lower: float,
+        ci_upper: float,
+        median: float,
+        iqr: float,
+        n_seeds: int,
+    ) -> "StatisticalSummary":
+        values = {}
+        for name, value in (
+            ("mean", mean),
+            ("std", std),
+            ("sem", sem),
+            ("ci_lower", ci_lower),
+            ("ci_upper", ci_upper),
+            ("median", median),
+            ("iqr", iqr),
+        ):
+            if type(value) not in _ACTUAL_FLOAT_TYPES and type(value) is not int:
+                raise ValueError(f"{name} must be a finite real number")
+            try:
+                resolved = float(value)
+            except (OverflowError, TypeError, ValueError) as error:
+                raise ValueError(f"{name} must be a finite real number") from error
+            if not math.isfinite(resolved):
+                raise ValueError(f"{name} must be a finite real number")
+            values[name] = resolved
+        if type(n_seeds) not in _ACTUAL_INT_TYPES or int(n_seeds) < 1:
+            raise ValueError("n_seeds must be a positive integer")
+        count = int(n_seeds)
+        if values["std"] < 0.0 or values["sem"] < 0.0 or values["iqr"] < 0.0:
+            raise ValueError("std, sem, and iqr must be nonnegative")
+        if values["sem"] != values["std"] / math.sqrt(count):
+            raise ValueError("sem must equal std / sqrt(n_seeds)")
+        if not values["ci_lower"] <= values["mean"] <= values["ci_upper"]:
+            raise ValueError("confidence interval must bracket the mean")
+        if values["sem"] == 0.0 and not (
+            values["ci_lower"] == values["mean"] == values["ci_upper"]
+        ):
+            raise ValueError("zero sem forces a degenerate confidence interval")
+        if count == 1 and not (
+            values["std"] == 0.0
+            and values["iqr"] == 0.0
+            and values["median"] == values["mean"]
+        ):
+            raise ValueError("a single seed forces a degenerate point summary")
+        return tuple.__new__(
+            cls,
+            (
+                values["mean"],
+                values["std"],
+                values["sem"],
+                values["ci_lower"],
+                values["ci_upper"],
+                values["median"],
+                values["iqr"],
+                count,
+            ),
+        )
+
+    @classmethod
+    def _make(cls, iterable: Iterable[Any]) -> Self:  # type: ignore[override]
+        values = tuple(iterable)
+        if len(values) != len(cls._fields):
+            raise TypeError(f"Expected {len(cls._fields)} arguments, got {len(values)}")
+        return cls(*values)
+
+    def _replace(self, **changes: object) -> "StatisticalSummary":
+        unexpected = changes.keys() - self._fields
+        if unexpected:
+            raise ValueError(f"Got unexpected field names: {sorted(unexpected)!r}")
+        values = self._asdict()
+        values.update(changes)
+        return type(self)(**values)
 
 
 class _SignificanceResultTuple(NamedTuple):
