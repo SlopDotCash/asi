@@ -216,3 +216,33 @@ def test_deeper_planning_never_degrades_the_privileged_dynamics_control() -> Non
         arm = next(x for x in result.arms if x.arm_id == "privileged_dynamics_mpc")
         privileged_returns.append(sum(arm.task_returns))
     assert privileged_returns == pytest.approx([_OPTIMAL_DEFAULT_RETURN] * 3)
+
+
+def test_validator_rejects_metric_values_outside_the_executed_geometry() -> None:
+    """Returns are integer grid costs; squared errors cannot be negative.
+
+    With two steps per task the reachable per-task return range is
+    [-25, -1]: the parity floor costs one on the odd step, and walking
+    straight away from a goal two units out costs 3**2 + 4**2.
+    """
+    result = run_development_lane(seed=FROZEN_SEEDS[0], steps_per_task=2, planning_horizon=1)
+
+    def forged(arm_index: int, **changes: Any) -> DevelopmentResult:
+        arms = list(result.arms)
+        arms[arm_index] = dataclasses.replace(arms[arm_index], **changes)
+        return dataclasses.replace(result, arms=tuple(arms))
+
+    for impossible in (999.0, 0.0, -0.5, -26.0):
+        with pytest.raises(ValueError, match="grid geometry"):
+            validate_result(forged(0, task_returns=(impossible, -1.0, -1.0)))
+    # The privileged control cannot beat the parity floor either.
+    with pytest.raises(ValueError, match="grid geometry"):
+        validate_result(forged(2, task_returns=(-0.0, -1.0, -1.0)))
+    for arm_index in (0, 1):
+        errors = result.arms[arm_index].prequential_squared_errors
+        with pytest.raises(ValueError, match="non-negative"):
+            validate_result(
+                forged(arm_index, prequential_squared_errors=(-1.0, *errors[1:]))
+            )
+    # Boundary values the producer can actually reach stay accepted.
+    validate_result(forged(0, task_returns=(-25.0, -1.0, -1.0)))
