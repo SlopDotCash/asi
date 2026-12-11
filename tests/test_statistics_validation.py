@@ -38,6 +38,7 @@ from alberta_framework.utils import statistics as statistics_module
 from alberta_framework.utils.experiments import AggregatedResults
 from alberta_framework.utils.statistics import (
     SignificanceResult,
+    StatisticalSummary,
     _holm_decisions,
     bonferroni_correction,
     bootstrap_ci,
@@ -1693,3 +1694,26 @@ def test_ttest_paired_scaling_preserves_residuals_after_extreme_ties() -> None:
     assert result.statistic == pytest.approx(expected.statistic)
     assert result.p_value == pytest.approx(expected.p_value)
     assert result.effect_size == pytest.approx(expected.effect_size)
+
+
+def test_statistical_summary_record_rejects_impossible_summaries() -> None:
+    """The summary record enforces the identities its producer guarantees."""
+    valid = compute_statistics([1.0, 2.0, 3.0])
+    assert StatisticalSummary(**valid._asdict()) == valid
+    assert type(valid.sem) is float
+
+    impossible = [
+        dict(std=-1.0),
+        dict(sem=valid.sem * 2),
+        dict(ci_lower=valid.mean + 1.0),
+        dict(ci_upper=valid.mean - 1.0),
+        dict(median=float("nan")),
+        dict(iqr=-0.5),
+        dict(n_seeds=0),
+        dict(n_seeds=1),  # one seed forces the degenerate point summary
+    ]
+    for change in impossible:
+        with pytest.raises(ValueError):
+            StatisticalSummary(**{**valid._asdict(), **change})
+    with pytest.raises(ValueError):
+        valid._replace(std=-1.0)
