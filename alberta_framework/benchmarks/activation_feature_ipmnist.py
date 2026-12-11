@@ -363,6 +363,20 @@ def _schedule_sha256(permutations: Array, example_indices: Array) -> str:
     return digest.hexdigest()
 
 
+def _expected_schedule_sha256(seed: int, config: IPMNISTConfig, n_train: int) -> str:
+    """Recompute the deterministic schedule identity for one seed.
+
+    Mirrors the screening runner exactly: a Threefry root key for the seed,
+    split three ways, with the middle key driving ``build_schedule``. The
+    schedule is therefore a pure function of ``(seed, config, n_train)``,
+    all of which a receipt already carries.
+    """
+    root = jr.key(np.uint32(seed), impl="threefry2x32")
+    _, key_schedule, _ = jr.split(root, 3)
+    schedule = build_schedule(key_schedule, config, n_train)
+    return _schedule_sha256(schedule.permutations, schedule.example_indices)
+
+
 def _runtime_identity() -> tuple[str, str, str, str]:
     return (platform.python_version(), jax.__version__, np.__version__, jax.default_backend())
 
@@ -463,18 +477,13 @@ def run_activation_feature_arm(
     retained_schedule_bytes = _preflight_activation_feature_resources(
         config, n_train=int(host_x.shape[0])
     )
-    root = jr.key(np.uint32(seed), impl="threefry2x32")
-    _, key_schedule, _ = jr.split(root, 3)
-    schedule = build_schedule(key_schedule, config, int(host_x.shape[0]))
     screening = run_screening_config(
         host_x, host_y, activation_feature_spec(arm), seed, config
     )
     return ActivationFeatureRunResult(
         screening=screening,
         dataset_sha256=_array_bundle_sha256(host_x, host_y),
-        schedule_sha256=_schedule_sha256(
-            schedule.permutations, schedule.example_indices
-        ),
+        schedule_sha256=_expected_schedule_sha256(seed, config, int(host_x.shape[0])),
         source_identity=_current_source_identity(),
         runtime_identity=_runtime_identity(),
         n_train=int(host_x.shape[0]),
@@ -822,6 +831,14 @@ def _validate_activation_feature_result(
     retained_schedule_bytes = _preflight_activation_feature_resources(
         validated_config, n_train=n_train_value
     )
+    # The schedule is a deterministic function of the receipt's own seed,
+    # config, and n_train (bounded by the preflight above), so its digest
+    # is not a free identity field: a forged schedule hash would otherwise
+    # pass format checks and the matched-comparison equality axis alike.
+    if identity["schedule_sha256"] != _expected_schedule_sha256(
+        cast(int, root["seed"]), validated_config, n_train_value
+    ):
+        raise ValueError("schedule_sha256 does not bind the seed/config/n_train schedule")
     hp = _exact_dict(root["hyperparameters"], frozenset(spec.hyperparameters), "hyperparameters")
     for name, expected in spec.hyperparameters.items():
         value = hp[name]

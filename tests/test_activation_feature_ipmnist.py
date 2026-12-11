@@ -15,6 +15,7 @@ from alberta_framework.benchmarks.activation_feature_ipmnist import (
     ACTIVATION_FEATURE_SPECS,
     DEVELOPMENT_SEEDS,
     _aid_forward,
+    _expected_schedule_sha256,
     _preflight_activation_feature_resources,
     activation_feature_result_payload,
     activation_feature_spec,
@@ -290,6 +291,11 @@ def test_matched_validator_requires_all_arms_and_exact_comparison_axes() -> None
         validate_matched_activation_feature_results(missing)
     drift = copy.deepcopy(payloads)
     drift[-1]["seed"] = 1
+    # Keep the drifted receipt internally consistent so the matched
+    # comparison axis, not the per-receipt schedule binding, rejects it.
+    drift[-1]["execution_identity"]["schedule_sha256"] = _expected_schedule_sha256(
+        1, SMALL, 4
+    )
     with pytest.raises(ValueError, match="differs on seed"):
         validate_matched_activation_feature_results(drift)
     identity_drift = copy.deepcopy(payloads)
@@ -414,3 +420,28 @@ def test_fourier_off_accepts_odd_widths_with_exact_control_parity(
     for arm in ("deep_fourier", "deep_fourier_first_layer", "deep_fourier_sine_only"):
         with pytest.raises(ValueError, match="even hidden widths"):
             run_activation_feature_arm(x, y, arm=arm, seed=3, config=config)
+
+
+def test_receipt_binds_schedule_hash_to_seed_config_and_n_train() -> None:
+    """The schedule digest is recomputed, not accepted as a free identity."""
+    x, y = _data()
+    payload = activation_feature_result_payload(
+        run_activation_feature_arm(x, y, arm="aid", seed=1, config=SMALL),
+        outcome="inconclusive",
+    )
+    assert validate_activation_feature_result(copy.deepcopy(payload)) == payload
+    forged = copy.deepcopy(payload)
+    forged["execution_identity"]["schedule_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="schedule_sha256"):
+        validate_activation_feature_result(forged)
+    # A genuine schedule digest for a different seed is equally foreign here.
+    other = activation_feature_result_payload(
+        run_activation_feature_arm(x, y, arm="aid", seed=2, config=SMALL),
+        outcome="inconclusive",
+    )
+    swapped = copy.deepcopy(payload)
+    swapped["execution_identity"]["schedule_sha256"] = other["execution_identity"][
+        "schedule_sha256"
+    ]
+    with pytest.raises(ValueError, match="schedule_sha256"):
+        validate_activation_feature_result(swapped)
