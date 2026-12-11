@@ -354,11 +354,13 @@ class ForagerTuningRule:
             raise ForagerMatrixManifestError(
                 "statistic must be 'mean' or 'conservative_ci_endpoint'"
             )
-        if (
-            type(self.confidence) not in (int, float)
-            or not math.isfinite(float(self.confidence))
-            or not 0.0 < float(self.confidence) < 1.0
-        ):
+        try:
+            confidence = (
+                float(self.confidence) if type(self.confidence) in (int, float) else math.nan
+            )
+        except OverflowError:
+            confidence = math.nan
+        if not math.isfinite(confidence) or not 0.0 < confidence < 1.0:
             raise ForagerMatrixManifestError("confidence must be a finite float in (0.0, 1.0)")
         if (
             type(self.bootstrap_resamples) is not int
