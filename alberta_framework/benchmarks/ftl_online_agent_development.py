@@ -371,6 +371,22 @@ def validate_result(value: object) -> DevelopmentResult:
         expected_error_count = 0 if arm.arm_id == "privileged_dynamics_mpc" else expected_steps
         if len(arm.prequential_squared_errors) != expected_error_count:
             raise ValueError("prequential metric count disagrees with the executed arm")
+        # Every task starts at the origin, moves one unit cardinal step at a
+        # time, and scores the negative squared distance to a goal two units
+        # away.  A task return is therefore an integer no greater than the
+        # parity floor (odd steps cost at least one, even steps at least
+        # zero) and no smaller than walking straight away from the goal.
+        steps = value.steps_per_task
+        return_ceiling = -((steps + 1) // 2)
+        return_floor = -sum((step + 2) ** 2 for step in range(1, steps + 1))
+        if any(
+            not task_return.is_integer()
+            or not return_floor <= task_return <= return_ceiling
+            for task_return in arm.task_returns
+        ):
+            raise ValueError("task return disagrees with the executed grid geometry")
+        if any(error < 0.0 for error in arm.prequential_squared_errors):
+            raise ValueError("prequential squared errors must be non-negative")
         if arm.receipt.environment_steps != expected_steps:
             raise ValueError("environment-step receipt mismatch")
         expected_queries = planner_queries + (
