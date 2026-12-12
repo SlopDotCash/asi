@@ -511,11 +511,14 @@ class RecurringFeatureVariantEvidence:
     @property
     def median_acquisition_recovery_steps(self) -> float:
         """Median recovery length for first A/B/C occurrences."""
+        # A None recovery is censored (phase ended before the threshold):
+        # enter it as inf, like a missing held-out head, so a minority of
+        # fast recoveries cannot hide a majority that never recovered.
         values = [
-            recovery.acquisition_steps
+            math.inf if recovery.acquisition_steps is None else recovery.acquisition_steps
             for seed in self.seeds
             for recovery in seed.task_recovery
-            if recovery.task in CRITICAL_TASKS and recovery.acquisition_steps is not None
+            if recovery.task in CRITICAL_TASKS
         ]
         return float(statistics.median(values)) if values else math.inf
 
@@ -523,12 +526,11 @@ class RecurringFeatureVariantEvidence:
     def median_recurrence_recovery_steps(self) -> float:
         """Median recovery length over later A/B/C occurrences."""
         values = [
-            step
+            math.inf if step is None else step
             for seed in self.seeds
             for recovery in seed.task_recovery
             if recovery.task in CRITICAL_TASKS
             for step in recovery.recurrence_steps
-            if step is not None
         ]
         return float(statistics.median(values)) if values else math.inf
 

@@ -128,3 +128,36 @@ def test_scope_does_not_overclaim_general_continual_learning(
     assert "candidate archive remains counted memory" in gate_result.scope
     assert "does not establish" in gate_result.scope
     assert "Alberta Plan completion" in gate_result.scope
+
+
+def test_recovery_medians_count_never_recovered_phases_as_censored() -> None:
+    import math
+
+    from alberta_framework.recurring_feature_gate import (
+        RecurringFeatureSeedEvidence,
+        RecurringFeatureVariantEvidence,
+        TaskRecoveryEvidence,
+    )
+
+    def variant(recurrence: tuple[int | None, ...]) -> RecurringFeatureVariantEvidence:
+        seed = RecurringFeatureSeedEvidence(
+            seed=1,
+            final_heldout_nmse=(0.0, 0.0, 0.0, 1.0),
+            active_pairs=(),
+            candidate_pairs=(),
+            phase_evidence=(),
+            task_recovery=tuple(
+                TaskRecoveryEvidence(task=task, acquisition_steps=100, recurrence_steps=(step,))
+                for task, step in zip(CRITICAL_TASKS, recurrence, strict=True)
+            ),
+            steps_seen=0,
+        )
+        return RecurringFeatureVariantEvidence(
+            name="retained", utility_retention_decay=0.5, seeds=(seed,)
+        )
+
+    # Majority never recovered: median is inf, not the lone fast recovery.
+    assert variant((40, None, None)).median_recurrence_recovery_steps == math.inf
+    assert variant((40, None, None)).median_acquisition_recovery_steps == 100.0
+    # Minority censored: median over all entries, not recovered-only (45.0).
+    assert variant((40, 50, None)).median_recurrence_recovery_steps == 50.0
