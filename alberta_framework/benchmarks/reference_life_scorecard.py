@@ -545,6 +545,20 @@ def build_development_plan() -> ReferenceLifeDevelopmentPlan:
     return ReferenceLifeDevelopmentPlan.from_payload(_fixed_plan_payload())
 
 
+def _require_exact_plan(plan: object) -> ReferenceLifeDevelopmentPlan:
+    """Fail closed on wrong-object plan identities.
+
+    A subclass can override ``seeds``/``environments``/``arm_order``/
+    ``plan_sha256`` and silently reschedule or rebind the fixed matrix, and
+    the optional-plan entry points previously adopted any non-None value
+    unchecked. Only the exact canonical plan type is accepted.
+    """
+
+    if type(plan) is not ReferenceLifeDevelopmentPlan:
+        raise TypeError("plan must be an exact ReferenceLifeDevelopmentPlan")
+    return plan
+
+
 @dataclasses.dataclass(slots=True)
 class _Window:
     start: int
@@ -1061,8 +1075,7 @@ def _summarize_validated_run_records(
 ) -> dict[str, Any]:
     """Reduce a complete set after every record passed strict validation."""
 
-    if not isinstance(plan, ReferenceLifeDevelopmentPlan):
-        raise TypeError("plan must be a ReferenceLifeDevelopmentPlan")
+    plan = _require_exact_plan(plan)
     expected = {
         (environment, arm, seed)
         for environment in ENVIRONMENT_ROSTER
@@ -1362,8 +1375,7 @@ def summarize_run_records(
 ) -> dict[str, Any]:
     """Strictly validate a complete matrix, then recompute its development gates."""
 
-    if not isinstance(plan, ReferenceLifeDevelopmentPlan):
-        raise TypeError("plan must be a ReferenceLifeDevelopmentPlan")
+    plan = _require_exact_plan(plan)
     canonical_records = _admit_aggregate_records(records)
     specs = iter_run_specs(plan)
     if len(canonical_records) != len(specs):
@@ -1440,8 +1452,7 @@ class ScorecardRunSpec:
 def iter_run_specs(plan: ReferenceLifeDevelopmentPlan) -> tuple[ScorecardRunSpec, ...]:
     """Expand the fixed cyclic schedule into immutable run identities."""
 
-    if not isinstance(plan, ReferenceLifeDevelopmentPlan):
-        raise TypeError("plan must be a ReferenceLifeDevelopmentPlan")
+    plan = _require_exact_plan(plan)
     specs: list[ScorecardRunSpec] = []
     for seed in plan.seeds:
         for environment in plan.environments:
@@ -3589,8 +3600,10 @@ def validate_scorecard_run_record(
 ) -> dict[str, Any]:
     """Validate one shard against its canonical schedule identity."""
 
+    effective_plan = (
+        build_development_plan() if plan is None else _require_exact_plan(plan)
+    )
     payload = _admit_validator_payload(payload, path="$")
-    effective_plan = build_development_plan() if plan is None else plan
     environment = payload.get("environment_kind")
     arm = payload.get("arm")
     seed = payload.get("seed")
@@ -3631,7 +3644,9 @@ def summarize_shard_files(
 ) -> dict[str, Any]:
     """Strictly load all 144 fresh-process shards and build the aggregate."""
 
-    effective_plan = build_development_plan() if plan is None else plan
+    effective_plan = (
+        build_development_plan() if plan is None else _require_exact_plan(plan)
+    )
     expected_count = len(iter_run_specs(effective_plan))
     if len(paths) != expected_count:
         raise ValueError(f"aggregate requires exactly {expected_count} shard paths")
