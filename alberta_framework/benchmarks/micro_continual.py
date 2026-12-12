@@ -1913,6 +1913,17 @@ def _run_or_skip_shard(
     return path
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Micro-suite CLI: ``run`` one shard; ``ladder`` runs arms x seeds, merges
     a summary, and (on M1 with the full ladder) writes the transfer-validation
@@ -1941,7 +1952,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ladder_p.add_argument("--bayes-samples", type=int, default=200_000)
     _add_stream_arguments(ladder_p)
 
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", force=True
     )

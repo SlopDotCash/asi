@@ -1584,6 +1584,17 @@ def _cmd_merge(args: argparse.Namespace) -> None:
     )
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """CLI entry point: ``plan`` / ``shard`` / ``merge``."""
     parser = argparse.ArgumentParser(
@@ -1620,7 +1631,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     merge_parser.add_argument("--note", action="append", default=[])
     merge_parser.set_defaults(func=_cmd_merge)
 
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", force=True
     )
