@@ -133,6 +133,18 @@ def test_oracle_experience_enforces_nested_resource_limits() -> None:
         _legal(outcome={"label": "safe", "nested": "x" * 65_537})
 
 
+def test_oracle_experience_applies_string_limits_to_json_keys() -> None:
+    oversized_key = "x" * 65_537
+    with pytest.raises(ValueError, match="oversized string"):
+        _legal(outcome={"label": "safe", oversized_key: 1})
+    with pytest.raises(ValueError, match="oversized string"):
+        _legal(outcome={"label": "safe", "nested": {oversized_key: 1}})
+    with pytest.raises(ValueError, match="valid Unicode"):
+        _legal(outcome={"label": "safe", "\ud800": 1})
+    with pytest.raises(ValueError, match="valid Unicode"):
+        _legal(outcome={"label": "safe", "nested": "\ud800"})
+
+
 def test_oracle_validator_rejects_hostile_outer_container_without_hooks() -> None:
     class _HostileRecords(list[SecurityOracleExperience]):
         def __iter__(self):
