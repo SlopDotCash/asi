@@ -384,7 +384,7 @@ def _export_summary_csv(
         maximum = _exported_number(summary.max)
         writer.writerow(
             [
-                name,
+                _csv_text_cell(name),
                 mean,
                 std,
                 minimum,
@@ -412,7 +412,7 @@ def _export_timeseries_csv(
     headers = ["step"]
     for name, agg in results.items():
         for seed in agg.seeds:
-            headers.append(f"{name}_seed{seed}")
+            headers.append(_csv_text_cell(f"{name}_seed{seed}"))
     writer.writerow(headers)
 
     for step in range(max_steps):
@@ -495,6 +495,13 @@ def _finite_table_summaries(
         maximum = float(_exported_number(summary.max))
         summaries[name] = summary._replace(mean=mean, std=std, min=minimum, max=maximum)
     return summaries
+
+
+def _csv_text_cell(name: str) -> str:
+    """Keep a config name a text cell, never a spreadsheet formula."""
+    if name.lstrip(" \t\r\n")[:1] in {"=", "+", "-", "@", "|", "%"}:
+        return "'" + name
+    return name
 
 
 def _escape_latex_method_name(name: str) -> str:
