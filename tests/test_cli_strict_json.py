@@ -48,3 +48,26 @@ def test_smoke_entrypoint_refuses_nonfinite_result(
     with pytest.raises(ValueError):
         entrypoint([])
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("entrypoint", "runner_name"),
+    [
+        (cli.step1_smoke_main, "run_step1_smoke"),
+        (cli.step2_smoke_main, "run_step2_smoke"),
+    ],
+)
+def test_smoke_entrypoint_reports_invalid_numbers_as_usage_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    entrypoint: Callable[[list[str]], int],
+    runner_name: str,
+) -> None:
+    def reject(*args: object, **kwargs: object) -> object:
+        raise ValueError("steps must be positive")
+
+    monkeypatch.setattr(cli, runner_name, reject)
+    with pytest.raises(SystemExit) as excinfo:
+        entrypoint(["--steps", "0"])
+    assert excinfo.value.code == 2
+    assert "steps must be positive" in capsys.readouterr().err
