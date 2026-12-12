@@ -230,6 +230,19 @@ class STOMPSpecArrays:
     @staticmethod
     def from_specs(specs: list[SubtaskSpec]) -> STOMPSpecArrays:
         """Build JAX arrays from a list of :class:`SubtaskSpec`."""
+        if type(specs) is not list or any(type(spec) is not SubtaskSpec for spec in specs):
+            raise ValueError("specs must be an exact list of SubtaskSpec values")
+        # Reconstruct so a spec mutated past its frozen-dataclass guard
+        # cannot smuggle out-of-domain values into the arrays.
+        specs = [
+            SubtaskSpec(
+                feature_index=spec.feature_index,
+                threshold=spec.threshold,
+                pseudo_reward_scale=spec.pseudo_reward_scale,
+                max_option_steps=spec.max_option_steps,
+            )
+            for spec in specs
+        ]
         return STOMPSpecArrays(
             feature_indices=jnp.array([s.feature_index for s in specs], dtype=jnp.int32),
             thresholds=jnp.array([s.threshold for s in specs], dtype=jnp.float32),
@@ -241,6 +254,22 @@ class STOMPSpecArrays:
 
     def to_list(self) -> list[SubtaskSpec]:
         """Recover a list of :class:`SubtaskSpec` from this array collection."""
+        fields = (
+            ("feature_indices", self.feature_indices, jnp.integer),
+            ("thresholds", self.thresholds, jnp.floating),
+            ("pseudo_reward_scales", self.pseudo_reward_scales, jnp.floating),
+            ("max_option_steps", self.max_option_steps, jnp.integer),
+        )
+        for name, array, dtype_kind in fields:
+            if (
+                not isinstance(array, Array)
+                or array.ndim != 1
+                or not jnp.issubdtype(array.dtype, dtype_kind)
+            ):
+                raise ValueError(f"{name} must be a 1D {dtype_kind.__name__} array")
+        lengths = {int(array.shape[0]) for _, array, _ in fields}
+        if len(lengths) != 1:
+            raise ValueError("spec arrays must all have the same length")
         n = int(self.feature_indices.shape[0])
         return [
             SubtaskSpec(
