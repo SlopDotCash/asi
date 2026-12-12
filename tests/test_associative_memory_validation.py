@@ -316,3 +316,14 @@ def test_associative_scan_preflight_precedes_conversion() -> None:
             HostArray((first_overflow, 8)),  # type: ignore[arg-type]
             HostArray((first_overflow,)),  # type: ignore[arg-type]
         )
+
+
+def test_associative_memory_learner_rejects_wrong_type_config() -> None:
+    """A wrong-type config must raise TypeError, not leak AttributeError."""
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(
+            TypeError, match="config must be an AssociativeMemoryConfig"
+        ):
+            AssociativeMemoryLearner(bad)  # type: ignore[arg-type]
+    config = _base_cfg()
+    assert AssociativeMemoryLearner(config).config is config
