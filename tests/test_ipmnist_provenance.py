@@ -18,6 +18,12 @@ def test_array_identity_binds_zero_dimensional_shape() -> None:
     assert scalar != vector
 
 
+def test_array_identity_rejects_masked_arrays_it_cannot_bind() -> None:
+    for mask in ([0, 1], [1, 0]):
+        with pytest.raises(ValueError, match="masked"):
+            array_identity(np.ma.array([1, 2], mask=mask))
+
+
 @pytest.mark.parametrize(
     "shape",
     [(0,), (0, 3), (3, 0)],

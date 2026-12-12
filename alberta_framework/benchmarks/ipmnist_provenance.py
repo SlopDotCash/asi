@@ -49,6 +49,10 @@ def array_identity(array: np.ndarray[Any, Any]) -> dict[str, Any]:
     """Bind shape, dtype, and canonical C-order bytes of one array."""
     if not isinstance(array, np.ndarray):
         raise ValueError("array identity requires a NumPy array")
+    # The mask is not part of the data bytes hashed below, so differently
+    # masked arrays would bind to the same identity.
+    if isinstance(array, np.ma.MaskedArray):
+        raise ValueError("array identity cannot bind masked arrays")
     # Object cells are process-local pointers, and a void dtype string omits its fields.
     if array.dtype.kind in "OV":
         raise ValueError(f"array identity cannot bind dtype {array.dtype}")
