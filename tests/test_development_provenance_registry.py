@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Iterator, Mapping
+from types import ModuleType
 
 import jaxlib
 import pytest
@@ -110,3 +112,43 @@ def test_collect_development_identity_binds_jaxlib_version(
     assert dict(original.dependency_versions)["jaxlib"] != "different-compiled-runtime"
     assert dict(changed.dependency_versions)["jaxlib"] == "different-compiled-runtime"
     assert changed != original
+
+
+def test_collect_development_identity_rejects_distinct_modules_sharing_a_name(
+    tmp_path,
+) -> None:
+    first_path = tmp_path / "first_dup_dep.py"
+    second_path = tmp_path / "second_dup_dep.py"
+    first_path.write_text("VALUE = 1\n", encoding="utf-8")
+    second_path.write_text("VALUE = 2\n", encoding="utf-8")
+    first = ModuleType("dup_dep")
+    first.__file__ = str(first_path)
+    second = ModuleType("dup_dep")
+    second.__file__ = str(second_path)
+
+    with pytest.raises(ValueError, match="distinct modules"):
+        provenance.collect_development_identity(
+            lane_module=provenance,
+            dependency_modules=(first, second),
+            workload_registry=(),
+            paper_registry=(),
+        )
+
+    identity = provenance.collect_development_identity(
+        lane_module=provenance,
+        dependency_modules=(first, first),
+        workload_registry=(),
+        paper_registry=(),
+    )
+    assert dict(identity.dependency_source_sha256)["dup_dep"] == hashlib.sha256(
+        first_path.read_bytes()
+    ).hexdigest()
+    impostor = ModuleType(provenance.__name__)
+    impostor.__file__ = str(first_path)
+    with pytest.raises(ValueError, match="distinct modules with the same name"):
+        provenance.collect_development_identity(
+            lane_module=provenance,
+            dependency_modules=(impostor,),
+            workload_registry=(),
+            paper_registry=(),
+        )
