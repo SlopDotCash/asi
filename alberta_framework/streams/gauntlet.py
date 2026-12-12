@@ -1343,7 +1343,15 @@ def steps_to_criterion(sq_segment: Array, threshold: float) -> Array:
     # not criteria.  No NumPy import is needed: array scalars expose
     # ``ndim``/``dtype`` while plain numbers do not.
     if type(threshold) in (int, float):
-        threshold_value = float(threshold)
+        try:
+            threshold_value = float(threshold)
+        except OverflowError:
+            # A plain int beyond float64 range is not a representable
+            # finite criterion; fail closed like every other invalid
+            # threshold instead of leaking OverflowError.
+            raise ValueError(
+                "threshold must be a finite, non-negative real number"
+            ) from None
     elif getattr(threshold, "ndim", None) == 0 and getattr(
         getattr(threshold, "dtype", None), "kind", None
     ) in ("f", "i", "u"):

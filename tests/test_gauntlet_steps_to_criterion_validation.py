@@ -20,7 +20,20 @@ _SQ = jnp.asarray([1.0, 0.5, 0.1, 0.01], dtype=jnp.float32)
 
 @pytest.mark.parametrize(
     "threshold",
-    [float("nan"), float("inf"), float("-inf"), -1.0, True, False, "0.2", None],
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        -1.0,
+        True,
+        False,
+        "0.2",
+        None,
+        # Plain ints beyond float64 range used to leak OverflowError
+        # from float(threshold) instead of the documented ValueError.
+        10**400,
+        -(10**400),
+    ],
 )
 def test_invalid_threshold_is_rejected_not_scored(threshold: object) -> None:
     with pytest.raises(ValueError, match="threshold"):
@@ -53,6 +66,9 @@ def test_valid_thresholds_and_shapes_still_score() -> None:
     assert int(steps_to_criterion(_SQ, 0.0)) == 4
     # Integer thresholds are ordinary finite criteria.
     assert int(steps_to_criterion(_SQ, 2)) == 0
+    # A huge int that still fits in float64 is a finite criterion met
+    # at step 0; only beyond-float64 ints are rejected (above).
+    assert int(steps_to_criterion(_SQ, 10**308)) == 0
     batched = steps_to_criterion(jnp.stack([_SQ, jnp.zeros(4, dtype=jnp.float32)]), 0.2)
     np.testing.assert_array_equal(np.asarray(batched), [4, 0])
 
