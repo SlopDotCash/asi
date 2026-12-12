@@ -391,7 +391,11 @@ def _require_target_distribution(
     target_probabilities: Array,
     expected_shape: tuple[int, ...],
 ) -> None:
-    """Reject a target policy that is not a distribution with ``expected_shape``."""
+    """Reject a target policy that is not a distribution with ``expected_shape``.
+
+    Check the input's sign before narrowing, then validate the finiteness and
+    total probability of the float32 values consumed by the ratio.
+    """
     if not expected_shape:
         raise ValueError("behavior_probabilities must have at least one axis")
     n_actions = expected_shape[-1]
@@ -409,7 +413,11 @@ def _require_target_distribution(
     probabilities = np.asarray(target, dtype=np.float64)
     if not bool(np.all(np.isfinite(probabilities))) or bool(np.any(probabilities < 0.0)):
         raise ValueError("target_probabilities must be finite and non-negative")
-    totals = np.sum(probabilities, axis=-1)
+    with np.errstate(over="ignore"):
+        compute_probabilities = probabilities.astype(np.float32)
+    if not bool(np.all(np.isfinite(compute_probabilities))):
+        raise ValueError("target_probabilities must be finite and non-negative")
+    totals = np.sum(compute_probabilities, axis=-1, dtype=np.float64)
     if bool(np.any(np.abs(totals - 1.0) > _TARGET_PROBABILITY_SUM_TOLERANCE)):
         raise ValueError("target_probabilities must sum to one")
 
