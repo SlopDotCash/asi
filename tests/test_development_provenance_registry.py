@@ -110,3 +110,28 @@ def test_collect_development_identity_binds_jaxlib_version(
     assert dict(original.dependency_versions)["jaxlib"] != "different-compiled-runtime"
     assert dict(changed.dependency_versions)["jaxlib"] == "different-compiled-runtime"
     assert changed != original
+
+
+def test_development_identity_rejects_surrogate_identity_strings() -> None:
+    sha = "0" * 64
+    valid = {
+        "lane_source_sha256": sha,
+        "dependency_source_sha256": (("module", sha),),
+        "runtime_identity": (("system", "Linux"),),
+        "dependency_versions": (("jax", "0.0"),),
+        "workload_registry_sha256": sha,
+        "paper_registry_sha256": sha,
+    }
+    assert provenance.DevelopmentIdentity(**valid).to_payload()["runtime_identity"] == [
+        ["system", "Linux"]
+    ]
+    for field in (
+        "dependency_source_sha256",
+        "runtime_identity",
+        "dependency_versions",
+    ):
+        for surrogate_pair in (("\ud800", "value"), ("key", "\udfff")):
+            payload = dict(valid)
+            payload[field] = (surrogate_pair,)
+            with pytest.raises(ValueError, match="valid UTF-8"):
+                provenance.DevelopmentIdentity(**payload)

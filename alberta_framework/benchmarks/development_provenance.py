@@ -155,6 +155,13 @@ class DevelopmentIdentity:
                     or not item[1]
                 ):
                     raise ValueError(f"{name} entries must be exact nonempty string pairs")
+                for part in item:
+                    try:
+                        part.encode("utf-8")
+                    except UnicodeEncodeError as error:
+                        raise ValueError(
+                            f"{name} entries must be valid UTF-8 text"
+                        ) from error
                 keys.append(item[0])
                 if hashed:
                     _sha256(item[1], f"{name}.{item[0]}")
