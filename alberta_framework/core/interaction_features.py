@@ -1582,7 +1582,27 @@ class FixedBudgetInteractionLearner:
         k_left, k_offset = jr.split(key)
         left = jr.randint(k_left, (count,), 0, feature_dim, dtype=jnp.int32)
         if self._include_squares:
-            right = jr.randint(k_offset, (count,), 0, feature_dim, dtype=jnp.int32)
+            # Sample the second coordinate from feature_dim + 1 outcomes and
+            # fold the extra outcome onto the first coordinate. Independent
+            # coordinates would give every square half the probability of an
+            # off-diagonal pair after canonicalization; the extra diagonal
+            # outcome makes every canonical pair equally likely.
+            if feature_dim == _INT32_MAX:
+                # feature_dim + 1 is not representable as an int32 randint
+                # bound at the top of the supported dimension range.
+                right_outcome = jr.bits(
+                    k_offset, (count,), dtype=jnp.uint32
+                ) & jnp.asarray(0x7FFF_FFFF, dtype=jnp.uint32)
+                right = jnp.where(
+                    right_outcome == jnp.asarray(feature_dim, dtype=jnp.uint32),
+                    left,
+                    right_outcome.astype(jnp.int32),
+                )
+            else:
+                right = jr.randint(
+                    k_offset, (count,), 0, feature_dim + 1, dtype=jnp.int32
+                )
+                right = jnp.where(right == feature_dim, left, right)
         else:
             offset = jr.randint(k_offset, (count,), 1, feature_dim, dtype=jnp.int32)
             right = (left + offset) % feature_dim
