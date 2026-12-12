@@ -810,6 +810,39 @@ class TestMultiHeadUpdateValidation:
             learner.update(state, obs, jnp.array([2.0], dtype=jnp.float32))
 
 
+class TestMultiHeadPredictObservationValidation:
+    """``predict`` must reject observations that are not one feature vector.
+
+    A ``(feature_dim, 1)`` column vector used to slip through: the trunk's
+    ``W @ x + b`` broadcast the bias across columns, so ``predict`` silently
+    returned ``(n_heads, hidden_last)`` with the correct per-head value tiled
+    across columns instead of the promised ``(n_heads,)``.
+    """
+
+    @pytest.mark.parametrize("shape", [(3, 1), (3, 2)])
+    def test_predict_rejects_non_flat_observations(self, shape):
+        learner = MultiHeadMLPLearner(n_heads=2, hidden_sizes=(4,), sparsity=0.0)
+        state = learner.init(feature_dim=3, key=jr.key(0))
+        with pytest.raises(ValueError, match=r"observation must have shape \(3,\)"):
+            learner.predict(state, jnp.ones(shape, dtype=jnp.float32))
+
+    def test_predict_still_accepts_flat_observations(self):
+        learner = MultiHeadMLPLearner(n_heads=2, hidden_sizes=(4,), sparsity=0.0)
+        state = learner.init(feature_dim=3, key=jr.key(0))
+        assert learner.predict(state, jnp.array([1.0, -2.0, 0.5])).shape == (2,)
+
+    def test_update_rejects_column_vector_observations_with_clean_error(self):
+        """``update`` used to fail deep inside JAX with a VJP shape error."""
+        learner = MultiHeadMLPLearner(n_heads=2, hidden_sizes=(4,), sparsity=0.0)
+        state = learner.init(feature_dim=3, key=jr.key(0))
+        with pytest.raises(ValueError, match=r"observation must have shape \(3,\)"):
+            learner.update(
+                state,
+                jnp.ones((3, 1), dtype=jnp.float32),
+                jnp.array([1.0, 2.0], dtype=jnp.float32),
+            )
+
+
 # =============================================================================
 # Update tests — partial active
 # =============================================================================
