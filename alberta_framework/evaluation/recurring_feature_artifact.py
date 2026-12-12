@@ -407,17 +407,24 @@ def paired_bootstrap_mean_interval(
         raise ValueError("paired bootstrap requires a non-empty vector")
     if not np.all(np.isfinite(values)):
         raise ValueError("paired bootstrap values must be finite")
+    # Rescale by an exact power of two before averaging: finite values near
+    # the float64 ceiling (e.g. [1e308, 1e308]) overflow the mean to inf even
+    # though every resampled mean is representable. Power-of-two scaling is
+    # exact, so ordinary-scale results are unchanged bit for bit.
+    peak = float(np.max(np.abs(values)))
+    exponent = int(np.frexp(peak)[1]) if peak else 0
+    scaled = np.ldexp(values, -exponent)
     generator = np.random.default_rng(BOOTSTRAP_SEED + seed_offset)
     indices = generator.integers(
         0,
         values.size,
         size=(BOOTSTRAP_RESAMPLES, values.size),
     )
-    means = values[indices].mean(axis=1)
+    means = scaled[indices].mean(axis=1)
     tail = (1.0 - BOOTSTRAP_CONFIDENCE_LEVEL) / 2.0
-    lower, upper = np.quantile(means, (tail, 1.0 - tail))
+    lower, upper = np.ldexp(np.quantile(means, (tail, 1.0 - tail)), exponent)
     return {
-        "estimate": float(values.mean()),
+        "estimate": float(np.ldexp(scaled.mean(), exponent)),
         "lower": float(lower),
         "upper": float(upper),
         "confidence_level": BOOTSTRAP_CONFIDENCE_LEVEL,

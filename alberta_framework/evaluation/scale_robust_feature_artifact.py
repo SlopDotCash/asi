@@ -733,7 +733,13 @@ def _median(values: Sequence[float] | None) -> float | None:
     array: NDArray[np.float64] = np.asarray(values, dtype=np.float64)
     if not bool(np.all(np.isfinite(array))):
         return None
-    return float(np.median(array))
+    # np.median averages the two middle values for even counts, which
+    # overflows for finite values near the float64 ceiling (e.g.
+    # [1e308, 1e308] -> inf). Rescale by an exact power of two first;
+    # ordinary-scale medians are unchanged bit for bit.
+    peak = float(np.max(np.abs(array)))
+    exponent = int(np.frexp(peak)[1]) if peak else 0
+    return float(np.ldexp(np.median(np.ldexp(array, -exponent)), exponent))
 
 
 def _minimum(values: Sequence[float] | None) -> float | None:
@@ -842,21 +848,31 @@ def paired_bootstrap_mean_interval(
         raise ValueError("paired bootstrap requires a non-empty vector")
     if not bool(np.all(np.isfinite(values))):
         raise ValueError("paired bootstrap values must all be finite")
+    # Rescale by an exact power of two before averaging: finite values near
+    # the float64 ceiling (e.g. [1e308, 1e308]) overflow the mean to inf even
+    # though every resampled mean is representable. Power-of-two scaling is
+    # exact, so ordinary-scale results are unchanged bit for bit.
+    peak = float(np.max(np.abs(values)))
+    exponent = int(np.frexp(peak)[1]) if peak else 0
+    scaled = np.ldexp(values, -exponent)
     generator = np.random.default_rng(BOOTSTRAP_SEED)
     indices = generator.integers(
         0,
         values.size,
         size=(BOOTSTRAP_RESAMPLES, values.size),
     )
-    sampled_means = values[indices].mean(axis=1)
+    sampled_means = scaled[indices].mean(axis=1)
     tail = (1.0 - BOOTSTRAP_CONFIDENCE_LEVEL) / 2.0
-    lower, upper = np.quantile(
-        sampled_means,
-        (tail, 1.0 - tail),
-        method="linear",
+    lower, upper = np.ldexp(
+        np.quantile(
+            sampled_means,
+            (tail, 1.0 - tail),
+            method="linear",
+        ),
+        exponent,
     )
     return {
-        "estimate": float(values.mean()),
+        "estimate": float(np.ldexp(scaled.mean(), exponent)),
         "lower": float(lower),
         "upper": float(upper),
         "confidence_level": BOOTSTRAP_CONFIDENCE_LEVEL,
