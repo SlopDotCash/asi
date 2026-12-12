@@ -8121,6 +8121,21 @@ def save_prototype_checkpoint(
     )
 
 
+
+def _require_template_key(template_key: Array | None) -> None:
+    """Reject hostile template keys before any checkpoint file is read."""
+    if template_key is None:
+        return
+    if not isinstance(template_key, jax.Array) or tuple(template_key.shape) != ():
+        raise TypeError("template_key must be None or an exact scalar JAX PRNG key")
+    try:
+        jr.key_impl(template_key)
+    except Exception as error:
+        raise TypeError(
+            "template_key must be None or an exact scalar JAX PRNG key"
+        ) from error
+
+
 def load_prototype_checkpoint(
     path: str | Path,
     *,
@@ -8139,6 +8154,9 @@ def load_prototype_checkpoint(
     ``trust_v1_started=True`` only when external provenance establishes that
     the stored OaK decision was already selected for dispatch.
     """
+    _require_template_key(template_key)
+    if type(trust_v1_started) is not bool:
+        raise TypeError("trust_v1_started must be an exact bool")
 
     metadata = load_checkpoint_metadata(path)
     schema = metadata.get("schema")
