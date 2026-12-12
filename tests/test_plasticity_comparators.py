@@ -53,6 +53,31 @@ def test_l2_er_rank_and_mechanism_off_reduction() -> None:
     assert float(off) == 2.0
 
 
+def test_effective_rank_is_scale_invariant_at_large_float32_scales() -> None:
+    # Effective rank depends only on singular-value ratios, so a finite
+    # float32 rescaling must not collapse it: the unscaled singular sum
+    # overflows to inf here and every probability becomes zero.
+    pair = jnp.diag(jnp.asarray([2.0e38, 2.0e38], dtype=jnp.float32))
+    assert np.isclose(float(effective_rank(pair)), 2.0)
+    identity = (jnp.eye(4) * np.float32(1.0e38)).astype(jnp.float32)
+    assert np.isclose(float(effective_rank(identity)), 4.0)
+    # The leading singular value itself overflows for a dense huge matrix.
+    collapsed = jnp.full((2, 2), np.float32(3.0e38), dtype=jnp.float32)
+    assert np.isclose(float(effective_rank(collapsed)), 1.0, atol=1e-5)
+    spectrum = jnp.diag(jnp.asarray([3.0, 1.0], dtype=jnp.float32))
+    scaled = (spectrum * np.float32(1.0e37)).astype(jnp.float32)
+    assert np.isclose(float(effective_rank(scaled)), float(effective_rank(spectrum)))
+    assert float(effective_rank(jnp.zeros((2, 2)))) == 0.0
+    objective = l2_er_objective(
+        jnp.asarray(2.0),
+        (jnp.eye(2),),
+        (pair,),
+        l2_strength=0,
+        rank_strength=1,
+    )
+    assert np.isclose(float(objective), 0.0, atol=1e-5)
+
+
 def test_adamo_moments_exclude_isometry_and_off_matches_adam() -> None:
     weights = jnp.asarray([[2.0, 0.0], [0.0, 1.0]])
     gradient = jnp.ones_like(weights)
