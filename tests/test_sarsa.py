@@ -2567,6 +2567,33 @@ def test_env_runner_refuses_to_dispatch_rejected_next_action(runner_name: str) -
     assert env.actions[0] >= 0
 
 
+def test_sarsa_epsilon_greedy_draws_do_not_depend_on_x64() -> None:
+    """The tie-break and exploration draws are float32 regardless of ``jax_enable_x64``.
+
+    Unpinned ``jr.gumbel`` and ``jr.uniform`` draw float64 under x64, so the same
+    key selects a different action sequence than the float32 default-mode
+    trajectory.
+    """
+
+    def actions() -> list[int]:
+        agent = _make_agent(n_actions=4, epsilon_start=0.5, epsilon_end=0.5)
+        observation = jnp.zeros(3, dtype=jnp.float32)
+        state = agent.init(3, jr.key(1234))
+        selected = []
+        for _ in range(24):
+            action, key = agent.select_action(state, observation)
+            selected.append(int(action))
+            state = state.replace(rng_key=key)
+        return selected
+
+    expected = actions()
+    # Zero Q-values tie every step, so both the Gumbel tie-break and the
+    # coin-flip exploration path drive the sequence.
+    assert sorted(set(expected)) == [0, 1, 2, 3]
+    with jax.enable_x64():
+        assert actions() == expected
+
+
 def test_epsilon_decay_keeps_float32_state_leaves_under_x64() -> None:
     """The decaying-epsilon branch must not promote SARSA's state leaves under x64.
 
