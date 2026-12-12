@@ -61,19 +61,22 @@ def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
         default="ema",
     )
     args = parser.parse_args(argv)
-    result = run_step1_smoke(
-        Step1KernelConfig(
-            optimizer=cast(Step1OptimizerName, args.optimizer),
-            normalizer=cast(Step1NormalizerName, args.normalizer),
-        ),
-        steps=args.steps,
-        seed=args.seed,
-        final_window=(
-            args.final_window
-            if args.final_window is not None
-            else max(1, min(64, args.steps))
-        ),
-    )
+    try:
+        result = run_step1_smoke(
+            Step1KernelConfig(
+                optimizer=cast(Step1OptimizerName, args.optimizer),
+                normalizer=cast(Step1NormalizerName, args.normalizer),
+            ),
+            steps=args.steps,
+            seed=args.seed,
+            final_window=(
+                args.final_window
+                if args.final_window is not None
+                else max(1, min(64, args.steps))
+            ),
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     _print_json(result.to_dict())
     return 0 if result.finite else 1
 
@@ -96,19 +99,22 @@ def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--n-heads", type=int, default=3)
     parser.add_argument("--feature-dim", type=int, default=8)
     args = parser.parse_args(argv)
-    result = run_step2_smoke(
-        Step2KernelConfig(
-            stream=cast(Step2StreamName, args.stream),
-            n_heads=args.n_heads,
-            feature_dim=args.feature_dim,
-        ),
-        steps=args.steps,
-        seed=args.seed,
-        final_window=(
-            args.final_window
-            if args.final_window is not None
-            else max(1, min(32, args.steps))
-        ),
-    )
+    try:
+        result = run_step2_smoke(
+            Step2KernelConfig(
+                stream=cast(Step2StreamName, args.stream),
+                n_heads=args.n_heads,
+                feature_dim=args.feature_dim,
+            ),
+            steps=args.steps,
+            seed=args.seed,
+            final_window=(
+                args.final_window
+                if args.final_window is not None
+                else max(1, min(32, args.steps))
+            ),
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     _print_json(result.to_dict())
     return 0 if result.finite else 1
