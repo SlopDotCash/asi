@@ -214,7 +214,12 @@ class ObGDBounding(Bounder):
     """
 
     def __init__(self, kappa: float = 2.0):
-        self._kappa = kappa
+        """Initialize ObGD bounding.
+
+        Raises:
+            ValueError: If ``kappa`` is not a finite non-bool nonnegative real.
+        """
+        self._kappa = validated_float32_scalar("kappa", kappa, lower=0.0)
 
     def to_config(self) -> dict[str, Any]:
         """Serialize configuration to dict."""
@@ -327,8 +332,14 @@ class AdaptiveObGDBounding(Bounder):
     """
 
     def __init__(self, kappa: float = 2.0, eps: float = 1e-8):
-        self._kappa = kappa
-        self._eps = eps
+        """Initialize adaptive ObGD bounding.
+
+        Raises:
+            ValueError: If ``kappa`` or ``eps`` is not a finite non-bool
+                nonnegative real.
+        """
+        self._kappa = validated_float32_scalar("kappa", kappa, lower=0.0)
+        self._eps = validated_float32_scalar("eps", eps, lower=0.0)
 
     def to_config(self) -> dict[str, Any]:
         """Serialize configuration to dict."""
@@ -1658,8 +1669,12 @@ class AutostepGTDLambda(Optimizer[AutostepGTDLambdaState]):
             initial_step_size: Initial per-weight step-size
             meta_step_size: Meta learning rate for adapting step-sizes
             tau: Time constant for Autostep normalizer adaptation
-            trace_decay: Eligibility trace decay; ``0`` recovers supervised
-                Autostep exactly.
+            trace_decay: Eligibility trace decay in ``[0, 1]``; ``0``
+                recovers supervised Autostep exactly.
+
+        Raises:
+            ValueError: If ``trace_decay`` is not a finite non-bool real
+                in ``[0, 1]``.
         """
         self._base = Autostep(
             initial_step_size=initial_step_size,
@@ -1669,7 +1684,9 @@ class AutostepGTDLambda(Optimizer[AutostepGTDLambdaState]):
         self._initial_step_size = initial_step_size
         self._meta_step_size = meta_step_size
         self._tau = tau
-        self._trace_decay = trace_decay
+        self._trace_decay = validated_float32_scalar(
+            "trace_decay", trace_decay, lower=0.0, upper=1.0
+        )
 
     def to_config(self) -> dict[str, Any]:
         """Serialize configuration to dict."""
@@ -2102,12 +2119,26 @@ class TDIDBD(TDOptimizer[TDIDBDState]):
         Args:
             initial_step_size: Initial value for per-weight step-sizes
             meta_step_size: Meta learning rate theta for adapting step-sizes
-            trace_decay: Eligibility trace decay lambda (0 = TD(0))
+            trace_decay: Eligibility trace decay lambda in ``[0, 1]``
+                (0 = TD(0))
             use_semi_gradient: If True, use semi-gradient variant (recommended)
+
+        Raises:
+            ValueError: If a step-size is not a finite non-bool real in its
+                declared domain (``initial_step_size`` positive;
+                ``meta_step_size`` nonnegative), ``trace_decay`` is not a
+                finite non-bool real in ``[0, 1]``, or ``use_semi_gradient``
+                is not an exact bool.
         """
-        self._initial_step_size = initial_step_size
-        self._meta_step_size = meta_step_size
-        self._trace_decay = trace_decay
+        self._initial_step_size = _validated_idbd_step_size(
+            "initial_step_size", initial_step_size, positive=True
+        )
+        self._meta_step_size = _validated_idbd_step_size("meta_step_size", meta_step_size)
+        self._trace_decay = validated_float32_scalar(
+            "trace_decay", trace_decay, lower=0.0, upper=1.0
+        )
+        if type(use_semi_gradient) is not bool:
+            raise ValueError("use_semi_gradient must be an exact bool")
         self._use_semi_gradient = use_semi_gradient
 
     def init(self, feature_dim: int) -> TDIDBDState:
@@ -2327,13 +2358,28 @@ class AutoTDIDBD(TDOptimizer[AutoTDIDBDState]):
         Args:
             initial_step_size: Initial value for per-weight step-sizes
             meta_step_size: Meta learning rate theta for adapting step-sizes
-            trace_decay: Eligibility trace decay lambda (0 = TD(0))
-            normalizer_decay: Decay parameter tau for normalizers (default: 10000)
+            trace_decay: Eligibility trace decay lambda in ``[0, 1]``
+                (0 = TD(0))
+            normalizer_decay: Decay parameter tau for normalizers
+                (default: 10000)
+
+        Raises:
+            ValueError: If a step-size is not a finite non-bool real in its
+                declared domain (``initial_step_size`` positive;
+                ``meta_step_size`` nonnegative), ``trace_decay`` is not a
+                finite non-bool real in ``[0, 1]``, or ``normalizer_decay``
+                is not a finite non-bool positive real.
         """
-        self._initial_step_size = initial_step_size
-        self._meta_step_size = meta_step_size
-        self._trace_decay = trace_decay
-        self._normalizer_decay = normalizer_decay
+        self._initial_step_size = _validated_idbd_step_size(
+            "initial_step_size", initial_step_size, positive=True
+        )
+        self._meta_step_size = _validated_idbd_step_size("meta_step_size", meta_step_size)
+        self._trace_decay = validated_float32_scalar(
+            "trace_decay", trace_decay, lower=0.0, upper=1.0
+        )
+        self._normalizer_decay = validated_float32_scalar(
+            "normalizer_decay", normalizer_decay, positive=True
+        )
 
     def init(self, feature_dim: int) -> AutoTDIDBDState:
         """Initialize AutoTDIDBD state.
