@@ -95,10 +95,11 @@ def _require_float32(
     upper_inclusive: bool = True,
     positive: bool = False,
     preserve_nonzero: bool = False,
+    preserve_below_one: bool = False,
 ) -> float:
     if type(value) not in _ACTUAL_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
-    stored, numerator, _ = validated_float32_scalar_with_ratio(
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
         name,
         value,
         lower=lower,
@@ -109,6 +110,8 @@ def _require_float32(
     narrowed = float(np.float32(stored))
     if preserve_nonzero and numerator != 0 and narrowed == 0.0:
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if preserve_below_one and numerator < denominator and narrowed == 1.0:
+        raise ValueError(f"{name} must remain below 1 once narrowed to float32")
     return stored
 
 
@@ -223,12 +226,18 @@ class CumulantDiscovery:
             lower=0.0,
             upper=1.0,
             preserve_nonzero=True,
+            preserve_below_one=True,
         )
         predictor_step_size = _require_float32(
             "predictor_step_size", predictor_step_size, positive=True
         )
         gamma = _require_float32(
-            "gamma", gamma, lower=0.0, upper=1.0, preserve_nonzero=True
+            "gamma",
+            gamma,
+            lower=0.0,
+            upper=1.0,
+            preserve_nonzero=True,
+            preserve_below_one=True,
         )
         if type(enabled) is not bool:
             raise ValueError("enabled must be an exact boolean")
