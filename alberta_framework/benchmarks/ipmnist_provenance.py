@@ -54,7 +54,12 @@ def array_identity(array: np.ndarray[Any, Any]) -> dict[str, Any]:
         raise ValueError(f"array identity cannot bind dtype {array.dtype}")
     # ``ascontiguousarray`` promotes 0-d arrays, so the shape comes from the input.
     contiguous = np.ascontiguousarray(array)
-    payload = memoryview(contiguous).cast("B") if contiguous.size else b""
+    # Datetime/timedelta dtypes do not expose the buffer protocol; their
+    # int64 view carries the same count bytes the dtype string qualifies.
+    payload_array = (
+        contiguous.view(np.int64) if contiguous.dtype.kind in "Mm" else contiguous
+    )
+    payload = memoryview(payload_array).cast("B") if contiguous.size else b""
     return {
         "shape": list(array.shape),
         "dtype": contiguous.dtype.str,
