@@ -1040,6 +1040,12 @@ def _preflight_normalizer_update_working_set(
 def measure_normalizer_state_nbytes(state: AnyNormalizerState) -> int:
     """Measure persistent JAX-array bytes in one concrete normalizer state."""
 
+    if type(state) not in (
+        EMANormalizerState,
+        WelfordNormalizerState,
+        StreamingBatchNormalizerState,
+    ):
+        raise ValueError("state must be an exact normalizer state")
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)

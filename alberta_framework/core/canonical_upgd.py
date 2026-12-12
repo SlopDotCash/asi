@@ -1306,6 +1306,8 @@ def _adaupgd_tree_array_nbytes(tree: Any) -> int:
 def measure_alberta_adaupgd_state_nbytes(state: AlbertaAdaUPGDState) -> int:
     """Measure every persistent JAX-array byte in an adaptive UPGD state."""
 
+    if type(state) is not AlbertaAdaUPGDState:
+        raise ValueError("state must be an exact AlbertaAdaUPGDState")
     return _adaupgd_tree_array_nbytes(state)
 
 
@@ -2180,6 +2182,8 @@ class OfficialAdaUPGDResources:
 def measure_official_adaupgd_state_nbytes(state: OfficialAdaUPGDState) -> int:
     """Measure every persistent JAX-array byte in official AdaUPGD state."""
 
+    if type(state) is not OfficialAdaUPGDState:
+        raise ValueError("state must be an exact OfficialAdaUPGDState")
     return _adaupgd_tree_array_nbytes(state)
 
 
