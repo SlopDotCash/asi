@@ -276,6 +276,20 @@ def test_metric_reduction_matches_official_matrix_definitions() -> None:
     [
         (lambda value: value.update(protocol="iid"), "streaming"),
         (lambda value: value.update(buckets=list(range(10))), "temporal"),
+        (
+            lambda value: value.update(buckets=[float(bucket) for bucket in BUCKETS]),
+            "temporal",
+        ),
+        (
+            lambda value: value.update(
+                buckets=[True, *(float(bucket) for bucket in BUCKETS[1:])]
+            ),
+            "temporal",
+        ),
+        (
+            lambda value: value.update(years=[float(year) for year in range(2005, 2015)]),
+            "temporal",
+        ),
         (lambda value: value.update(provider_archive_checksums_published=True), "invented"),
         (lambda value: value.update(samples_per_bucket=[1] * 9), "every labeled"),
     ],
