@@ -2071,6 +2071,26 @@ def _masked_mean(values: Array, mask: Array) -> Array:
     return jnp.where(recover, scaled_mean, mean)
 
 
+def _masked_variance(values: Array, mask: Array, mean: Array) -> Array:
+    """Return the population variance within ``mask``, or zero if empty.
+
+    Deviations are scaled by a power of two before squaring: squaring a
+    deviation of 1e20 overflows float32 even when it is one sample among
+    a thousand and the variance itself (~1e37) is representable. The
+    power-of-two scale is exact, so ordinary inputs keep their value and
+    derivative; a variance beyond float32 range still surfaces as inf
+    when the scale is restored.
+    """
+    value_arr = jnp.ravel(jnp.asarray(values, dtype=jnp.float32))
+    mask_arr = jnp.ravel(jnp.asarray(mask, dtype=jnp.bool_))
+    deviations = value_arr - mean
+    peak = jnp.max(jnp.where(mask_arr, jnp.abs(deviations), 0.0), initial=0.0)
+    _, exponent = jnp.frexp(peak)
+    scaled = jnp.ldexp(deviations, -exponent)
+    scaled_variance = _masked_mean(scaled**2, mask_arr)
+    return jnp.ldexp(scaled_variance, 2 * exponent)
+
+
 def discrete_delightful_policy_gradient(
     selected_log_probabilities: Array,
     advantages: Array,
@@ -2197,8 +2217,8 @@ def stratify_delight_outcomes(
 
     common_mean = _masked_mean(advantages, common)
     rare_mean = _masked_mean(advantages, rare)
-    common_variance = _masked_mean((advantages - common_mean) ** 2, common)
-    rare_variance = _masked_mean((advantages - rare_mean) ** 2, rare)
+    common_variance = _masked_variance(advantages, common, common_mean)
+    rare_variance = _masked_variance(advantages, rare, rare_mean)
     return DelightOutcomeStratification(
         common_success=_stratum_diagnostics(result, common & success),
         common_failure=_stratum_diagnostics(result, common & failure),
