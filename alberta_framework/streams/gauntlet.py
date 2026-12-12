@@ -1355,7 +1355,12 @@ def segment_mse(
     asymptotic (post-adaptation) error level.
     """
     seg = segment_slice(sq_errors, segment, segment_length)
-    tail_start = int(segment_length * (1.0 - tail_frac))
+    if type(tail_frac) not in (int, float) or not 0.0 < tail_frac <= 1.0:
+        raise ValueError("tail_frac must be a finite number in (0, 1]")
+    # A positive fraction below float64 resolution next to 1.0 rounds
+    # ``1.0 - tail_frac`` to 1.0 and would select an empty tail; keep the
+    # final step of the segment instead of reporting a NaN mean.
+    tail_start = min(int(segment_length * (1.0 - tail_frac)), segment_length - 1)
     return jnp.mean(seg[..., tail_start:], axis=-1)
 
 
