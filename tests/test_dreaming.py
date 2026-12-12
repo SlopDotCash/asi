@@ -711,6 +711,33 @@ def test_dreaming_config_rejects_inverted_discount_clamp(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("min_discount", 2.0),
+        ("max_discount", 1.5),
+        ("discount_floor", 2.0),
+    ],
+)
+def test_dreaming_config_rejects_discount_fields_above_one(
+    field: str, value: float
+) -> None:
+    # Discounts are probabilities in [0, 1]: a clamp above 1 makes
+    # jnp.clip raise every synthetic discount above 1, amplifying the
+    # TD bootstrap instead of discounting it.
+    with pytest.raises(ValueError, match=field):
+        DreamingConfig(**{field: value})
+
+
+@pytest.mark.unit
+def test_dreaming_config_accepts_discount_fields_at_one() -> None:
+    config = DreamingConfig(min_discount=1.0, max_discount=1.0, discount_floor=1.0)
+    assert config.min_discount == 1.0
+    assert config.max_discount == 1.0
+    assert config.discount_floor == 1.0
+
+
+@pytest.mark.unit
 def test_dreaming_config_accepts_valid_boundaries() -> None:
     config = DreamingConfig(
         warmup_steps=0,
