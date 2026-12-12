@@ -47,6 +47,12 @@ def _has_exact_type(value: object, allowed: tuple[type, ...] | frozenset[type]) 
     return any(actual_type is allowed_type for allowed_type in allowed)
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
+
 def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _INT32_MAX) -> int:
     if not _has_exact_type(value, _ACTUAL_INT_TYPES):
         raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
@@ -1197,10 +1203,12 @@ def run_behavior_model_from_arrays(
             length exceeds the documented scan-length ceiling
             (``_BEHAVIOR_MODEL_SEQUENCE_MAX_STEPS``).
     """
+    _require_exact_identity("model", model, BehaviorModel)
+    _require_exact_identity("state", state, BehaviorModelState)
 
+    _require_behavior_model_sequence_length("observations", observations)
     if len(observations.shape) != 2:
         raise ValueError("observations must have shape (num_steps, feature_dim)")
-    _require_behavior_model_sequence_length("observations", observations)
     _, _ = _integer_action_ids(
         actions,
         n_actions=model.config.n_actions,
