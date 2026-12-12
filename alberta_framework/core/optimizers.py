@@ -172,7 +172,12 @@ class Bounder(ABC):
 
 
 def _factored_obgd_scale(
-    values: tuple[Array, ...], delta_bar: Array, kappa: Array, alpha: Array
+    values: tuple[Array, ...],
+    delta_bar: Array,
+    kappa: Array,
+    alpha: Array,
+    *,
+    dtype: np.dtype[Any],
 ) -> tuple[Array, Array, Array]:
     """Return the effective step size in parts, and the diagnostic bound.
 
@@ -181,6 +186,12 @@ def _factored_obgd_scale(
     never enters the quotient. Dividing by the largest value directly
     could flush its reciprocal to zero.
     """
+    # frexp can turn a weak float64 scalar into a strong float64 under
+    # enable_x64. Resolve promotion as in the direct branch before splitting.
+    values = tuple(jnp.asarray(value, dtype=dtype) for value in values)
+    delta_bar = jnp.asarray(delta_bar, dtype=dtype)
+    kappa = jnp.asarray(kappa, dtype=dtype)
+    alpha = jnp.asarray(alpha, dtype=dtype)
     peak = jnp.zeros_like(alpha)
     for value in values:
         if value.size:
@@ -210,7 +221,7 @@ def _factored_obgd_scale(
 
 def _apply_factored_scale(step: Array, mantissa: Array, exponent: Array) -> Array:
     """Combine exponents before restoring the step, even if the scale is subnormal."""
-    step_mant, step_exp = jnp.frexp(step)
+    step_mant, step_exp = jnp.frexp(jnp.asarray(step, dtype=mantissa.dtype))
     return jnp.ldexp(step_mant * mantissa, step_exp + exponent)
 
 
@@ -241,7 +252,7 @@ def _apply_obgd_bound(
 
     def factored() -> tuple[tuple[Array, ...], Array]:
         mantissa, exponent, _ = _factored_obgd_scale(
-            steps, delta_bar, kappa_arr, jnp.ones_like(scale)
+            steps, delta_bar, kappa_arr, jnp.ones_like(scale), dtype=scale.dtype
         )
         bounded = tuple(_apply_factored_scale(step, mantissa, exponent) for step in steps)
         return bounded, jnp.ldexp(mantissa, exponent)
@@ -2026,7 +2037,7 @@ class ObGD(Optimizer[ObGDState]):
 
         def factored() -> tuple[Array, Array, Array, Array]:
             mantissa, exponent, bound = _factored_obgd_scale(
-                (new_traces, new_bias_trace), delta_bar, kappa, alpha
+                (new_traces, new_bias_trace), delta_bar, kappa, alpha, dtype=alpha_eff.dtype
             )
             return (
                 _apply_factored_scale(raw_weight_step, mantissa, exponent),

@@ -448,6 +448,38 @@ def test_obgd_bounders_keep_finite_huge_steps() -> None:
         )
 
 
+@pytest.mark.parametrize("explicit_x64", [False, True], ids=["weak", "explicit"])
+@pytest.mark.parametrize("magnitude", [1.0, 1e38], ids=["ordinary", "large"])
+def test_obgd_x64_keeps_direct_promotion(explicit_x64: bool, magnitude: float) -> None:
+    """Weak scalar errors preserve float32 steps while explicit float64 promotes them."""
+    with jax.enable_x64():
+        error = jnp.array(1.0, dtype=jnp.float64) if explicit_x64 else jnp.array(1.0)
+        assert error.dtype == jnp.float64
+        expected_dtype = jnp.float64 if explicit_x64 else jnp.float32
+        steps = (
+            jnp.full((1, 2), magnitude, dtype=jnp.float32),
+            jnp.full((1,), magnitude, dtype=jnp.float32),
+        )
+        params = tuple(jnp.ones_like(step) for step in steps)
+        for bounder in (ObGDBounding(kappa=2.0), AdaptiveObGDBounding(kappa=2.0)):
+            bounded, scale = jax.jit(bounder.bound)(steps, error, params)
+            assert scale.dtype == expected_dtype
+            for step in bounded:
+                assert step.dtype == expected_dtype
+                np.testing.assert_allclose(step, 1.0 / 6.0, rtol=1e-5)
+
+        optimizer = ObGD(step_size=1.0, kappa=2.0)
+        result = jax.jit(optimizer.update)(
+            optimizer.init(3), error, jnp.full((3,), magnitude, dtype=jnp.float32)
+        )
+        assert bool(result.update_applied)
+        assert result.weight_delta.dtype == result.bias_delta.dtype == expected_dtype
+        assert result.metrics["effective_step_size"].dtype == expected_dtype
+        assert result.metrics["bounding_factor"].dtype == expected_dtype
+        expected_delta = magnitude / (2.0 * (3.0 * magnitude + 1.0))
+        np.testing.assert_allclose(result.weight_delta, expected_delta, rtol=1e-5)
+
+
 def test_obgd_bound_restores_small_step_with_overflowing_total() -> None:
     """A small coordinate survives when a small kappa offsets a large norm."""
     steps = (jnp.array([2e38, -2e38], dtype=jnp.float32), jnp.array(0.01, dtype=jnp.float32))
