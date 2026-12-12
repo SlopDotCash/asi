@@ -128,3 +128,23 @@ def test_scope_does_not_overclaim_general_continual_learning(
     assert "candidate archive remains counted memory" in gate_result.scope
     assert "does not establish" in gate_result.scope
     assert "Alberta Plan completion" in gate_result.scope
+
+
+def test_gate_rejects_falsy_non_none_protocol() -> None:
+    """Falsy non-None protocols must not silently become the default."""
+    from dataclasses import dataclass
+
+    @dataclass(frozen=True)
+    class FalsyProtocol(RecurringFeatureProtocol):
+        def __bool__(self) -> bool:
+            return False
+
+    for bad in (False, 0, "", {}):
+        with pytest.raises(
+            TypeError, match="protocol must be a RecurringFeatureProtocol"
+        ):
+            run_recurring_feature_gate((7,), protocol=bad)  # type: ignore[arg-type]
+    # A falsy subclass is kept, not replaced by the default: its invalid
+    # steps_per_phase reaches validate() instead of the default 400 running.
+    with pytest.raises(ValueError, match="steps_per_phase"):
+        run_recurring_feature_gate((7,), protocol=FalsyProtocol(steps_per_phase=0))
