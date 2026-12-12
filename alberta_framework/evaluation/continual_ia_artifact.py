@@ -512,6 +512,8 @@ def write_ia_consumed_seed_replay(
 ) -> dict[str, object]:
     """Exclusively create an internally valid, nonpromoting replay artifact."""
 
+    if type(path) is not type(Path()):
+        raise ValueError("path must be an exact Path")
     artifact = build_ia_consumed_seed_replay(report)
     validation = validate_ia_evidence_artifact(artifact)
     if not validation.valid:
