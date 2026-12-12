@@ -191,6 +191,28 @@ def test_sgd_arms_reject_nonfinite_numeric_state_from_finite_inputs(arm_id: str)
         native_suite._run_arm((task,), n_classes=2, capacity=1, arm_id=arm_id)
 
 
+def test_centroid_arm_recovers_overflowing_prediction_distances() -> None:
+    # The second example sits at the opposite float32 extreme from the
+    # only active centroid, so its squared distance overflows float32
+    # even though the prediction (the sole active class) is unambiguous.
+    extreme = np.float32(3e38)
+    task = native_suite.TaskBatch(
+        task_index=0,
+        inputs=np.asarray(
+            [[-extreme], [extreme], [extreme]], dtype=np.float32
+        ),
+        labels=np.asarray((0, 1, 1), dtype=np.int32),
+    )
+
+    result = native_suite._run_arm(
+        (task,), n_classes=2, capacity=1, arm_id="running_centroid"
+    )
+
+    # Predict-before-update: hit, miss (only class 0 active), hit.
+    assert result.online_accuracy == pytest.approx(2.0 / 3.0)
+    assert result.task_accuracies == (pytest.approx(2.0 / 3.0),)
+
+
 def test_centroid_arm_rejects_nonfinite_numeric_state_from_finite_inputs() -> None:
     task = native_suite.TaskBatch(
         task_index=0,
