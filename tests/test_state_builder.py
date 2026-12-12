@@ -180,6 +180,26 @@ def test_identity_episode_reset_is_a_noop_and_start_remains_monotonic() -> None:
     assert int(restarted_state.step_count) == 2
 
 
+def test_identity_update_rejects_nonfinite_observation_without_advancing() -> None:
+    builder = IdentityStateBuilder(IdentityStateBuilderConfig(observation_dim=2))
+    state, _ = builder.start(builder.init(jr.key(0)), jnp.asarray([1.0, -2.0]))
+
+    for bad in (jnp.asarray([jnp.inf, 0.0]), jnp.asarray([0.0, jnp.nan])):
+        next_state, features = builder.update(state, bad, -1, 0.0, 1.0)
+        chex.assert_trees_all_equal(next_state, state)
+        assert bool(jnp.all(jnp.isnan(features)))
+
+
+def test_identity_update_does_not_repair_a_negative_step_count() -> None:
+    builder = IdentityStateBuilder(IdentityStateBuilderConfig(observation_dim=2))
+    state = builder.init(jr.key(0)).replace(step_count=jnp.asarray(-3, dtype=jnp.int32))
+
+    next_state, features = builder.update(state, jnp.asarray([1.0, -2.0]), -1, 0.0, 1.0)
+
+    chex.assert_trees_all_equal(next_state, state)
+    assert bool(jnp.all(jnp.isnan(features)))
+
+
 def test_fixed_trace_state_is_post_update_and_encode_does_not_advance() -> None:
     builder = FixedTraceStateBuilder(
         FixedTraceStateBuilderConfig(
