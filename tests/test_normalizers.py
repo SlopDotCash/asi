@@ -244,6 +244,26 @@ class TestEMANormalizer:
         )
         chex.assert_trees_all_close(result.normalized, jnp.zeros_like(obs))
 
+    def test_zero_decay_opposite_extremes_still_apply(self) -> None:
+        """Zero decay needs no delta, so its overflow must not refuse the update."""
+        normalizer = EMANormalizer(decay=0.0)
+        state = normalizer.normalize(
+            normalizer.init(1),
+            jnp.array([3.0e38], dtype=jnp.float32),
+        )[1]
+        obs = jnp.array([-3.0e38], dtype=jnp.float32)
+
+        result = normalizer.normalize_with_diagnostics(state, obs)
+
+        assert isinstance(result.state, EMANormalizerState)
+        assert bool(result.update_applied)
+        chex.assert_trees_all_equal(result.state.mean, obs)
+        chex.assert_trees_all_close(
+            result.state.var,
+            jnp.full_like(obs, normalizer._epsilon),
+        )
+        chex.assert_trees_all_equal(result.normalized, jnp.zeros_like(obs))
+
     def test_zero_decay_preserves_finite_update_arithmetic(self) -> None:
         """Finite zero-decay updates retain the established rounding path."""
         normalizer = EMANormalizer(decay=0.0)
