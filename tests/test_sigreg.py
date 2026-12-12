@@ -113,6 +113,10 @@ def test_sigreg_rejects_mismatched_or_empty_representation_shapes() -> None:
         sliced_sigreg_loss(jnp.ones((0, 3)), jnp.ones((2, 3)))
     with pytest.raises(ValueError, match="non-empty"):
         epps_pulley_gaussian_statistic(jnp.asarray([], dtype=jnp.float32))
+    with pytest.raises(ValueError, match="positive latent dimension"):
+        sliced_sigreg_loss(jnp.zeros((4, 0)), jnp.zeros((2, 0)))
+    with pytest.raises(ValueError, match="positive latent dimension"):
+        sigreg_diagnostics(jnp.zeros((4, 0)), jnp.zeros((2, 0)))
 
 
 def test_sigreg_diagnostics_preserve_std_at_float32_extremes() -> None:
