@@ -153,8 +153,21 @@ def _validated_config_float_with_ratio(
     normalized, numerator, denominator = validated_float32_scalar_with_ratio(
         name, value, **bounds
     )
-    if numerator != 0 and normalized == 0.0:
+    # A built-in float is stored un-narrowed, so compare the exact value
+    # against its float32 sink rather than the stored host value: a tiny
+    # positive gamma/epsilon would otherwise execute as exactly 0.0, and a
+    # value just below an inclusive upper bound of 1.0 would execute as
+    # exactly 1.0, silently flipping the endpoint semantics.
+    narrowed = float(np.float32(normalized))
+    if numerator != 0 and narrowed == 0.0:
         raise ValueError(f"{name} must not narrow from an exact nonzero value to float32 zero")
+    if (
+        bounds.get("upper") == 1.0
+        and bounds.get("upper_inclusive", True)
+        and numerator < denominator
+        and narrowed == 1.0
+    ):
+        raise ValueError(f"{name} below 1 must not narrow to float32 1.0")
     return normalized, numerator, denominator
 
 
