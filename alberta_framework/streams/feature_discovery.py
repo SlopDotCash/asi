@@ -512,9 +512,10 @@ def collect_feature_discovery_stream(
 
 
 def _weighted_pair_product(weight: Array, left: Array, right: Array) -> Array:
-    # ``weight * (left * right)`` overflows when the raw pair exceeds float32,
+    # ``weight * (left * right)`` can overflow or underflow in the raw pair
     # even though the three-factor product is finite and representable.
-    direct = weight * (left * right)
+    pair = left * right
+    direct = weight * pair
     weight_mantissa, weight_exponent = jnp.frexp(weight)
     left_mantissa, left_exponent = jnp.frexp(left)
     right_mantissa, right_exponent = jnp.frexp(right)
@@ -522,7 +523,10 @@ def _weighted_pair_product(weight: Array, left: Array, right: Array) -> Array:
         weight_mantissa * left_mantissa * right_mantissa,
         weight_exponent + left_exponent + right_exponent,
     )
-    use_stable = jnp.isfinite(stable) & ~jnp.isfinite(direct)
+    pair_underflowed = (pair == 0.0) & (left != 0.0) & (right != 0.0)
+    use_stable = jnp.isfinite(stable) & (
+        ~jnp.isfinite(direct) | pair_underflowed
+    )
     return jnp.where(use_stable, stable, direct)
 
 
@@ -763,22 +767,25 @@ class InteractionFeatureDiscoveryStream:
         x = self._feature_std * jr.normal(
             k_x, (self._feature_dim,), dtype=jnp.float32
         )
-        interactions = x[state.pair_left] * x[state.pair_right]
+        left_values = x[state.pair_left]
+        right_values = x[state.pair_right]
+        interactions = left_values * right_values
         context_idx = (state.step_count // self._context_length) % self._n_contexts
         task_weights = state.context_weights[context_idx]
         direct_pair = task_weights @ interactions
         stable_pair = jnp.sum(
-            _weighted_pair_product(
-                task_weights, x[state.pair_left], x[state.pair_right]
-            ),
+            _weighted_pair_product(task_weights, left_values, right_values),
             axis=-1,
         )
-        # A finite direct dot stays bit-exact. Replace it only when a raw
-        # pair overflowed and the scaled sum is finite.
-        use_stable = (
-            jnp.any(~jnp.isfinite(interactions))
-            & jnp.isfinite(stable_pair)
-            & ~jnp.isfinite(direct_pair)
+        pair_underflowed = jnp.any(
+            (interactions == 0.0) & (left_values != 0.0) & (right_values != 0.0)
+        )
+        # A finite direct dot stays bit-exact unless a raw pair underflowed
+        # to zero and the scaled sum recovers a different finite target.
+        # The overflow path likewise requires a finite scaled sum.
+        use_stable = jnp.isfinite(stable_pair) & (
+            (jnp.any(~jnp.isfinite(interactions)) & ~jnp.isfinite(direct_pair))
+            | (pair_underflowed & (stable_pair != direct_pair))
         )
         pair_target = jnp.where(use_stable, stable_pair, direct_pair)
         target = pair_target + state.linear_weights @ x
