@@ -1112,3 +1112,23 @@ def test_collect_trajectory_next_state_preserves_terminal_target_across_reset() 
     np.testing.assert_array_equal(
         np.asarray(observations[2, :2]), np.asarray((100.0, -100.0))
     )
+
+
+@pytest.mark.parametrize("epsilon", [1e-50, 1.0 - 1e-9])
+def test_epsilon_greedy_rejects_interior_epsilon_narrowing_to_endpoint(
+    epsilon: float,
+) -> None:
+    """Interior epsilon values must not collapse to a float32 endpoint.
+
+    The exploration coin flip is a float32 uniform draw, so
+    ``epsilon=1e-50`` narrows to float32 0 (never explore) and
+    ``epsilon=1 - 1e-9`` narrows to float32 1 (always explore),
+    silently replacing the requested probability with an endpoint.
+    """
+    with pytest.raises(ValueError, match="epsilon"):
+        make_epsilon_greedy_policy(
+            lambda _observation: 0,
+            _DiscreteStub(),  # type: ignore[arg-type]
+            epsilon=epsilon,
+            seed=0,
+        )
