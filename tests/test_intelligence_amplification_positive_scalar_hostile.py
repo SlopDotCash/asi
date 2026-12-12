@@ -22,7 +22,13 @@ from typing import Any
 
 import pytest
 
-from alberta_framework.core.intelligence_amplification import ExoCerebellumConfig
+from alberta_framework.core.intelligence_amplification import (
+    ExoCerebellumAgent,
+    ExoCerebellumConfig,
+    ExoCortexAgent,
+    IAAgent,
+    IAConfig,
+)
 
 
 class _HostileReal(Real):
@@ -169,3 +175,21 @@ def test_cerebellum_config_rejects_plain_negative_and_zero_step_size() -> None:
         ExoCerebellumConfig(step_size=0.0)
     with pytest.raises(ValueError, match="step_size"):
         ExoCerebellumConfig(step_size=-0.0)
+
+
+def test_ia_agents_reject_wrong_type_config() -> None:
+    """Wrong-type configs must raise TypeError, not leak AttributeError."""
+    agents = (
+        (ExoCerebellumAgent, "ExoCerebellumConfig"),
+        (ExoCortexAgent, "ExoCortexConfig"),
+        (IAAgent, "IAConfig"),
+    )
+    for agent, config_name in agents:
+        for bad in (False, 0, "", "x", {}, None):
+            with pytest.raises(TypeError, match=f"config must be an {config_name}"):
+                agent(bad)
+    cerebellum_config = ExoCerebellumConfig()
+    assert ExoCerebellumAgent(cerebellum_config).config is cerebellum_config
+    ia_config = IAConfig()
+    assert ExoCortexAgent(ia_config.cortex).config is ia_config.cortex
+    assert IAAgent(ia_config).config is ia_config
