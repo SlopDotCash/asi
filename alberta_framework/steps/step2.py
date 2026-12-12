@@ -876,12 +876,14 @@ def _require_closed_json_object(
     active_containers: set[int] = set()
     stack: list[tuple[bool, object]] = [(True, value)]
     nodes = 0
+    pending = 1
     while stack:
         entering, item = stack.pop()
         if not entering:
             active_containers.remove(id(item))
             continue
         nodes += 1
+        pending -= 1
         if nodes > max_nodes:
             raise ValueError(f"{name} exceeds the learner config node limit")
         if type(item) is dict:
@@ -892,15 +894,22 @@ def _require_closed_json_object(
             mapping = cast(dict[object, object], item)
             if any(type(key) is not str for key in mapping):
                 raise ValueError(f"{name} keys must be exact strings")
+            if nodes + pending + len(mapping) > max_nodes:
+                raise ValueError(f"{name} exceeds the learner config node limit")
             stack.append((False, item))
+            pending += len(mapping)
             stack.extend((True, child) for child in mapping.values())
         elif type(item) is list:
             identity = id(item)
             if identity in active_containers:
                 raise ValueError(f"{name} must be an acyclic JSON object")
             active_containers.add(identity)
+            sequence = cast(list[object], item)
+            if nodes + pending + len(sequence) > max_nodes:
+                raise ValueError(f"{name} exceeds the learner config node limit")
             stack.append((False, item))
-            stack.extend((True, child) for child in cast(list[object], item))
+            pending += len(sequence)
+            stack.extend((True, child) for child in sequence)
         elif item is None or type(item) in (str, bool, int):
             continue
         elif type(item) is float:

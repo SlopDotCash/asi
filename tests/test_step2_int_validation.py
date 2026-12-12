@@ -151,3 +151,12 @@ def test_step2_smoke_results_bind_learner_config_to_their_config() -> None:
         _legal_step2_associative_smoke_result(learner_config=bool_alias)
     with pytest.raises(ValueError, match="config must be an exact"):
         _legal_step2_associative_smoke_result(config=object())
+
+    # A single wide container must trip the node budget before its
+    # children are pushed, not after allocating a stack entry per child.
+    with pytest.raises(ValueError, match="learner_config"):
+        _legal_step2_smoke_result(learner_config={"x": [0] * 100_000})
+    with pytest.raises(ValueError, match="learner_config"):
+        _legal_step2_smoke_result(
+            learner_config={f"k{i}": 0 for i in range(100_000)}
+        )
