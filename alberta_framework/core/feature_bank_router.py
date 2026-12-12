@@ -631,11 +631,11 @@ class FeatureBankRouter:
             raise TypeError("carry_survivors must be a Python boolean")
         _preflight_route_working_set(self._config.active_slots)
         state = self._require_state_contract(state)
-            proposed = _require_descriptor_contract(
+        proposed = _require_descriptor_contract(
             new_descriptors,
             active_slots=self._config.active_slots,
-            location="new_descriptors",
-    )
+                location="new_descriptors",
+            )
         consumer_leaves, consumer_tree, axes = self._consumer_layout(
             consumers,
             feature_axes,
