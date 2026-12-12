@@ -40,10 +40,10 @@ def _validate_code_revision(revision: ExternalCodeRevision) -> int:
     commit = _bounded_exact_string(
         revision.commit, name="commit", maximum_bytes=_FULL_COMMIT_LENGTH
     )
-        prefix = "https://github.com/"
-        parts = repository[len(prefix) :].split("/") if repository.startswith(prefix) else []
-        owner = parts[0] if len(parts) == 2 else ""
-        repo = parts[1] if len(parts) == 2 else ""
+    prefix = "https://github.com/"
+    parts = repository[len(prefix) :].split("/") if repository.startswith(prefix) else []
+    owner = parts[0] if len(parts) == 2 else ""
+    repo = parts[1] if len(parts) == 2 else ""
     stem = repo[: -len(".git")] if repo.endswith(".git") else ""
     if (
         len(parts) != 2
@@ -56,10 +56,10 @@ def _validate_code_revision(revision: ExternalCodeRevision) -> int:
             for character in owner + stem
         )
     ):
-    raise ValueError("repository must be a credential-free GitHub HTTPS clone URL")
-if len(commit) != _FULL_COMMIT_LENGTH or any(c not in "0123456789abcdef" for c in commit):
-    raise ValueError("commit must be a full lowercase Git commit ID")
-return len(repository.encode("utf-8")) + len(commit)
+        raise ValueError("repository must be a credential-free GitHub HTTPS clone URL")
+    if len(commit) != _FULL_COMMIT_LENGTH or any(c not in "0123456789abcdef" for c in commit):
+        raise ValueError("commit must be a full lowercase Git commit ID")
+    return len(repository.encode("utf-8")) + len(commit)
 
 
 @dataclass(frozen=True, slots=True)
