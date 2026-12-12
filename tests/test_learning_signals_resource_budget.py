@@ -164,7 +164,7 @@ def test_learning_signal_persist_matches_jit_and_input_bytes_still_fit() -> None
 def test_learning_signal_last_fit_and_first_overflow_are_adjacent() -> None:
     last_fit = None
     first_overflow = None
-    for target_dim in range(31_580_638, 31_580_642):
+    for target_dim in range(28_256_360, 28_256_364):
         working_set_bytes = _learning_signal_observe_working_set_bytes(2, target_dim)
         input_scalars = 2 * 2 * target_dim + target_dim + 1
         assert input_scalars <= _INT32_MAX

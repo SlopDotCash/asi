@@ -78,8 +78,9 @@ def _learning_signal_observe_working_set_bytes(
 
     ``observe`` keeps the source state, the valid-path proposal, and the
     invalid-path proposal live together with the raw ensemble inputs, their
-    sanitized copies, member residual squares, per-dimension temps, and the
-    returned signal / availability leaves.
+    sanitized copies, the reference-shifted member means, member residual
+    squares, per-dimension temps, and the returned signal / availability
+    leaves.
     """
 
     persist_scalars = 9
@@ -87,7 +88,7 @@ def _learning_signal_observe_working_set_bytes(
     observe_scalars = (
         3 * persist_scalars
         + 2 * input_scalars
-        + ensemble_size * target_dim
+        + 2 * ensemble_size * target_dim
         + 5 * target_dim
         + 16
     )
@@ -738,9 +739,15 @@ class LearningSignalEstimator:
         )
         safe_loss = jnp.clip(safe_loss, 0.0, self._config.max_observed_loss)
 
-        ensemble_mean = _stable_mean(safe_means, axis=0)
+        # Shift by one member before centering. The rounded float32
+        # ensemble mean can coincide with a member when the member spread
+        # is below one ulp of their common offset, which doubles the
+        # reported disagreement; member differences retain that spread.
+        reference_mean = safe_means[0]
+        shifted_means = safe_means - reference_mean[None, :]
+        mean_offset = _stable_mean(shifted_means, axis=0)
         per_dimension_epistemic = _stable_mean(
-            jnp.square(safe_means - ensemble_mean[None, :]),
+            jnp.square(shifted_means - mean_offset[None, :]),
             axis=0,
         )
         per_dimension_aleatoric = _stable_mean(safe_variances, axis=0)
@@ -765,7 +772,8 @@ class LearningSignalEstimator:
         )
         normalized_residual = _stable_mean(
             jnp.nan_to_num(
-                jnp.square(safe_target - ensemble_mean) / total_variance,
+                jnp.square((safe_target - reference_mean) - mean_offset)
+                / total_variance,
                 nan=0.0,
                 posinf=_FLOAT32_MAX,
                 neginf=0.0,
