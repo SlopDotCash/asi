@@ -25,6 +25,7 @@ floats; legal endpoints stay valid.
 from __future__ import annotations
 
 import functools
+import math
 import time
 from dataclasses import asdict, dataclass, field
 from numbers import Integral
@@ -514,6 +515,119 @@ class Step9ArrayResult:
     dream_accepted: Array
 
 
+# The world-model projection carries the hidden-size list twice (config and
+# learner), each up to _MAX_CONFIG_SEQUENCE_LENGTH entries, so the
+# closed-JSON walk budget is sized to that worst legitimate projection
+# while still stopping a shared-subtree payload from expanding
+# exponentially before the projection comparison.
+_MAX_COMPONENT_CONFIG_NODES = 2 * _MAX_CONFIG_SEQUENCE_LENGTH + 256
+
+
+def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
+    """Require an acyclic tree of exact built-in JSON identities."""
+    if type(value) is not dict:
+        raise ValueError(f"{name} must be an actual dict")
+    active_containers: set[int] = set()
+    stack: list[tuple[bool, object]] = [(True, value)]
+    nodes = 0
+    pending = 1
+    while stack:
+        entering, item = stack.pop()
+        if not entering:
+            active_containers.remove(id(item))
+            continue
+        nodes += 1
+        pending -= 1
+        if nodes > _MAX_COMPONENT_CONFIG_NODES:
+            raise ValueError(f"{name} exceeds the component config node limit")
+        if type(item) is dict:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            mapping = cast(dict[object, object], item)
+            if any(type(key) is not str for key in mapping):
+                raise ValueError(f"{name} keys must be exact strings")
+            if nodes + pending + len(mapping) > _MAX_COMPONENT_CONFIG_NODES:
+                raise ValueError(f"{name} exceeds the component config node limit")
+            stack.append((False, item))
+            pending += len(mapping)
+            stack.extend((True, child) for child in mapping.values())
+        elif type(item) is list:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            sequence = cast(list[object], item)
+            if nodes + pending + len(sequence) > _MAX_COMPONENT_CONFIG_NODES:
+                raise ValueError(f"{name} exceeds the component config node limit")
+            stack.append((False, item))
+            pending += len(sequence)
+            stack.extend((True, child) for child in sequence)
+        elif item is None or type(item) in (str, bool, int):
+            continue
+        elif type(item) is float:
+            if not math.isfinite(item):
+                raise ValueError(f"{name} floats must be finite")
+        else:
+            raise ValueError(f"{name} must contain only exact JSON identities")
+    return cast(dict[str, Any], value)
+
+
+def _exact_json_matches(actual: object, expected: object) -> bool:
+    """Compare exact JSON identities without bool/int or signed-zero aliases."""
+    stack: list[tuple[object, object]] = [(actual, expected)]
+    while stack:
+        left, right = stack.pop()
+        if type(left) is not type(right):
+            return False
+        if type(left) is dict:
+            left_mapping = cast(dict[str, object], left)
+            right_mapping = cast(dict[str, object], right)
+            if set(left_mapping) != set(right_mapping):
+                return False
+            stack.extend(
+                (left_mapping[key], right_mapping[key]) for key in right_mapping
+            )
+        elif type(left) is list:
+            left_list = cast(list[object], left)
+            right_list = cast(list[object], right)
+            if len(left_list) != len(right_list):
+                return False
+            stack.extend(zip(left_list, right_list, strict=True))
+        elif type(left) is float:
+            if left != right or math.copysign(1.0, left) != math.copysign(1.0, right):
+                return False
+        elif left != right:
+            return False
+    return True
+
+
+def _control_config_projection(config: Step9DreamingConfig) -> dict[str, Any]:
+    return make_step6_differential_sarsa_agent(config.control).to_config()
+
+
+def _world_model_config_projection(config: Step9DreamingConfig) -> dict[str, Any]:
+    return ActionConditionedWorldModel(config.to_world_model_config()).to_config()
+
+
+def _validated_component_config(
+    name: str, value: object, expected: dict[str, Any]
+) -> dict[str, Any]:
+    """Bind a recorded component identity to the record's own config.
+
+    The closed-JSON walk runs first so hostile leaves never reach an
+    equality hook; its node budget also stops a shared-subtree payload
+    from expanding exponentially before the projection comparison.  The
+    fresh projection is stored, so later mutation of the caller's dict
+    cannot rewrite the frozen record.
+    """
+    _require_closed_json_object(name, value)
+    if not _exact_json_matches(value, expected):
+        raise ValueError(f"{name} must match the exact Step9DreamingConfig projection")
+    return expected
+
+
 @dataclass(frozen=True)
 class Step9SmokeResult:
     """Summary returned by :func:`run_step9_smoke`."""
@@ -532,10 +646,6 @@ class Step9SmokeResult:
     def __post_init__(self) -> None:
         if type(self.config) is not Step9DreamingConfig:
             raise TypeError("config must be an exact Step9DreamingConfig")
-        if type(self.control_config) is not dict:
-            raise TypeError("control_config must be an exact dictionary")
-        if type(self.world_model_config) is not dict:
-            raise TypeError("world_model_config must be an exact dictionary")
         object.__setattr__(
             self, "steps", _require_int("steps", self.steps, minimum=1, maximum=_INT32_MAX)
         )
@@ -557,6 +667,36 @@ class Step9SmokeResult:
                 maximum=_INT32_MAX,
             ),
         )
+        if self.real_td_errors_shape != (self.steps,):
+            raise ValueError("real_td_errors_shape must be exactly (steps,)")
+        if self.actions_shape != (self.steps,):
+            raise ValueError("actions_shape must be exactly (steps,)")
+        if self.dream_td_errors_shape != (self.steps, self.config.planning_budget):
+            raise ValueError(
+                "dream_td_errors_shape must be exactly (steps, planning_budget)"
+            )
+        if self.dream_acceptance_count > self.steps * self.config.planning_budget:
+            raise ValueError(
+                "dream_acceptance_count exceeds attempted dream backups"
+            )
+        object.__setattr__(
+            self,
+            "control_config",
+            _validated_component_config(
+                "control_config",
+                self.control_config,
+                _control_config_projection(self.config),
+            ),
+        )
+        object.__setattr__(
+            self,
+            "world_model_config",
+            _validated_component_config(
+                "world_model_config",
+                self.world_model_config,
+                _world_model_config_projection(self.config),
+            ),
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation."""
@@ -565,6 +705,10 @@ class Step9SmokeResult:
         payload["real_td_errors_shape"] = list(self.real_td_errors_shape)
         payload["dream_td_errors_shape"] = list(self.dream_td_errors_shape)
         payload["actions_shape"] = list(self.actions_shape)
+        # Fresh projections: mutating a returned dict must not rewrite
+        # the frozen record.
+        payload["control_config"] = _control_config_projection(self.config)
+        payload["world_model_config"] = _world_model_config_projection(self.config)
         return payload
 
 
