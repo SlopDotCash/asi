@@ -894,6 +894,37 @@ def test_diagnostics_avoid_nan_on_infinite_and_tiny_normal_traces() -> None:
     assert float(inf_diag.effective_dimension) == pytest.approx(1.0, rel=1e-6)
 
 
+def test_diagnostics_report_nan_on_nan_traces() -> None:
+    """NaN traces must read as NaN energy, not the 0.0 of an empty memory.
+
+    ``_normalize_by_largest_magnitude`` zeroes a NaN scale, and the
+    ``where(scale > 0.0, ..., 0.0)`` fallback in both energy helpers then
+    collapses it to 0.0, so diagnostics on a NaN-poisoned state was
+    indistinguishable from diagnostics on an all-zero state -- even though
+    the module's own ``_state_is_valid`` classifies that state invalid.
+    Infinite traces keep reporting inf (see the test above).
+    """
+    memory = WorkingMemoryFeaturizer(
+        _minimal_config(observation_decay_rates=(0.0,))
+    )
+    state = memory.init().replace(  # type: ignore[attr-defined]
+        observation_traces=jnp.asarray([[jnp.nan, 1.0]], dtype=jnp.float32)
+    )
+    diagnostics = jax.jit(memory.diagnostics)(state)
+    assert bool(jnp.isnan(diagnostics.trace_energy))
+    assert bool(jnp.isnan(diagnostics.observation_energy))
+    assert bool(jnp.isnan(diagnostics.effective_dimension))
+    # Untouched banks stay truthful: empty action/reward traces still read 0.0.
+    assert float(diagnostics.action_energy) == 0.0
+    assert float(diagnostics.reward_energy) == 0.0
+
+    # Control: a genuinely empty memory still reports exactly 0.0.
+    empty = jax.jit(memory.diagnostics)(memory.init())
+    assert float(empty.trace_energy) == 0.0
+    assert float(empty.observation_energy) == 0.0
+    assert float(empty.effective_dimension) == 0.0
+
+
 def test_mixed_zero_decay_row_replaces_inf_trace_when_gate_is_one() -> None:
     """A decay=0 row in a mixed trace bank is fully overwritten when gate == 1."""
     memory = WorkingMemoryFeaturizer(
