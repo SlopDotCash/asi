@@ -2989,6 +2989,12 @@ def build_evidence_manifest(
 ) -> dict[str, object]:
     """Validate every registered claim and return the operational manifest."""
 
+    if type(root) is not _PATH_TYPE:
+        raise TypeError("root must be an exact platform Path")
+    if type(specs) is not tuple or any(
+        type(spec) is not EvidenceSpec for spec in specs
+    ):
+        raise TypeError("specs must be a tuple of exact EvidenceSpec values")
     if not specs:
         raise ValueError("at least one evidence specification is required")
     for spec in specs:
@@ -3062,6 +3068,8 @@ def build_evidence_manifest(
 def evidence_manifest_exit_code(manifest: Mapping[str, object]) -> int:
     """Return 0 accepted, 1 not-run/valid rejection, or 2 invalid."""
 
+    if type(manifest) is not dict:
+        raise TypeError("manifest must be an exact dict")
     status = manifest.get("overall_status")
     if status == "accepted":
         return 0
@@ -3073,6 +3081,8 @@ def evidence_manifest_exit_code(manifest: Mapping[str, object]) -> int:
 def evidence_manifest_json(manifest: Mapping[str, object]) -> str:
     """Serialize the claim manifest as strict, stable JSON."""
 
+    if type(manifest) is not dict:
+        raise TypeError("manifest must be an exact dict")
     return (
         json.dumps(
             manifest,
