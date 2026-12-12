@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -1310,6 +1311,7 @@ def ema_smooth(values: Array, halflife: float = 50.0) -> Array:
         or halflife <= 0
         or halflife != halflife
         or halflife == math.inf
+        or halflife > sys.float_info.max
     ):
         raise ValueError("halflife must be a finite positive number")
     decay = 0.5 ** (1.0 / halflife)
