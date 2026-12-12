@@ -1,5 +1,7 @@
 """Tests for average-reward Step 5/6 primitives."""
 
+from dataclasses import fields
+
 import chex
 import jax
 import jax.numpy as jnp
@@ -1951,13 +1953,22 @@ def test_differential_sarsa_epsilon_decay_keeps_float32_state_under_x64() -> Non
         )
         obs = jnp.zeros(1, dtype=jnp.float32)
         state = agent.init(1, jr.key(3))
+        state = state.replace(birth_timestamp=1700000000.125, uptime_s=12.5)
         state, _ = agent.start(state, obs)
         return agent.update(state, jnp.asarray(0.0, dtype=jnp.float32), obs).state
 
     expected = run()
     with jax.enable_x64():
         actual = run()
-    for leaf in jax.tree.leaves(actual):
+    for state in (expected, actual):
+        _assert_host_clocks_preserved(state, initial_uptime=12.5)
+        assert state.uptime_s == 12.5
+    device_fields = [
+        getattr(actual, field.name)
+        for field in fields(actual)
+        if field.name not in {"birth_timestamp", "uptime_s"}
+    ]
+    for leaf in jax.tree.leaves(device_fields):
         if getattr(leaf, "weak_type", False):
             continue
         if jnp.issubdtype(leaf.dtype, jnp.floating):
