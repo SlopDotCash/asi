@@ -202,3 +202,17 @@ def test_all_pairs_feature_dim_bound_matches_representable_evidence() -> None:
     replace(RecurringFeatureProtocol(), feature_dim=91).validate()
     with pytest.raises(ValueError, match=r"feature_dim must be in \[6, 91\]"):
         replace(RecurringFeatureProtocol(), feature_dim=92).validate()
+
+
+def test_equal_utility_decays_remain_legal_when_they_narrow_down() -> None:
+    # retained/candidate decays are bounded below by utility_decay itself, so
+    # equality is the inclusive-bound case. 0.7 narrows down in float32;
+    # that rounding must not make an equal-decay protocol illegal (the
+    # canonical 0.0 equality above is binary32-exact and always passed).
+    protocol = replace(
+        RecurringFeatureProtocol(),
+        utility_decay=0.7,
+        retained_utility_decay=0.7,
+        candidate_utility_retention_decay=0.7,
+    )
+    protocol.validate()

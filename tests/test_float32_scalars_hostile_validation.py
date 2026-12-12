@@ -138,3 +138,32 @@ def test_valid_bounds_and_domain_pass() -> None:
     with pytest.raises(ValueError, match="must be"):
         validated_float32_scalar("x", 0.0, positive=True)
     assert validated_float32_scalar("x", 0.1, positive=True) == pytest.approx(0.1)
+
+
+def test_value_on_inclusive_bound_is_legal_when_narrowing_crosses_it() -> None:
+    # 0.7 narrows down to 0.699999988079071 and 0.99 narrows up to
+    # 0.9900000095367432. At the float32 sink the value equals the bound, so
+    # an inclusive bound must admit it; comparing the narrowed value against
+    # the exact bound rejected both directions.
+    assert validated_float32_scalar("x", 0.7, lower=0.7) == pytest.approx(0.7)
+    assert validated_float32_scalar("x", 0.99, upper=0.99) == pytest.approx(0.99)
+    assert validated_float32_scalar(
+        "x", 0.7, lower=0.7, upper=0.7
+    ) == pytest.approx(0.7)
+
+
+def test_narrowing_onto_excluded_end_of_half_open_interval_is_refused() -> None:
+    # The excluded end need not be binary32-exact: 0.7 and 0.70000001 share
+    # one float32, so a value of 0.7 is consumed as the excluded endpoint.
+    with pytest.raises(ValueError, match="once narrowed"):
+        validated_float32_scalar(
+            "x", 0.7, lower=0.0, upper=0.70000001, upper_inclusive=False
+        )
+
+
+def test_exact_domain_still_rejects_values_outside_the_bound() -> None:
+    # Sharing the bound's float32 does not excuse an exact value outside it.
+    with pytest.raises(ValueError, match=r"must be >= 0\.7"):
+        validated_float32_scalar("x", 0.69999999, lower=0.7)
+    with pytest.raises(ValueError, match=r"must be in \[-inf, 0\.99\]"):
+        validated_float32_scalar("x", 0.99000001, upper=0.99)
