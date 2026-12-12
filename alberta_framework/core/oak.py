@@ -1339,6 +1339,8 @@ class OaKAgent:
     """
 
     def __init__(self, config: OaKConfig) -> None:
+        if not isinstance(config, OaKConfig):
+            raise TypeError("config must be an OaKConfig")
         self._config = config
         self._stomp = STOMPAgent(config.stomp)
 
