@@ -409,8 +409,26 @@ class CumulantDiscovery:
 
         # Predictor update (per-candidate semi-gradient TD step)
         # weights_i += alpha * td_i * obs
-        proposed_weights = state.weights + alpha * td[:, None] * observation[None, :]
-        proposed_biases = state.biases + alpha * td
+        bias_delta = alpha * td
+        underflowed = (bias_delta == 0.0) & (alpha != 0.0) & (td != 0.0) & jnp.isfinite(td)
+
+        def recover_weight_steps() -> Array:
+            alpha_mantissa, alpha_exponent = jnp.frexp(alpha)
+            td_mantissa, td_exponent = jnp.frexp(td[:, None])
+            obs_mantissa, obs_exponent = jnp.frexp(observation[None, :])
+            recovered = jnp.ldexp(
+                alpha_mantissa * td_mantissa * obs_mantissa,
+                alpha_exponent + td_exponent + obs_exponent,
+            )
+            direct = bias_delta[:, None] * observation[None, :]
+            return state.weights + jnp.where(underflowed[:, None], recovered, direct)
+
+        proposed_weights = jax.lax.cond(
+            jnp.any(underflowed),
+            recover_weight_steps,
+            lambda: state.weights + bias_delta[:, None] * observation[None, :],
+        )
+        proposed_biases = state.biases + bias_delta
         utility_weight = 1.0 - decay
         squared_td = td**2
         direct_surprise = utility_weight * squared_td

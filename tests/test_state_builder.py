@@ -252,6 +252,7 @@ def test_fixed_trace_episode_reset_clears_memory_but_preserves_event_count() -> 
 @pytest.mark.parametrize(
     "scale",
     [
+        pytest.param(2e19, id="overflowing-pairwise-products"),
         pytest.param(1.5e19, id="product-2.25e38-residue-5e30"),
         pytest.param(1e6, id="product-1e12-residue-4096"),
         pytest.param(1.1e5, id="product-1.21e10-residue-256"),
@@ -261,8 +262,8 @@ def test_fixed_trace_episode_reset_clears_memory_but_preserves_event_count() -> 
 def test_online_gated_update_keeps_a_cancelling_finite_gate_row(scale: float) -> None:
     """A cancelling finite gate row must not collapse the next hidden state.
 
-    The compiled row dot leaves the float32 rounding error of one product as
-    the row sum; below 1024 in magnitude that residue still saturates the gate.
+    The compiled row dot can overflow intermediate products or leave a
+    float32 rounding residue large enough to saturate the gate.
     """
 
     scale_array = jnp.asarray(scale, dtype=jnp.float32)
@@ -291,6 +292,22 @@ def test_online_gated_update_keeps_a_cancelling_finite_gate_row(scale: float) ->
         np.asarray(expected_hidden),
     )
     assert int(new_state.step_count) == 1
+
+
+def test_online_gated_update_supports_reverse_mode() -> None:
+    builder = OnlineGatedStateBuilder(
+        OnlineGatedStateBuilderConfig(observation_dim=2, hidden_dim=1)
+    )
+    state = builder.init(jr.key(0))
+    observation = jnp.asarray([0.5, -0.25], dtype=jnp.float32)
+
+    def hidden_sum(parameters: jax.Array) -> jax.Array:
+        next_state, _ = builder.start(state.replace(parameters=parameters), observation)
+        return jnp.sum(next_state.hidden)
+
+    gradient = jax.grad(hidden_sum)(state.parameters)
+    assert bool(jnp.all(jnp.isfinite(gradient)))
+    assert bool(jnp.any(gradient != 0.0))
 
 
 def test_prefer_scaled_sum_is_symmetric_and_scale_aware() -> None:
@@ -334,6 +351,17 @@ def test_finite_product_matvec_rescues_an_overflowed_running_sum() -> None:
 
     np.testing.assert_array_equal(np.asarray(result), np.asarray([3e38], dtype=np.float32))
     np.testing.assert_array_equal(np.asarray(compiled), np.asarray(result))
+
+
+def test_finite_product_matvec_rescues_cancelling_overflowed_pairwise_products() -> None:
+    matrix = jnp.asarray([[2.0e25, -2.0e25, 3.0e18], [2.0e25, -2.0e25, 0.0]], dtype=jnp.float32)
+    vector = jnp.asarray([2.0e20, 2.0e20, 4.0e18], dtype=jnp.float32)
+    assert not bool(jnp.all(jnp.isfinite(matrix @ vector)))
+    result = _finite_product_matvec(matrix, vector)
+    compiled = jax.jit(_finite_product_matvec)(matrix, vector)
+    expected = np.asarray([1.2e37, 0.0], dtype=np.float32)
+    np.testing.assert_allclose(np.asarray(result), expected, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(compiled), expected, rtol=1e-6)
 
 
 def test_finite_product_matvec_handles_batched_matrices() -> None:

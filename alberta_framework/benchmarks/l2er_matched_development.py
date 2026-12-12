@@ -449,14 +449,19 @@ def build_report(
     if set(by_identity) != expected:
         raise ValueError("results must contain every frozen seed-by-arm identity")
 
+    # Pair on the value the records carry: the receipt's exact correct-count
+    # mean, not the mean of the runner's float32 per-task means.
+    accuracy = {
+        identity: cast(
+            dict[str, float],
+            l2er_development_result_payload(result, outcome="inconclusive")["metrics"],
+        )["mean_online_accuracy"]
+        for identity, result in by_identity.items()
+    }
     paired: dict[str, dict[str, object]] = {}
     outcomes = {ARMS[0]: "inconclusive"}
     for arm in ARMS[1:]:
-        deltas = tuple(
-            float(by_identity[(seed, arm)].per_task_accuracy.mean())
-            - float(by_identity[(seed, ARMS[0])].per_task_accuracy.mean())
-            for seed in SEEDS
-        )
+        deltas = tuple(accuracy[(seed, arm)] - accuracy[(seed, ARMS[0])] for seed in SEEDS)
         mean, lower, upper, outcome = _outcome(deltas)
         outcomes[arm] = outcome
         paired[arm] = {
@@ -837,10 +842,11 @@ def _publish_report(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute once and publish only to the explicit append-only development path."""
-    _require_execution_authorized()
     parser = argparse.ArgumentParser(description="Run the frozen L2-ER development screen")
     parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
     args = parser.parse_args(argv)
+    # Parsing never executes anything; every execution path is gated below it.
+    _require_execution_authorized()
     directory_fd, temporary_fd, temporary_name = _open_output_transaction()
     try:
         report = run(data_home=args.data_home)

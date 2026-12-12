@@ -216,23 +216,60 @@ def _on_disk_metadata_path(path: Path) -> Path:
 
 
 def _preflight_on_disk_metadata(path: Path) -> None:
-    """Reject ambiguous or deep metadata JSON before Orbax ``json.loads``."""
+    """Reject ambiguous, symlinked, or deep metadata JSON before Orbax ``json.loads``."""
 
     meta_path = _on_disk_metadata_path(path)
+    meta_dir = meta_path.parent
     try:
-        path_metadata = os.lstat(meta_path)
+        dir_metadata = os.lstat(meta_dir)
     except FileNotFoundError:
         return
     except OSError as error:
-        raise ValueError("checkpoint metadata must be a readable regular file") from error
-    if not stat_module.S_ISREG(path_metadata.st_mode):
-        raise ValueError("checkpoint metadata must be a regular file")
+        raise ValueError("checkpoint metadata directory is not readable") from error
+    if (
+        not stat_module.S_ISDIR(dir_metadata.st_mode)
+        or getattr(dir_metadata, "st_reparse_tag", 0)
+        == getattr(stat_module, "IO_REPARSE_TAG_MOUNT_POINT", -1)
+    ):
+        raise ValueError("checkpoint metadata directory must be a regular directory")
 
+    dir_fd: int | None = None
     descriptor = -1
+    target: str | Path = meta_path
     try:
+        if (
+            os.open in os.supports_dir_fd
+            and os.stat in os.supports_dir_fd
+            and os.stat in os.supports_follow_symlinks
+        ):
+            dir_flags = (
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_DIRECTORY", 0)
+            )
+            dir_fd = os.open(meta_dir, dir_flags)
+            opened_dir = os.fstat(dir_fd)
+            if not stat_module.S_ISDIR(opened_dir.st_mode) or not os.path.samestat(
+                opened_dir, dir_metadata
+            ):
+                raise ValueError(
+                    "checkpoint metadata directory must remain the same regular directory"
+                )
+            target = meta_path.name
+
+        try:
+            path_metadata = (
+                os.lstat(meta_path)
+                if dir_fd is None
+                else os.stat(target, dir_fd=dir_fd, follow_symlinks=False)
+            )
+        except FileNotFoundError:
+            return
+        if not stat_module.S_ISREG(path_metadata.st_mode):
+            raise ValueError("checkpoint metadata must be a regular file")
+
         descriptor = os.open(
-            meta_path,
+            target,
             os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=dir_fd,
         )
         opened_metadata = os.fstat(descriptor)
         if (
@@ -241,6 +278,8 @@ def _preflight_on_disk_metadata(path: Path) -> None:
             or opened_metadata.st_ino != path_metadata.st_ino
         ):
             raise ValueError("checkpoint metadata must remain the same regular file")
+        if not os.path.samestat(os.lstat(meta_dir), dir_metadata):
+            raise ValueError("checkpoint metadata directory changed during preflight")
         with os.fdopen(descriptor, "rb", closefd=False) as stream:
             raw = stream.read(_JSON_MAX_BYTES + 1)
     except OSError as error:
@@ -248,6 +287,8 @@ def _preflight_on_disk_metadata(path: Path) -> None:
     finally:
         if descriptor >= 0:
             os.close(descriptor)
+        if dir_fd is not None:
+            os.close(dir_fd)
     if len(raw) > _JSON_MAX_BYTES:
         raise ValueError("checkpoint metadata exceeds the JSON byte limit")
     try:
