@@ -138,6 +138,8 @@ def main(
     report: ContinualIAReport | None = None,
 ) -> int:
     """Run/write or verify evidence; report injection avoids test reruns."""
+    if report is not None and type(report) is not ContinualIAReport:
+        raise TypeError("report must be an exact ContinualIAReport")
 
     args = _parser().parse_args(argv)
     if args.verify is not None:

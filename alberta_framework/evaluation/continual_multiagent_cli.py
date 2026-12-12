@@ -263,6 +263,8 @@ def main(
     report: ContinualMultiAgentReport | None = None,
 ) -> int:
     """Run/write or verify evidence; injected reports keep CLI tests cheap."""
+    if report is not None and type(report) is not ContinualMultiAgentReport:
+        raise TypeError("report must be an exact ContinualMultiAgentReport")
 
     args = _parser().parse_args(argv)
     if args.verify is not None:

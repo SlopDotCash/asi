@@ -159,6 +159,8 @@ def main(
     cannot alter the evidence seed schedule, learner configurations, windows,
     bootstrap policy, or frozen thresholds.
     """
+    if report is not None and type(report) is not ScaleRobustFeatureReport:
+        raise TypeError("report must be an exact ScaleRobustFeatureReport")
 
     args = _parser().parse_args(argv)
     if args.verify is not None:
