@@ -899,6 +899,23 @@ class TestIdenticalWilcoxonRejection:
             assert table
             assert "inf" not in table.lower()
 
+    def test_both_groups_constant_wilcoxon_effect_size_stays_finite(self) -> None:
+        # When *both* groups are constant, pooled Cohen's d has a zero
+        # denominator too, so the effect size beside the finite rank
+        # statistic was signed infinity and the export preflight refused
+        # the result. Every pair shifts the same way, so the bounded
+        # matched-pairs rank-biserial effect is exactly -1 here.
+        from alberta_framework.utils.export import generate_significance_table
+
+        result = wilcoxon_comparison([0.0, 0.0], [1.0, 1.0])
+
+        assert np.isfinite(result.statistic)
+        assert result.effect_size == -1.0
+        table = generate_significance_table(
+            {(result.method_a, result.method_b): result}, format="markdown"
+        )
+        assert "inf" not in table.lower()
+
     def test_zero_difference_variance_effect_size_agrees_with_the_statistic(
         self,
     ) -> None:
