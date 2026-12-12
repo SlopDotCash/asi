@@ -677,14 +677,13 @@ class QHordeActorCriticAgent:
         critic: HordeLearner,
         actor_bounder: Bounder | None = None,
     ) -> None:
-        if config.n_actions <= 0:
-            raise ValueError("n_actions must be positive")
-        if not 0.0 <= config.gamma <= 1.0:
-            raise ValueError("gamma must be in [0, 1]")
-        if config.temperature <= 0:
-            raise ValueError("temperature must be positive")
-        if config.actor_td_error_clip is not None and config.actor_td_error_clip <= 0:
-            raise ValueError("actor_td_error_clip must be positive when provided")
+        _require_int32("n_actions", config.n_actions, minimum=1)
+        _validated_actor_float("gamma", config.gamma, lower=0.0, upper=1.0)
+        _validated_actor_temperature(config.temperature)
+        if config.actor_td_error_clip is not None:
+            _validated_actor_float(
+                "actor_td_error_clip", config.actor_td_error_clip, positive=True
+            )
         if type(config.critic_target) is not str or config.critic_target not in {
             "expected_sarsa",
             "sampled_sarsa",
@@ -1062,12 +1061,13 @@ class HordeActorCriticAgent:
             actor_bounder: Optional ObGD-style or compatible bounder applied to
                 the actor's proposed policy-gradient step.
         """
-        if config.n_actions <= 0:
-            raise ValueError("n_actions must be positive")
-        if config.temperature <= 0:
-            raise ValueError("temperature must be positive")
-        if config.actor_td_error_clip is not None and config.actor_td_error_clip <= 0:
-            raise ValueError("actor_td_error_clip must be positive when provided")
+        _require_int32("n_actions", config.n_actions, minimum=1)
+        _validated_actor_temperature(config.temperature)
+        if config.actor_td_error_clip is not None:
+            _validated_actor_float(
+                "actor_td_error_clip", config.actor_td_error_clip, positive=True
+            )
+        _require_int32("value_head_index", config.value_head_index, minimum=0)
         if not 0 <= config.value_head_index < critic.n_demons:
             raise ValueError("value_head_index must reference an existing demon")
         value_demon = critic.horde_spec.demons[config.value_head_index]
@@ -1923,21 +1923,28 @@ class NonlinearHordeActorCriticAgent:
         actor_optimizer: Autostep | None = None,
         actor_bounder: Bounder | None = None,
     ) -> None:
-        if config.n_actions <= 0:
-            raise ValueError("n_actions must be positive")
-        if config.temperature <= 0:
-            raise ValueError("temperature must be positive")
-        if not 0.0 <= config.actor_epsilon < 1.0:
-            raise ValueError("actor_epsilon must be in [0, 1)")
-        if (
-            config.actor_td_error_normalizer_decay is not None
-            and not 0.0 <= config.actor_td_error_normalizer_decay < 1.0
-        ):
-            raise ValueError("actor_td_error_normalizer_decay must be in [0, 1)")
-        if config.actor_td_error_clip is not None and config.actor_td_error_clip <= 0:
-            raise ValueError("actor_td_error_clip must be positive when provided")
-        if config.actor_gradient_clip_norm is not None and config.actor_gradient_clip_norm <= 0:
-            raise ValueError("actor_gradient_clip_norm must be positive when provided")
+        _require_int32("n_actions", config.n_actions, minimum=1)
+        _validated_actor_temperature(config.temperature)
+        _validated_actor_float(
+            "actor_epsilon", config.actor_epsilon, lower=0.0, upper=1.0, upper_inclusive=False
+        )
+        if config.actor_td_error_normalizer_decay is not None:
+            _validated_actor_float(
+                "actor_td_error_normalizer_decay",
+                config.actor_td_error_normalizer_decay,
+                lower=0.0,
+                upper=1.0,
+                upper_inclusive=False,
+            )
+        if config.actor_td_error_clip is not None:
+            _validated_actor_float(
+                "actor_td_error_clip", config.actor_td_error_clip, positive=True
+            )
+        if config.actor_gradient_clip_norm is not None:
+            _validated_actor_float(
+                "actor_gradient_clip_norm", config.actor_gradient_clip_norm, positive=True
+            )
+        _require_int32("value_head_index", config.value_head_index, minimum=0)
         if not 0 <= config.value_head_index < critic.n_demons:
             raise ValueError(
                 f"value_head_index {config.value_head_index} out of range "
@@ -2685,16 +2692,17 @@ class NonlinearQHordeActorCriticAgent:
         actor_optimizer: Autostep | None = None,
         actor_bounder: Bounder | None = None,
     ) -> None:
-        if config.n_actions <= 0:
-            raise ValueError("n_actions must be positive")
-        if not 0.0 <= config.gamma <= 1.0:
-            raise ValueError("gamma must be in [0, 1]")
-        if config.temperature <= 0:
-            raise ValueError("temperature must be positive")
-        if config.actor_td_error_clip is not None and config.actor_td_error_clip <= 0:
-            raise ValueError("actor_td_error_clip must be positive when provided")
-        if config.actor_gradient_clip_norm is not None and config.actor_gradient_clip_norm <= 0:
-            raise ValueError("actor_gradient_clip_norm must be positive when provided")
+        _require_int32("n_actions", config.n_actions, minimum=1)
+        _validated_actor_float("gamma", config.gamma, lower=0.0, upper=1.0)
+        _validated_actor_temperature(config.temperature)
+        if config.actor_td_error_clip is not None:
+            _validated_actor_float(
+                "actor_td_error_clip", config.actor_td_error_clip, positive=True
+            )
+        if config.actor_gradient_clip_norm is not None:
+            _validated_actor_float(
+                "actor_gradient_clip_norm", config.actor_gradient_clip_norm, positive=True
+            )
         if type(config.critic_target) is not str or config.critic_target not in {
             "expected_sarsa",
             "sampled_sarsa",
