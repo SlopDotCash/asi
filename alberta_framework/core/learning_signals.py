@@ -245,8 +245,12 @@ class LearningSignalEstimatorConfig:
             upper=1.0,
             upper_inclusive=False,
         )
+        # Both decays are consumed as float32: a host-only gap that narrows
+        # to the same float32 still leaves identical fast/slow EMAs. The
+        # stored values keep exact host floats, so compare the narrowings.
         if not _ratio_less((fast_n, fast_d), (slow_n, slow_d)) or not (
-            fast_loss_decay < slow_loss_decay
+            float(np.float32(fast_loss_decay))
+            < float(np.float32(slow_loss_decay))
         ):
             raise ValueError("fast_loss_decay must be smaller than slow_loss_decay")
         change_decay = validated_float32_scalar(

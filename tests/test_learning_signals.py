@@ -638,6 +638,29 @@ def test_learning_signal_cross_scalar_order_holds_before_and_after_narrowing() -
         )
 
 
+def test_learning_signal_fast_decay_must_be_smaller_in_float32() -> None:
+    # Both decays are consumed as float32, so a host-only gap that narrows
+    # away leaves the fast and slow loss EMAs identical.
+    fast = 0.5
+    barely_slow = fast * (1.0 + 1e-9)
+    assert barely_slow > fast
+    assert np.float32(barely_slow) == np.float32(fast)
+    with pytest.raises(ValueError, match="fast_loss_decay"):
+        LearningSignalEstimatorConfig(
+            ensemble_size=2,
+            target_dim=1,
+            fast_loss_decay=fast,
+            slow_loss_decay=barely_slow,
+        )
+    next_float32 = float(np.nextafter(np.float32(fast), np.float32(1.0)))
+    LearningSignalEstimatorConfig(
+        ensemble_size=2,
+        target_dim=1,
+        fast_loss_decay=fast,
+        slow_loss_decay=next_float32,
+    )
+
+
 def test_learning_signal_bounds_cover_actual_worst_case_operations() -> None:
     with pytest.raises(ValueError, match="four times max_input_magnitude"):
         LearningSignalEstimatorConfig(
