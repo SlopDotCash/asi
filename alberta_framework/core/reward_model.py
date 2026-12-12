@@ -25,7 +25,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 
 _INT32_MAX = 2**31 - 1
 _ACTUAL_INT_TYPES = frozenset({int, *(np.dtype(code).type for code in "bBhHiIlLqQpP")})
@@ -78,6 +81,29 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     ):
         raise ValueError(f"{name} must be a finite real scalar")
     return validated_float32_scalar(name, value, **bounds)
+
+
+def _validated_forgetting(value: object) -> float:
+    """Validate the forgetting factor without erasing its endpoint meaning.
+
+    ``forgetting=1`` disables forgetting (and covariance windup), so a host
+    value below 1 that narrows to float32 1.0 must not silently become that
+    different regime at the float32 update sink.
+    """
+    actual_type = type(value)
+    if not any(
+        actual_type is allowed_type
+        for allowed_type in (*_ACTUAL_INT_TYPES, *_ACTUAL_FLOAT_TYPES)
+    ):
+        raise ValueError("forgetting must be a finite real scalar")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "forgetting", value, positive=True, upper=1.0
+    )
+    if numerator < denominator and float(np.float32(stored)) == 1.0:
+        raise ValueError(
+            "forgetting below 1 must remain below 1 once narrowed to float32"
+        )
+    return stored
 
 
 def _validated_feature_vector(features: Array, *, feature_dim: int) -> Array:
@@ -222,9 +248,7 @@ class RLSRewardModelConfig:
     def __post_init__(self) -> None:
         feature_dim = _require_int32("feature_dim", self.feature_dim, minimum=1)
         _preflight_state_resources(feature_dim)
-        forgetting = _validated_config_float(
-            "forgetting", self.forgetting, positive=True, upper=1.0
-        )
+        forgetting = _validated_forgetting(self.forgetting)
         ridge = _validated_config_float("ridge", self.ridge, positive=True)
         minimum_ridge = float(np.finfo(np.float32).tiny)
         if ridge < minimum_ridge:
