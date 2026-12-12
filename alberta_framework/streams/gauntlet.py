@@ -567,6 +567,8 @@ class ContextGatedFeatures:
 
     def __init__(self, inner: GauntletStream, exclusive: bool = True):
         """Wrap *inner* with the context-gated feature map."""
+        if type(exclusive) is not bool:
+            raise TypeError("exclusive must be a boolean")
         self._inner = inner
         self._exclusive = exclusive
 

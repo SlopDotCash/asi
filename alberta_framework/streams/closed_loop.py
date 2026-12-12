@@ -914,6 +914,11 @@ class RiverSwimMDP:
             The long-run average reward of the policy.
         """
 
+        if type(policy) not in (list, tuple):
+            raise ValueError(
+                "policy must be a list or tuple of LEFT_ACTION (0) or "
+                "RIGHT_ACTION (1) actions, one per state"
+            )
         if len(policy) != self._n_states:
             raise ValueError(f"policy must have length {self._n_states}")
         canonical_actions: list[int] = []
