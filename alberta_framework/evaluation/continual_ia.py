@@ -342,6 +342,24 @@ class IAAcceptanceThresholds:
             raise ValueError("require_observe_only_exact_identity must be an actual bool")
 
 
+def _require_optional_config(config: ContinualIAConfig | None) -> ContinualIAConfig:
+    if config is None:
+        return ContinualIAConfig()
+    if not isinstance(config, ContinualIAConfig):
+        raise TypeError("config must be a ContinualIAConfig or None")
+    return config
+
+
+def _require_optional_thresholds(
+    thresholds: IAAcceptanceThresholds | None,
+) -> IAAcceptanceThresholds:
+    if thresholds is None:
+        return IAAcceptanceThresholds()
+    if not isinstance(thresholds, IAAcceptanceThresholds):
+        raise TypeError("thresholds must be an IAAcceptanceThresholds or None")
+    return thresholds
+
+
 @dataclass(frozen=True)
 class PairedBootstrapInterval:
     """Deterministic percentile interval over one paired seed-difference vector."""
@@ -1176,7 +1194,7 @@ def condition_controller_budgets(
 ) -> dict[IAConditionName, ControllerBudget]:
     """Recompute canonical controller budgets from actual frozen state trees."""
 
-    benchmark_config = ContinualIAConfig() if config is None else config
+    benchmark_config = _require_optional_config(config)
     return _condition_budgets(
         benchmark_config,
         _make_partner(benchmark_config),
@@ -1593,7 +1611,7 @@ def evaluate_ia_acceptance(
 ) -> IAAcceptanceResult:
     """Evaluate every preregistered primary and coherent secondary check."""
 
-    limits = IAAcceptanceThresholds() if thresholds is None else thresholds
+    limits = _require_optional_thresholds(thresholds)
     seed_schedule_matches = len(aggregate.seeds) == limits.minimum_seed_count and all(
         seed == limits.evidence_seed_start + offset
         for offset, seed in enumerate(aggregate.seeds)
@@ -1715,8 +1733,8 @@ def run_continual_ia_benchmark(
 ) -> ContinualIAReport:
     """Run all paired conditions once per seed and return fail-closed evidence."""
 
-    benchmark_config = ContinualIAConfig() if config is None else config
-    limits = IAAcceptanceThresholds() if thresholds is None else thresholds
+    benchmark_config = _require_optional_config(config)
+    limits = _require_optional_thresholds(thresholds)
     if type(seeds) is not tuple and type(seeds) is not list:
         raise ValueError("seeds must be an actual tuple or list")
     seed_count = len(seeds)
