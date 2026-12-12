@@ -39,7 +39,14 @@ def _require_int(name: str, value: object, *, minimum: int, maximum: int = _INT3
     return number
 
 
-def _require_float32_in_unit(name: str, value: object) -> float:
+def _require_float32_in_unit(name: str, value: object) -> tuple[float, bool]:
+    """Return the stored float32 value and whether the exact value is 1.
+
+    A non-builtin real just below 1 (e.g. ``Fraction(2**25 - 1, 2**25)``
+    or ``np.float64(1 - 2**-30)``) is stored as its binary32 narrowing,
+    which is exactly 1.0. Callers that distinguish ``sparsity < 1`` from
+    ``sparsity == 1`` must use the exact flag, not the stored value.
+    """
     if type(value) not in _ALLOWED_REAL_TYPES:
         raise ValueError(f"{name} must be a real number")
     stored, numerator, denominator = validated_float32_scalar_with_ratio(
@@ -51,7 +58,7 @@ def _require_float32_in_unit(name: str, value: object) -> float:
         raise ValueError(f"{name} must be in [0, 1]")
     if numerator != 0 and abs(numerator) * (1 << 149) <= denominator:
         raise ValueError(f"{name} is subnormal and would flush to zero")
-    return stored
+    return stored, numerator == denominator
 
 
 def _require_init_type(value: object) -> str:
@@ -140,7 +147,9 @@ def sparse_init(
     # Allocation-free preflight: fan_out * fan_in * 4 bytes must fit int32
     if fan_out > _INT32_MAX // max(1, fan_in) or 4 * fan_out * fan_in > _INT32_MAX:
         raise ValueError("shape byte count must fit signed int32")
-    sparsity_validated = _require_float32_in_unit("sparsity", sparsity)
+    sparsity_validated, sparsity_exactly_one = _require_float32_in_unit(
+        "sparsity", sparsity
+    )
     num_zeros = int(sparsity_validated * fan_in + 0.5)  # round to nearest int
 
     # Split key for init and sparsity mask
@@ -162,7 +171,7 @@ def sparse_init(
     if num_zeros <= 0:
         return weights
     if num_zeros >= fan_in:
-        if sparsity_validated >= 1.0:
+        if sparsity_exactly_one:
             return jnp.zeros_like(weights)
         # sparsity < 1 must keep one live incoming weight per row. The
         # nearest-int count can equal fan_in (0.9 * 5 + 0.5 == 5.0) and
