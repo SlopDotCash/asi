@@ -1048,6 +1048,25 @@ def aggregate_evidence(
 ) -> AggregateEvidence:
     """Aggregate paired condition results without discarding failed seeds."""
 
+    # Gate the bootstrap scalars before the per-result validation work:
+    # otherwise a hostile confidence/resamples/seed identity is only
+    # discovered inside paired_bootstrap_mean_interval after every
+    # ConditionResult has been revalidated and re-summarized (and a
+    # Decimal confidence level then crashes late with TypeError).
+    confidence_level = validated_float32_scalar(
+        "confidence_level",
+        confidence_level,
+        positive=True,
+        upper=1.0,
+        upper_inclusive=False,
+    )
+    bootstrap_resamples = _require_int32(
+        "bootstrap_resamples",
+        bootstrap_resamples,
+        minimum=1,
+        maximum=_MAX_CONFIGURED_ARRAY_NBYTES // (3 * np.dtype(np.float64).itemsize),
+    )
+    bootstrap_seed = _require_uint32("bootstrap_seed", bootstrap_seed)
     if type(config) is not ContinualMultiAgentConfig:
         raise ValueError("config must be a ContinualMultiAgentConfig")
     config = ContinualMultiAgentConfig(
