@@ -2303,6 +2303,24 @@ def save_state_builder_checkpoint(
     path: str | Path,
 ) -> None:
     """Save a builder's full configuration and PyTree state."""
+    if type(builder) not in (
+        IdentityStateBuilder,
+        FixedTraceStateBuilder,
+        OnlineGatedStateBuilder,
+    ):
+        raise TypeError(
+            "builder must be an exact IdentityStateBuilder, "
+            "FixedTraceStateBuilder, or OnlineGatedStateBuilder"
+        )
+    if type(state) not in (
+        IdentityStateBuilderState,
+        WorkingMemoryState,
+        OnlineGatedStateBuilderState,
+    ):
+        raise TypeError(
+            "state must be an exact IdentityStateBuilderState, "
+            "WorkingMemoryState, or OnlineGatedStateBuilderState"
+        )
     if not bool(jax.device_get(builder.state_valid(state))):
         raise ValueError("cannot save an invalid state-builder state")
     config = builder.to_config()
