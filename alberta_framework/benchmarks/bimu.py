@@ -136,6 +136,24 @@ def _finite_float(
     return resolved
 
 
+def _require_typed_threefry_key(name: str, value: object) -> Array:
+    """Require the typed scalar key assumed by the sampling helpers."""
+    if not isinstance(value, jax.Array) or tuple(value.shape) != ():
+        raise ValueError(f"{name} must be a typed scalar threefry2x32 key")
+    try:
+        implementation = str(jr.key_impl(value))
+        words = jr.key_data(value)
+    except Exception as error:
+        raise ValueError(f"{name} must be a typed scalar threefry2x32 key") from error
+    if (
+        implementation != _PRNG_IMPLEMENTATION
+        or tuple(words.shape) != (2,)
+        or words.dtype != jnp.uint32
+    ):
+        raise ValueError(f"{name} must be a typed scalar threefry2x32 key")
+    return value
+
+
 def _stream_key(root: Array, domain: int, index: int = 0) -> Array:
     """Derive a domain-separated key from a semantic domain and local index."""
     return jr.fold_in(jr.fold_in(root, domain), index)
@@ -309,6 +327,7 @@ def posterior_probability(natural_parameter: object) -> Array:
 def sample_binary_weights(natural_parameter: object, key: Array) -> Array:
     """Draw exact ``{-1,+1}`` Bernoulli weights from a natural parameter."""
     state = _floating_array(natural_parameter, name="natural_parameter")
+    key = _require_typed_threefry_key("key", key)
     positive = jr.bernoulli(key, posterior_probability(state), shape=state.shape)
     return 2.0 * positive.astype(state.dtype) - 1.0
 
@@ -316,6 +335,7 @@ def sample_binary_weights(natural_parameter: object, key: Array) -> Array:
 def concrete_binary_weights(natural_parameter: object, key: Array, *, temperature: float) -> Array:
     """Draw the paper's differentiable binary Concrete/Gumbel relaxation."""
     state = _floating_array(natural_parameter, name="natural_parameter")
+    key = _require_typed_threefry_key("key", key)
     _finite_float(temperature, "temperature", positive=True)
     epsilon = jnp.asarray(1e-7, dtype=state.dtype)
     uniform = jr.uniform(key, state.shape, dtype=state.dtype)
@@ -647,6 +667,8 @@ def _initialize_state(config: BiMUConfig, key: Array) -> BiMUState:
 
 def build_task_schedule(config: BiMUConfig, *, seed: int) -> tuple[tuple[int, ...], ...]:
     """Return environment-only feature permutations for every task."""
+    if type(config) is not BiMUConfig:
+        raise ValueError("config must be a BiMUConfig")
     _exact_positive_int(seed, "seed", minimum=0)
     root = jr.key(seed, impl=_PRNG_IMPLEMENTATION)
     return tuple(
