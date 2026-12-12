@@ -161,7 +161,13 @@ def _validate_json_tree(
         raise HistoricalForagerProvenanceError("historical Forager provenance is too large")
     actual_type = type(value)
     if actual_type is str:
-        budget[1] += len(cast(str, value).encode("utf-8"))
+        try:
+            encoded_length = len(cast(str, value).encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise HistoricalForagerProvenanceError(
+                "historical Forager provenance strings must be valid UTF-8"
+            ) from exc
+        budget[1] += encoded_length
         if budget[1] > _MAX_PROVENANCE_STRING_BYTES:
             raise HistoricalForagerProvenanceError("historical Forager provenance is too large")
         return
