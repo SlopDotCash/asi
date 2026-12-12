@@ -118,6 +118,7 @@ class BoundedPolicyArchive:
         for entry in self.entries:
             if type(entry) is not PolicyEntry:
                 raise ValueError("entries must be an exact tuple of PolicyEntry values")
+            PolicyEntry.__post_init__(entry)
             if latent_width is None:
                 latent_width = len(entry.latent)
             elif len(entry.latent) != latent_width:
@@ -202,6 +203,7 @@ class BoundedPolicyArchive:
         """Return the deterministic successor archive."""
         if type(entry) is not PolicyEntry:
             raise ValueError("entry must be an exact PolicyEntry")
+        PolicyEntry.__post_init__(entry)
         if any(old.identity == entry.identity for old in self.entries):
             raise ValueError("entry identity already exists")
         if entry.persistent_bytes > self.byte_budget:
