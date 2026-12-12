@@ -546,6 +546,8 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
             mapping = cast(dict[object, object], item)
             if any(type(key) is not str for key in mapping):
                 raise ValueError(f"{name} keys must be exact strings")
+            if nodes + len(stack) + len(mapping) > _MAX_COMPONENT_CONFIG_NODES:
+                raise ValueError(f"{name} exceeds the component config node limit")
             stack.append((False, item))
             stack.extend((True, child) for child in mapping.values())
         elif type(item) is list:
@@ -553,8 +555,11 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
             if identity in active_containers:
                 raise ValueError(f"{name} must be an acyclic JSON object")
             active_containers.add(identity)
+            sequence = cast(list[object], item)
+            if nodes + len(stack) + len(sequence) > _MAX_COMPONENT_CONFIG_NODES:
+                raise ValueError(f"{name} exceeds the component config node limit")
             stack.append((False, item))
-            stack.extend((True, child) for child in cast(list[object], item))
+            stack.extend((True, child) for child in sequence)
         elif item is None or type(item) in (str, bool, int):
             continue
         elif type(item) is float:
@@ -587,11 +592,7 @@ def _exact_json_matches(actual: object, expected: object) -> bool:
                 return False
             stack.extend(zip(left_list, right_list, strict=True))
         elif type(left) is float:
-            left_float = cast(float, left)
-            right_float = cast(float, right)
-            if left_float != right_float or math.copysign(1.0, left_float) != math.copysign(
-                1.0, right_float
-            ):
+            if left != right or math.copysign(1.0, left) != math.copysign(1.0, right):
                 return False
         elif left != right:
             return False

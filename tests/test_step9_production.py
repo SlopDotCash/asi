@@ -1285,7 +1285,7 @@ def test_step9_smoke_result_binds_shapes_count_and_component_configs() -> None:
     with pytest.raises(ValueError, match="world_model_config"):
         _legal_step9_smoke_result(world_model_config=other_model.to_config())
     bool_alias = agent.to_config()
-    bool_alias["config"]["n_actions"] = True
+    bool_alias["config"]["epsilon_decay_steps"] = False
     with pytest.raises(ValueError, match="control_config"):
         _legal_step9_smoke_result(control_config=bool_alias)
 
