@@ -987,11 +987,16 @@ def _mean(values: Sequence[float]) -> float:
         raise ValueError("mean requires at least one value")
     # math.fsum raises OverflowError on intermediate overflow (e.g.
     # [1e308, 1e308]) even though the mean is representable. Pre-scale by
-    # an exact power of two only when the peak could overflow the sum;
+    # an exact power of two only when peak * len could overflow;
     # the shift is at most log2(len) bits, so small values in a
     # mixed-magnitude vector are not flushed by cancellation either.
     peak = max(abs(value) for value in values)
-    shift = (len(values) - 1).bit_length() if peak > 2.0**512 else 0
+    # Derive the shift from the actual overflow condition: with
+    # peak < 2**exponent, the unscaled sum can reach
+    # len(values) * 2**exponent, so shift just enough to keep that
+    # bound below 2**1023 (and not at all for ordinary magnitudes).
+    exponent = math.frexp(peak)[1] if peak > 0.0 else 0
+    shift = max(0, exponent + (len(values) - 1).bit_length() - 1023)
     scaled = [math.ldexp(value, -shift) for value in values] if shift else values
     return math.ldexp(math.fsum(scaled) / len(values), shift)
 
@@ -1002,9 +1007,13 @@ def _sample_sd(values: Sequence[float]) -> float:
     # Squared deviations overflow float64 for finite values above ~1e154
     # (e.g. [1e200, -1e200], whose sample sd is ~1.4e200) even though the
     # sd itself is representable. Rescale by the peak's exact power of
-    # two in that regime and scale the result back.
+    # two and scale the result back.
     peak = max(abs(value) for value in values)
-    exponent = math.frexp(peak)[1] if peak > 2.0**512 else 0
+    # Always rescale by the peak's power of two: a magnitude gate
+    # leaves a band (peak near 2**512, or ~1e154 where each square
+    # fits but their sum does not) where squaring still overflows.
+    # Power-of-two scaling is exact, so ordinary values are unchanged.
+    exponent = math.frexp(peak)[1] if peak > 0.0 else 0
     scaled = [math.ldexp(value, -exponent) for value in values] if exponent else values
     average = _mean(scaled)
     deviation = math.sqrt(
