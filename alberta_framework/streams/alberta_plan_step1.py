@@ -76,6 +76,14 @@ def _require_nonnegative_real(name: str, value: object) -> float:
     real, numerator, _, narrowed = _finite_real_and_float32(name, value)
     if real < 0.0 or numerator < 0 or narrowed < 0.0:
         raise ValueError(f"{name} must be non-negative")
+    if numerator > 0 and narrowed == 0.0:
+        # A positive drift/noise rate below the float32 subnormal range
+        # executes as exact zero in the float32 step kernel, silently
+        # making the stream stationary / noise-free. Exact zero and the
+        # smallest representable subnormal stay legal.
+        raise ValueError(
+            f"{name} must not be a positive value that narrows to float32 zero"
+        )
     return _canonical_float32_storage(real, narrowed)
 
 
