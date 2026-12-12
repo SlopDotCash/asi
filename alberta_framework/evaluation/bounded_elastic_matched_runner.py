@@ -13,7 +13,7 @@ import os
 import platform
 import stat
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final, cast
 
@@ -1258,11 +1258,22 @@ def _run_and_publish_bounded_elastic_matched_authorized(
             _retain_consumed_output(reservation)
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", action="store_true")
     parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     if args.catalog:
         print(json.dumps(frozen_plan(), sort_keys=True))
         return 0
