@@ -52,7 +52,10 @@ def _require_exact_bool(name: str, value: object) -> bool:
 def _require_finite_positive(name: str, value: object) -> float:
     if type(value) not in (int, float):
         raise ValueError(f"{name} must be a real number")
-    number = float(cast(Any, value))
+    try:
+        number = float(cast(Any, value))
+    except OverflowError:
+        raise ValueError(f"{name} must be a finite positive number") from None
     if not math.isfinite(number) or number <= 0.0:
         raise ValueError(f"{name} must be a finite positive number")
     return number
@@ -105,6 +108,12 @@ def set_publication_style(
     figure_width = _require_finite_positive("figure_width", figure_width)
     if figure_height is not None:
         figure_height = _require_finite_positive("figure_height", figure_height)
+    # Validate every option before mutating the shared style state: a
+    # non-string style used to raise TypeError from matplotlib only after
+    # _current_style had already absorbed the new font/figure settings,
+    # leaving it inconsistent with the unchanged rcParams.
+    if type(style) is not str:
+        raise ValueError("style must be an exact str")
 
     try:
         import matplotlib.pyplot as plt
