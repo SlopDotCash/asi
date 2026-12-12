@@ -510,7 +510,7 @@ def _exact_json_matches(actual: object, expected: object) -> bool:
             stack.extend(zip(left_list, right_list, strict=True))
         elif type(left) is float:
             if left != right or math.copysign(1.0, left) != math.copysign(
-                1.0, cast(float, right)
+                1.0, right
             ):
                 return False
         elif left != right:
