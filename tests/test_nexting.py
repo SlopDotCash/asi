@@ -921,3 +921,40 @@ def test_rmse_and_running_rmse_promote_integer_dtypes_and_reject_bool_complex() 
         with pytest.raises(ValueError):
             per_horizon_running_rmse(bad, jnp.zeros((2, 1), dtype=jnp.float32), window_size=1)
 
+
+
+class TestSequenceInputs:
+    """Host validators accept list/tuple series; the compute path must too.
+
+    Before this, ``forward_view_returns([1.0, 2.0], 0.5)`` passed every
+    validator and then crashed with ``AttributeError: 'list' object has no
+    attribute 'dtype'``, and a list of gammas reached ``vmap`` as a pytree
+    of scalars and raised a rank error.
+    """
+
+    def test_forward_view_accepts_list_and_tuple_cumulants(self) -> None:
+        expected = forward_view_returns(jnp.array([1.0, 2.0]), 0.5)
+        np.testing.assert_allclose(
+            np.asarray(forward_view_returns([1.0, 2.0], 0.5)), np.asarray(expected)
+        )
+        np.testing.assert_allclose(
+            np.asarray(forward_view_returns((1.0, 2.0), 0.5)), np.asarray(expected)
+        )
+
+    def test_multi_horizon_accepts_list_cumulants_and_gammas(self) -> None:
+        expected = multi_horizon_returns(
+            jnp.array([1.0, 2.0]), jnp.array([0.5, 0.0])
+        )
+        np.testing.assert_allclose(
+            np.asarray(multi_horizon_returns([1.0, 2.0], [0.5, 0.0])),
+            np.asarray(expected),
+        )
+
+    def test_multi_channel_accepts_list_cumulants_and_gammas(self) -> None:
+        expected = multi_channel_horizon_returns(
+            jnp.array([[1.0], [2.0]]), jnp.array([0.5])
+        )
+        np.testing.assert_allclose(
+            np.asarray(multi_channel_horizon_returns([[1.0], [2.0]], [0.5])),
+            np.asarray(expected),
+        )
