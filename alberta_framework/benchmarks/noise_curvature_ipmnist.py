@@ -298,21 +298,56 @@ def noise_curvature_safe_bound(
 ) -> Array:
     """Evaluate paper Eq. 1/Eq. 2 or either causal single-signal ablation."""
 
-    if mode not in ("fixed", "gradient_only", "volatility_only", "combined"):
+    if type(mode) is not str or mode not in (
+        "fixed",
+        "gradient_only",
+        "volatility_only",
+        "combined",
+    ):
         raise ValueError("mode must be a registered controller mode")
-    if type(batch_size) is not int or batch_size < 1:
-        raise ValueError("batch_size must be an exact positive integer")
-    gradient_norm = jnp.maximum(jnp.asarray(squared_gradient_mean), 0.0)
-    gradient_variance = jnp.maximum(jnp.asarray(per_sample_gradient_variance), 0.0)
-    volatility = jnp.maximum(jnp.asarray(curvature_volatility), 0.0)
+    batch_size = _exact_int("batch_size", batch_size, minimum=1)
+    volatility_inflation = _finite_float(
+        "volatility_inflation", volatility_inflation, maximum=1.0
+    )
+    volatility_kappa = _finite_float(
+        "volatility_kappa", volatility_kappa, positive=True
+    )
+    safety_factor = _finite_float(
+        "safety_factor", safety_factor, positive=True, maximum=1.0
+    )
+    statistics = (
+        ("squared_gradient_mean", squared_gradient_mean),
+        ("per_sample_gradient_variance", per_sample_gradient_variance),
+        ("curvature_volatility", curvature_volatility),
+    )
+    arrays = []
+    valid = jnp.asarray(True)
+    for name, value in statistics:
+        if not issubclass(type(value), (Array, jax.core.Tracer)):
+            raise ValueError(f"{name} must be a JAX array")
+        array = jnp.asarray(value)
+        if not jnp.issubdtype(array.dtype, jnp.floating):
+            raise ValueError(f"{name} must be a floating array")
+        arrays.append(array)
+        statistic_valid = jnp.all(jnp.isfinite(array) & (array >= 0))
+        if not isinstance(statistic_valid, jax.core.Tracer) and not bool(
+            statistic_valid
+        ):
+            raise ValueError(f"{name} must contain only finite nonnegative values")
+        valid = valid & statistic_valid
+    if not (arrays[0].shape == arrays[1].shape == arrays[2].shape):
+        raise ValueError("bound statistics must have identical shapes")
+    gradient_norm, gradient_variance, volatility = arrays
     if mode == "volatility_only":
         denominator = jnp.asarray(volatility_kappa, jnp.float32) * volatility
-        return jnp.where(denominator > 0.0, safety_factor / denominator, jnp.inf)
-    beta = 0.0 if mode == "gradient_only" else volatility_inflation
-    combined_variance = gradient_variance + beta * gradient_norm * volatility
-    denominator = jnp.asarray(combined_variance, jnp.float32)
-    numerator = jnp.asarray(safety_factor * batch_size, jnp.float32) * gradient_norm
-    return jnp.where(denominator > 0.0, numerator / denominator, jnp.inf)
+        bound = jnp.where(denominator > 0.0, safety_factor / denominator, jnp.inf)
+    else:
+        beta = 0.0 if mode == "gradient_only" else volatility_inflation
+        combined_variance = gradient_variance + beta * gradient_norm * volatility
+        denominator = jnp.asarray(combined_variance, jnp.float32)
+        numerator = jnp.asarray(safety_factor * batch_size, jnp.float32) * gradient_norm
+        bound = jnp.where(denominator > 0.0, numerator / denominator, jnp.inf)
+    return jnp.where(valid, bound, jnp.nan)
 
 
 def noise_curvature_learning_rate(
