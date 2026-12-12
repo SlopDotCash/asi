@@ -67,6 +67,12 @@ def _has_exact_type(value: object, allowed: frozenset[type]) -> bool:
     return any(actual_type is allowed_type for allowed_type in allowed)
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
+
 def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _INT32_MAX) -> int:
     if not _has_exact_type(value, _ACTUAL_INT_TYPES):
         raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
@@ -1743,6 +1749,9 @@ def run_off_policy_horde_learning_loop(
             scan-length ceiling (``_OFF_POLICY_HORDE_SEQUENCE_MAX_STEPS``), or
             the other step arrays do not share its leading length.
     """
+    _require_exact_identity("learner", learner, OffPolicyHordeLearner)
+    if not isinstance(state, MultiHeadMLPState):
+        raise TypeError("state must be a MultiHeadMLPState")
     num_steps = _require_off_policy_horde_sequence_length("observations", observations)
     _require_off_policy_horde_matching_length("cumulants", cumulants, expected=num_steps)
     _require_off_policy_horde_matching_length(
@@ -1820,6 +1829,12 @@ def run_off_policy_horde_learning_loop_batched(
     discounts: Array | None = None,
 ) -> OffPolicyHordeLearningResult:
     """Run the off-policy Horde loop for multiple initialization keys."""
+    _require_exact_identity("learner", learner, OffPolicyHordeLearner)
+    _require_off_policy_horde_sequence_length("observations", observations)
+    if observations.ndim != 2:
+        raise ValueError(
+            f"observations must have shape (num_steps, feature_dim), got {observations.shape}"
+        )
 
     def single_run(
         key: Array,
