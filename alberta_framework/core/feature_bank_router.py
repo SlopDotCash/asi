@@ -573,15 +573,18 @@ class FeatureBankRouter:
             normalized_axes.append(axis)
         return arrays, tree_definition, tuple(normalized_axes)
 
-    def _require_state_contract(self, state: FeatureBankRouterState) -> None:
+    def _require_state_contract(
+            self, state: FeatureBankRouterState
+        ) -> FeatureBankRouterState:
         if type(state) is not FeatureBankRouterState:
             raise TypeError("state must be a FeatureBankRouterState")
-        _require_descriptor_contract(
-            state.descriptors,
+        descriptors = _require_descriptor_contract(
+                state.descriptors,
             active_slots=self._config.active_slots,
             location="state.descriptors",
-        )
-        for name, value in (
+            )
+            counters: dict[str, Array] = {}
+            for name, value in (
             ("state.route_count", state.route_count),
             ("state.generation_count", state.generation_count),
         ):
@@ -592,11 +595,17 @@ class FeatureBankRouter:
             elif not isinstance(value, (jax.Array, jax.core.Tracer)):
                 if type(value) is not int or value < -2**31 or value > _INT32_MAX:
                     raise TypeError(f"{name} must have dtype int32")
-            array = jnp.asarray(value)
+            array = jnp.asarray(value, dtype=jnp.int32)
             if array.shape != ():
                 raise ValueError(f"{name} must be scalar")
             if array.dtype != jnp.dtype(jnp.int32):
-                raise TypeError(f"{name} must have dtype int32")
+                    raise TypeError(f"{name} must have dtype int32")
+                counters[name] = array
+            return FeatureBankRouterState(
+                descriptors=descriptors,
+                route_count=counters["state.route_count"],
+                generation_count=counters["state.generation_count"],
+            )
 
     def route(
         self,
@@ -625,8 +634,8 @@ class FeatureBankRouter:
         if not isinstance(carry_survivors, bool):
             raise TypeError("carry_survivors must be a Python boolean")
         _preflight_route_working_set(self._config.active_slots)
-        self._require_state_contract(state)
-        proposed = _require_descriptor_contract(
+        state = self._require_state_contract(state)
+            proposed = _require_descriptor_contract(
             new_descriptors,
             active_slots=self._config.active_slots,
             location="new_descriptors",
