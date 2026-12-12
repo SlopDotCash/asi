@@ -530,12 +530,14 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
     active_containers: set[int] = set()
     stack: list[tuple[bool, object]] = [(True, value)]
     nodes = 0
+    pending = 1
     while stack:
         entering, item = stack.pop()
         if not entering:
             active_containers.remove(id(item))
             continue
         nodes += 1
+        pending -= 1
         if nodes > _MAX_COMPONENT_CONFIG_NODES:
             raise ValueError(f"{name} exceeds the component config node limit")
         if type(item) is dict:
@@ -546,9 +548,10 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
             mapping = cast(dict[object, object], item)
             if any(type(key) is not str for key in mapping):
                 raise ValueError(f"{name} keys must be exact strings")
-            if nodes + len(stack) + len(mapping) > _MAX_COMPONENT_CONFIG_NODES:
+            if nodes + pending + len(mapping) > _MAX_COMPONENT_CONFIG_NODES:
                 raise ValueError(f"{name} exceeds the component config node limit")
             stack.append((False, item))
+            pending += len(mapping)
             stack.extend((True, child) for child in mapping.values())
         elif type(item) is list:
             identity = id(item)
@@ -556,9 +559,10 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
                 raise ValueError(f"{name} must be an acyclic JSON object")
             active_containers.add(identity)
             sequence = cast(list[object], item)
-            if nodes + len(stack) + len(sequence) > _MAX_COMPONENT_CONFIG_NODES:
+            if nodes + pending + len(sequence) > _MAX_COMPONENT_CONFIG_NODES:
                 raise ValueError(f"{name} exceeds the component config node limit")
             stack.append((False, item))
+            pending += len(sequence)
             stack.extend((True, child) for child in sequence)
         elif item is None or type(item) in (str, bool, int):
             continue
