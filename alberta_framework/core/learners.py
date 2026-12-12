@@ -1016,6 +1016,18 @@ def metrics_to_dicts(metrics: Array, normalized: bool = False) -> list[dict[str,
     Returns:
         List of metric dictionaries
     """
+    if type(normalized) is not bool:
+        raise ValueError("normalized must be an actual bool")
+    if (
+        not isinstance(metrics, Array)
+        or metrics.ndim != 2
+        or metrics.shape[1] not in (3, 4)
+        or not (jnp.issubdtype(metrics.dtype, jnp.floating)
+                or jnp.issubdtype(metrics.dtype, jnp.integer))
+    ):
+        raise ValueError("metrics must be a 2D real array with 3 or 4 columns")
+    if normalized and metrics.shape[1] != 4:
+        raise ValueError("normalized metrics must have 4 columns")
     result = []
     for row in metrics:
         d = {
