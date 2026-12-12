@@ -21,6 +21,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import numpy.typing as npt
@@ -283,6 +284,28 @@ def _require_exact_str(name: object, value: object) -> str:
 
 _MAX_JSON_NESTING_DEPTH = 64
 
+_PATH_TYPE = type(Path())
+
+
+def _exact_path(value: object, name: str, errors: list[str]) -> Path | None:
+    if type(value) is not _PATH_TYPE:
+        errors.append(f"{name} must be an exact platform Path")
+        return None
+    return cast(Path, value)
+
+
+def _exact_paths(
+    value: object, name: str, errors: list[str]
+) -> tuple[Path, ...] | None:
+    if type(value) not in (list, tuple) or any(
+        type(path) is not _PATH_TYPE
+        for path in cast(list[object] | tuple[object, ...], value)
+    ):
+        errors.append(
+            f"{name} must be an exact list or tuple of exact platform Path values"
+        )
+        return None
+    return tuple(cast(list[Path] | tuple[Path, ...], value))
 
 
 def _decode_strict_json_object(raw: bytes) -> dict[str, object]:
@@ -507,7 +530,10 @@ def _parse_partials(
     except ValueError as exc:
         errors.append(str(exc))
         normalized_seeds = ()
-    normalized_paths = sorted((Path(path) for path in paths), key=lambda path: path.as_posix())
+    checked_paths = _exact_paths(paths, "paths", errors)
+    if checked_paths is None:
+        return [], errors, (), normalized_seeds
+    normalized_paths = sorted(checked_paths, key=lambda path: path.as_posix())
     if not normalized_paths:
         errors.append("no partial result files were supplied")
     if len(set(normalized_paths)) != len(normalized_paths):
@@ -670,12 +696,17 @@ def validate_upgd_ipmnist_artifact(
     expected_seeds: Sequence[int] = EXPECTED_SEEDS,
 ) -> UPGDIPMNISTValidation:
     """Recompute and validate a v1 result artifact from its complete shards."""
+    identity_errors: list[str] = []
+    checked_artifact = _exact_path(artifact_path, "artifact_path", identity_errors)
+    checked_partials = _exact_paths(partial_paths, "partial_paths", identity_errors)
+    if checked_artifact is None or checked_partials is None:
+        return UPGDIPMNISTValidation(valid=False, errors=tuple(identity_errors))
     shards, errors, digests, normalized_seeds = _parse_partials(
-        partial_paths, expected_seeds
+        checked_partials, expected_seeds
     )
     artifact_digest: str | None = None
     try:
-        artifact, artifact_digest = _strict_json_object_with_sha256(Path(artifact_path))
+        artifact, artifact_digest = _strict_json_object_with_sha256(checked_artifact)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
         errors.append(f"{artifact_path}: {exc}")
         artifact = {}
@@ -706,9 +737,12 @@ def validate_upgd_ipmnist_reconstructed_provenance(
     import closure was not snapshotted at launch.
     """
     errors: list[str] = []
-    root = Path(root)
-    bundle_root = root / RECONSTRUCTED_SOURCE_BUNDLE
-    manifest_path = root / RECONSTRUCTED_SOURCE_MANIFEST
+    checked_root = _exact_path(root, "root", errors)
+    checked_data_home = _exact_path(data_home, "data_home", errors)
+    if checked_root is None or checked_data_home is None:
+        return UPGDIPMNISTValidation(valid=False, errors=tuple(errors))
+    bundle_root = checked_root / RECONSTRUCTED_SOURCE_BUNDLE
+    manifest_path = checked_root / RECONSTRUCTED_SOURCE_MANIFEST
     try:
         manifest, manifest_digest = _strict_json_object_with_sha256(manifest_path)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
@@ -751,7 +785,7 @@ def validate_upgd_ipmnist_reconstructed_provenance(
             if launch_hash != LAUNCH_SOURCE_SHA256:
                 errors.append("reconstructed launch runner hash mismatch")
 
-    mnist_path = Path(data_home) / MNIST_CACHE_RELATIVE_PATH
+    mnist_path = checked_data_home / MNIST_CACHE_RELATIVE_PATH
     try:
         mnist_hash = _file_sha256(mnist_path)
     except OSError as exc:
@@ -770,10 +804,18 @@ def validate_completed_upgd_ipmnist_run(
     root: Path,
 ) -> UPGDIPMNISTValidation:
     """Combine artifact recomputation with explicitly post-hoc provenance checks."""
-    artifact_validation = validate_upgd_ipmnist_artifact(artifact_path, partial_paths)
+    identity_errors: list[str] = []
+    checked_artifact = _exact_path(artifact_path, "artifact_path", identity_errors)
+    checked_partials = _exact_paths(partial_paths, "partial_paths", identity_errors)
+    checked_root = _exact_path(root, "root", identity_errors)
+    if checked_artifact is None or checked_partials is None or checked_root is None:
+        return UPGDIPMNISTValidation(valid=False, errors=tuple(identity_errors))
+    artifact_validation = validate_upgd_ipmnist_artifact(
+        checked_artifact, checked_partials
+    )
     errors = list(artifact_validation.errors)
     try:
-        artifact, second_digest = _strict_json_object_with_sha256(Path(artifact_path))
+        artifact, second_digest = _strict_json_object_with_sha256(checked_artifact)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
         data_home = Path("__missing_data_home__")
     else:
@@ -782,7 +824,9 @@ def validate_completed_upgd_ipmnist_run(
         provenance = artifact.get("provenance")
         raw_home = provenance.get("openml_data_home") if isinstance(provenance, Mapping) else None
         data_home = Path(raw_home) if type(raw_home) is str else Path("__missing_data_home__")
-    reconstructed = validate_upgd_ipmnist_reconstructed_provenance(root, data_home)
+    reconstructed = validate_upgd_ipmnist_reconstructed_provenance(
+        checked_root, data_home
+    )
     errors.extend(reconstructed.errors)
     return UPGDIPMNISTValidation(
         valid=not errors,
@@ -834,8 +878,11 @@ def validate_upgd_ipmnist_v2_partials(
     paths: Sequence[Path],
 ) -> UPGDIPMNISTValidation:
     """Strictly validate v2 development shards and reject every legacy marker."""
-    normalized = tuple(sorted((Path(path) for path in paths), key=lambda path: path.as_posix()))
     errors: list[str] = []
+    checked_paths = _exact_paths(paths, "paths", errors)
+    if checked_paths is None:
+        return UPGDIPMNISTValidation(valid=False, errors=tuple(errors))
+    normalized = tuple(sorted(checked_paths, key=lambda path: path.as_posix()))
     if not normalized:
         errors.append("no v2 partial result files were supplied")
     if len(set(normalized)) != len(normalized):
@@ -901,11 +948,16 @@ def validate_upgd_ipmnist_v2_artifact(
     partial_paths: Sequence[Path],
 ) -> UPGDIPMNISTValidation:
     """Validate and recompute one strict, permanently nonpromoting v2 artifact."""
-    partial_validation = validate_upgd_ipmnist_v2_partials(partial_paths)
+    identity_errors: list[str] = []
+    checked_artifact = _exact_path(artifact_path, "artifact_path", identity_errors)
+    checked_partials = _exact_paths(partial_paths, "partial_paths", identity_errors)
+    if checked_artifact is None or checked_partials is None:
+        return UPGDIPMNISTValidation(valid=False, errors=tuple(identity_errors))
+    partial_validation = validate_upgd_ipmnist_v2_partials(checked_partials)
     errors = list(partial_validation.errors)
     artifact_digest: str | None = None
     try:
-        artifact, artifact_digest = _strict_json_object_with_sha256(Path(artifact_path))
+        artifact, artifact_digest = _strict_json_object_with_sha256(checked_artifact)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
         errors.append(f"{artifact_path}: {exc}")
         artifact = {}
@@ -964,10 +1016,9 @@ def validate_upgd_ipmnist_v2_artifact(
             summarize_result,
         )
 
-        results = merge_partial_results(partial_paths)
+        results = merge_partial_results(checked_partials)
         expected_manifest: list[dict[str, object]] = []
-        for path_value in partial_paths:
-            path = Path(path_value)
+        for path in checked_partials:
             raw = path.read_bytes()
             shard_payload = _decode_strict_json_object(raw)
             expected_manifest.append(
