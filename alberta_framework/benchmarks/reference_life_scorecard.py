@@ -708,8 +708,11 @@ class StreamingRunSummary:
             raise ValueError("oracle_reward must be a finite number")
         if type(regime_id) is not int:
             raise ValueError("regime_id must be an integer")
-        reward_value = float(reward)
-        oracle_value = float(oracle_reward)
+        try:
+            reward_value = float(reward)
+            oracle_value = float(oracle_reward)
+        except OverflowError as exc:
+            raise ValueError("streaming metric inputs must be finite") from exc
         if not math.isfinite(reward_value) or not math.isfinite(oracle_value):
             raise ValueError("streaming metric inputs must be finite")
         if not isinstance(parameters_changed, bool):
@@ -718,6 +721,7 @@ class StreamingRunSummary:
             raise ValueError("next_state_index must be an integer")
 
         index = self._accepted_events
+        windows: tuple[_Window, ...]
         if self._environment_kind == "switching_two_state":
             assert self._phase_length is not None
             expected_regime = (index // self._phase_length) % 2
@@ -725,8 +729,7 @@ class StreamingRunSummary:
                 raise ValueError("switching regime does not match the fixed schedule")
             if next_state_index not in (0, 1):
                 raise ValueError("switching next state is outside {0, 1}")
-            for window in self._switching_windows.values():
-                window.observe(index, reward_value, oracle_value)
+            windows = tuple(self._switching_windows.values())
         else:
             if regime_id != 0:
                 raise ValueError("RiverSwim must remain in stationary regime zero")
@@ -734,10 +737,28 @@ class StreamingRunSummary:
             if next_state_index < 0 or next_state_index >= self._n_states:
                 raise ValueError("RiverSwim next state is outside its chain")
             assert self._early is not None and self._late is not None
-            self._early.observe(index, reward_value, oracle_value)
-            self._late.observe(index, reward_value, oracle_value)
-            self._high_end_visit_count += int(next_state_index == self._n_states - 1)
+            windows = (self._early, self._late)
 
+        # Precompute every aggregate before mutating any state: finite
+        # per-event rewards can still overflow a running/window sum to
+        # inf, which would poison the finalized payload irreversibly.
+        aggregates = [
+            self._reward_sum + reward_value,
+            self._oracle_reward_sum + oracle_value,
+            self._phase_reward_sums[regime_id] + reward_value,
+        ]
+        for window in windows:
+            if window.start <= index < window.stop:
+                aggregates.append(window.reward_sum + reward_value)
+                aggregates.append(window.regret_sum + (oracle_value - reward_value))
+        if not all(math.isfinite(value) for value in aggregates):
+            raise ValueError("streaming metric aggregates must remain finite")
+
+        for window in windows:
+            window.observe(index, reward_value, oracle_value)
+        if self._environment_kind != "switching_two_state":
+            assert self._n_states is not None
+            self._high_end_visit_count += int(next_state_index == self._n_states - 1)
         self._accepted_events += 1
         self._reward_sum += reward_value
         self._oracle_reward_sum += oracle_value
