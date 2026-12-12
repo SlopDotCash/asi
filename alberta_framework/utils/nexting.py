@@ -172,6 +172,13 @@ def forward_view_returns(
     cumulants = cumulants.astype(compute_dtype)
     gamma_s = jnp.asarray(gamma, dtype=compute_dtype)
     init = jnp.asarray(terminal_value, dtype=compute_dtype)
+    if not isinstance(terminal_value, jax.core.Tracer) and not bool(
+        jnp.isfinite(init)
+    ):
+        # The host gate above checks float64 finiteness; a finite terminal
+        # beyond the compute dtype's range would otherwise narrow to inf
+        # here and seed every return with it.
+        raise ValueError("terminal_value must be finite in the compute dtype")
 
     def step(carry: Array, c: Array) -> tuple[Array, Array]:
         # gamma=0 must not multiply an inf later return (0*inf).
