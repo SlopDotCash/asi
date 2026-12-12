@@ -1163,6 +1163,7 @@ def test_step7_planning_backup_starts_from_empty_eligibility() -> None:
 
 
 def _legal_step7_smoke_result(**overrides: object) -> Step7SmokeResult:
+    agent, model = make_step7_components(Step7DynaConfig())
     payload: dict[str, object] = {
         "config": Step7DynaConfig(),
         "steps": 8,
@@ -1175,8 +1176,8 @@ def _legal_step7_smoke_result(**overrides: object) -> Step7SmokeResult:
         "actions_shape": (8,),
         "finite": True,
         "planning_acceptance_count": 0,
-        "control_config": {"ok": True},
-        "world_model_config": {"ok": True},
+        "control_config": agent.to_config(),
+        "world_model_config": model.to_config(),
     }
     payload.update(overrides)
     return Step7SmokeResult(**payload)  # type: ignore[arg-type]
@@ -1214,6 +1215,35 @@ def test_step7_smoke_result_rejects_leftover_identities() -> None:
     assert '"seed": true' not in dumped
     assert '"finite": 1' not in dumped
     assert '"planning_acceptance_count": true' not in dumped
+
+
+def test_step7_smoke_result_binds_component_configs_to_record_config() -> None:
+    """Smoke component configs must be the record config's exact projection."""
+    agent, model = make_step7_components(Step7DynaConfig())
+    legal = _legal_step7_smoke_result(
+        control_config=agent.to_config(),
+        world_model_config=model.to_config(),
+    )
+    assert legal.control_config == agent.to_config()
+    assert legal.world_model_config == model.to_config()
+
+    with pytest.raises(ValueError, match="control_config"):
+        _legal_step7_smoke_result(
+            control_config={},
+            world_model_config=model.to_config(),
+        )
+    with pytest.raises(ValueError, match="world_model_config"):
+        _legal_step7_smoke_result(
+            control_config=agent.to_config(),
+            world_model_config={"ok": True},
+        )
+    aliased = agent.to_config()
+    aliased["config"]["use_bias"] = 1  # bool/int alias of True
+    with pytest.raises(ValueError, match="control_config"):
+        _legal_step7_smoke_result(
+            control_config=aliased,
+            world_model_config=model.to_config(),
+        )
 
 
 def test_zero_importance_ratio_does_not_multiply_overflowing_planning_delta() -> None:

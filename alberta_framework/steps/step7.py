@@ -47,6 +47,7 @@ References:
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import asdict, dataclass, field
 from fractions import Fraction
@@ -429,6 +430,94 @@ class Step7DynaArrayResult:
     planning_accepted: Array
 
 
+# The component-config projections are fixed scalar frames, so the
+# closed-JSON walk budget is small while still stopping a shared-subtree
+# payload from expanding exponentially before the projection comparison.
+_MAX_COMPONENT_CONFIG_NODES = 512
+
+
+def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
+    """Require an acyclic tree of exact built-in JSON identities."""
+    if type(value) is not dict:
+        raise ValueError(f"{name} must be an actual dict")
+    active_containers: set[int] = set()
+    stack: list[tuple[bool, object]] = [(True, value)]
+    nodes = 0
+    pending = 1
+    while stack:
+        entering, item = stack.pop()
+        if not entering:
+            active_containers.remove(id(item))
+            continue
+        nodes += 1
+        pending -= 1
+        if nodes > _MAX_COMPONENT_CONFIG_NODES:
+            raise ValueError(f"{name} exceeds the component config node limit")
+        if type(item) is dict:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            mapping = cast(dict[object, object], item)
+            if any(type(key) is not str for key in mapping):
+                raise ValueError(f"{name} keys must be exact strings")
+            if nodes + pending + len(mapping) > _MAX_COMPONENT_CONFIG_NODES:
+                raise ValueError(f"{name} exceeds the component config node limit")
+            stack.append((False, item))
+            pending += len(mapping)
+            stack.extend((True, child) for child in mapping.values())
+        elif type(item) is list:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            sequence = cast(list[object], item)
+            if nodes + pending + len(sequence) > _MAX_COMPONENT_CONFIG_NODES:
+                raise ValueError(f"{name} exceeds the component config node limit")
+            stack.append((False, item))
+            pending += len(sequence)
+            stack.extend((True, child) for child in sequence)
+        elif item is None or type(item) in (str, bool, int):
+            continue
+        elif type(item) is float:
+            if not math.isfinite(item):
+                raise ValueError(f"{name} floats must be finite")
+        else:
+            raise ValueError(f"{name} must contain only exact JSON identities")
+    return cast(dict[str, Any], value)
+
+
+def _exact_json_matches(actual: object, expected: object) -> bool:
+    """Compare exact JSON identities without bool/int or signed-zero aliases."""
+    stack: list[tuple[object, object]] = [(actual, expected)]
+    while stack:
+        left, right = stack.pop()
+        if type(left) is not type(right):
+            return False
+        if type(left) is dict:
+            left_mapping = cast(dict[str, object], left)
+            right_mapping = cast(dict[str, object], right)
+            if set(left_mapping) != set(right_mapping):
+                return False
+            stack.extend(
+                (left_mapping[key], right_mapping[key]) for key in right_mapping
+            )
+        elif type(left) is list:
+            left_list = cast(list[object], left)
+            right_list = cast(list[object], right)
+            if len(left_list) != len(right_list):
+                return False
+            stack.extend(zip(left_list, right_list, strict=True))
+        elif type(left) is float:
+            if left != right or math.copysign(1.0, left) != math.copysign(
+                1.0, cast(float, right)
+            ):
+                return False
+        elif left != right:
+            return False
+    return True
+
+
 @dataclass(frozen=True)
 class Step7SmokeResult:
     """Summary returned by :func:`run_step7_smoke`."""
@@ -493,8 +582,17 @@ class Step7SmokeResult:
                 raise ValueError(f"{name} must be exactly (steps, planning_steps)")
         if self.planning_acceptance_count > self.steps * self.config.planning_steps:
             raise ValueError("planning_acceptance_count exceeds attempted planning backups")
-        if type(self.control_config) is not dict or type(self.world_model_config) is not dict:
-            raise ValueError("component configs must be actual dicts")
+        agent, model = make_step7_components(self.config)
+        for name, actual, expected in (
+            ("control_config", self.control_config, agent.to_config()),
+            ("world_model_config", self.world_model_config, model.to_config()),
+        ):
+            checked = _require_closed_json_object(name, actual)
+            if not _exact_json_matches(checked, expected):
+                raise ValueError(
+                    f"{name} must match the exact Step7DynaConfig projection"
+                )
+            object.__setattr__(self, name, checked)
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation."""
