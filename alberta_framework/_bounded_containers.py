@@ -45,9 +45,20 @@ def require_bounded_container_tree(
         return
     nodes_seen = 1
     ancestors = {id(root)}
+    # Without a node budget, a shared acyclic subtree needs checking only
+    # once: re-walking it at every reference makes this preflight
+    # exponential in the sharing depth (``node = [node, node]`` repeated)
+    # although the distinct containers are few. Remember each completed
+    # container's height (deepest container distance below it) so a later
+    # reference is still depth-checked at its own depth. The strong
+    # reference prevents id reuse by a temporary container freed after its
+    # frame pops. With a node budget the expanded count is the resource
+    # being bounded, so shared subtrees keep counting at every reference.
+    completed: dict[int, tuple[object, int]] = {}
     frames: list[tuple[object, Iterator[object], int]] = [
         (root, iter(root_children), 1)
     ]
+    heights: list[int] = [0]
     while frames:
         node, iterator, depth = frames[-1]
         if depth > max_depth:
@@ -57,11 +68,24 @@ def require_bounded_container_tree(
         except StopIteration:
             frames.pop()
             ancestors.discard(id(node))
+            height = heights.pop()
+            if max_nodes is None:
+                completed[id(node)] = (node, height)
+            if heights:
+                heights[-1] = max(heights[-1], height + 1)
             continue
 
         nodes_seen += 1
         if max_nodes is not None and nodes_seen > max_nodes:
             raise ValueError(f"{name} exceeds the {kind} value resource limit")
+        if max_nodes is None and id(child) in completed:
+            child_height = completed[id(child)][1]
+            if depth + 1 + child_height > max_depth:
+                raise ValueError(
+                    f"{name} exceeds the maximum {kind} nesting depth"
+                )
+            heights[-1] = max(heights[-1], child_height + 1)
+            continue
         child_children = children(child)
         if child_children is None:
             continue
@@ -73,6 +97,7 @@ def require_bounded_container_tree(
             raise ValueError(f"{name} exceeds the maximum {kind} nesting depth")
         ancestors.add(child_id)
         frames.append((child, iter(child_children), child_depth))
+        heights.append(0)
 
 
 def require_json_text_nesting(
