@@ -35,7 +35,10 @@ import numpy as np
 from jax import Array
 
 from alberta_framework._seed_validation import require_jax_seed
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.learners import LinearLearner
 from alberta_framework.core.types import LearnerState, TimeStep
 
@@ -467,7 +470,22 @@ def make_epsilon_greedy_policy(
     """
     if not callable(base_policy):
         raise ValueError("base_policy must be callable")
-    epsilon = validated_float32_scalar("epsilon", epsilon, lower=0.0, upper=1.0)
+    epsilon, epsilon_numerator, epsilon_denominator = (
+        validated_float32_scalar_with_ratio(
+            "epsilon", epsilon, lower=0.0, upper=1.0
+        )
+    )
+    # The coin flip compares a float32 uniform draw against
+    # epsilon, so an interior probability that narrows to a
+    # float32 endpoint silently becomes never-explore or
+    # always-explore. Exact 0 and 1 stay legal.
+    if epsilon_numerator not in (0, epsilon_denominator) and float(
+        np.float32(epsilon)
+    ) in (0.0, 1.0):
+        raise ValueError(
+            "epsilon must not be an interior probability that "
+            "narrows to a float32 endpoint"
+        )
     seed = require_jax_seed(seed)
     rng = jr.key(seed, impl="threefry2x32")
     random_rng = jr.fold_in(rng, _EPSILON_GREEDY_RANDOM_STREAM)
