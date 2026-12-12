@@ -2318,12 +2318,28 @@ def save_state_builder_checkpoint(
     )
 
 
+
+def _require_template_key(template_key: Array | None) -> None:
+    """Reject hostile template keys before any checkpoint file is read."""
+    if template_key is None:
+        return
+    if not isinstance(template_key, jax.Array) or tuple(template_key.shape) != ():
+        raise TypeError("template_key must be None or an exact scalar JAX PRNG key")
+    try:
+        jr.key_impl(template_key)
+    except Exception as error:
+        raise TypeError(
+            "template_key must be None or an exact scalar JAX PRNG key"
+        ) from error
+
+
 def load_state_builder_checkpoint(
     path: str | Path,
     *,
     template_key: Array | None = None,
 ) -> tuple[StateBuilder[Any], Any]:
     """Restore a state builder without requiring a caller-constructed template."""
+    _require_template_key(template_key)
     metadata = load_checkpoint_metadata(path)
     if metadata.get("schema") != STATE_BUILDER_CHECKPOINT_SCHEMA:
         raise ValueError("checkpoint is not an Alberta state-builder v2 checkpoint")
