@@ -297,11 +297,26 @@ class Step8EnsemblePrediction:
     total_disagreement: Array
 
 
+def _require_step8_config(
+    config: Step8WorldModelConfig | None,
+) -> Step8WorldModelConfig:
+    """Resolve ``None`` to defaults; reject every non-exact config.
+
+    A falsy non-``None`` config (``0``, ``False``, ``""``) must not
+    silently become the default configuration.
+    """
+    if config is None:
+        return Step8WorldModelConfig()
+    if type(config) is not Step8WorldModelConfig:
+        raise TypeError("config must be an exact Step8WorldModelConfig")
+    return config
+
+
 def make_step8_world_model(
     config: Step8WorldModelConfig | None = None,
 ) -> OneStepWorldModel:
     """Create the public Step 8 one-step world model."""
-    cfg = config or Step8WorldModelConfig()
+    cfg = _require_step8_config(config)
     return OneStepWorldModel(cfg.to_core_config())
 
 
@@ -540,7 +555,7 @@ def run_step8_smoke(
     """Run a tiny deterministic Step 8 environment-prediction probe."""
     steps = require_scan_steps("steps", steps, _STEP8_SMOKE_BUDGET)
 
-    cfg = config or Step8WorldModelConfig()
+    cfg = _require_step8_config(config)
     if cfg.n_actions is None:
         raise ValueError("run_step8_smoke currently expects discrete actions")
 
