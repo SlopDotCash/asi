@@ -421,6 +421,29 @@ class RecurringFeatureSeedEvidence:
         return TASK_PAIRS[TASK_NAMES.index("D")] not in set(self.active_pairs)
 
 
+def _median_nmse(values: Iterable[float]) -> float:
+    """Median NMSE that stays finite for finite float64 extremes.
+
+    ``statistics.median`` averages the two middle values as
+    ``(a + b) / 2``, which overflows to ``inf`` for finite inputs such
+    as ``[1e308, 1e308]`` -- silently reclassifying finite (if terrible)
+    evidence as the ``inf`` unrecovered sentinel.  Halving before the
+    sum is exact at that magnitude; ordinary values keep the original
+    ``statistics.median`` result bit-for-bit, and a genuine ``inf``
+    middle value still yields ``inf``.
+    """
+    ordered = sorted(values)
+    count = len(ordered)
+    middle = count // 2
+    if count % 2:
+        return float(ordered[middle])
+    lower, upper = ordered[middle - 1], ordered[middle]
+    averaged = (lower + upper) / 2.0
+    if math.isfinite(averaged) or not (math.isfinite(lower) and math.isfinite(upper)):
+        return float(averaged)
+    return lower / 2.0 + upper / 2.0
+
+
 def _heldout_nmse_or_unrecovered(nmse: tuple[float, ...], task_index: int) -> float:
     """Return one head's NMSE, treating a missing entry as unrecovered.
 
@@ -474,7 +497,7 @@ class RecurringFeatureVariantEvidence:
             for seed in self.seeds
             for task_index in range(3)
         ]
-        return float(statistics.median(values)) if values else math.inf
+        return _median_nmse(values) if values else math.inf
 
     @property
     def median_heldout_nmse_by_task(self) -> tuple[float, ...]:
@@ -482,11 +505,9 @@ class RecurringFeatureVariantEvidence:
         if not self.seeds:
             return tuple(math.inf for _ in TASK_NAMES)
         return tuple(
-            float(
-                statistics.median(
-                    _heldout_nmse_or_unrecovered(seed.final_heldout_nmse, task_index)
-                    for seed in self.seeds
-                )
+            _median_nmse(
+                _heldout_nmse_or_unrecovered(seed.final_heldout_nmse, task_index)
+                for seed in self.seeds
             )
             for task_index in range(len(TASK_NAMES))
         )
@@ -506,7 +527,7 @@ class RecurringFeatureVariantEvidence:
         values = [
             _heldout_nmse_or_unrecovered(seed.final_heldout_nmse, 3) for seed in self.seeds
         ]
-        return float(statistics.median(values)) if values else -math.inf
+        return _median_nmse(values) if values else -math.inf
 
     @property
     def median_acquisition_recovery_steps(self) -> float:
