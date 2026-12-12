@@ -1070,13 +1070,25 @@ def wilcoxon_comparison(
         )
     _require_exact_str("method_a", method_a)
     _require_exact_str("method_b", method_b)
-    integer_differences = (
-        [int(left) - int(right) for left, right in zip(a, b, strict=True)]
-        if a.dtype.kind in "iu" and b.dtype.kind in "iu" else None
-    )
+    kinds = {a.dtype.kind, b.dtype.kind}
+    exact_differences: list[Fraction] | None = None
+    if kinds <= {"i", "u", "f"} and kinds & {"i", "u"}:
+        # A counter paired with a floating sample can round into a false
+        # identical pair (array_equal casts int64 to float64) or a false
+        # tie. Derive signs, zeros, and ordering from exact differences,
+        # as the Mann-Whitney path already does for mixed samples.
+        def exact_values(sample: NDArray[np.float64]) -> list[Fraction]:
+            if sample.dtype.kind in "iu":
+                return [Fraction(int(value)) for value in sample]
+            return [Fraction(*value.as_integer_ratio()) for value in sample]
+
+        exact_differences = [
+            left - right
+            for left, right in zip(exact_values(a), exact_values(b), strict=True)
+        ]
     identical = (
-        not any(integer_differences)
-        if integer_differences is not None else bool(np.array_equal(a, b))
+        not any(exact_differences)
+        if exact_differences is not None else bool(np.array_equal(a, b))
     )
     if a.size > 0 and identical:
         raise ValueError(
@@ -1091,11 +1103,11 @@ def wilcoxon_comparison(
     try:
         from scipy import stats
 
-        if integer_differences is not None:
+        if exact_differences is not None:
             # The signed-rank test depends only on signs, zeros and ordering of
             # absolute differences. Preserve these exactly before SciPy casts
             # integer observations to float64, which can erase whole pairs.
-            rank_input = _rank_exact_differences(integer_differences)
+            rank_input = _rank_exact_differences(exact_differences)
             result = stats.wilcoxon(rank_input, alternative="two-sided")
         else:
             with np.errstate(over="ignore", invalid="ignore"):
