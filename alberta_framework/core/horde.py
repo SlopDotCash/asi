@@ -502,7 +502,30 @@ class HordeLearner:
             optimizer_from_config,
         )
 
+        if type(config) is not dict:
+            raise ValueError("HordeLearner config must be an actual dict")
         config = dict(config)
+        allowed = {
+            "type",
+            "state_schema",
+            "horde_spec",
+            "hidden_sizes",
+            "optimizer",
+            "bounder",
+            "normalizer",
+            "head_optimizer",
+            "trace_mode",
+            "step_size",
+            "sparsity",
+            "leaky_relu_slope",
+            "use_layer_norm",
+            "utility_decay",
+        }
+        required = {"type", "horde_spec", "hidden_sizes", "optimizer"}
+        if not required <= set(config) or set(config) - allowed:
+            raise ValueError("HordeLearner config fields do not match its schema")
+        if type(config["type"]) is not str or config["type"] != "HordeLearner":
+            raise ValueError("HordeLearner config type is invalid")
         config.pop("type", None)
         state_schema = config.pop("state_schema", MULTI_HEAD_MLP_STATE_SCHEMA)
         host_state_schema = _require_exact_str("state_schema", state_schema)
@@ -1011,7 +1034,28 @@ class MixedHorde:
             optimizer_from_config,
         )
 
+        if type(config) is not dict:
+            raise ValueError("MixedHorde config must be an actual dict")
         config = dict(config)
+        allowed = {
+            "type",
+            "horde_spec",
+            "hidden_sizes",
+            "optimizer",
+            "bounder",
+            "normalizer",
+            "head_optimizer",
+            "trace_mode",
+            "step_size",
+            "sparsity",
+            "leaky_relu_slope",
+            "use_layer_norm",
+        }
+        required = {"type", "horde_spec", "hidden_sizes"}
+        if not required <= set(config) or set(config) - allowed:
+            raise ValueError("MixedHorde config fields do not match its schema")
+        if type(config["type"]) is not str or config["type"] != "MixedHorde":
+            raise ValueError("MixedHorde config type is invalid")
         config.pop("type", None)
         horde_spec = HordeSpec.from_config(config.pop("horde_spec"))
         opt_cfg = config.pop("optimizer", None)

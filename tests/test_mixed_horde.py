@@ -528,6 +528,27 @@ class TestConfigRoundtrip:
         assert restored.independent_horde is not None
 
 
+class TestConfigValidation:
+    """from_config rejects malformed configs with ValueError."""
+
+    def _valid_config(self) -> dict:
+        spec = create_horde_spec([_gamma0_demon("d0", 0)])
+        return MixedHorde(horde_spec=spec, hidden_sizes=(4,), sparsity=0.0).to_config()
+
+    def test_from_config_rejects_schema_and_type_mismatch(self) -> None:
+        cfg = self._valid_config()
+        with pytest.raises(ValueError, match="actual dict"):
+            MixedHorde.from_config([("type", "MixedHorde")])  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="fields"):
+            MixedHorde.from_config({**cfg, "extra": 1})
+        with pytest.raises(ValueError, match="fields"):
+            MixedHorde.from_config(
+                {key: value for key, value in cfg.items() if key != "horde_spec"}
+            )
+        with pytest.raises(ValueError, match="type"):
+            MixedHorde.from_config({**cfg, "type": "HordeLearner"})
+
+
 # =============================================================================
 # Scan loop shape contract
 # =============================================================================

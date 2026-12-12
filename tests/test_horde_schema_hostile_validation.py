@@ -98,3 +98,21 @@ def test_require_exact_str_rejects_hostile_name() -> None:
     with pytest.raises(ValueError, match="exact string"):
         _require_exact_str(evil, "value")  # type: ignore[arg-type]
     assert _EvilStr.calls == 0
+
+
+def test_horde_from_config_rejects_schema_and_type_mismatch() -> None:
+    cfg = _valid_config()
+    with pytest.raises(ValueError, match="actual dict"):
+        HordeLearner.from_config([("type", "HordeLearner")])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="fields"):
+        HordeLearner.from_config({**cfg, "extra": 1})
+    with pytest.raises(ValueError, match="fields"):
+        HordeLearner.from_config(
+            {key: value for key, value in cfg.items() if key != "horde_spec"}
+        )
+    with pytest.raises(ValueError, match="fields"):
+        HordeLearner.from_config(
+            {key: value for key, value in cfg.items() if key != "optimizer"}
+        )
+    with pytest.raises(ValueError, match="type"):
+        HordeLearner.from_config({**cfg, "type": "MixedHorde"})
