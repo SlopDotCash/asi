@@ -1013,7 +1013,9 @@ def assess_gradient_joy(
     This is an optimizer control-plane assessment, not a differentiable
     meta-objective.
     """
-    cfg = config or GradientJoyConfig()
+    if config is not None and not isinstance(config, GradientJoyConfig):
+        raise TypeError("config must be a GradientJoyConfig")
+    cfg = config if config is not None else GradientJoyConfig()
     candidate_tree, candidate_structure = _detached_float_tree(
         candidate,
         name="candidate",
@@ -1797,7 +1799,7 @@ def apply_gradient_joy_update(
         proposed_parameters,
     )
     effective_config = dataclasses.replace(
-        config or GradientJoyConfig(),
+        config if config is not None else GradientJoyConfig(),
         candidate_semantics="update",
     )
     effective_assessment = assess_gradient_joy(
@@ -2094,7 +2096,9 @@ def discrete_delightful_policy_gradient(
         diagnostics. The selected loss is exactly
         ``-mean(stop_gradient(weight * advantage) * log_probability)``.
     """
-    cfg = config or DelightfulPolicyGradientConfig()
+    if config is not None and not isinstance(config, DelightfulPolicyGradientConfig):
+        raise TypeError("config must be a DelightfulPolicyGradientConfig")
+    cfg = config if config is not None else DelightfulPolicyGradientConfig()
     log_prob = jnp.asarray(selected_log_probabilities, dtype=jnp.float32)
     advantage = jnp.asarray(advantages, dtype=jnp.float32)
     if log_prob.shape != advantage.shape:
