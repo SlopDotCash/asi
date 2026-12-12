@@ -747,9 +747,21 @@ def compute_cumulative_error(
     """
     _require_exact_str("error_key", error_key)
     errors = _metric_history_values(metrics_history, error_key, name="metrics_history")
-    cumulative = np.cumsum(errors, dtype=np.float64)
-    if np.any(~np.isfinite(cumulative)):
-        raise ValueError("cumulative error must remain finite")
+    # Accumulate in exact binary64 units (multiples of 2**-1074, as in
+    # _exact_rolling_means) and round only each returned prefix. A plain
+    # float64 cumsum rounds the running total at every step, so small
+    # errors beside a large total are lost permanently: 1e16 + 1 + 1
+    # stays 1e16 instead of reaching 1e16 + 2.
+    unit_exponent = 1074
+    total_units = 0
+    cumulative = np.empty(errors.size, dtype=np.float64)
+    for index, error in enumerate(errors):
+        numerator, denominator = float(error).as_integer_ratio()
+        total_units += numerator << (unit_exponent - (denominator.bit_length() - 1))
+        try:
+            cumulative[index] = total_units / (1 << unit_exponent)
+        except OverflowError:
+            raise ValueError("cumulative error must remain finite") from None
     return cumulative
 
 
