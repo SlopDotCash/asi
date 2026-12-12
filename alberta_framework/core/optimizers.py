@@ -19,6 +19,7 @@ from math import log, prod
 from typing import TYPE_CHECKING, Any, SupportsIndex, cast
 
 import chex
+import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
@@ -170,6 +171,60 @@ class Bounder(ABC):
         ...
 
 
+def _factored_obgd_scale(
+    values: tuple[Array, ...],
+    delta_bar: Array,
+    kappa: Array,
+    alpha: Array,
+    *,
+    dtype: np.dtype[Any],
+) -> tuple[Array, Array, Array]:
+    """Return the effective step size in parts, and the diagnostic bound.
+
+    Compute alpha / max(1, alpha * kappa * delta_bar * L1(values)).
+    Rescale by a power of two before summing so an overflowing L1 norm
+    never enters the quotient. Dividing by the largest value directly
+    could flush its reciprocal to zero.
+    """
+    # frexp can turn a weak float64 scalar into a strong float64 under
+    # enable_x64. Resolve promotion as in the direct branch before splitting.
+    values = tuple(jnp.asarray(value, dtype=dtype) for value in values)
+    delta_bar = jnp.asarray(delta_bar, dtype=dtype)
+    kappa = jnp.asarray(kappa, dtype=dtype)
+    alpha = jnp.asarray(alpha, dtype=dtype)
+    peak = jnp.zeros_like(alpha)
+    for value in values:
+        if value.size:
+            peak = jnp.maximum(peak, jnp.max(jnp.abs(value)))
+    _, peak_exp = jnp.frexp(peak)
+    # Keep the largest scaled value below four. Even at float32 max
+    # this only needs a normal power of two (2**-126).
+    shift = peak_exp - 2
+    scaled_total = jnp.zeros_like(alpha)
+    for value in values:
+        scaled_total = scaled_total + jnp.sum(jnp.ldexp(jnp.abs(value), -shift))
+
+    total_mant, total_exp = jnp.frexp(scaled_total)
+    kappa_mant, kappa_exp = jnp.frexp(kappa)
+    delta_mant, delta_exp = jnp.frexp(delta_bar)
+    denominator = kappa_mant * delta_mant * total_mant
+    exponent = kappa_exp + delta_exp + total_exp + shift
+    alpha_mant, alpha_exp = jnp.frexp(alpha)
+    bound = jnp.ldexp(alpha_mant * denominator, alpha_exp + exponent)
+
+    # An overflowing sum can still give M <= 1 when alpha and kappa are
+    # small. In that case the original step size is the upper limit.
+    mantissa = jnp.where(bound > 1.0, 1.0 / denominator, alpha_mant)
+    scale_exp = jnp.where(bound > 1.0, -exponent, alpha_exp)
+    return mantissa, scale_exp, bound
+
+
+def _apply_factored_scale(step: Array, mantissa: Array, exponent: Array) -> Array:
+    """Combine exponents before restoring the step, even if the scale is subnormal."""
+    step_mant, step_exp = jnp.frexp(jnp.asarray(step, dtype=mantissa.dtype))
+    return jnp.ldexp(step_mant * mantissa, step_exp + exponent)
+
+
 def _apply_obgd_bound(
     steps: tuple[Array, ...],
     error: Array,
@@ -191,10 +246,25 @@ def _apply_obgd_bound(
     bound = jnp.where(jnp.isfinite(direct_bound), direct_bound, rearranged_bound)
     scale = 1.0 / jnp.maximum(bound, 1.0)
     collapsed = scale == 0
-    return (
-        tuple(zero_if_collapsed_infinity(scale * step, step, collapsed) for step in steps),
-        scale,
-    )
+    recover = collapsed & jnp.isfinite(error_scalar) & jnp.isfinite(kappa_arr) & (kappa_arr > 0)
+    for step in steps:
+        recover = recover & jnp.all(jnp.isfinite(step))
+
+    def factored() -> tuple[tuple[Array, ...], Array]:
+        mantissa, exponent, _ = _factored_obgd_scale(
+            steps, delta_bar, kappa_arr, jnp.ones_like(scale), dtype=scale.dtype
+        )
+        bounded = tuple(_apply_factored_scale(step, mantissa, exponent) for step in steps)
+        return bounded, jnp.ldexp(mantissa, exponent)
+
+    def direct() -> tuple[tuple[Array, ...], Array]:
+        return (
+            tuple(zero_if_collapsed_infinity(scale * step, step, collapsed) for step in steps),
+            scale,
+        )
+
+    bounded_steps, effective_scale = jax.lax.cond(recover, factored, direct)
+    return bounded_steps, effective_scale
 
 
 class ObGDBounding(Bounder):
@@ -1900,9 +1970,8 @@ class ObGD(Optimizer[ObGDState]):
         # Effective step-size: alpha / max(M, 1)
         alpha_eff = alpha / jnp.maximum(dot_product, 1.0)
 
-        # Weight and bias deltas. An infinite bound collapses ``alpha_eff``
-        # to zero, so the resulting 0*inf is the bound's exact no-op. A NaN
-        # from any other source remains visible.
+        # Preserve the committed no-op when both the bound and a raw
+        # error-times-trace product overflow. Other NaNs remain visible.
         collapsed = alpha_eff == 0
         raw_weight_step = error_scalar * new_traces
         raw_bias_step = error_scalar * new_bias_trace
@@ -1951,6 +2020,35 @@ class ObGD(Optimizer[ObGDState]):
             jnp.isfinite(direct_bias_delta),
             direct_bias_delta,
             rearranged_bias_delta,
+        )
+
+        # Recover only when the bound overflowed and every raw step is
+        # finite. Keep the existing zero-kappa and reassociated arithmetic.
+        recover = (
+            jnp.isposinf(dot_product)
+            & jnp.isfinite(alpha)
+            & (alpha > 0)
+            & jnp.isfinite(kappa)
+            & (kappa > 0)
+            & jnp.isfinite(error_scalar)
+            & jnp.all(jnp.isfinite(raw_weight_step))
+            & jnp.isfinite(raw_bias_step)
+        )
+
+        def factored() -> tuple[Array, Array, Array, Array]:
+            mantissa, exponent, bound = _factored_obgd_scale(
+                (new_traces, new_bias_trace), delta_bar, kappa, alpha, dtype=alpha_eff.dtype
+            )
+            return (
+                _apply_factored_scale(raw_weight_step, mantissa, exponent),
+                _apply_factored_scale(raw_bias_step, mantissa, exponent),
+                jnp.ldexp(mantissa, exponent),
+                bound,
+            )
+
+        direct = (weight_delta, bias_delta, alpha_eff, dot_product)
+        weight_delta, bias_delta, alpha_eff, dot_product = jax.lax.cond(
+            recover, factored, lambda: direct
         )
 
         candidate_state = ObGDState(

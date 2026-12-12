@@ -409,6 +409,87 @@ def test_obgd_bounders_only_zero_actual_collapsed_infinities() -> None:
     chex.assert_trees_all_equal(dynamic, tuple(jnp.zeros_like(step) for step in steps))
 
 
+def test_obgd_bounders_keep_finite_huge_steps() -> None:
+    """A finite step survives overflow in the ObGD bound.
+
+    With steps of 1e38 the exact ObGD scale is ~1.67e-39, so the bounded
+    steps are ~1/6; the direct ``kappa * max(|error|, 1) * total`` product
+    overflows float32 and previously collapsed the scale to zero,
+    discarding the update. The scale itself is subnormal and flushes to
+    zero under FTZ, so check the bounded steps directly.
+    """
+    steps = (jnp.array([1e38, 1e38, 1e38], dtype=jnp.float32),)
+    params = (jnp.ones(3, dtype=jnp.float32),)
+    for bounder in (ObGDBounding(kappa=2.0), AdaptiveObGDBounding(kappa=2.0)):
+        bounded, _scale = jax.jit(bounder.bound)(
+            steps, jnp.array(1.0, dtype=jnp.float32), params
+        )
+        chex.assert_trees_all_close(
+            bounded[0],
+            jnp.full(3, 1.0 / 6.0, dtype=jnp.float32),
+            rtol=1e-5,
+            atol=1e-7,
+        )
+
+    # The L1 sum itself can also overflow. Ten steps
+    # of 1e38 sum to 1e39, past float32 max, so the true bounded steps are
+    # 1e38 / (2 * 1e39) = 0.05 each.
+    steps = (jnp.full((10,), 1e38, dtype=jnp.float32),)
+    params = (jnp.ones((10,), dtype=jnp.float32),)
+    for bounder in (ObGDBounding(kappa=2.0), AdaptiveObGDBounding(kappa=2.0)):
+        bounded, _scale = jax.jit(bounder.bound)(
+            steps, jnp.array(1.0, dtype=jnp.float32), params
+        )
+        chex.assert_trees_all_close(
+            bounded[0],
+            jnp.full((10,), 0.05, dtype=jnp.float32),
+            rtol=1e-5,
+            atol=1e-7,
+        )
+
+
+@pytest.mark.parametrize("explicit_x64", [False, True], ids=["weak", "explicit"])
+@pytest.mark.parametrize("magnitude", [1.0, 1e38], ids=["ordinary", "large"])
+def test_obgd_x64_keeps_direct_promotion(explicit_x64: bool, magnitude: float) -> None:
+    """Weak scalar errors preserve float32 steps while explicit float64 promotes them."""
+    with jax.enable_x64():
+        error = jnp.array(1.0, dtype=jnp.float64) if explicit_x64 else jnp.array(1.0)
+        assert error.dtype == jnp.float64
+        expected_dtype = jnp.float64 if explicit_x64 else jnp.float32
+        steps = (
+            jnp.full((1, 2), magnitude, dtype=jnp.float32),
+            jnp.full((1,), magnitude, dtype=jnp.float32),
+        )
+        params = tuple(jnp.ones_like(step) for step in steps)
+        for bounder in (ObGDBounding(kappa=2.0), AdaptiveObGDBounding(kappa=2.0)):
+            bounded, scale = jax.jit(bounder.bound)(steps, error, params)
+            assert scale.dtype == expected_dtype
+            for step in bounded:
+                assert step.dtype == expected_dtype
+                np.testing.assert_allclose(step, 1.0 / 6.0, rtol=1e-5)
+
+        optimizer = ObGD(step_size=1.0, kappa=2.0)
+        result = jax.jit(optimizer.update)(
+            optimizer.init(3), error, jnp.full((3,), magnitude, dtype=jnp.float32)
+        )
+        assert bool(result.update_applied)
+        assert result.weight_delta.dtype == result.bias_delta.dtype == expected_dtype
+        assert result.metrics["effective_step_size"].dtype == expected_dtype
+        assert result.metrics["bounding_factor"].dtype == expected_dtype
+        expected_delta = magnitude / (2.0 * (3.0 * magnitude + 1.0))
+        np.testing.assert_allclose(result.weight_delta, expected_delta, rtol=1e-5)
+
+
+def test_obgd_bound_restores_small_step_with_overflowing_total() -> None:
+    """A small coordinate survives when a small kappa offsets a large norm."""
+    steps = (jnp.array([2e38, -2e38], dtype=jnp.float32), jnp.array(0.01, dtype=jnp.float32))
+    bounded, scale = ObGDBounding(kappa=1e-30).bound(
+        steps, jnp.array(1.0), tuple(jnp.ones_like(step) for step in steps)
+    )
+    chex.assert_trees_all_close(scale, jnp.array(2.5e-9), rtol=1e-5, atol=0.0)
+    chex.assert_trees_all_close(bounded[1], jnp.array(2.5e-11), rtol=1e-5, atol=0.0)
+
+
 def test_upgd_obgd_bound_keeps_finite_huge_steps() -> None:
     """Finite steps whose L1 total overflows the bound must rescale, not vanish.
 
