@@ -1306,6 +1306,13 @@ def run_gauntlet_batched(
 
 def ema_smooth(values: Array, halflife: float = 50.0) -> Array:
     """Exponential-moving-average smoothing along the last axis."""
+    if (
+        type(halflife) not in (int, float)
+        or halflife <= 0
+        or halflife != halflife
+        or halflife == math.inf
+    ):
+        raise ValueError("halflife must be a finite positive number")
     decay = 0.5 ** (1.0 / halflife)
     time_major = jnp.moveaxis(values, -1, 0)
 
