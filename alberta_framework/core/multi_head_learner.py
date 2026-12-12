@@ -1276,8 +1276,54 @@ class MultiHeadMLPLearner:
 
         return jnp.array(predictions)
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
+        self,
+        state: MultiHeadMLPState,
+        observation: Array,
+        targets: Array,
+    ) -> MultiHeadMLPUpdateResult:
+        """Update multi-head MLP given observation and per-head targets.
+
+        Uses VJP with accumulated cotangents
+        for a single backward pass through the trunk. Error from each
+        active head is folded into the trunk gradient before trace
+        accumulation.
+
+        Args:
+            state: Current state
+            observation: Input feature vector
+            targets: Per-head targets, shape ``(n_heads,)``.
+                NaN = inactive head.
+
+        Returns:
+            MultiHeadMLPUpdateResult with updated state, predictions,
+            errors, and per-head metrics
+
+        Raises:
+            ValueError: If ``targets`` is not one value per head. A
+                broadcastable scalar or length-1 target would silently reuse
+                its single value for every head via JAX's clamped static
+                indexing, training and reporting a finite (non-NaN) error for
+                heads that were meant to be inactive.
+
+        The learner and configured normalizer form one clock transaction. A
+        validity, alignment, estimator-horizon, or uint64-capacity failure
+        prevents the nested update call and preserves every persistent JAX
+        learning/counter leaf. Host-only timing floats are legacy metadata and
+        are outside that bit-exact contract.
+        """
+        result = self._update_compiled(state, observation, targets)
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    birth_timestamp=state.birth_timestamp,
+                    uptime_s=state.uptime_s,
+                ),
+            )
+        return cast(MultiHeadMLPUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
         self,
         state: MultiHeadMLPState,
         observation: Array,
