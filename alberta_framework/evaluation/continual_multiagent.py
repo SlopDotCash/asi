@@ -996,7 +996,14 @@ def paired_bootstrap_mean_interval(
     preserves the common-random-number experimental design.
     """
 
-    values = np.asarray(paired_differences, dtype=np.float64)
+    if (
+        type(paired_differences) is not np.ndarray
+        or paired_differences.dtype != np.dtype(np.float64)
+    ):
+        raise TypeError(
+            "paired_differences must be an exact float64 ndarray"
+        )
+    values = paired_differences
     if values.ndim != 1 or values.size == 0:
         raise ValueError("paired_differences must be a non-empty vector")
     if not np.all(np.isfinite(values)):
