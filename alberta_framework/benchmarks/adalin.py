@@ -373,7 +373,17 @@ def _cross_entropy(
     parameters: AdaLinParameters, inputs: Array, labels: Array, enabled: bool
 ) -> Array:
     logits = _mlp_logits(parameters, inputs, enabled)
-    return -jnp.mean(jnp.take_along_axis(jax.nn.log_softmax(logits), labels[:, None], axis=1))
+    # Gather semantics would silently alias a negative label to the last
+    # class and drop a label at or past the class count from the gradient.
+    # Poison the loss instead so gradients are NaN and the SGD transaction
+    # rejects the whole update, matching non-finite inputs. Labels may be
+    # traced, so this gate is dynamic rather than a host check.
+    labels_valid = jnp.all((labels >= 0) & (labels < logits.shape[1]))
+    safe_labels = jnp.clip(labels, 0, logits.shape[1] - 1)
+    loss = -jnp.mean(
+        jnp.take_along_axis(jax.nn.log_softmax(logits), safe_labels[:, None], axis=1)
+    )
+    return loss * jnp.where(labels_valid, 1.0, jnp.nan)
 
 
 def adalin_gradients(
