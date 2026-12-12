@@ -1328,9 +1328,45 @@ def steps_to_criterion(sq_segment: Array, threshold: float) -> Array:
     Returns:
         Steps-to-criterion (capped at the segment length when never reached),
         scalar or ``(n_seeds,)``.
+
+    Raises:
+        ValueError: If ``threshold`` is not a finite, non-negative real
+            number, or ``sq_segment`` is not a rank-1 or rank-2 array with
+            a non-empty last axis.  A NaN or negative threshold can never be
+            met by an EMA of squared errors, so scoring it would silently
+            return the segment-length cap -- indistinguishable from a learner
+            that legitimately never reached criterion -- while an infinite
+            or boolean threshold is met at step 0.
     """
+    # Accept plain int/float plus NumPy/JAX real scalars (0-d, dtype kind
+    # float/int/uint); booleans, strings, None, and non-scalar arrays are
+    # not criteria.  No NumPy import is needed: array scalars expose
+    # ``ndim``/``dtype`` while plain numbers do not.
+    if type(threshold) in (int, float):
+        try:
+            threshold_value = float(threshold)
+        except OverflowError:
+            # A plain int beyond float64 range is not a representable
+            # finite criterion; fail closed like every other invalid
+            # threshold instead of leaking OverflowError.
+            raise ValueError(
+                "threshold must be a finite, non-negative real number"
+            ) from None
+    elif getattr(threshold, "ndim", None) == 0 and getattr(
+        getattr(threshold, "dtype", None), "kind", None
+    ) in ("f", "i", "u"):
+        threshold_value = float(threshold)  # type: ignore[arg-type]
+    else:
+        raise ValueError("threshold must be a finite, non-negative real number")
+    if not math.isfinite(threshold_value) or threshold_value < 0:
+        raise ValueError("threshold must be a finite, non-negative real number")
+    if sq_segment.ndim not in (1, 2) or sq_segment.shape[-1] == 0:
+        raise ValueError(
+            "sq_segment must have shape (seg_len,) or (n_seeds, seg_len) "
+            f"with seg_len >= 1, got shape {sq_segment.shape}"
+        )
     smoothed = ema_smooth(jnp.atleast_2d(sq_segment))
-    below = smoothed <= threshold
+    below = smoothed <= threshold_value
     seg_len = sq_segment.shape[-1]
     first = jnp.where(jnp.any(below, axis=-1), jnp.argmax(below, axis=-1), seg_len)
     return first if sq_segment.ndim > 1 else jnp.squeeze(first)
