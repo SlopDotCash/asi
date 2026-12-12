@@ -1246,6 +1246,23 @@ def test_step7_smoke_result_binds_component_configs_to_record_config() -> None:
         )
 
 
+def test_step7_smoke_result_copies_component_configs() -> None:
+    """Mutating the caller's dicts after construction must not rewrite the record."""
+    agent, model = make_step7_components(Step7DynaConfig())
+    control = agent.to_config()
+    world = model.to_config()
+    legal = _legal_step7_smoke_result(
+        control_config=control,
+        world_model_config=world,
+    )
+    control["config"]["use_bias"] = 1
+    world["mutated_after_construction"] = True
+    assert legal.control_config == agent.to_config()
+    assert legal.world_model_config == model.to_config()
+    assert legal.control_config is not control
+    assert legal.world_model_config is not world
+
+
 def test_zero_importance_ratio_does_not_multiply_overflowing_planning_delta() -> None:
     """Finite opposite endpoints can overflow their difference even when rho is zero."""
     from alberta_framework.core.average_reward import (

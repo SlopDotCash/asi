@@ -47,6 +47,7 @@ References:
 
 from __future__ import annotations
 
+import copy
 import math
 import time
 from dataclasses import asdict, dataclass, field
@@ -484,7 +485,9 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
                 raise ValueError(f"{name} floats must be finite")
         else:
             raise ValueError(f"{name} must contain only exact JSON identities")
-    return cast(dict[str, Any], value)
+    # Defensive copy: the frozen record must not alias the caller's dict,
+    # or later mutation of the input would rewrite the bound config.
+    return cast(dict[str, Any], copy.deepcopy(value))
 
 
 def _exact_json_matches(actual: object, expected: object) -> bool:
