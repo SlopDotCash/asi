@@ -88,6 +88,17 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 _HISTORICAL_CLI_SCHEMA = "alberta.historical_numpy_forager.cli.v1"
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def _configure_logging() -> None:
     if LOGGER.handlers:
         return
@@ -514,8 +525,10 @@ def historical_main(
 ) -> int:
     """Inspect historical provenance or validate artifacts without executing a run."""
     _configure_logging()
+    if prog is not None and type(prog) is not str:
+        _historical_parser().error("prog must be None or an exact string")
     parser = _historical_parser(prog=prog)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     payload: dict[str, Any] = {
         "schema_version": _HISTORICAL_CLI_SCHEMA,
         "command": args.historical_command,
@@ -605,7 +618,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the benchmark CLI."""
     _configure_logging()
     parser = _parser()
-    arguments = list(sys.argv[1:] if argv is None else argv)
+    checked_argv = _require_argv(parser, argv)
+    arguments = list(sys.argv[1:] if checked_argv is None else checked_argv)
     if arguments and arguments[0] == "historical":
         return historical_main(arguments[1:], prog=f"{parser.prog} historical")
     args = parser.parse_args(arguments)
