@@ -65,6 +65,7 @@ from alberta_framework.core.average_reward import (
     DifferentialSARSAAgent,
     DifferentialSARSAState,
     DifferentialSARSAUpdateResult,
+    _restore_differential_sarsa_result_host_clocks,
 )
 from alberta_framework.core.normalizers import _saturating_int32_counter_increment
 from alberta_framework.core.world_model import (
@@ -1376,7 +1377,9 @@ def step7_update(
     )
     return Step7DynaUpdateResult(
         state=new_state,
-        real_control_result=real_control_result,
+        real_control_result=_restore_differential_sarsa_result_host_clocks(
+            real_control_result, state.control_state
+        ),
         real_model_result=real_model_result,
         planning_td_errors=planning_td_errors,
         planning_rewards=planning_rewards,

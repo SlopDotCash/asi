@@ -42,6 +42,7 @@ from alberta_framework.core.average_reward import (
     DifferentialSARSAAgent,
     DifferentialSARSAState,
     DifferentialSARSAUpdateResult,
+    _restore_differential_sarsa_result_host_clocks,
 )
 from alberta_framework.core.behavior_model import (
     BehaviorModel,
@@ -715,7 +716,9 @@ def step9_update(
                 ),
             ),
         ),
-        real_control_result=result.real_control_result,
+        real_control_result=_restore_differential_sarsa_result_host_clocks(
+            result.real_control_result, state.control_state
+        ),
         real_model_result=result.real_model_result,
         dream_td_errors=result.dream_td_errors,
         dream_accepted=result.dream_accepted,
