@@ -16,7 +16,11 @@ from alberta_framework.steps.step2 import (
 )
 from alberta_framework.steps.step4 import Step4SARSAConfig, Step4SmokeResult
 from alberta_framework.steps.step5 import Step5AverageRewardTDConfig, Step5SmokeResult
-from alberta_framework.steps.step6 import Step6DifferentialSARSAConfig, Step6SmokeResult
+from alberta_framework.steps.step6 import (
+    Step6DifferentialSARSAConfig,
+    Step6SmokeResult,
+    make_step6_differential_sarsa_agent,
+)
 from alberta_framework.steps.step7 import Step7DynaConfig, Step7SmokeResult
 from alberta_framework.steps.step8 import Step8SmokeResult, Step8WorldModelConfig
 from alberta_framework.steps.step9 import Step9DreamingConfig, Step9SmokeResult
@@ -64,7 +68,7 @@ def _records_and_shape_fields() -> tuple[tuple[object, tuple[str, ...]], ...]:
                 (8,),
                 (8,),
                 True,
-                {},
+                make_step6_differential_sarsa_agent().to_config(),
             ),
             ("q_values_shape", "td_errors_shape", "average_rewards_shape", "actions_shape"),
         ),
