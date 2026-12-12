@@ -1645,10 +1645,37 @@ class EMANormState:
     count: Array
 
 
+def _require_normalizer_scalar(
+    name: str,
+    value: float,
+    *,
+    minimum: float,
+    maximum: float | None = None,
+    exclusive_minimum: bool = False,
+    allow_inf: bool = False,
+) -> float:
+    """Validate one host normalizer scalar domain (scan closures pass floats)."""
+    bound = f"({minimum:g}, " if exclusive_minimum else f"[{minimum:g}, "
+    bound += f"{maximum:g}]" if maximum is not None else "inf)"
+    if type(value) not in (int, float) or math.isnan(value):
+        raise ValueError(f"{name} must lie in {bound}")
+    if math.isinf(value) and not (allow_inf and value > 0):
+        raise ValueError(f"{name} must lie in {bound}")
+    if value < minimum or (exclusive_minimum and value == minimum):
+        raise ValueError(f"{name} must lie in {bound}")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{name} must lie in {bound}")
+    return float(value)
+
+
 def ema_normalize(
     state: EMANormState, observation: Array, decay: float, epsilon: float
 ) -> tuple[Array, EMANormState]:
     """Scan-friendly EMA with the core's zero-mean, unit-variance prior sample."""
+    decay = _require_normalizer_scalar("decay", decay, minimum=0.0, maximum=1.0)
+    epsilon = _require_normalizer_scalar(
+        "epsilon", epsilon, minimum=0.0, exclusive_minimum=True
+    )
     new_count = state.count + 1.0
     effective_decay = jnp.minimum(decay, 1.0 - 1.0 / (new_count + 1.0))
     delta = observation - state.mean
@@ -2276,6 +2303,22 @@ def shift_adaptive_normalize(
 
     Returns ``(normalized, new_state, new_fast_mean, shifted_mask)``.
     """
+    decay = _require_normalizer_scalar("decay", decay, minimum=0.0, maximum=1.0)
+    fast_decay = _require_normalizer_scalar(
+        "fast_decay", fast_decay, minimum=0.0, maximum=1.0
+    )
+    epsilon = _require_normalizer_scalar(
+        "epsilon", epsilon, minimum=0.0, exclusive_minimum=True
+    )
+    shift_k = _require_normalizer_scalar(
+        "shift_k", shift_k, minimum=0.0, allow_inf=True
+    )
+    shift_delta = _require_normalizer_scalar(
+        "shift_delta", shift_delta, minimum=0.0, allow_inf=True
+    )
+    shift_refractory = _require_normalizer_scalar(
+        "shift_refractory", shift_refractory, minimum=0.0, allow_inf=True
+    )
     effective_fast = jnp.minimum(fast_decay, 1.0 - 1.0 / (state.count + 2.0))
     new_fast = effective_fast * fast_mean + (1.0 - effective_fast) * observation
     threshold = shift_k * jnp.sqrt(state.var) + shift_delta
@@ -2321,6 +2364,22 @@ def warm_restart_normalize(
 
     Returns ``(normalized, new_state, new_fast_mean, triggered)``.
     """
+    decay = _require_normalizer_scalar("decay", decay, minimum=0.0, maximum=1.0)
+    fast_decay = _require_normalizer_scalar(
+        "fast_decay", fast_decay, minimum=0.0, maximum=1.0
+    )
+    epsilon = _require_normalizer_scalar(
+        "epsilon", epsilon, minimum=0.0, exclusive_minimum=True
+    )
+    warm_threshold = _require_normalizer_scalar(
+        "warm_threshold", warm_threshold, minimum=0.0, allow_inf=True
+    )
+    warm_pad = _require_normalizer_scalar(
+        "warm_pad", warm_pad, minimum=0.0, allow_inf=True
+    )
+    warm_refractory = _require_normalizer_scalar(
+        "warm_refractory", warm_refractory, minimum=0.0, allow_inf=True
+    )
     effective_fast = jnp.minimum(fast_decay, 1.0 - 1.0 / (state.count + 2.0))
     new_fast = effective_fast * fast_mean + (1.0 - effective_fast) * observation
     score = jnp.mean(jnp.abs(new_fast - state.mean) / (jnp.sqrt(state.var) + warm_pad))
