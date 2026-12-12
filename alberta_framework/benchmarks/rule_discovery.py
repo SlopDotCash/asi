@@ -933,8 +933,58 @@ def penalized_fitness(accuracy: np.ndarray, genomes: np.ndarray | Array) -> np.n
     return result
 
 
+def _require_search_key(key: Array) -> Array:
+    """Require a scalar typed Threefry key, not a legacy raw uint32 array."""
+    if not issubclass(type(key), (Array, jax.core.Tracer)):
+        raise ValueError("key must be a scalar typed Threefry JAX key")
+    try:
+        words = jr.key_data(key)
+        implementation = str(jr.key_impl(key))
+    except (TypeError, ValueError) as error:
+        raise ValueError("key must be a scalar typed Threefry JAX key") from error
+    if (
+        key.shape != ()
+        or words.shape != (2,)
+        or words.dtype != jnp.dtype(jnp.uint32)
+        or implementation != "threefry2x32"
+    ):
+        raise ValueError("key must be a scalar typed Threefry JAX key")
+    return key
+
+
+def _require_genome(genome: Array, *, name: str = "genome") -> Array:
+    """Require one finite raw genome vector with genes in ``[0, 1]``."""
+    if type(genome) is not np.ndarray and not issubclass(
+        type(genome), (Array, jax.core.Tracer)
+    ):
+        raise ValueError(f"{name} must be a NumPy or JAX genome array")
+    array = jnp.asarray(genome)
+    if array.shape != (GENOME_SIZE,) or not jnp.issubdtype(array.dtype, jnp.floating):
+        raise ValueError(
+            f"{name} must be a floating genome array of shape ({GENOME_SIZE},)"
+        )
+    if not isinstance(array, jax.core.Tracer):
+        values = np.asarray(array, dtype=np.float64)
+        if not np.all(np.isfinite(values)) or np.any((values < 0.0) | (values > 1.0)):
+            raise ValueError(f"{name} must contain only finite genes in [0, 1]")
+    return array
+
+
+def _require_mutation_scalar(name: str, value: float, *, maximum: float | None) -> float:
+    if (
+        type(value) not in (int, float)
+        or not math.isfinite(value)
+        or value < 0.0
+        or (maximum is not None and value > maximum)
+    ):
+        domain = f"[0, {maximum:g}]" if maximum is not None else "the nonnegative reals"
+        raise ValueError(f"{name} must lie in {domain}")
+    return float(value)
+
+
 def random_genomes(key: Array, n: int) -> Array:
     """Uniform random genomes (flags ~ Bernoulli(0.5) via thresholding)."""
+    key = _require_search_key(key)
     n = _require_search_int("n_random", n, minimum=0)
     _require_search_work_unit(n_random=n)
     return jr.uniform(key, (n, GENOME_SIZE), jnp.float32, 0.0, 1.0)
@@ -948,6 +998,12 @@ def mutate(
     sigma: float = 0.15,
 ) -> Array:
     """Flip flags with probability ``flag_flip_prob``; jitter continuous genes."""
+    key = _require_search_key(key)
+    genome = _require_genome(genome)
+    flag_flip_prob = _require_mutation_scalar(
+        "flag_flip_prob", flag_flip_prob, maximum=1.0
+    )
+    sigma = _require_mutation_scalar("sigma", sigma, maximum=None)
     key_flip, key_noise = jr.split(key)
     flags = (genome[:_N_FLAGS] > 0.5).astype(jnp.float32)
     flips = jr.bernoulli(key_flip, flag_flip_prob, (_N_FLAGS,))
@@ -960,6 +1016,9 @@ def mutate(
 
 def crossover(key: Array, first: Array, second: Array) -> Array:
     """Uniform crossover: each gene from one parent."""
+    key = _require_search_key(key)
+    first = _require_genome(first, name="first parent genome")
+    second = _require_genome(second, name="second parent genome")
     mask = jr.bernoulli(key, 0.5, (GENOME_SIZE,))
     return jnp.where(mask, first, second)
 
@@ -1251,6 +1310,7 @@ def tune_champion_baseline(
     Returns ``(best_genome, best_accuracy, evaluated)`` where ``evaluated``
     holds every (genome, accuracy) pair for the archive.
     """
+    key = _require_search_key(key)
     n_random = _require_search_int("n_random", n_random, minimum=0)
     generations = _require_search_int("generations", generations, minimum=0)
     children = _require_search_int("children", children, minimum=1)
