@@ -223,6 +223,11 @@ class Step6SmokeResult:
                 require_step_shape(name, getattr(self, name), steps=self.steps),
             )
         object.__setattr__(self, "finite", _require_bool("finite", self.finite))
+        if self.q_values_shape != (self.steps, self.config.n_actions):
+            raise ValueError("q_values_shape must be exactly (steps, n_actions)")
+        for name in ("td_errors_shape", "average_rewards_shape", "actions_shape"):
+            if getattr(self, name) != (self.steps,):
+                raise ValueError(f"{name} must be exactly (steps,)")
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation."""
