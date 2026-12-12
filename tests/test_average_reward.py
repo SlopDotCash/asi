@@ -1983,3 +1983,13 @@ def test_differential_sarsa_epsilon_decay_keeps_float32_state_under_x64() -> Non
     # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
     np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
     np.testing.assert_array_equal(actual.step_count, expected.step_count)
+
+
+def test_average_reward_horde_ac_rejects_wrong_type_config() -> None:
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(
+            TypeError, match="config must be an AverageRewardHordeActorCriticConfig"
+        ):
+            AverageRewardHordeActorCriticAgent(bad)  # type: ignore[arg-type]
+    config = AverageRewardHordeActorCriticConfig(n_actions=2, hidden_sizes=(4,))
+    assert AverageRewardHordeActorCriticAgent(config).config is config
