@@ -227,3 +227,45 @@ def test_from_dict_rejects_hostile_mapping_and_keys() -> None:
         Step4SARSAConfig.from_dict(cast(Any, bad_keys))
 
 
+
+@pytest.mark.parametrize(
+    "field",
+    ["gamma", "lamda", "epsilon_start", "epsilon_end", "sparsity"],
+)
+def test_rejects_interior_probability_that_narrows_to_float32_one(field: str) -> None:
+    # Exact value is below 1, but canonical float32 storage collapsed it to
+    # 1.0, which downstream validators cannot tell from a deliberate endpoint.
+    with pytest.raises(ValueError, match="must not narrow to"):
+        Step4SARSAConfig(**{field: Fraction(999_999_999, 1_000_000_000)})  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="must not narrow to"):
+        Step4SARSAConfig(**{field: 0.999999999})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("field", ["epsilon_start", "epsilon_end", "sparsity"])
+def test_rejects_positive_probability_that_narrows_to_float32_zero(field: str) -> None:
+    with pytest.raises(ValueError, match="must not narrow to"):
+        Step4SARSAConfig(**{field: Fraction(1, 10**50)})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("field", ["step_size", "meta_step_size"])
+def test_rejects_positive_step_size_that_narrows_to_float32_zero(field: str) -> None:
+    with pytest.raises(ValueError, match="must not narrow to float32 zero"):
+        Step4SARSAConfig(**{field: Fraction(1, 10**50)})  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="must not narrow to float32 zero"):
+        Step4SARSAConfig(**{field: 1e-50})  # type: ignore[arg-type]
+
+
+def test_exact_endpoints_and_zero_step_size_still_pass() -> None:
+    cfg = Step4SARSAConfig(
+        gamma=1.0,
+        lamda=0.0,
+        epsilon_start=1.0,
+        epsilon_end=0.0,
+        sparsity=1.0,
+        step_size=0.0,
+        meta_step_size=0.0,
+    )
+    assert cfg.gamma == 1.0
+    assert cfg.epsilon_start == 1.0
+    assert cfg.sparsity == 1.0
+    assert cfg.step_size == 0.0
