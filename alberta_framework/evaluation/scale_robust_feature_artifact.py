@@ -1607,7 +1607,8 @@ _MAX_JSON_NESTING_DEPTH = 64
 
 def load_evidence_artifact(path: Path) -> dict[str, object]:
     """Load strict JSON, rejecting duplicate keys, NaN/Infinity, and deep nests."""
-
+    if type(path) is not type(Path()):
+        raise ValueError("path must be an exact Path")
     text = path.read_text(encoding="utf-8")
     try:
         require_json_text_nesting(
