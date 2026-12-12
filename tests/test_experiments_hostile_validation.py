@@ -196,3 +196,16 @@ def test_single_run_result_validates_nested_sufficient_statistics() -> None:
     run = _legal_run(metrics_history=source)
     source[0]["loss"] = 9
     assert run.metrics_history == [{"loss": 1.0}]
+
+
+def test_single_run_result_rejects_huge_int_metric_as_value_error() -> None:
+    """A metric int beyond float64 range is a validation failure.
+
+    ``float(10**400)`` raises ``OverflowError``; the constructor contract
+    for a non-finite/unrepresentable metric is ``ValueError``, matching the
+    boolean and non-finite metric rejections above.
+    """
+    with pytest.raises(ValueError, match="finite builtin number"):
+        _legal_run(metrics_history=[{"loss": 10**400}])
+    with pytest.raises(ValueError, match="finite builtin number"):
+        _legal_run(metrics_history=[{"loss": -(10**400)}])
