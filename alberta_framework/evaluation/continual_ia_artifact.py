@@ -416,6 +416,8 @@ def _operational_payload(report: ContinualIAReport) -> dict[str, object]:
 
 
 def canonical_content_bytes(content: Mapping[str, object]) -> bytes:
+    if type(content) is not dict:
+        raise TypeError("content must be an exact dictionary")
     return json.dumps(
         content,
         sort_keys=True,
@@ -460,6 +462,8 @@ def build_ia_consumed_seed_replay(
 
 
 def ia_artifact_json(artifact: Mapping[str, object]) -> str:
+    if type(artifact) is not dict:
+        raise TypeError("artifact must be an exact dictionary")
     return (
         json.dumps(
             artifact,
@@ -1192,8 +1196,14 @@ def _validate_ia_evidence_artifact(
             or any(character not in "0123456789abcdef" for character in recorded)
         ):
             errors.append("content_digest.sha256 must be lowercase hexadecimal")
-        elif content is not None and recorded != scientific_content_sha256(content):
-            errors.append("content_digest.sha256 does not match content")
+        elif content is not None:
+            try:
+                expected_digest = scientific_content_sha256(content)
+            except (TypeError, ValueError) as error:
+                errors.append(f"content is not canonical JSON: {error}")
+            else:
+                if recorded != expected_digest:
+                    errors.append("content_digest.sha256 does not match content")
         if (
             not is_replay
             and isinstance(recorded, str)
