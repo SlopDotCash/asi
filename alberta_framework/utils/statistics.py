@@ -341,6 +341,61 @@ def _common_binary_scaled(
     return np.ldexp(a, -exponent), np.ldexp(b, -exponent)
 
 
+def _exact_sample_values(
+    values: NDArray[np.float64], *, name: str
+) -> list[Fraction]:
+    """Return exact sample values without rounding counters into floats."""
+    if values.dtype.kind in "iu":
+        return [Fraction(int(value)) for value in values]
+    _finite_float64_values(values, name=name)
+    return [Fraction(*value.as_integer_ratio()) for value in values]
+
+
+def _mixed_integer_float_scaled(
+    a: NDArray[np.float64],
+    b: NDArray[np.float64],
+    *,
+    paired: bool,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Shift and power-of-two scale mixed integer/float samples exactly.
+
+    Converting a large integer counter to float64 first can round it into a
+    false tie with the floating sample (or erase the whole group spread).
+    The t statistics and Cohen's d are invariant under the common shift and
+    positive scale applied here, so deriving them from the exact values
+    preserves small differences at large offsets. Paired samples reduce to
+    their exact differences against zero, matching the integer-only path.
+    """
+    exact_a = _exact_sample_values(a, name="values_a")
+    exact_b = _exact_sample_values(b, name="values_b")
+    if paired:
+        shifted_a = [left - right for left, right in zip(exact_a, exact_b, strict=True)]
+        shifted_b = [Fraction(0)] * len(exact_b)
+    else:
+        # Anchor on a constant group when there is one: leaving it at a
+        # nonzero constant makes SciPy report catastrophic cancellation for
+        # a comparison whose small-value control is perfectly conditioned.
+        anchor = exact_b[0] if len(set(exact_b)) == 1 else exact_a[0]
+        shifted_a = [value - anchor for value in exact_a]
+        shifted_b = [value - anchor for value in exact_b]
+    largest = max((abs(value) for value in shifted_a + shifted_b), default=Fraction(0))
+    if largest == 0:
+        return np.zeros(len(exact_a)), np.zeros(len(exact_b))
+    exponent = largest.numerator.bit_length() - largest.denominator.bit_length()
+    scale = Fraction(1, 1 << exponent) if exponent >= 0 else Fraction(1 << -exponent)
+    return (
+        np.asarray([float(value * scale) for value in shifted_a], dtype=np.float64),
+        np.asarray([float(value * scale) for value in shifted_b], dtype=np.float64),
+    )
+
+
+def _is_mixed_integer_float(
+    a: NDArray[np.float64], b: NDArray[np.float64]
+) -> bool:
+    kinds = {a.dtype.kind, b.dtype.kind}
+    return kinds <= {"i", "u", "f"} and "f" in kinds and bool(kinds & {"i", "u"})
+
+
 def _require_finite_statistics(values: NDArray[np.float64], *, name: str) -> None:
     if not np.isfinite(values).all():
         raise ValueError(f"{name} cannot be represented as finite float64 statistics")
@@ -639,6 +694,9 @@ def cohens_d(
             )
         return integer_mean_difference / integer_pooled_std
 
+    if _is_mixed_integer_float(a, b):
+        a, b = _mixed_integer_float_scaled(a, b, paired=False)
+
     a = _finite_float64_values(a, name="values_a")
     b = _finite_float64_values(b, name="values_b")
     lower = min(float(np.min(a)), float(np.min(b)))
@@ -777,6 +835,8 @@ def ttest_comparison(
                 )
                 exact_pair_summary = (float(exact_mean), float(np.std(centered, ddof=1)))
             b = np.zeros_like(a)
+        elif _is_mixed_integer_float(a, b):
+            a, b = _mixed_integer_float_scaled(a, b, paired=True)
         else:
             # Promote before float subtraction and squared deviations so finite
             # float32 measurements use the available float64 inference range.
@@ -846,6 +906,8 @@ def ttest_comparison(
                     pooled_df,
                 )
             a, b = float_a, float_b
+        elif _is_mixed_integer_float(a, b):
+            a, b = _mixed_integer_float_scaled(a, b, paired=False)
         else:
             # Independent inference squares deviations too; keep it in the same
             # float64 measurement domain instead of overflowing finite float32 data.
