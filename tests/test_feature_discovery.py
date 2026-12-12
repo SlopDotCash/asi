@@ -3552,6 +3552,10 @@ class TestFeatureDiscoveryStreamsValidation:
             ({"n_contexts": 0}, "n_contexts"),
             ({"context_length": 0}, "context_length"),
             ({"active_latents_per_context": 0}, "active_latents_per_context"),
+            (
+                {"n_latents": 4, "active_latents_per_context": 5},
+                "active_latents_per_context",
+            ),
             ({"feature_std": 0.0}, "feature_std"),
             ({"feature_std": -1.0}, "feature_std"),
             ({"latent_scale": 0.0}, "latent_scale"),
