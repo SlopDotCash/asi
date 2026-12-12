@@ -39,6 +39,17 @@ def _emit_error(error: OSError) -> None:
     sys.stderr.write(f"error: {error}\n")
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -61,7 +72,8 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Validate registered artifacts without running scientific protocols."""
 
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(_require_argv(parser, argv))
     output_path: Path | None = None
     if args.output is not None:
         try:
