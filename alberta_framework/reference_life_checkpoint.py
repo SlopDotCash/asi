@@ -2051,6 +2051,16 @@ def _restore_owned_bundle(root: Path) -> tuple[ReferenceLifeRunner, ReferenceLif
     return runner, state
 
 
+
+def _require_exact_checkpoint_path(value: object, *, name: str) -> Path:
+    """Reject hostile path identities like the core checkpoint loader."""
+    if type(value) is str:
+        return Path(value).absolute()
+    if isinstance(value, Path) and type(value).__module__.startswith("pathlib"):
+        return Path(value).absolute()
+    raise ValueError(f"{name} must be an exact str or Path")
+
+
 def save_reference_life_checkpoint(
     runner: ReferenceLifeRunner,
     state: ReferenceLifeState,
@@ -2060,9 +2070,11 @@ def save_reference_life_checkpoint(
 
     if fcntl is None:
         raise OSError("reference-life checkpoint publication requires POSIX fcntl support")
-    if not isinstance(runner, ReferenceLifeRunner):
-        raise TypeError("runner must be a ReferenceLifeRunner")
-    parent_path = Path(parent).absolute()
+    if type(runner) is not ReferenceLifeRunner:
+        raise TypeError("runner must be an exact ReferenceLifeRunner")
+    parent_path = _require_exact_checkpoint_path(parent, name="checkpoint parent path")
+    if type(state) is not ReferenceLifeState:
+        raise TypeError("state must be an exact ReferenceLifeState")
     markers = (_MANIFEST_NAME, _STATE_NAME, _PROTOTYPE_NAME, _COMMITTED_NAME)
 
     def reject_bundle_destination() -> None:
@@ -2202,7 +2214,9 @@ def load_reference_life_checkpoint(
 ) -> tuple[ReferenceLifeRunner, ReferenceLifeState]:
     """Validate and adopt one exact current-schema whole-life generation."""
 
-    snapshot = _snapshot_checkpoint(Path(path).absolute())
+    snapshot = _snapshot_checkpoint(
+        _require_exact_checkpoint_path(path, name="checkpoint path")
+    )
     try:
         return _restore_owned_bundle(snapshot)
     finally:
