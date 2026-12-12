@@ -762,6 +762,13 @@ def paired_bootstrap_mean_interval(
         16 * bootstrap_draw_count + 8 * resamples,
     )
 
+    # Rescale by an exact power of two before averaging: finite values near
+    # the float64 ceiling (e.g. [1e308, 1e308]) overflow np.mean to inf even
+    # though every resampled mean is representable. Power-of-two scaling is
+    # exact, so ordinary-scale results are unchanged bit for bit.
+    peak = float(np.max(np.abs(values)))
+    exponent = int(np.frexp(peak)[1]) if peak else 0
+    scaled = np.ldexp(values, -exponent)
     generator = np.random.default_rng(seed)
     indices = generator.integers(
         0,
@@ -769,11 +776,11 @@ def paired_bootstrap_mean_interval(
         size=(resamples, values.size),
         dtype=np.int64,
     )
-    means = np.mean(values[indices], axis=1)
+    means = np.mean(scaled[indices], axis=1)
     tail = (1.0 - confidence_level) / 2.0
-    lower, upper = np.quantile(means, (tail, 1.0 - tail))
+    lower, upper = np.ldexp(np.quantile(means, (tail, 1.0 - tail)), exponent)
     return PairedBootstrapInterval(
-        estimate=float(np.mean(values)),
+        estimate=float(np.ldexp(np.mean(scaled), exponent)),
         lower=float(lower),
         upper=float(upper),
         confidence_level=confidence_level,
