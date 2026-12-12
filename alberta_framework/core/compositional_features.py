@@ -1659,7 +1659,10 @@ class CompositionalFeatureLearner:
                 _validated_float32_scalar(f"operation_prior[{index}]", value, lower=0.0)
                 for index, value in enumerate(operation_prior)
             )
-            prior_total = float(np.sum(np.asarray(operation_prior, dtype=np.float32)))
+            # Sum in float64: equal float32-maximum weights have a perfectly
+            # representable normalized prior (0.5 each), but their float32
+            # total overflows to inf and was refused as non-positive mass.
+            prior_total = math.fsum(float(value) for value in operation_prior)
             if not math.isfinite(prior_total) or prior_total <= 0.0:
                 raise ValueError("operation_prior must have positive mass")
         if generator_resource_contexts < 1:
@@ -2216,6 +2219,9 @@ class CompositionalFeatureLearner:
             return jnp.where(op_ids == forced_op, 0.0, -jnp.inf)
         if self._operation_prior is not None:
             probs = jnp.asarray(self._operation_prior, dtype=jnp.float32)
+            # Scale by the largest weight before summing so huge equal
+            # weights normalize instead of dividing by an infinite total.
+            probs = probs / jnp.max(probs)
             probs = probs / jnp.sum(probs)
             return jnp.where(probs > 0.0, jnp.log(probs), -jnp.inf)
         if self._generation_strategy == GENERATION_RECURSIVE_PRODUCT:
