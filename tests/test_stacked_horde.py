@@ -1184,3 +1184,11 @@ def test_stacked_horde_cancelling_matvec_and_negative_float64_rho_array() -> Non
         neg_underflow_rho,
     )
     chex.assert_trees_all_equal(res_rho.head_updates_applied, jnp.asarray([False, True]))
+
+
+def test_stacked_linear_horde_rejects_wrong_type_config() -> None:
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(TypeError, match="config must be a StackedHordeConfig"):
+            StackedLinearHorde(bad)  # type: ignore[arg-type]
+    config = _simple_config()
+    assert StackedLinearHorde(config).config is config
