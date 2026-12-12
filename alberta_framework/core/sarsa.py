@@ -107,6 +107,17 @@ _ACTUAL_INT_TYPES = frozenset({int, *(np.dtype(code).type for code in "bBhHiIlLq
 _ACTUAL_FLOAT_TYPES = frozenset({float, *(np.dtype(code).type for code in ("e", "f", "d", "g"))})
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
+
+def _require_env(env: object) -> None:
+    """Fail closed on env objects without the Gymnasium reset/step surface."""
+    if not callable(getattr(env, "reset", None)) or not callable(getattr(env, "step", None)):
+        raise ValueError("env must provide callable reset and step")
+
 def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _INT32_MAX) -> int:
     if type(value) not in _ACTUAL_INT_TYPES:
         raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
@@ -1270,6 +1281,10 @@ def run_sarsa_episode(
     Returns:
         SARSAEpisodeResult with episode metrics
     """
+    _require_exact_identity("agent", agent, SARSAAgent)
+    _require_exact_identity("state", state, SARSAState)
+    _require_env(env)
+    max_steps = _require_int32("max_steps", max_steps, minimum=1)
     obs, _info = env.reset()
     obs = jnp.asarray(obs, dtype=jnp.float32).flatten()
 
@@ -1356,6 +1371,10 @@ def run_sarsa_continuing(
     Returns:
         SARSAContinuingResult with step-level metrics
     """
+    _require_exact_identity("agent", agent, SARSAAgent)
+    _require_exact_identity("state", state, SARSAState)
+    _require_env(env)
+    num_steps = _require_int32("num_steps", num_steps, minimum=1)
     obs, _info = env.reset()
     obs = jnp.asarray(obs, dtype=jnp.float32).flatten()
 
@@ -1502,6 +1521,8 @@ def run_sarsa_from_arrays(
             step arrays do not share its leading length or describe the same
             contiguous transitions consumed by the scan.
     """
+    _require_exact_identity("agent", agent, SARSAAgent)
+    _require_exact_identity("state", state, SARSAState)
     num_steps = _require_sarsa_sequence_length("observations", observations)
     _require_sarsa_matching_length("rewards", rewards, expected=num_steps)
     _require_sarsa_matching_length("terminated", terminated, expected=num_steps)
@@ -1577,6 +1598,8 @@ def run_sarsa_from_arrays_final_state(
             step arrays do not share its leading length or describe the same
             contiguous transitions consumed by the scan.
     """
+    _require_exact_identity("agent", agent, SARSAAgent)
+    _require_exact_identity("state", state, SARSAState)
     num_steps = _require_sarsa_sequence_length("observations", observations)
     _require_sarsa_matching_length("rewards", rewards, expected=num_steps)
     _require_sarsa_matching_length("terminated", terminated, expected=num_steps)
