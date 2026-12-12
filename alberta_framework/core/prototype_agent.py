@@ -8126,6 +8126,7 @@ def load_prototype_checkpoint(
     *,
     template_key: Array | None = None,
     trust_v1_started: bool = False,
+    template_state: PrototypeAgentState | None = None,
 ) -> tuple[PrototypeAgent, PrototypeAgentState]:
     """Restore a complete prototype and reject unknown/tampered metadata.
 
@@ -8138,7 +8139,17 @@ def load_prototype_checkpoint(
     action cache cannot be armed safely by inference. Pass
     ``trust_v1_started=True`` only when external provenance establishes that
     the stored OaK decision was already selected for dispatch.
+
+    ``template_state`` supplies the restore template instead of a fresh
+    ``agent.init`` tree. Callers whose live state is derived from ``init`` (for
+    example by pinning host-timed leaves to canonical dtypes) must pass their
+    own template so Orbax restores against the structure they actually save;
+    the template's key must still use the checkpoint's PRNG implementation.
+    It is mutually exclusive with ``template_key``.
     """
+
+    if template_state is not None and template_key is not None:
+        raise ValueError("template_key is unused when template_state is given")
 
     metadata = load_checkpoint_metadata(path)
     schema = metadata.get("schema")
@@ -8188,6 +8199,14 @@ def load_prototype_checkpoint(
             "prototype_feature_lifecycle is unsupported by legacy v1/v2 "
             "PrototypeAgent checkpoints"
         )
+    if (
+        template_state is not None
+        and checkpoint_prng_impl is not None
+        and _prototype_state_prng_impl(template_state) != checkpoint_prng_impl
+    ):
+        raise ValueError(
+            "template_state PRNG implementation does not match checkpoint metadata"
+        )
     if checkpoint_prng_impl is None:
         key = jr.key(0) if template_key is None else template_key
     elif template_key is None:
@@ -8198,7 +8217,7 @@ def load_prototype_checkpoint(
                 "template_key PRNG implementation does not match checkpoint metadata"
             )
         key = template_key
-    template = agent.init(key)
+    template = agent.init(key) if template_state is None else template_state
     if schema == PROTOTYPE_CHECKPOINT_SCHEMA:
         restored, restored_metadata = load_checkpoint(template, path)
         if restored_metadata != metadata:
