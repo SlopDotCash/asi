@@ -388,6 +388,8 @@ def _protocol_payload() -> dict[str, object]:
 def canonical_scientific_bytes(payload: Mapping[str, object]) -> bytes:
     """Return the canonical deterministic JSON representation."""
 
+    if type(payload) is not dict:
+        raise TypeError("payload must be an exact dictionary")
     return json.dumps(
         payload,
         sort_keys=True,
@@ -1567,6 +1569,8 @@ def build_evidence_artifact(
 def artifact_json(artifact: Mapping[str, object]) -> str:
     """Serialize an artifact as strict, human-readable JSON."""
 
+    if type(artifact) is not dict:
+        raise TypeError("artifact must be an exact dictionary")
     return (
         json.dumps(
             artifact,
