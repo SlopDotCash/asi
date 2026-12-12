@@ -60,6 +60,12 @@ _ACTUAL_REAL_TYPES = _ACTUAL_INT_TYPES | frozenset(
 _HORDE_SEQUENCE_MAX_STEPS = 10_000
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
+
 def _require_float32(
     name: str,
     value: object,
@@ -1231,6 +1237,8 @@ def run_horde_learning_loop(
             scan-length ceiling (``_HORDE_SEQUENCE_MAX_STEPS``), or the other
             step arrays do not share its leading length.
     """
+    _require_exact_identity("horde", horde, HordeLearner)
+    _require_exact_identity("state", state, MultiHeadMLPState)
     num_steps = _require_horde_sequence_length("observations", observations)
     _require_horde_matching_length("cumulants", cumulants, expected=num_steps)
     _require_horde_matching_length(
@@ -1292,6 +1300,8 @@ def run_mixed_horde_learning_loop(
             scan-length ceiling (``_HORDE_SEQUENCE_MAX_STEPS``), or the other
             step arrays do not share its leading length.
     """
+    _require_exact_identity("horde", horde, MixedHorde)
+    _require_exact_identity("state", state, MixedHordeState)
     num_steps = _require_horde_sequence_length("observations", observations)
     _require_horde_matching_length("cumulants", cumulants, expected=num_steps)
     _require_horde_matching_length(
@@ -1351,6 +1361,8 @@ def run_horde_learning_loop_final_state(
             scan-length ceiling (``_HORDE_SEQUENCE_MAX_STEPS``), or the other
             step arrays do not share its leading length.
     """
+    _require_exact_identity("horde", horde, HordeLearner)
+    _require_exact_identity("state", state, MultiHeadMLPState)
     num_steps = _require_horde_sequence_length("observations", observations)
     _require_horde_matching_length("cumulants", cumulants, expected=num_steps)
     _require_horde_matching_length(
@@ -1409,6 +1421,7 @@ def run_horde_learning_loop_batched(
     Returns:
         BatchedHordeResult with batched states, per-demon metrics, and TD errors
     """
+    _require_exact_identity("horde", horde, HordeLearner)
     feature_dim = observations.shape[1]
 
     def single_run(key: Array) -> tuple[MultiHeadMLPState, Array, Array, Array, Array]:
