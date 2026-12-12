@@ -501,3 +501,42 @@ def test_float32_overflow_is_invalid_not_laundered() -> None:
     )
     np.testing.assert_array_equal(finite_posterior, [0.5])
     assert not bool(finite_valid)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "temperature",
+        "likelihood_multiplier",
+        "kl_multiplier",
+        "alpha_max",
+        "gradient_scale",
+    ],
+)
+@pytest.mark.parametrize("value", [1e39, 1e-50])
+def test_positive_config_scalars_must_survive_float32(field: str, value: float) -> None:
+    """Host-finite positives that narrow to float32 inf/0 must fail closed.
+
+    Before this guard, e.g. ``likelihood_multiplier=1e-50`` was accepted and
+    the scaled gradient underflowed to exactly zero in the float32 kernel,
+    so the update transaction reported ``valid=True`` while silently
+    ignoring the loss gradient; ``temperature=1e39`` narrowed to infinity
+    and collapsed every Concrete weight to exactly zero.
+    """
+    with pytest.raises(ValueError, match=field):
+        _tiny_config(**{field: value})
+
+
+@pytest.mark.parametrize("value", [1e39, 1e-50])
+def test_positive_kernel_scalars_must_survive_float32(value: float) -> None:
+    with pytest.raises(ValueError, match="temperature"):
+        concrete_binary_weights(jnp.zeros(2), jax.random.key(1), temperature=value)
+    with pytest.raises(ValueError, match="likelihood_multiplier"):
+        bimu_update_transaction(
+            jnp.zeros(2),
+            jnp.ones(2),
+            jnp.zeros(2),
+            memory_window=10,
+            alpha_max=0.1,
+            likelihood_multiplier=value,
+        )
