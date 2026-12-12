@@ -331,6 +331,16 @@ class TestLearnedResourceManager:
         )
         assert math.isinf(bound)
 
+    def test_theorem_helpers_reject_huge_int_scalars_as_value_error(self) -> None:
+        with pytest.raises(ValueError, match="loss_bound must be finite"):
+            optimal_hedge_learning_rate(2, 1, loss_bound=10**400)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="learning_rate must be finite"):
+            finite_candidate_hedge_regret_bound(
+                2,
+                1,
+                learning_rate=10**400,  # type: ignore[arg-type]
+            )
+
 
 class TestGeneratorMetaResourceManager:
     """Behavioral checks for generator-internal meta-resource policies."""
