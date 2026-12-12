@@ -418,11 +418,19 @@ def test_spectral_matrix_sign_narrow_dtype_below_the_floor_is_orthogonal(
     dtype: jnp.dtype,
 ) -> None:
     tiny = (_floor_probe_matrix() * jnp.asarray(2.0**-20, dtype=jnp.float32)).astype(dtype)
-    sign, valid = spectral_matrix_sign_transaction(tiny, steps=5)
-    assert bool(valid)
-    assert sign.dtype == tiny.dtype
-    singular = np.linalg.svd(np.asarray(sign, dtype=np.float64), compute_uv=False)
-    np.testing.assert_allclose(singular, np.ones_like(singular), rtol=1e-2)
+    # The destroyed gate must see the same widened magnitudes the rescaling
+    # sees, so a narrow-dtype matrix the widening rescues is not condemned by
+    # a flushing reduction over the original dtype; check both paths, since
+    # the lowering may differ between them.
+    for transaction in (
+        spectral_matrix_sign_transaction,
+        jax.jit(spectral_matrix_sign_transaction),
+    ):
+        sign, valid = transaction(tiny)
+        assert bool(valid)
+        assert sign.dtype == tiny.dtype
+        singular = np.linalg.svd(np.asarray(sign, dtype=np.float64), compute_uv=False)
+        np.testing.assert_allclose(singular, np.ones_like(singular), rtol=1e-2)
 
 
 def test_geometry_runner_rejects_invalid_transactions(monkeypatch: pytest.MonkeyPatch) -> None:
