@@ -671,6 +671,8 @@ def write_evidence_artifact(
 ) -> dict[str, object]:
     """Build, validate, and exclusively create an evidence artifact."""
 
+    if type(path) is not type(Path()):
+        raise ValueError("path must be an exact Path")
     artifact = build_evidence_artifact(report)
     validation = validate_evidence_artifact(artifact)
     if not validation.valid:
