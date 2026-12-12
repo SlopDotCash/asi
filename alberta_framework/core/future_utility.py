@@ -634,15 +634,29 @@ def bias_correct_future_utility(
     mode = _require_exact_mode(mode)
     if jnp.shape(ages) != jnp.shape(utilities):
         raise ValueError("ages must match utilities exactly")
-    decay = _require_ema_decay_operand("utility_decay", utility_decay).astype(utilities.dtype)
+    decay_operand = _require_ema_decay_operand("utility_decay", utility_decay)
     if mode not in {"age", "uncertainty_age"}:
         return utilities
 
+    # Form the debias factor in at least float32. Casting a decay such as
+    # 0.9999 to float16/bfloat16 utilities rounds it to exactly 1.0, so
+    # ``1 - decay**age`` collapses to zero (and the 1e-30 floor underflows
+    # to zero in float16), publishing an infinite corrected utility even
+    # when the true value is representable in the narrow dtype.
+    compute_dtype = (
+        jnp.float32
+        if jnp.issubdtype(utilities.dtype, jnp.floating)
+        and jnp.dtype(utilities.dtype).itemsize < 4
+        else utilities.dtype
+    )
+    decay = decay_operand.astype(compute_dtype)
     age_count = jnp.maximum(ages.astype(jnp.float32), 0.0)
-    debias = 1.0 - jnp.power(decay, age_count)
+    debias = 1.0 - jnp.power(decay, age_count.astype(compute_dtype))
     safe_debias = jnp.maximum(
         debias,
-        jnp.asarray(1e-30, dtype=utilities.dtype),
+        jnp.asarray(1e-30, dtype=compute_dtype),
     )
-    corrected = utilities / safe_debias
+    corrected = (utilities.astype(compute_dtype) / safe_debias).astype(
+        utilities.dtype
+    )
     return jnp.where(age_count > 0.0, corrected, utilities)
