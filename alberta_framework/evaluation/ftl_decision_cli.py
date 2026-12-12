@@ -140,6 +140,20 @@ def main(
     """
 
     args = _parser().parse_args(argv)
+    if args.verify is not None and args.output is not None:
+        _emit(
+            {
+                "accepted": False,
+                "artifact": str(args.output),
+                "errors": [
+                    "--verify and --output cannot be combined; pass only "
+                    "--verify to validate an existing artifact or only "
+                    "--output to generate a new artifact"
+                ],
+                "valid": False,
+            }
+        )
+        return 2
     if args.verify is not None:
         return _verify(args.verify)
     if args.output is None:
