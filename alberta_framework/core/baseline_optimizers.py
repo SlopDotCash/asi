@@ -43,7 +43,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.optimizers import (
     Optimizer,
     OptimizerUpdate,
@@ -200,6 +203,22 @@ def _preflight_nadaline_resources(n: int) -> None:
         update_vectors=11,
         update_scalars=12,
     )
+
+
+def _require_ema_decay(value: object) -> float:
+    """Validate an EMA decay in [0, 1] without collapsing below-one to one.
+
+    Exact ``1.0`` is the documented frozen-EMA endpoint. A host value below
+    one that narrows to float32 ``1.0`` would silently become that endpoint
+    once persisted into state: the ``1 - decay`` increment is then zero, so
+    the second-moment EMA never leaves zero. Reject that narrowing instead.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "decay", value, lower=0.0, upper=1.0
+    )
+    if numerator < denominator and float(np.float32(stored)) == 1.0:
+        raise ValueError("decay must remain below 1 once narrowed to float32")
+    return stored
 
 
 def _skip_zero_scale(configured_scale: float, scale: Array, value: Array) -> Array:
@@ -1019,7 +1038,7 @@ class RMSprop(Optimizer[Any]):
                 ``decay`` in ``[0, 1]``).
         """
         self._step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        self._decay = validated_float32_scalar("decay", decay, lower=0.0, upper=1.0)
+        self._decay = _require_ema_decay(decay)
         self._eps = validated_float32_scalar("eps", eps, positive=True)
 
     def to_config(self) -> dict[str, Any]:
@@ -1297,7 +1316,7 @@ class NADALINE(Optimizer[Any]):
                 ``decay`` in ``[0, 1]``).
         """
         self._step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        self._decay = validated_float32_scalar("decay", decay, lower=0.0, upper=1.0)
+        self._decay = _require_ema_decay(decay)
         self._eps = validated_float32_scalar("eps", eps, positive=True)
 
     def to_config(self) -> dict[str, Any]:

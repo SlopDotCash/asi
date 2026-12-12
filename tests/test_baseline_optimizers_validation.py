@@ -106,3 +106,15 @@ def test_baseline_optimizer_ctors_canonicalize_numpy_floats(np_type: type) -> No
     )
     assert opt.to_config()["initial_step_size"] == pytest.approx(0.05)
     assert type(opt.to_config()["initial_step_size"]) is float
+
+
+@pytest.mark.parametrize("ctor", [RMSprop, NADALINE])
+def test_decay_below_one_must_not_narrow_to_a_frozen_ema(ctor: type) -> None:
+    # decay=1 is the documented frozen-EMA endpoint; a host value below 1
+    # that narrows to float32 1.0 would silently become that endpoint, so
+    # the second-moment EMA would never leave zero.
+    with pytest.raises(ValueError, match="decay must remain below 1"):
+        ctor(decay=1.0 - 1e-9)
+    assert ctor(decay=1.0).to_config()["decay"] == 1.0
+    largest_below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    assert ctor(decay=largest_below_one).to_config()["decay"] == largest_below_one
