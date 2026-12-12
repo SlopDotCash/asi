@@ -241,3 +241,29 @@ def test_hyperparameter_heatmap_scales_mean_for_large_finite_cells() -> None:
         assert colors == ["black", "black", "black", "white"]
     finally:
         plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("lower_is_better", "means"),
+    [(True, [1.0, 1.0, 2.0]), (False, [2.0, 2.0, 1.0])],
+)
+def test_final_performance_bars_mark_every_tied_best(
+    lower_is_better: bool, means: list[float]
+) -> None:
+    results = {
+        name: _make_aggregated(name, np.full((2, 4), mean, dtype=np.float64))
+        for name, mean in zip("abc", means, strict=True)
+    }
+    fig, ax = visualization.plot_final_performance_bars(
+        results, lower_is_better=lower_is_better, show_significance=False
+    )
+    try:
+        gold = (1.0, 0.8431372549019608, 0.0, 1.0)
+        assert [patch.get_edgecolor() for patch in ax.patches] == [
+            gold,
+            gold,
+            (0.0, 0.0, 0.0, 1.0),
+        ]
+        assert [patch.get_linewidth() for patch in ax.patches] == [2, 2, 0.5]
+    finally:
+        plt.close(fig)

@@ -336,14 +336,15 @@ def plot_final_performance_bars(
         x, means, yerr=stds, capsize=3, color=bar_colors, edgecolor="black", linewidth=0.5
     )
 
-    # Find best and mark it
-    if lower_is_better:
-        best_idx = int(np.argmin(means))
-    else:
-        best_idx = int(np.argmax(means))
+    # Find best and mark every method tied for it: argmin/argmax alone
+    # would crown only the first of equals and leave the rest unmarked.
+    best_mean = min(means) if lower_is_better else max(means)
+    best_indices = [i for i, mean in enumerate(means) if mean == best_mean]
+    best_idx = best_indices[0]
 
-    bars[best_idx].set_edgecolor("gold")
-    bars[best_idx].set_linewidth(2)
+    for i in best_indices:
+        bars[i].set_edgecolor("gold")
+        bars[i].set_linewidth(2)
 
     ax.set_xticks(x)
     ax.set_xticklabels(names, rotation=45, ha="right")
@@ -358,7 +359,7 @@ def plot_final_performance_bars(
         y_offset = max(y_span * 0.05, 1e-4)
 
         for i, name in enumerate(names):
-            if name == best_name:
+            if i in best_indices:
                 continue
 
             marker = _get_significance_marker_for_plot(name, best_name, significance_results)
