@@ -1048,6 +1048,46 @@ def test_update_rejects_nonfinite_transition_without_poisoning_state(
     assert bool(jnp.all(jnp.isfinite(good.state.weights)))
 
 
+def test_update_rejects_finite_transition_whose_delta_overflows() -> None:
+    """Finite opposite extremes overflow ``next - obs`` to inf in float32.
+
+    The inputs and source statistics are finite, so the old gate committed
+    inf cross statistics and non-finite solved weights, after which every
+    later update was rejected as a corrupt source state.
+    """
+    model = SparseFTLWorldModel(
+        SparseFTLWorldModelConfig(
+            observation_dim=1, action_dim=1, projection_dim=2, bins=3
+        )
+    )
+    state = model.init(jr.key(0))
+
+    result = model.update(
+        state,
+        jnp.array([-2.0e38], dtype=jnp.float32),
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([2.0e38], dtype=jnp.float32),
+    )
+
+    assert bool(result.update_applied) is False
+    assert int(result.state.step_count) == 0
+    chex.assert_trees_all_close(result.state.gram, state.gram)
+    chex.assert_trees_all_close(result.state.cross, state.cross)
+    chex.assert_trees_all_close(result.state.weights, state.weights)
+    assert bool(jnp.all(jnp.isfinite(result.state.cross)))
+    assert bool(jnp.all(jnp.isfinite(result.state.weights)))
+    assert float(result.squared_error) == 0.0
+
+    good = model.update(
+        result.state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([0.1], dtype=jnp.float32),
+    )
+    assert bool(good.update_applied) is True
+    assert bool(jnp.all(jnp.isfinite(good.state.weights)))
+
+
 def test_scan_skips_nonfinite_row_without_poisoning_later_steps() -> None:
     model = SparseFTLWorldModel(SparseFTLWorldModelConfig(observation_dim=2, action_dim=2))
     state = model.init(jr.key(0))
