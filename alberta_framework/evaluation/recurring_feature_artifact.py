@@ -368,6 +368,33 @@ def _seed_payloads(result: RecurringFeatureGateResult) -> list[dict[str, object]
     ]
 
 
+def _finite_median(values: Sequence[float]) -> float:
+    """Median of finite values without overflowing the middle pair.
+
+    ``np.median`` averages the two middle values for even counts, so a
+    finite pair near the float64 ceiling (e.g. ``[1e308, 1e308]`` held-out
+    NMSE across two seeds) overflowed to ``inf`` and the recomputed
+    aggregate then disagreed with the finite declared median.  Keep the
+    naive pair sum whenever it is finite (bit-identical to ``np.median``
+    for ordinary and mixed-magnitude inputs, whose small middle pair must
+    not be flushed by any global scale); only when that sum overflows --
+    which requires a same-sign huge pair -- halve each middle value first,
+    which is exact at that magnitude.
+    """
+
+    ordered = sorted(float(value) for value in values)
+    if not ordered:
+        raise ValueError("median requires at least one value")
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    lower, upper = ordered[middle - 1], ordered[middle]
+    total = lower + upper
+    if math.isfinite(total):
+        return total / 2.0
+    return lower / 2.0 + upper / 2.0
+
+
 def _variant_aggregate_payload(
     variant: RecurringFeatureVariantEvidence,
 ) -> dict[str, object]:
@@ -476,8 +503,8 @@ def _per_seed_recovery_medians(
     if not acquisitions or not recurrences:
         return None
     return (
-        float(np.median(np.asarray(acquisitions, dtype=np.float64))),
-        float(np.median(np.asarray(recurrences, dtype=np.float64))),
+        _finite_median(acquisitions),
+        _finite_median(recurrences),
     )
 
 
@@ -1261,7 +1288,7 @@ def _recomputed_aggregate(
         return None
 
     def variant_payload(name: str) -> dict[str, object]:
-        medians = {task: float(np.median(parsed_nmse[name][task])) for task in TASK_NAMES}
+        medians = {task: _finite_median(parsed_nmse[name][task]) for task in TASK_NAMES}
         acquisition: list[float] = []
         recurrence: list[float] = []
         for index, variant_record in enumerate(variants[name]):
@@ -1295,10 +1322,10 @@ def _recomputed_aggregate(
             "maximum_critical_task_median_nmse": max(medians[task] for task in CRITICAL_TASKS),
             "median_obsolete_heldout_nmse": medians["D"],
             "median_acquisition_recovery_steps": (
-                float(np.median(acquisition)) if acquisition else None
+                _finite_median(acquisition) if acquisition else None
             ),
             "median_recurrence_recovery_steps": (
-                float(np.median(recurrence)) if recurrence else None
+                _finite_median(recurrence) if recurrence else None
             ),
         }
 
@@ -1334,7 +1361,7 @@ def _recomputed_aggregate(
                     step for raw_step in raw_steps if (step := _finite_number(raw_step)) is not None
                 )
         if acquisitions and recurrences:
-            recovery_differences.append(float(np.median(acquisitions) - np.median(recurrences)))
+            recovery_differences.append(_finite_median(acquisitions) - _finite_median(recurrences))
     retention_differences = [
         left - right
         for left, right in zip(
