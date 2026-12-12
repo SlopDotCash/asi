@@ -837,7 +837,17 @@ def paired_bootstrap_mean_interval(
 ) -> dict[str, object]:
     """Deterministic paired percentile interval for a mean difference."""
 
-    values: NDArray[np.float64] = np.asarray(tuple(differences), dtype=np.float64)
+    if type(differences) not in (list, tuple) or any(
+        type(value) not in (int, float) for value in differences
+    ):
+        raise TypeError(
+            "differences must be an exact list or tuple of exact numbers"
+        )
+    try:
+        converted = [float(value) for value in differences]
+    except OverflowError:
+        raise ValueError("paired bootstrap values must all be finite") from None
+    values: NDArray[np.float64] = np.asarray(converted, dtype=np.float64)
     if values.ndim != 1 or values.size == 0:
         raise ValueError("paired bootstrap requires a non-empty vector")
     if not bool(np.all(np.isfinite(values))):
