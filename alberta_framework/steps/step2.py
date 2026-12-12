@@ -867,6 +867,106 @@ class Step2TemporalContextConfig:
         return cls(**cast(Any, config))
 
 
+def _require_closed_json_object(
+    name: str, value: object, *, max_nodes: int
+) -> dict[str, Any]:
+    """Require an acyclic tree of exact built-in JSON identities."""
+    if type(value) is not dict:
+        raise ValueError(f"{name} must be an actual dict")
+    active_containers: set[int] = set()
+    stack: list[tuple[bool, object]] = [(True, value)]
+    nodes = 0
+    while stack:
+        entering, item = stack.pop()
+        if not entering:
+            active_containers.remove(id(item))
+            continue
+        nodes += 1
+        if nodes > max_nodes:
+            raise ValueError(f"{name} exceeds the learner config node limit")
+        if type(item) is dict:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            mapping = cast(dict[object, object], item)
+            if any(type(key) is not str for key in mapping):
+                raise ValueError(f"{name} keys must be exact strings")
+            stack.append((False, item))
+            stack.extend((True, child) for child in mapping.values())
+        elif type(item) is list:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            stack.append((False, item))
+            stack.extend((True, child) for child in cast(list[object], item))
+        elif item is None or type(item) in (str, bool, int):
+            continue
+        elif type(item) is float:
+            if not math.isfinite(item):
+                raise ValueError(f"{name} floats must be finite")
+        else:
+            raise ValueError(f"{name} must contain only exact JSON identities")
+    return cast(dict[str, Any], value)
+
+
+def _exact_json_matches(actual: object, expected: object) -> bool:
+    """Compare exact JSON identities without bool/int or signed-zero aliases."""
+    stack: list[tuple[object, object]] = [(actual, expected)]
+    while stack:
+        left, right = stack.pop()
+        if type(left) is not type(right):
+            return False
+        if type(left) is dict:
+            left_mapping = cast(dict[str, object], left)
+            right_mapping = cast(dict[str, object], right)
+            if set(left_mapping) != set(right_mapping):
+                return False
+            stack.extend(
+                (left_mapping[key], right_mapping[key]) for key in right_mapping
+            )
+        elif type(left) is list:
+            left_list = cast(list[object], left)
+            right_list = cast(list[object], right)
+            if len(left_list) != len(right_list):
+                return False
+            stack.extend(zip(left_list, right_list, strict=True))
+        elif type(left) is float:
+            left_float = cast(float, left)
+            right_float = cast(float, right)
+            if left_float != right_float or math.copysign(
+                1.0, left_float
+            ) != math.copysign(1.0, right_float):
+                return False
+        elif left != right:
+            return False
+    return True
+
+
+def _validated_learner_config(
+    value: object,
+    expected: dict[str, Any],
+    *,
+    max_nodes: int,
+    projection: str,
+) -> dict[str, Any]:
+    """Bind the recorded learner identity to the record's own config.
+
+    The closed-JSON walk runs first so hostile leaves never reach an
+    equality hook; its node budget also stops a shared-subtree payload
+    from expanding exponentially before the projection comparison.  The
+    fresh projection is stored, so later mutation of the caller's dict
+    cannot rewrite the frozen record.
+    """
+    _require_closed_json_object("learner_config", value, max_nodes=max_nodes)
+    if not _exact_json_matches(value, expected):
+        raise ValueError(
+            f"learner_config must match the exact {projection} projection"
+        )
+    return expected
+
+
 @dataclass(frozen=True)
 class Step2SmokeResult:
     """Summary returned by :func:`run_step2_smoke`."""
@@ -880,6 +980,8 @@ class Step2SmokeResult:
     learner_config: dict[str, Any]
 
     def __post_init__(self) -> None:
+        if type(self.config) is not Step2KernelConfig:
+            raise ValueError("config must be an exact Step2KernelConfig")
         object.__setattr__(
             self, "steps", _require_int("steps", self.steps, minimum=1, maximum=_INT32_MAX)
         )
@@ -895,6 +997,19 @@ class Step2SmokeResult:
             _require_real("final_window_mse", self.final_window_mse),
         )
         object.__setattr__(self, "finite", _require_bool("finite", self.finite))
+        object.__setattr__(
+            self,
+            "learner_config",
+            _validated_learner_config(
+                self.learner_config,
+                make_step2_learner(self.config).to_config(),
+                # The UPGD projection is a fixed-size dict plus one list
+                # entry per hidden layer; size the walk budget to that
+                # worst legitimate projection.
+                max_nodes=512 + len(self.config.hidden_sizes),
+                projection="Step2KernelConfig",
+            ),
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation."""
@@ -918,6 +1033,8 @@ class Step2AssociativeSmokeResult:
     learner_config: dict[str, object]
 
     def __post_init__(self) -> None:
+        if type(self.config) is not Step2AssociativeConfig:
+            raise ValueError("config must be an exact Step2AssociativeConfig")
         object.__setattr__(
             self, "steps", _require_int("steps", self.steps, minimum=1, maximum=_INT32_MAX)
         )
@@ -938,6 +1055,17 @@ class Step2AssociativeSmokeResult:
             _require_real("final_window_nll", self.final_window_nll),
         )
         object.__setattr__(self, "finite", _require_bool("finite", self.finite))
+        object.__setattr__(
+            self,
+            "learner_config",
+            _validated_learner_config(
+                self.learner_config,
+                make_step2_associative_learner(self.config).to_config(),
+                # The associative projection is one fixed-size config dict.
+                max_nodes=128,
+                projection="Step2AssociativeConfig",
+            ),
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation."""
