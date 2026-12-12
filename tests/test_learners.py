@@ -945,6 +945,25 @@ class TestLifecycleTracking:
         result = learner.update(state, sample_observation, sample_target)
         assert result.state.birth_timestamp == original_ts
 
+    @pytest.mark.parametrize("obs_value", [0.25, float("nan")], ids=["accepted", "rejected"])
+    def test_mlp_update_preserves_host_clocks(self, obs_value: float) -> None:
+        """Single-step MLPLearner.update must retain Python-float clocks."""
+        learner = MLPLearner(hidden_sizes=(16,), sparsity=0.0)
+        birth = 1_700_000_000.125
+        uptime = float(2**24) + 0.25
+        state = learner.init(feature_dim=5, key=jr.key(42)).replace(
+            birth_timestamp=birth,
+            uptime_s=uptime,
+        )
+        obs = jnp.full((5,), obs_value, dtype=jnp.float32)
+        target = jnp.asarray(1.0, dtype=jnp.float32)
+
+        result = learner.update(state, obs, target)
+        assert type(result.state.birth_timestamp) is float
+        assert type(result.state.uptime_s) is float
+        assert result.state.birth_timestamp == birth
+        assert result.state.uptime_s == uptime
+
     def test_uptime_starts_at_zero(self):
         """uptime_s should be 0.0 after init."""
         learner = LinearLearner()
