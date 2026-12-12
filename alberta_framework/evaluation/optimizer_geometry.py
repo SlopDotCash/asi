@@ -126,13 +126,37 @@ def orthogonal_correction_transaction(update: Array, protected_basis: Array) -> 
     coordinates = basis @ vector
     projection = basis.T @ coordinates
     candidate = vector - projection
-    valid = (
-        jnp.all(jnp.isfinite(vector))
-        & jnp.all(jnp.isfinite(basis))
+    inputs_finite = jnp.all(jnp.isfinite(vector)) & jnp.all(jnp.isfinite(basis))
+    direct_valid = (
+        inputs_finite
         & jnp.all(jnp.isfinite(coordinates))
         & jnp.all(jnp.isfinite(projection))
         & jnp.all(jnp.isfinite(candidate))
     )
+    # A vector aligned with a protected direction can overflow the
+    # coordinate dot product even though its correction is representable:
+    # basis [[1/sqrt(2), 1/sqrt(2)]] and an update at float32 max in both
+    # entries form a coordinate of sqrt(2) * float32_max, outside
+    # float32, for a correction of (numerically) zero. Rescaling the update by an exact power of two
+    # keeps the scaled correction in range and rescales it back without
+    # rounding its direction. The direct result stays bit-exact whenever
+    # it is already finite, and an exact correction outside the dtype
+    # still overflows on rescale and stays invalid.
+    _, exponent = jnp.frexp(jnp.max(jnp.abs(vector)))
+    scaled_vector = jnp.ldexp(vector, -exponent)
+    scaled_coordinates = basis @ scaled_vector
+    scaled_projection = basis.T @ scaled_coordinates
+    scaled_candidate = scaled_vector - scaled_projection
+    recovered_candidate = jnp.ldexp(scaled_candidate, exponent)
+    recovered_valid = (
+        inputs_finite
+        & jnp.all(jnp.isfinite(scaled_coordinates))
+        & jnp.all(jnp.isfinite(scaled_projection))
+        & jnp.all(jnp.isfinite(scaled_candidate))
+        & jnp.all(jnp.isfinite(recovered_candidate))
+    )
+    valid = direct_valid | recovered_valid
+    candidate = jnp.where(direct_valid, candidate, recovered_candidate)
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
     return safe, valid
 
