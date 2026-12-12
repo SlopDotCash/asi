@@ -1278,6 +1278,12 @@ class TestPairwiseComparisons:
         with pytest.raises(ValueError, match="Unknown correction"):
             pairwise_comparisons(self._results(), correction="fdr")
 
+    @pytest.mark.parametrize("metric", ["typo", 123, ["squared_error"]])
+    def test_unknown_metric_raises_value_error(self, metric: object) -> None:
+        """An unknown metric is a ValueError naming it, not a bare KeyError/TypeError."""
+        with pytest.raises(ValueError, match="metric"):
+            pairwise_comparisons(self._results(), metric=metric)  # type: ignore[arg-type]
+
     @pytest.mark.parametrize("n_methods", [0, 1])
     def test_unknown_options_raise_with_nothing_to_compare(self, n_methods: int) -> None:
         results = {"only": _make_aggregated("only", 0.1, seed=4)} if n_methods else {}
