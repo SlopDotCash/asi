@@ -832,6 +832,9 @@ def _merge_rebound_stomp_option_slots(
 def measure_oak_state_nbytes(state: OaKState) -> int:
     """Measure all persistent JAX-array bytes in one concrete OaK state."""
 
+    if type(state) is not OaKState:
+        raise ValueError("state must be an exact OaKState")
+
     outer_state_nbytes = sum(
         int(value.size) * int(value.dtype.itemsize)
         for value in (
@@ -847,6 +850,9 @@ def measure_oak_state_nbytes(state: OaKState) -> int:
 
 def measure_oak_wrapper_state_nbytes(state: OaKState) -> int:
     """Measure only OaK-owned arrays, excluding the nested STOMP state."""
+
+    if type(state) is not OaKState:
+        raise ValueError("state must be an exact OaKState")
 
     return measure_oak_state_nbytes(state) - measure_stomp_state_nbytes(state.stomp_state)
 
