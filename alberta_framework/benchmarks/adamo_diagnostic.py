@@ -520,13 +520,24 @@ def _load_dataset(path: Path) -> tuple[np.ndarray, np.ndarray]:
         return np.array(archive["inputs"], copy=True), np.array(archive["labels"], copy=True)
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", action="store_true")
     parser.add_argument("--dataset", type=Path)
     parser.add_argument("--profile", choices=tuple(PROFILES), default="contract-smoke")
     parser.add_argument("--seed", type=int, default=FROZEN_DEVELOPMENT_SEEDS[0])
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     if args.catalog:
         if args.dataset is not None:
             parser.error("--catalog and --dataset are mutually exclusive")
