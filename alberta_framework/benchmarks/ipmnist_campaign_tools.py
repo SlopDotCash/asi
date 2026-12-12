@@ -71,7 +71,10 @@ def _safe_identifier(value: object, *, name: str) -> str:
 def _finite_scalar(value: object, *, name: str) -> float:
     if type(value) not in (int, float):
         raise ValueError(f"{name} must be a finite built-in number")
-    number = float(cast(int | float, value))
+    try:
+        number = float(cast(int | float, value))
+    except OverflowError as error:
+        raise ValueError(f"{name} must be a finite built-in number") from error
     if not math.isfinite(number):
         raise ValueError(f"{name} must be a finite built-in number")
     return number
@@ -94,13 +97,25 @@ def _frontier_arms(value: object, *, base: str) -> tuple[str, ...]:
 
 def across_seed_spread(values: Sequence[float] | np.ndarray[Any, Any]) -> float:
     """Return sample standard deviation, or zero below two observations."""
-    array = np.asarray(values, dtype=np.float64).ravel()
-    if not bool(np.all(np.isfinite(array))):
-        raise ValueError("values must be finite")
+    if type(values) is np.ndarray:
+        if values.ndim != 1 or values.dtype.kind not in "fiu":
+            raise ValueError("values must be a one-dimensional numeric sequence")
+        raw_values = values.tolist()
+    elif type(values) in (list, tuple):
+        raw_values = list(values)
+    else:
+        raise ValueError("values must be a one-dimensional numeric sequence")
+    checked = [_finite_scalar(value, name="values") for value in raw_values]
+    array = np.asarray(checked, dtype=np.float64)
     if array.size < 2:
         return 0.0
+    # Scale by an exact power of two so opposite float64 extremes keep a
+    # representable spread instead of overflowing the squared deviations.
+    peak = float(np.max(np.abs(array)))
+    exponent = math.frexp(peak)[1] if peak > 0.0 else 0
+    scaled = np.ldexp(array, -exponent)
     with np.errstate(over="ignore", invalid="ignore"):
-        spread = float(array.std(ddof=1))
+        spread = math.ldexp(float(scaled.std(ddof=1)), exponent)
     if not math.isfinite(spread):
         raise ValueError("across-seed spread must be finite")
     return spread
