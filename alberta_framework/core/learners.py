@@ -2242,6 +2242,8 @@ class TDLinearLearner:
             & jnp.all(jnp.isfinite(reward))
             & (jnp.all(jnp.isfinite(next_observation)) | (gamma_scalar == 0.0))
             & jnp.all(jnp.isfinite(gamma))
+            & (gamma_scalar >= 0.0)
+            & (gamma_scalar <= 1.0)
         )
         update_applied = (
             clock_has_capacity
