@@ -22,15 +22,32 @@ class _Bound(NamedTuple):
     display: str
     numerator: int
     denominator: int
+    # The bound's own binary32 rounding, as an exact ratio. ``None`` means the
+    # exact bound is finite but narrows to signed infinity, whose sign is
+    # ``narrowed_infinite_sign`` (+1/-1; 0 when the rounding is finite). The
+    # narrowed value must be compared against this rounding, not against the
+    # exact bound: comparing across domains rejects a value sitting exactly
+    # on an inclusive bound whenever its rounding crosses the exact bound,
+    # and admits a value that narrows onto the excluded end of a half-open
+    # interval whose bound is not itself binary32-exact.
+    narrowed_numerator: int | None
+    narrowed_denominator: int
+    narrowed_infinite_sign: int
 
 
 def _optional_bound(name: str, value: object) -> _Bound | None:
     if value is None:
         return None
     try:
-        numerator, denominator, _ = round_real_to_float32_with_ratio(value)
+        numerator, denominator, narrowed = round_real_to_float32_with_ratio(value)
     except Exception as error:
         raise ValueError(f"{name} must be None or a finite canonical real") from error
+    if math.isfinite(narrowed):
+        narrowed_numerator, narrowed_denominator = narrowed.as_integer_ratio()
+        narrowed_infinite_sign = 0
+    else:
+        narrowed_numerator, narrowed_denominator = None, 1
+        narrowed_infinite_sign = 1 if narrowed > 0 else -1
     try:
         display_number = float(cast(Any, value))
     except (OverflowError, TypeError, ValueError):
@@ -41,7 +58,14 @@ def _optional_bound(name: str, value: object) -> _Bound | None:
             if math.isfinite(display_number)
             else "<finite exact bound>"
         )
-    return _Bound(display, numerator, denominator)
+    return _Bound(
+        display,
+        numerator,
+        denominator,
+        narrowed_numerator,
+        narrowed_denominator,
+        narrowed_infinite_sign,
+    )
 
 
 def _compare_ratios(
@@ -53,6 +77,24 @@ def _compare_ratios(
     left = left_numerator * right_denominator
     right = right_numerator * left_denominator
     return (left > right) - (left < right)
+
+
+def _compare_narrowed_to_bound(
+    narrowed_numerator: int,
+    narrowed_denominator: int,
+    bound: _Bound,
+) -> int:
+    """Compare a finite binary32 value against a bound's binary32 rounding."""
+    if bound.narrowed_numerator is None:
+        # The bound narrows to signed infinity; every finite value lies on
+        # the opposite side of it.
+        return -bound.narrowed_infinite_sign
+    return _compare_ratios(
+        narrowed_numerator,
+        narrowed_denominator,
+        bound.narrowed_numerator,
+        bound.narrowed_denominator,
+    )
 
 
 def _validate_policy(
@@ -144,19 +186,17 @@ def validated_float32_scalar_with_ratio(
     def narrowed_in_domain() -> bool:
         if positive and narrowed_numerator <= 0:
             return False
-        if lower is not None and _compare_ratios(
+        if lower is not None and _compare_narrowed_to_bound(
             narrowed_numerator,
             narrowed_denominator,
-            lower.numerator,
-            lower.denominator,
+            lower,
         ) < 0:
             return False
         if upper is not None:
-            comparison = _compare_ratios(
+            comparison = _compare_narrowed_to_bound(
                 narrowed_numerator,
                 narrowed_denominator,
-                upper.numerator,
-                upper.denominator,
+                upper,
             )
             return comparison <= 0 if upper_inclusive else comparison < 0
         return True
