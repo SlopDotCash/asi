@@ -2749,3 +2749,34 @@ def test_all_nan_targets_freeze_upgd_state_and_metrics() -> None:
     assert bool(jnp.all(jnp.isfinite(result.predictions)))
     assert bool(jnp.all(jnp.isnan(result.errors)))
     np.testing.assert_array_equal(np.asarray(result.metrics), np.zeros(4, dtype=np.float32))
+
+
+def test_inactive_head_never_wins_softmax_below_the_old_sentinel() -> None:
+    learner = UPGDLearner(
+        n_heads=3,
+        hidden_sizes=(),
+        sparsity=0.0,
+        perturbation_sigma=0.0,
+        readout_mode="softmax_ce",
+        step_size=0.1,
+    )
+    state = learner.init(feature_dim=1, key=jr.key(0))
+    state = state.replace(  # type: ignore[attr-defined]
+        head_params=state.head_params.replace(  # type: ignore[attr-defined]
+            biases=tuple(
+                jnp.array([bias], dtype=jnp.float32)
+                for bias in (-2e30, -1.9e30, 0.0)
+            ),
+        ),
+    )
+
+    result = learner.update(
+        state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([0.0, 1.0, jnp.nan], dtype=jnp.float32),
+    )
+
+    # Head 1 is the only plausible active head; the inactive head 2 must
+    # not take the probability mass just because both active logits sit
+    # below the old -1e30 masking sentinel.
+    assert float(result.metrics[0]) < 1e-6
