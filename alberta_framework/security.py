@@ -260,6 +260,17 @@ _SECURITY_GYM_BENIGN_REWARDS = {
 }
 
 
+_SECURITY_REWARD_COMPONENTS = (
+    "threat_blocked",
+    "false_positive",
+    "service_disruption",
+    "alert_cost",
+    "latency_cost",
+    "compromise_cost",
+    "recovery",
+)
+
+
 @dataclasses.dataclass(frozen=True)
 class SecurityRewardWeights:
     """Linear reward weights for active-defense rollouts.
@@ -279,15 +290,7 @@ class SecurityRewardWeights:
     recovery: float = 0.5
 
     def __post_init__(self) -> None:
-        for name in (
-            "threat_blocked",
-            "false_positive",
-            "service_disruption",
-            "alert_cost",
-            "latency_cost",
-            "compromise_cost",
-            "recovery",
-        ):
+        for name in _SECURITY_REWARD_COMPONENTS:
             object.__setattr__(self, name, _require_finite_real(name, getattr(self, name)))
 
     def to_dict(self) -> dict[str, float]:
@@ -304,7 +307,11 @@ def security_reward(
     """Compute scalar reward from named security outcome components.
 
     Unknown component names are ignored so sibling environments can log richer
-    diagnostics while keeping the learning reward contract stable.
+    diagnostics while keeping the learning reward contract stable. A mapping
+    ``weights`` may name a subset of the known components (unnamed components
+    contribute nothing), but an unknown weight name is rejected: it would
+    otherwise resurrect an ignored diagnostic component into the reward, and
+    a typo'd name would silently zero the intended component.
     """
     component_map = _copy_mapping(components, name="security reward components")
     if weights is None:
@@ -313,6 +320,11 @@ def security_reward(
         weight_map = weights.to_dict()
     else:
         weight_map = _copy_mapping(weights, name="security reward weights")
+        unknown = sorted(set(weight_map) - set(_SECURITY_REWARD_COMPONENTS))
+        if unknown:
+            raise ValueError(
+                f"unknown security reward weight name(s): {', '.join(unknown)}"
+            )
     terms = []
     for name, raw_weight in weight_map.items():
         weight = _require_finite_real(f"security reward weight {name}", raw_weight)
