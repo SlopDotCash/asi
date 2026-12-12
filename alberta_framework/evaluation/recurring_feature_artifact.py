@@ -792,13 +792,46 @@ def _scientific_payload(result: RecurringFeatureGateResult) -> dict[str, object]
     }
 
 
+def _require_artifact_inputs(
+    result: RecurringFeatureGateResult,
+    *,
+    gate_wall_seconds: float,
+    generated_at: datetime | None,
+) -> None:
+    """Fail closed on hostile identities before any payload work."""
+    if type(result) is not RecurringFeatureGateResult:
+        raise ValueError("result must be an exact RecurringFeatureGateResult")
+    try:
+        wall_value = (
+            float(gate_wall_seconds) if type(gate_wall_seconds) in (int, float) else math.nan
+        )
+    except OverflowError:
+        wall_value = math.inf
+    if not (math.isfinite(wall_value) and wall_value >= 0.0):
+        raise ValueError("gate_wall_seconds must be finite and non-negative")
+    if generated_at is not None and (
+        type(generated_at) is not datetime
+        or generated_at.tzinfo is None
+        or generated_at.utcoffset() is None
+    ):
+        raise ValueError("generated_at must be an exact timezone-aware datetime")
+
+
 def _operational_payload(
     *,
     gate_wall_seconds: float,
     generated_at: datetime | None,
 ) -> dict[str, object]:
-    if not math.isfinite(gate_wall_seconds) or gate_wall_seconds < 0.0:
+    try:
+        wall_value = (
+            float(gate_wall_seconds) if type(gate_wall_seconds) in (int, float) else math.nan
+        )
+    except OverflowError:
+        wall_value = math.inf
+    if not (math.isfinite(wall_value) and wall_value >= 0.0):
         raise ValueError("gate_wall_seconds must be finite and non-negative")
+    if generated_at is not None and type(generated_at) is not datetime:
+        raise ValueError("generated_at must be an exact timezone-aware datetime")
     timestamp = datetime.now(UTC) if generated_at is None else generated_at
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError("generated_at must be timezone-aware")
@@ -824,7 +857,7 @@ def build_recurring_feature_artifact(
     generated_at: datetime | None = None,
 ) -> dict[str, object]:
     """Build a versioned artifact without trusting a cached pass flag."""
-
+    _require_artifact_inputs(result, gate_wall_seconds=gate_wall_seconds, generated_at=generated_at)
     scientific_payload = _scientific_payload(result)
     return {
         "schema_version": SCHEMA_VERSION,
@@ -1970,7 +2003,7 @@ def write_recurring_feature_artifact(
     generated_at: datetime | None = None,
 ) -> dict[str, object]:
     """Build, validate, and atomically create one artifact without overwriting."""
-
+    _require_artifact_inputs(result, gate_wall_seconds=gate_wall_seconds, generated_at=generated_at)
     artifact = build_recurring_feature_artifact(
         result,
         gate_wall_seconds=gate_wall_seconds,
