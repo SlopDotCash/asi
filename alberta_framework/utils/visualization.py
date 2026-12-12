@@ -49,6 +49,40 @@ def _require_exact_bool(name: str, value: object) -> bool:
     return value
 
 
+def _require_exact_str(name: str, value: object) -> str:
+    if type(value) is not str:
+        raise ValueError(f"{name} must be an exact string")
+    return value
+
+
+def _require_results(results: object) -> dict[str, "AggregatedResults"]:
+    """Validate the results container before any ``.items()``/lookup."""
+    from alberta_framework.utils.experiments import AggregatedResults
+
+    if type(results) is not dict:
+        raise ValueError(
+            "results must be an exact dictionary mapping config names "
+            "to AggregatedResults"
+        )
+    for name, agg in results.items():
+        _require_exact_str("name", name)
+        if not isinstance(agg, AggregatedResults):
+            raise TypeError(
+                f"AggregatedResults '{name}' must be an AggregatedResults"
+            )
+        if type(agg.metric_arrays) is not dict or type(agg.summary) is not dict:
+            raise ValueError(
+                f"AggregatedResults '{name}' metric_arrays and summary "
+                "must be exact dictionaries"
+            )
+    return cast("dict[str, AggregatedResults]", results)
+
+
+def _require_optional_dict(name: str, value: object) -> None:
+    if value is not None and type(value) is not dict:
+        raise ValueError(f"{name} must be an exact dictionary or None")
+
+
 def _require_finite_positive(name: str, value: object) -> float:
     if type(value) not in (int, float):
         raise ValueError(f"{name} must be a real number")
@@ -100,6 +134,7 @@ def set_publication_style(
         figure_height: Default figure height (auto if None)
         style: Matplotlib style to use
     """
+    _require_exact_str("style", style)
     font_size_value = _require_finite_positive("font_size", font_size)
     use_latex = _require_exact_bool("use_latex", use_latex)
     figure_width = _require_finite_positive("figure_width", figure_width)
@@ -182,6 +217,10 @@ def plot_learning_curves(
     Returns:
         Tuple of (figure, axes)
     """
+    results = _require_results(results)
+    _require_exact_str("metric", metric)
+    _require_optional_dict("colors", colors)
+    _require_optional_dict("labels", labels)
     show_ci = _require_exact_bool("show_ci", show_ci)
     log_scale = _require_exact_bool("log_scale", log_scale)
     window_size = require_scan_steps(
@@ -289,6 +328,10 @@ def plot_final_performance_bars(
     Returns:
         Tuple of (figure, axes)
     """
+    results = _require_results(results)
+    _require_exact_str("metric", metric)
+    _require_optional_dict("colors", colors)
+    _require_optional_dict("significance_results", significance_results)
     show_significance = _require_exact_bool("show_significance", show_significance)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
 
@@ -302,6 +345,18 @@ def plot_final_performance_bars(
         raise ValueError("plot_final_performance_bars requires at least one result")
     from alberta_framework.utils.statistics import common_final_window
 
+    for name in names:
+        agg = results[name]
+        if (
+            type(agg.metric_arrays) is not dict
+            or metric not in agg.metric_arrays
+            or type(agg.summary) is not dict
+            or metric not in agg.summary
+        ):
+            raise ValueError(
+                f"plot_final_performance_bars requires metric '{metric}' "
+                f"in result '{name}'"
+            )
     common_final_window(
         {name: int(results[name].metric_arrays[metric].shape[1]) for name in names},
         100,
@@ -403,6 +458,12 @@ def plot_hyperparameter_heatmap(
     Returns:
         Tuple of (figure, axes)
     """
+    results = _require_results(results)
+    _require_exact_str("metric", metric)
+    _require_exact_str("param1_name", param1_name)
+    _require_exact_str("param2_name", param2_name)
+    _require_exact_str("name_pattern", name_pattern)
+    _require_exact_str("cmap", cmap)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
     n1 = require_scan_steps(
         "param1_values length",
@@ -509,8 +570,14 @@ def plot_step_size_evolution(
     Returns:
         Tuple of (figure, axes)
     """
+    results = _require_results(results)
+    _require_exact_str("metric", metric)
+    _require_optional_dict("colors", colors)
     show_ci = _require_exact_bool("show_ci", show_ci)
-    if not any(metric in agg.metric_arrays for agg in results.values()):
+    if not any(
+        type(agg.metric_arrays) is dict and metric in agg.metric_arrays
+        for agg in results.values()
+    ):
         raise ValueError(f"plot_step_size_evolution found no result with metric '{metric}'")
 
     try:
@@ -577,6 +644,10 @@ def create_comparison_figure(
     Returns:
         Figure with 4 subplots
     """
+    results = _require_results(results)
+    _require_exact_str("metric", metric)
+    _require_exact_str("step_size_metric", step_size_metric)
+    _require_optional_dict("significance_results", significance_results)
     try:
         import matplotlib.pyplot as plt
     except ImportError:
@@ -708,6 +779,8 @@ def save_figure(
         raise ValueError("dpi must be a positive exact int")
     transparent = _require_exact_bool("transparent", transparent)
 
+    if type(filename) is not str and not isinstance(filename, Path):
+        raise ValueError("filename must be an exact str or Path")
     filename = Path(filename)
     if not filename.name or filename.suffix:
         raise ValueError("filename must be a base name without an extension")
