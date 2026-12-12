@@ -432,6 +432,8 @@ class UPGDMemoryLearningResult:
 
 
 def _validate_config(config: UPGDMemoryConfig) -> None:
+    if not isinstance(config, UPGDMemoryConfig):
+        raise TypeError("config must be a UPGDMemoryConfig")
     feature_dim = _require_int(
         "feature_dim", config.feature_dim, minimum=1, maximum=_INT32_MAX
     )

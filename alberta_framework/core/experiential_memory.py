@@ -370,6 +370,8 @@ def _preflight_experiential_update_working_set(config: ExperientialMemoryConfig)
 
 
 def _validate_config(config: ExperientialMemoryConfig) -> None:
+    if not isinstance(config, ExperientialMemoryConfig):
+        raise TypeError("config must be a ExperientialMemoryConfig")
     for name in (
         "capacity",
         "observation_dim",

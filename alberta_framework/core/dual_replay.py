@@ -582,6 +582,8 @@ def _preflight_dual_replay_update_working_set(
 
 
 def _validate_config(config: DualReplayConfig) -> None:
+    if not isinstance(config, DualReplayConfig):
+        raise TypeError("config must be a DualReplayConfig")
     for name in (
         "total_capacity",
         "short_term_capacity",

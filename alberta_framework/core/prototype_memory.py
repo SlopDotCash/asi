@@ -258,6 +258,8 @@ class PrototypeMemoryLearningResult:
 
 
 def _validate_config(config: PrototypeMemoryConfig) -> None:
+    if not isinstance(config, PrototypeMemoryConfig):
+        raise TypeError("config must be a PrototypeMemoryConfig")
     feature_dim = _require_int(
         "feature_dim", config.feature_dim, minimum=1, maximum=_INT32_MAX
     )
