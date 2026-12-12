@@ -294,7 +294,6 @@ def test_actor_critic_narrow_actions_match_int32_scan(dtype) -> None:
             np.testing.assert_array_equal(actual, reference)
 
 
-
 @pytest.mark.parametrize(
 "action",
     [
