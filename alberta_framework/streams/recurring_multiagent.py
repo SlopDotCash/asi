@@ -927,6 +927,8 @@ class RecurringTwoAgentWorld:
 
 def measure_recurring_two_agent_state_nbytes(state: RecurringTwoAgentState) -> int:
     """Measure every persistent JAX-array byte in one environment state."""
+    if type(state) is not RecurringTwoAgentState:
+        raise ValueError("state must be a RecurringTwoAgentState")
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)
@@ -981,6 +983,8 @@ def migrate_legacy_recurring_two_agent_state(
     world: RecurringTwoAgentWorld,
 ) -> RecurringTwoAgentState:
     """Migrate only an unsaturated pre-v2 environment lifetime."""
+    if type(world) is not RecurringTwoAgentWorld:
+        raise ValueError("world must be a RecurringTwoAgentWorld")
     if isinstance(legacy_state, Mapping):
         fields = dict(legacy_state)
     elif dataclasses.is_dataclass(legacy_state) and not isinstance(legacy_state, type):
@@ -1018,6 +1022,10 @@ def save_recurring_two_agent_checkpoint(
     path: str | Path,
 ) -> None:
     """Persist one valid exact-clock default-policy environment state."""
+    if type(world) is not RecurringTwoAgentWorld:
+        raise ValueError("world must be a RecurringTwoAgentWorld")
+    if type(state) is not RecurringTwoAgentState:
+        raise ValueError("state must be a RecurringTwoAgentState")
     world._require_state_contract(state)
     if not bool(jax.device_get(world.state_is_valid(state))):
         raise ValueError("recurring two-agent checkpoint state is invalid")
