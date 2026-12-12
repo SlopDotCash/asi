@@ -1148,6 +1148,19 @@ def _rank_exact_differences[ExactDiffT: (int, Fraction)](
     ])
 
 
+def _corrected_alpha(alpha: float, divisor: int) -> float:
+    """Return ``alpha / divisor`` without underflowing a positive level to zero.
+
+    A subnormal ``alpha`` divided by the test count can round to ``0.0``,
+    which would reject even ``p == 0`` and is not a storable significance
+    level. The smallest positive float preserves exactly those decisions:
+    only ``p == 0`` lies below a threshold that small. Every representable
+    quotient is returned unchanged.
+    """
+    threshold = alpha / divisor
+    return threshold if threshold > 0.0 else math.nextafter(0.0, 1.0)
+
+
 def bonferroni_correction(
     p_values: list[float],
     alpha: float = 0.05,
@@ -1173,7 +1186,7 @@ def bonferroni_correction(
     n_tests = len(validated_p_values)
     if n_tests == 0:
         return [], alpha_value
-    corrected_alpha = alpha_value / n_tests
+    corrected_alpha = _corrected_alpha(alpha_value, n_tests)
     significant = [p < corrected_alpha for p in validated_p_values]
     return significant, corrected_alpha
 
@@ -1221,7 +1234,7 @@ def _holm_decisions(
     stopped_threshold: float | None = None
     for rank, raw_index in enumerate(sorted_indices):
         index = int(raw_index)
-        rank_threshold = alpha / (n_tests - rank)
+        rank_threshold = _corrected_alpha(alpha, n_tests - rank)
         if stopped_threshold is None and p_values[index] < rank_threshold:
             significant[index] = True
             thresholds[index] = rank_threshold
