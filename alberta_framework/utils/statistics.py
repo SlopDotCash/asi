@@ -231,6 +231,25 @@ def _scale_for_reduction(
     return work / divisors, divisors
 
 
+def _remove_common_offset(values: NDArray[np.float64], *, axis: int | None) -> NDArray[np.float64]:
+    """Shift same-sign samples within a factor of two by their common offset.
+
+    Scaling the raw values by their max magnitude first quantizes a small
+    spread to the offset's ulp grid — 99 samples at 1e16 plus one at
+    1e16+2 reported std 1.12 instead of the true 0.2. Same-sign samples
+    within a factor of two can be shifted exactly (Sterbenz), so removing
+    the offset before scaling keeps the spread at full float64 resolution.
+    Samples that straddle zero or span more than a factor of two keep the
+    previous max-abs scaling unchanged.
+    """
+    lower = np.min(values, axis=axis, keepdims=True)
+    upper = np.max(values, axis=axis, keepdims=True)
+    positive = (lower > 0.0) & (lower >= 0.5 * upper)
+    negative = (upper < 0.0) & (upper <= 0.5 * lower)
+    offset = np.where(positive, lower, np.where(negative, upper, 0.0))
+    return values - offset
+
+
 def _compensated_total(values: NDArray[np.float64]) -> float | Fraction:
     """Sum the original binary values without discarding a cancelling residual."""
     try:
@@ -458,7 +477,9 @@ def compute_statistics(
     confidence_level = _validate_confidence_level(confidence_level)
 
     work = np.asarray(arr, dtype=np.float64)
-    scaled, scale_array = _scaled_float64_values(arr, name="values", axis=None)
+    scaled, scale_array = _scaled_float64_values(
+        _remove_common_offset(work, axis=None), name="values", axis=None
+    )
     scale = float(scale_array.item())
     ordered = np.sort(work)
     with np.errstate(over="ignore", invalid="ignore"):
@@ -537,7 +558,9 @@ def compute_timeseries_statistics(
     _require_finite_values(metric_array, name="metric_array")
     confidence_level = _validate_confidence_level(confidence_level)
     work = np.asarray(metric_array, dtype=np.float64)
-    scaled, scales = _scaled_float64_values(metric_array, name="metric_array", axis=0)
+    scaled, scales = _scaled_float64_values(
+        _remove_common_offset(work, axis=0), name="metric_array", axis=0
+    )
     scale = scales[0]
     mean = _compensated_mean_along_axis(work, axis=0, name="metric_array")
 
