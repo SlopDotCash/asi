@@ -935,6 +935,10 @@ class RecurrentLatentWorldModelEnsemble:
     """Fixed-width online GRU ensemble with heteroscedastic grounded heads."""
 
     def __init__(self, config: RecurrentLatentWorldModelEnsembleConfig):
+        if type(config) is not RecurrentLatentWorldModelEnsembleConfig:
+            raise TypeError(
+                "config must be an exact RecurrentLatentWorldModelEnsembleConfig"
+            )
         self._config = config
         template = self._initial_state(jr.key(0, impl=_PRNG_IMPLEMENTATION))
         self._member_signature = _static_signature(template.member_parameters[0])
