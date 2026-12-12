@@ -665,6 +665,14 @@ def test_option_duration_config_preserves_historical_loader_forms() -> None:
     assert OptionValueDurationLearner.from_config(learner_payload).n_options == 2
 
 
+def test_option_duration_learner_loader_rejects_unsupported_fields() -> None:
+    payload = OptionValueDurationLearner(2).to_config()
+    payload["extra_field"] = 123
+
+    with pytest.raises(ValueError, match="missing or unsupported fields"):
+        OptionValueDurationLearner.from_config(payload)
+
+
 def test_option_duration_loaders_normalize_hostile_mapping_failures_without_repr() -> None:
     class HostileMapping(Mapping[str, object]):
         def __getitem__(self, key: str) -> object:

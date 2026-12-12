@@ -397,6 +397,8 @@ class OptionValueDurationLearner:
         if any(type(key) is not str for key in payload):
             raise ValueError("config keys must be strings")
         payload.pop("type", None)
+        if set(payload) != {"n_options", "config"}:
+            raise ValueError("config has missing or unsupported fields")
         try:
             return cls(
                 n_options=payload["n_options"],
