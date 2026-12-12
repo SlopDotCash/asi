@@ -254,6 +254,8 @@ def effective_rank(features: Array, *, epsilon: float = 1e-12) -> Array:
     if matrix.ndim != 2:
         raise ValueError("features must be rank two")
     _finite_scalar("epsilon", epsilon, minimum=np.nextafter(0.0, 1.0))
+    if epsilon >= 1.0:
+        raise ValueError("epsilon must lie in (0, 1)")
     singular = jnp.linalg.svd(matrix, compute_uv=False)
     total = jnp.sum(singular)
     probabilities = jnp.where(total > 0, singular / total, 0.0)
@@ -465,8 +467,12 @@ def intentional_td_step_size(
         raise ValueError("gradient and diagonal_scale must be matching non-empty arrays")
     _finite_scalar("intended_fraction", intended_fraction, minimum=np.nextafter(0.0, 1.0))
     _finite_scalar("epsilon", epsilon, minimum=np.nextafter(0.0, 1.0))
+    scale_valid = jnp.all(scale >= 0)
+    if not isinstance(scale_valid, core.Tracer) and not bool(scale_valid):
+        raise ValueError("diagonal_scale must be nonnegative")
     denominator = jnp.vdot(gradient, scale * gradient).real
     candidate = jnp.asarray(intended_fraction) / jnp.maximum(denominator, epsilon)
+    candidate = jnp.where(scale_valid, candidate, jnp.nan)
     return _finite_result(
         candidate, jnp.asarray(0.0, dtype=gradient.dtype), name="intentional TD step size"
     )
@@ -488,12 +494,19 @@ def intentional_trace_step_size(
         raise ValueError("trace/scale must match and discounted_gradient_energy must be scalar")
     _finite_scalar("intended_fraction", intended_fraction, minimum=np.nextafter(0.0, 1.0))
     _finite_scalar("epsilon", epsilon, minimum=np.nextafter(0.0, 1.0))
+    scale_valid = jnp.all(diagonal_scale >= 0)
+    if not isinstance(scale_valid, core.Tracer) and not bool(scale_valid):
+        raise ValueError("diagonal_scale must be nonnegative")
+    energy_valid = energy >= 0
+    if not isinstance(energy_valid, core.Tracer) and not bool(energy_valid):
+        raise ValueError("discounted_gradient_energy must be nonnegative")
     denominator = energy * jnp.vdot(
         trace, diagonal_scale * trace
     ).real
     candidate = jnp.asarray(intended_fraction) / jnp.sqrt(
         jnp.maximum(denominator, epsilon)
     )
+    candidate = jnp.where(scale_valid & energy_valid, candidate, jnp.nan)
     return _finite_result(
         candidate,
         jnp.asarray(0.0, dtype=trace.dtype),
