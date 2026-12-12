@@ -654,7 +654,12 @@ class SparseFTLWorldModel:
             prediction_error_ema=error_ema,
             step_count=next_step_count,
         )
-        update_applied = inputs_valid & source_valid
+        candidate_valid = (
+            jnp.all(jnp.isfinite(gram))
+            & jnp.all(jnp.isfinite(cross))
+            & jnp.all(jnp.isfinite(weights))
+        )
+        update_applied = inputs_valid & source_valid & candidate_valid
         return SparseFTLWorldModelUpdateResult(
             state=select_transaction(update_applied, new_state, state),
             prediction=jax.tree.map(
