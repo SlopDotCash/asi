@@ -1328,6 +1328,10 @@ class ContinuousActorCriticConfig:
         )
         if self.log_sigma_min > self.log_sigma_max:
             raise ValueError("log_sigma_min must be <= log_sigma_max")
+        if not (self.log_sigma_min <= self.log_sigma_init <= self.log_sigma_max):
+            raise ValueError(
+                "log_sigma_init must lie within [log_sigma_min, log_sigma_max]"
+            )
         action_low = (
             None
             if self.action_low is None
