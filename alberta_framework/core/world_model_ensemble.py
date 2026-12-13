@@ -53,7 +53,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
     load_checkpoint_metadata,
@@ -102,6 +105,14 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     if type(value) not in (frozenset(_ACTUAL_INT_TYPES) | _ACTUAL_FLOAT_TYPES):
         raise ValueError(f"{name} must be a finite real scalar")
     return validated_float32_scalar(name, value, **bounds)
+
+
+def _validated_config_float_with_ratio(
+    name: str, value: object, **bounds: Any
+) -> tuple[float, int, int]:
+    if type(value) not in (frozenset(_ACTUAL_INT_TYPES) | _ACTUAL_FLOAT_TYPES):
+        raise ValueError(f"{name} must be a finite real scalar")
+    return validated_float32_scalar_with_ratio(name, value, **bounds)
 
 
 def _require_one_jax_prng_key(name: str, value: Array) -> Array:
@@ -304,13 +315,24 @@ class WorldModelEnsembleConfig:
             upper_inclusive=False,
             positive=True,
         )
-        residual_variance_decay = _validated_config_float(
+        # Preserve nonzero: a positive value <= 2**-150 narrows to float32
+        # zero at the residual-variance EMA sink, silently turning decay
+        # into replacement of the variance proxy by the latest residual.
+        (
+            residual_variance_decay,
+            decay_numerator,
+            decay_denominator,
+        ) = _validated_config_float_with_ratio(
             "residual_variance_decay",
             self.residual_variance_decay,
             lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
+        if 0 < decay_numerator and decay_numerator * 2**150 <= decay_denominator:
+            raise ValueError(
+                "residual_variance_decay must remain nonzero once narrowed to float32"
+            )
         residual_variance_warmup_steps = _require_int(
             "residual_variance_warmup_steps",
             self.residual_variance_warmup_steps,
