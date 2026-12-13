@@ -1059,3 +1059,22 @@ def test_independent_horde_finite_layer_norm_nonpow2_constant_extremes_and_grad(
             jnp.asarray(1e-5, dtype=jnp.float32)
         )
         np.testing.assert_allclose(grad, expected_grad, rtol=1e-6, atol=1e-5)
+
+
+@pytest.mark.parametrize("field", ["step_size", "sparsity", "leaky_relu_slope"])
+def test_horde_scalars_that_narrow_to_float32_zero_are_rejected(field: str) -> None:
+    """A positive host scalar at/below 2**-150 narrows to float32 zero.
+
+    It must not be stored/serialized as nonzero while the float32 learner
+    silently runs with zero. Exact zero and the smallest float32 subnormal
+    (2**-149) remain valid. Covers IndependentDemonHorde directly and the
+    shared HordeLearner/MixedHorde canonicalization in horde.py.
+    """
+    from alberta_framework.core.horde import MixedHorde
+
+    spec = create_horde_spec(_make_all_gamma0_spec(1))
+    for cls in (IndependentDemonHorde, HordeLearner, MixedHorde):
+        with pytest.raises(ValueError, match="must remain nonzero once narrowed"):
+            cls(horde_spec=spec, hidden_sizes=(4,), **{field: 2.0**-150})  # type: ignore[arg-type]
+        for valid in (0.0, 2.0**-149):
+            cls(horde_spec=spec, hidden_sizes=(4,), **{field: valid})  # type: ignore[arg-type]

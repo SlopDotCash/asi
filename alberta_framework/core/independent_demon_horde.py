@@ -47,7 +47,9 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.horde import HordeUpdateResult
 from alberta_framework.core.initializers import sparse_init
 from alberta_framework.core.learners import (
@@ -122,7 +124,16 @@ def _require_float32(
 ) -> float:
     if type(value) not in _ACTUAL_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
-    return validated_float32_scalar(name, value, lower=lower, upper=upper)
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=lower, upper=upper
+    )
+    # A plain lower=0.0 domain includes float32 zero, so it cannot tell exact
+    # zero from a positive host value that narrows to zero (at or below
+    # 2**-150, the round-to-nearest-even threshold). Reject the latter
+    # instead of silently disabling the configured scalar at the float32 sink.
+    if lower == 0.0 and numerator != 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _read_mapping(name: str, value: object) -> dict[str, Any]:
