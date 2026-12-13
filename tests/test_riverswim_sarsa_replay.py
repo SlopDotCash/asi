@@ -193,6 +193,36 @@ def test_unsupported_config_fails_closed(record: dict[str, Any], change: dict[st
         _checker().check_record(record)
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("step_size", 1e-50),
+        ("gamma", 1e-50),
+        ("lamda", 1e-50),
+        ("step_size", 0.99999999),
+        ("gamma", 0.99999999),
+        ("lamda", 0.99999999),
+    ],
+)
+def test_replay_scalars_reject_float32_endpoint_collapse(
+    record: dict[str, Any], field: str, value: float
+) -> None:
+    # The float32 recurrence would execute a different regime than the
+    # recorded config claims: no learning / no bootstrap / frozen
+    # inactive traces at zero, or the unit endpoint below one.
+    record["config"][field] = value
+    with pytest.raises(ValueError, match=rf"config {field} must not collapse"):
+        _checker().check_record(record)
+
+
+def test_replay_scalar_exact_endpoints_and_subnormal_remain_legal() -> None:
+    checker = _checker()
+    assert checker._float32_replay_number(0.0, "config lamda") == 0.0
+    assert checker._float32_replay_number(1.0, "config lamda") == 1.0
+    smallest_subnormal = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+    assert checker._float32_replay_number(smallest_subnormal, "config lamda") > 0.0
+
+
 def test_current_config_declares_initial_q_value(record: dict[str, Any]) -> None:
     # The checker must accept what the current control config serializes.
     assert "initial_q_value" in record["config"]
