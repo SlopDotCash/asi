@@ -106,3 +106,33 @@ def test_baseline_optimizer_ctors_canonicalize_numpy_floats(np_type: type) -> No
     )
     assert opt.to_config()["initial_step_size"] == pytest.approx(0.05)
     assert type(opt.to_config()["initial_step_size"]) is float
+
+
+@pytest.mark.parametrize(
+    ("ctor", "field"),
+    [
+        (lambda v: AdaGain(meta_step_size=v), "meta_step_size"),
+        (lambda v: AdaGain(forgetting_rate=v), "forgetting_rate"),
+        (lambda v: Adam(beta1=v), "beta1"),
+        (lambda v: Adam(beta2=v), "beta2"),
+        (lambda v: Adam(weight_decay=v), "weight_decay"),
+        (lambda v: RMSprop(decay=v), "decay"),
+        (lambda v: NADALINE(decay=v), "decay"),
+    ],
+)
+def test_nonnegative_scalars_reject_values_that_narrow_to_float32_zero_underflow(
+    ctor, field: str
+) -> None:
+    # 2**-150 is a positive host float but rounds to binary32 zero, which
+    # would silently disable the configured update at the float32 sink.
+    with pytest.raises(ValueError, match=f"{field} must remain nonzero"):
+        ctor(2.0**-150)
+
+
+def test_nonnegative_scalars_keep_exact_zero_and_min_subnormal_underflow() -> None:
+    min_subnormal = 2.0**-149
+    assert AdaGain(meta_step_size=0.0).to_config()["meta_step_size"] == 0.0
+    assert AdaGain(meta_step_size=min_subnormal).to_config()["meta_step_size"] == min_subnormal
+    assert Adam(beta1=min_subnormal).to_config()["beta1"] == min_subnormal
+    assert RMSprop(decay=min_subnormal).to_config()["decay"] == min_subnormal
+    assert NADALINE(decay=0.0).to_config()["decay"] == 0.0
