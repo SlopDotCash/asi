@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import os
 import platform
+import stat
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -13,13 +15,49 @@ from typing import Any
 import numpy as np
 
 
+def _hash_regular_file(path: Path) -> tuple[str, int]:
+    """Hash one stable regular file through a single descriptor.
+
+    The byte count and digest describe the same opened file: a separate
+    ``stat`` taken before a later ``open`` can pair the size of one file
+    state with the hash of another when the input is replaced or rewritten
+    between the two calls. Non-regular inputs (directories, devices,
+    FIFOs) are refused instead of being read without bound.
+    """
+    initial_metadata = os.stat(path)
+    if not stat.S_ISREG(initial_metadata.st_mode):
+        raise ValueError(f"provenance input is not a regular file: {path}")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(path, flags)
+    try:
+        opened_metadata = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened_metadata.st_mode)
+            or opened_metadata.st_dev != initial_metadata.st_dev
+            or opened_metadata.st_ino != initial_metadata.st_ino
+        ):
+            raise ValueError(f"provenance input changed while being hashed: {path}")
+        digest = hashlib.sha256()
+        size = 0
+        while chunk := os.read(descriptor, 1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+        final_metadata = os.fstat(descriptor)
+        stable_fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+        if size != opened_metadata.st_size or any(
+            getattr(opened_metadata, field) != getattr(final_metadata, field)
+            for field in stable_fields
+        ):
+            raise ValueError(f"provenance input changed while being hashed: {path}")
+    finally:
+        os.close(descriptor)
+    return digest.hexdigest(), size
+
+
 def sha256_file(path: Path) -> str:
     """Hash one regular input file without loading it all at once."""
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    digest, _size = _hash_regular_file(path)
+    return digest
 
 
 def file_identity(path: Path, *, relative_to: Path | None = None) -> dict[str, Any]:
@@ -31,10 +69,8 @@ def file_identity(path: Path, *, relative_to: Path | None = None) -> dict[str, A
             name = str(resolved.relative_to(relative_to.resolve(strict=True)))
         except ValueError:
             pass
-    metadata = resolved.stat()
-    if not resolved.is_file():
-        raise ValueError(f"provenance input is not a regular file: {resolved}")
-    return {"path": name, "bytes": metadata.st_size, "sha256": sha256_file(resolved)}
+    digest, size = _hash_regular_file(resolved)
+    return {"path": name, "bytes": size, "sha256": digest}
 
 
 def input_file_identities(
