@@ -116,7 +116,10 @@ from alberta_framework._seed_validation import (
     require_jax_seed,
     require_unique_jax_seeds,
 )
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.baseline_optimizers import Adam
 from alberta_framework.core.canonical_upgd import (
     CanonicalUPGD,
@@ -833,10 +836,16 @@ def _validated_hyperparameter(name: object, value: object) -> float:
     if name in {"step_size", "eps"}:
         return validated_float32_scalar(label, value, positive=True)
     if name in {"utility_decay", "beta1", "beta2"}:
-        return validated_float32_scalar(
+        stored, numerator, denominator = validated_float32_scalar_with_ratio(
             label, value, lower=0.0, upper=1.0, upper_inclusive=False
         )
-    return validated_float32_scalar(label, value, lower=0.0)
+    else:
+        stored, numerator, denominator = validated_float32_scalar_with_ratio(
+            label, value, lower=0.0
+        )
+    if numerator != 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(f"{label} must remain nonzero once narrowed to float32")
+    return stored
 
 
 @dataclass(frozen=True)

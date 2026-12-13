@@ -132,3 +132,14 @@ def test_duplicate_key_sanitized() -> None:
 def test_source_has_no_repr_leak() -> None:
     text = pathlib.Path("alberta_framework/benchmarks/upgd_label_emnist.py").read_text()
     assert "!r" not in text
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["utility_decay", "beta1", "beta2", "norm_decay", "noise_std", "weight_decay"],
+)
+def test_validated_hyperparameter_rejects_float32_zero(name: str) -> None:
+    with pytest.raises(ValueError, match="remain nonzero once narrowed to float32"):
+        _validated_hyperparameter(name, 2.0**-150)
+    assert _validated_hyperparameter(name, 0.0) == 0.0
+    assert _validated_hyperparameter(name, 2.0**-149) == 2.0**-149
