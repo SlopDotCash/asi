@@ -401,10 +401,64 @@ def _require_finite_metric_array(arr: NDArray[np.float64], metric: object) -> No
 
 
 def _scaled_mean(values: NDArray[np.float64], axis: int) -> NDArray[np.float64]:
-    """Reduce each slice without overflowing its finite sample sum."""
-    scale = np.max(np.abs(values), axis=axis, keepdims=True)
-    scale = np.where(scale == 0.0, 1.0, scale)
-    return np.asarray(np.mean(values / scale, axis=axis) * np.squeeze(scale, axis=axis))
+    """Reduce each slice to its exact mean without overflowing the sample sum.
+
+    Max-abs scaling (``mean(values / scale) * scale``) rounds every sample
+    by a non-power-of-two scale before reducing, which erases or distorts a
+    small residual beside cancelling large samples: the scaled mean of
+    ``[1e16, 1.0, -1e16]`` is ``0.0``, not ``1/3``.  Accumulate the
+    original binary values exactly in integer units instead (every finite
+    float is an integer multiple of a power of two), so no intermediate
+    sum can overflow float64 -- ``mean([1e308, 1e308])`` is ``1e308`` --
+    and the single final division returns the correctly rounded exact
+    mean.  Integer slices accumulate as Python ints for the same reason.
+    """
+    source = np.moveaxis(np.asarray(values), axis, 0)
+    count = source.shape[0]
+    if count == 0:
+        raise ValueError("cannot reduce an empty slice")
+    if source.dtype.kind not in "biuf":
+        raise ValueError("mean reduction requires real numeric samples")
+    flat = np.reshape(source, (count, -1))
+    # Integer traces reduce to float64; float traces keep their dtype so a
+    # wide-float (longdouble) mean such as 2e400 stays representable.
+    result_dtype = np.dtype(np.float64) if flat.dtype.kind in "biu" else flat.dtype
+    means = np.empty(flat.shape[1], dtype=result_dtype)
+    for column in range(flat.shape[1]):
+        slice_values = flat[:, column]
+        if flat.dtype.kind in "biu":
+            exact_mean = Fraction(sum(int(value) for value in slice_values), count)
+        else:
+            ratios = [value.as_integer_ratio() for value in slice_values]
+            shift = max(denominator.bit_length() - 1 for _, denominator in ratios)
+            total = sum(
+                numerator << (shift - (denominator.bit_length() - 1))
+                for numerator, denominator in ratios
+            )
+            exact_mean = Fraction(total, count << shift)
+        means[column] = _exact_mean_as_dtype(exact_mean, result_dtype)
+    return np.reshape(means, source.shape[1:])
+
+
+def _exact_mean_as_dtype(exact_mean: Fraction, dtype: np.dtype) -> float | np.floating[Any]:
+    """Convert an exact mean to ``dtype`` without a float64 bottleneck."""
+    if dtype == np.dtype(np.float64):
+        return float(exact_mean)
+    if dtype != np.dtype(np.longdouble):
+        return np.array(exact_mean, dtype=dtype).item()
+    numerator = exact_mean.numerator
+    if numerator == 0:
+        return np.longdouble(0)
+    denominator = exact_mean.denominator
+    # Scale the ratio to a ~256-bit integer quotient, then restore the
+    # binary exponent with ldexp so wide-float magnitudes never pass
+    # through float64.
+    scale = 255 - (abs(numerator).bit_length() - denominator.bit_length())
+    if scale >= 0:
+        quotient = (numerator << scale) // denominator
+    else:
+        quotient = numerator // (denominator << -scale)
+    return np.ldexp(np.longdouble(quotient), -scale)
 
 
 def _scaled_std(values: NDArray[np.float64], axis: int) -> NDArray[np.float64]:
