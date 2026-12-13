@@ -1253,11 +1253,11 @@ class RecurrentLatentWorldModelEnsemble:
         variances = jnp.stack([item[3] for item in member_outputs], axis=0)
         mean_prediction, epistemic = _scale_safe_mean_and_variance(means, axis=0)
         mean_variance = _scale_safe_mean(variances, axis=0)
-        mean_raw = jnp.mean(raw, axis=0)
-        # Recover finite member means when only their reduction overflows.
-        scaled_mean_raw = jnp.sum(raw / self._config.ensemble_size, axis=0)
-        recover_raw = jnp.all(jnp.isfinite(raw), axis=0) & ~jnp.isfinite(mean_raw)
-        mean_raw = jnp.where(recover_raw, scaled_mean_raw, mean_raw)
+        # A direct mean overflows when finite member logits share a large
+        # magnitude, and summing raw / ensemble_size can still overflow
+        # when that quotient rounds up (e.g. 25 members at float32 max).
+        # The power-of-two scaled reduction stays inside the input hull.
+        mean_raw = _scale_safe_mean(raw, axis=0)
         aleatoric_uncertainty = _scale_safe_mean(mean_variance, axis=0)
         # Retain the direct reduction's exact cached value in ordinary cases;
         # use the scaled reduction only when the direct mean overflows.
@@ -1272,6 +1272,7 @@ class RecurrentLatentWorldModelEnsemble:
             jnp.all(jnp.isfinite(next_hidden))
             & jnp.all(jnp.abs(next_hidden) <= 1.0 + 1.0e-6)
             & jnp.all(jnp.isfinite(raw))
+            & jnp.all(jnp.isfinite(mean_raw))
             & jnp.all(jnp.isfinite(means))
             & jnp.all(jnp.abs(means) <= self._config.max_prediction_magnitude)
             & jnp.all(jnp.isfinite(variances))
