@@ -47,7 +47,7 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import validated_float32_scalar_with_ratio
 from alberta_framework.core.horde import HordeUpdateResult
 from alberta_framework.core.initializers import sparse_init
 from alberta_framework.core.learners import (
@@ -117,12 +117,28 @@ def _require_float32(
     name: str,
     value: object,
     *,
-    lower: float | None = None,
     upper: float | None = None,
+    flush_denominator: int = 1 << 150,
 ) -> float:
+    """Validate a nonnegative scalar without erasing a nonzero at its sink.
+
+    The plain ``lower=0.0`` domain includes float32 zero, so it cannot
+    distinguish exact zero from a positive host value that narrows to zero.
+    Reject positive exact values at or below ``1 / flush_denominator``:
+    ``2**-150`` is the round-to-nearest-even threshold for float32 zero.
+    ``sparsity`` passes ``2**149`` instead because its sink, ``sparse_init``,
+    already refuses every positive value at or below the smallest float32
+    subnormal ``2**-149`` — accepting one here only deferred that refusal
+    from construction to ``init``.
+    """
     if type(value) not in _ACTUAL_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
-    return validated_float32_scalar(name, value, lower=lower, upper=upper)
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=upper
+    )
+    if numerator != 0 and numerator * flush_denominator <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _read_mapping(name: str, value: object) -> dict[str, Any]:
@@ -568,11 +584,11 @@ class IndependentDemonHorde:
         hidden_sizes = tuple(
             _require_int32(f"hidden_sizes[{i}]", v, minimum=1) for i, v in enumerate(hidden_sizes)
         )
-        step_size = _require_float32("step_size", step_size, lower=0.0)
-        sparsity = _require_float32("sparsity", sparsity, lower=0.0, upper=1.0)
-        leaky_relu_slope = _require_float32(
-            "leaky_relu_slope", leaky_relu_slope, lower=0.0
+        step_size = _require_float32("step_size", step_size)
+        sparsity = _require_float32(
+            "sparsity", sparsity, upper=1.0, flush_denominator=1 << 149
         )
+        leaky_relu_slope = _require_float32("leaky_relu_slope", leaky_relu_slope)
         if type(use_layer_norm) is not bool:
             raise ValueError("use_layer_norm must be an exact bool")
         if type(trace_mode) is not TraceMode:

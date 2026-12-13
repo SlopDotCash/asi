@@ -759,6 +759,35 @@ def test_independent_horde_rejects_invalid_static_config(field: str, value: obje
         IndependentDemonHorde(horde_spec=spec, **{field: value})  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    ("field", "rejected", "accepted"),
+    [
+        # step_size/leaky_relu_slope execute as float32: a positive value at
+        # or below 2**-150 narrows to 0.0, while the smallest float32
+        # subnormal 2**-149 and exact zero stay legal.
+        ("step_size", 2.0**-150, 2.0**-149),
+        ("leaky_relu_slope", 2.0**-150, 2.0**-149),
+        # sparsity's sink sparse_init refuses every positive value at or
+        # below 2**-149, so construction must refuse it too instead of
+        # deferring the failure to init; just above it stays legal.
+        ("sparsity", 2.0**-149, 2.0**-148),
+    ],
+)
+def test_independent_horde_rejects_scalars_that_flush_to_zero_at_sink(
+    field: str, rejected: float, accepted: float
+) -> None:
+    spec = create_horde_spec(_make_all_gamma0_spec(1))
+    with pytest.raises(ValueError, match=field):
+        IndependentDemonHorde(horde_spec=spec, **{field: rejected})  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=field):
+        IndependentDemonHorde(horde_spec=spec, **{field: 1e-50})  # type: ignore[arg-type]
+    IndependentDemonHorde(horde_spec=spec, hidden_sizes=(4,), **{field: 0.0})  # type: ignore[arg-type]
+    horde = IndependentDemonHorde(
+        horde_spec=spec, hidden_sizes=(4,), **{field: accepted}  # type: ignore[arg-type]
+    )
+    horde.init(3, jr.key(0))
+
+
 def test_independent_horde_config_accepts_mapping_and_exact_list_or_tuple() -> None:
     spec = create_horde_spec(_make_all_gamma0_spec(1))
     horde = IndependentDemonHorde(
