@@ -497,7 +497,9 @@ def _receipt_from_plan(value: object) -> ClearDatasetReceipt:
         _exact_int(value, "expected bucket sample count", minimum=1, maximum=MAX_SAMPLES_PER_BUCKET)
         for value in sample_values
     )
-    archive_bytes = _exact_int(raw["archive_bytes"], "expected archive bytes", maximum=1 << 50)
+    archive_bytes = _exact_int(
+        raw["archive_bytes"], "expected archive bytes", maximum=MAX_ARCHIVES * (1 << 50)
+    )
     sample_count = _exact_int(
         raw["sample_count"], "expected sample count", maximum=MAX_SAMPLES_PER_BUCKET * len(BUCKETS)
     )
