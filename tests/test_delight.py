@@ -2137,6 +2137,30 @@ def test_effective_sample_size_and_signed_gate_rates_are_auditable() -> None:
     assert float(result.diagnostics.negative_advantage_gate_rate) < 0.5
 
 
+def test_effective_sample_size_is_scale_invariant_for_tiny_gate_weights() -> None:
+    """Equal tiny gates have ESS equal to the batch size, not zero.
+
+    Advantage -69 with surprisal 1 gives delight -69, so every gate weight is
+    sigmoid(-69) ~= 1e-30: representable in float32, but its square underflows
+    and the diagnostics-epsilon denominator floor would report ESS 0 for a
+    perfectly uniform gate.
+    """
+    log_probabilities = jnp.full((4,), -1.0, dtype=jnp.float32)
+    advantages = jnp.full((4,), -69.0, dtype=jnp.float32)
+    result = discrete_delightful_policy_gradient(log_probabilities, advantages)
+
+    assert bool(jnp.all(result.sample_weights > 0.0))
+    assert float(result.diagnostics.mean_gate_rate) > 0.0
+    chex.assert_trees_all_close(
+        result.diagnostics.effective_sample_size,
+        jnp.array(4.0, dtype=jnp.float32),
+    )
+    chex.assert_trees_all_close(
+        result.diagnostics.effective_sample_fraction,
+        jnp.array(1.0, dtype=jnp.float32),
+    )
+
+
 @pytest.mark.parametrize("disable_jit", [True, False])
 @pytest.mark.parametrize("mode", ["ordinary_pg", "delightful_pg"])
 def test_policy_gradient_preserves_finite_batch_loss_when_sum_overflows(
