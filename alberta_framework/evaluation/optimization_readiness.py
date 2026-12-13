@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Final
 
@@ -385,14 +386,21 @@ def energy_rank(matrix: object, *, threshold: float = 0.99) -> int:
         singular_values = np.linalg.svd(scaled_matrix, compute_uv=False)
     except np.linalg.LinAlgError as exc:
         raise ValueError("matrix singular-value decomposition did not converge") from exc
-    leading = float(singular_values[0])
-    squared = np.square(singular_values / leading)
-    total = float(np.sum(squared))
-    target = np.nextafter(threshold * total, -math.inf)
-    if not math.isfinite(total):
-        raise ValueError("matrix singular-value energy must be finite")
-    found = int(np.searchsorted(np.cumsum(squared), target, side="left") + 1)
-    return min(found, int(singular_values.shape[0]))
+    # Accumulate squared energy exactly.  Squaring a normalized singular
+    # value in float64 underflows to 0.0 below ~1e-162, so a tiny nonzero
+    # singular value would vanish from both the cumulative and total
+    # energy and the rank at threshold=1.0 would stop one component early.
+    exact_squared = [Fraction(float(value)) ** 2 for value in singular_values]
+    total = sum(exact_squared, Fraction(0))
+    if total == 0:
+        return 0
+    target = Fraction(threshold) * total
+    cumulative = Fraction(0)
+    for index, squared in enumerate(exact_squared, start=1):
+        cumulative += squared
+        if cumulative >= target:
+            return index
+    return len(exact_squared)
 
 
 def _strict_mapping(value: object, *, name: str, keys: set[str]) -> dict[str, object]:
