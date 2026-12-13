@@ -202,6 +202,26 @@ def _validated_nonnegative_float32_scalar(
     return stored
 
 
+def _validated_sparsity_float32_scalar(value: object) -> float:
+    """Validate sparsity against its stricter ``sparse_init`` sink.
+
+    ``sparse_init`` rejects every positive value up to and including the
+    smallest float32 subnormal (``2**-149``), one step stricter than the
+    flush-to-zero check above. Accepting such a value here would serialize
+    a configuration whose ``init()`` then crashes inside ``sparse_init``.
+    Exact zero (dense init) and ``2**-148`` remain supported.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "sparsity",
+        value,
+        lower=0.0,
+        upper=1.0,
+    )
+    if numerator != 0 and numerator * (1 << 149) <= denominator:
+        raise ValueError("sparsity must remain nonzero once narrowed to float32")
+    return stored
+
+
 def _validated_float32_scalar_preserving_nonzero(name: str, value: object) -> float:
     """Validate a signed float32 scalar without erasing an exact nonzero."""
     stored, numerator, denominator = validated_float32_scalar_with_ratio(name, value)
@@ -1222,7 +1242,7 @@ class AverageRewardHordeLearner:
             trace_decay,
             upper=1.0,
         )
-        sparsity = validated_float32_scalar("sparsity", sparsity, lower=0.0, upper=1.0)
+        sparsity = _validated_sparsity_float32_scalar(sparsity)
         leaky_relu_slope = validated_float32_scalar("leaky_relu_slope", leaky_relu_slope, lower=0.0)
         if type(use_layer_norm) is not bool:
             raise ValueError("use_layer_norm must be an actual bool")
