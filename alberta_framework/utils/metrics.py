@@ -727,6 +727,28 @@ def _metric_history_values(
     return np.asarray(values, dtype=np.float64)
 
 
+def _exact_cumulative_sums(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Prefix sums accumulated exactly, rounding only each returned prefix."""
+    # Each finite binary64 value is an integer multiple of 2**-1074, including
+    # subnormals. Accumulating those integer units preserves cancelling
+    # residuals that a sequential float64 cumsum rounds away: the prefix of
+    # [1e16, 1, -1e16] is 1, not 0. A prefix whose exact sum rounds outside
+    # the finite binary64 range is refused, matching the finite-cumulative
+    # contract of compute_cumulative_error.
+    unit_exponent = 1074
+    divisor = 1 << unit_exponent
+    total = 0
+    cumulative = np.empty(values.size, dtype=np.float64)
+    for index, value in enumerate(values):
+        numerator, denominator = float(value).as_integer_ratio()
+        total += numerator << (unit_exponent - (denominator.bit_length() - 1))
+        try:
+            cumulative[index] = total / divisor
+        except OverflowError:
+            raise ValueError("cumulative error must remain finite") from None
+    return cumulative
+
+
 def compute_cumulative_error(
     metrics_history: list[dict[str, float]],
     error_key: str = "squared_error",
@@ -747,10 +769,7 @@ def compute_cumulative_error(
     """
     _require_exact_str("error_key", error_key)
     errors = _metric_history_values(metrics_history, error_key, name="metrics_history")
-    cumulative = np.cumsum(errors, dtype=np.float64)
-    if np.any(~np.isfinite(cumulative)):
-        raise ValueError("cumulative error must remain finite")
-    return cumulative
+    return _exact_cumulative_sums(errors)
 
 
 def _exact_rolling_means(values: NDArray[np.float64], window_size: int) -> NDArray[np.float64]:
