@@ -340,3 +340,25 @@ def test_large_isometry_scale_checks_final_step_range(compiled, offset):
     else:
         assert bool(result.update_applied)
         np.testing.assert_allclose(result.isometry_step, expected, rtol=2e-6, atol=0)
+
+
+@pytest.mark.parametrize("field", ["beta1", "beta2"])
+def test_config_beta_rejects_value_narrowing_to_float32_zero(field):
+    with pytest.raises(
+        ValueError, match=f"{field} must remain nonzero once narrowed to float32"
+    ):
+        AdamOConfig(**{field: 2.0**-150})
+
+
+@pytest.mark.parametrize("field", ["beta1", "beta2"])
+@pytest.mark.parametrize("value", [0.0, 2.0**-149])
+def test_config_beta_accepts_exact_zero_and_min_float32_subnormal(field, value):
+    config = AdamOConfig(**{field: value})
+    assert getattr(config, field) == value
+
+
+def test_config_isometry_strength_below_float32_remains_accepted():
+    # The strength only enters a host float64 scale restored via frexp/ldexp,
+    # so a sub-float32 nonzero strength still contributes and stays valid.
+    config = AdamOConfig(isometry_strength=2.0**-150)
+    assert config.isometry_strength == 2.0**-150
