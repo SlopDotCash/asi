@@ -5,6 +5,7 @@ including learning curves, bar plots, heatmaps, and multi-panel figures.
 """
 
 import math
+from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -318,6 +319,48 @@ def plot_final_performance_bars(
     ):
         raise ValueError("plot_final_performance_bars requires finite metric means and stds")
 
+    # Resolve significance markers before creating a figure.  Finite means
+    # and stds can still have an error-bar top past float64 (for example a
+    # mean and std of 1e308 each); annotating at ``inf`` would silently lose
+    # the marker.  Exact rational arithmetic also keeps the offset finite
+    # when the top-to-bottom span itself exceeds float64.
+    significance_markers: dict[str, tuple[str, float]] = {}
+    if show_significance and significance_results:
+        best_idx = int(np.argmin(means)) if lower_is_better else int(np.argmax(means))
+        best_name = names[best_idx]
+        markers = {
+            name: _get_significance_marker_for_plot(name, best_name, significance_results)
+            for name in names
+            if name != best_name
+        }
+        markers = {name: marker for name, marker in markers.items() if marker}
+        if markers:
+            tops = [
+                Fraction(mean) + Fraction(std)
+                for mean, std in zip(means, stds, strict=True)
+            ]
+            bottoms = [
+                Fraction(mean) - Fraction(std) for mean, std in zip(means, stds, strict=True)
+            ]
+            y_top = max(tops)
+            y_bot = min([Fraction(0), *bottoms])
+            y_span = max(y_top - y_bot, abs(y_top), Fraction(1))
+            y_offset = max(y_span / 20, Fraction(1, 10_000))
+            for name, marker in markers.items():
+                try:
+                    annotation_y = float(tops[names.index(name)] + y_offset)
+                except OverflowError as exc:
+                    raise ValueError(
+                        "plot_final_performance_bars significance marker position "
+                        "must remain finite"
+                    ) from exc
+                if not math.isfinite(annotation_y):
+                    raise ValueError(
+                        "plot_final_performance_bars significance marker position "
+                        "must remain finite"
+                    )
+                significance_markers[name] = (marker, annotation_y)
+
     if ax is None:
         fig, ax = plt.subplots()
     else:
@@ -349,26 +392,16 @@ def plot_final_performance_bars(
     ax.set_xticklabels(names, rotation=45, ha="right")
     ax.set_ylabel(_metric_to_label(metric))
 
-    # Add significance markers if provided
-    if show_significance and significance_results:
-        best_name = names[best_idx]
-        y_top = max(m + s for m, s in zip(means, stds, strict=False))
-        y_bot = min(min(0.0, m - s) for m, s in zip(means, stds, strict=False))
-        y_span = max(y_top - y_bot, max(abs(y_top), 1.0))
-        y_offset = max(y_span * 0.05, 1e-4)
-
-        for i, name in enumerate(names):
-            if name == best_name:
-                continue
-
-            marker = _get_significance_marker_for_plot(name, best_name, significance_results)
-            if marker:
-                ax.annotate(
-                    marker,
-                    (i, means[i] + stds[i] + y_offset),
-                    ha="center",
-                    fontsize=_current_style["font_size"],
-                )
+    # Add significance markers resolved above.
+    for i, name in enumerate(names):
+        if name in significance_markers:
+            marker, annotation_y = significance_markers[name]
+            ax.annotate(
+                marker,
+                (i, annotation_y),
+                ha="center",
+                fontsize=_current_style["font_size"],
+            )
 
     fig.tight_layout()
     return fig, ax
