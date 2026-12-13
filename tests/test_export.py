@@ -1083,3 +1083,29 @@ def test_export_replacement_respects_existing_permissions(
     assert existing.read_text(encoding="utf-8") != "old\n"
     assert _file_mode(existing) == 0o666 & ~process_umask & existing_mode
     assert [path.name for path in tmp_path.iterdir()] == [existing.name]
+
+
+def test_significance_stars_survive_subnormal_alpha() -> None:
+    """A zero p-value is below alpha/100 even when that tier underflows."""
+    alpha = float.fromhex("0x0.0000000000001p-1022")
+    significance = {
+        ("candidate", "control"): SignificanceResult(
+            test_name="t_test",
+            statistic=5.0,
+            p_value=0.0,
+            significant=True,
+            alpha=alpha,
+            effect_size=2.0,
+            method_a="candidate",
+            method_b="control",
+        )
+    }
+    markdown = generate_markdown_table(
+        {
+            "candidate": _constant_result("candidate", 1.0),
+            "control": _constant_result("control", 0.0),
+        },
+        significance_results=significance,
+    )
+    candidate_row = next(line for line in markdown.splitlines() if "candidate" in line)
+    assert " *** |" in candidate_row
