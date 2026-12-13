@@ -33,7 +33,7 @@ def official_foragax_oci_main() -> int:
 
     import sys
 
-    if any(argument in {"-h", "--help"} for argument in sys.argv[1:]):
+    if sys.argv[1:] in (["-h"], ["--help"]):
         from alberta_framework.benchmarks._official_foragax_oci_cli import (
             build_parser,
         )
