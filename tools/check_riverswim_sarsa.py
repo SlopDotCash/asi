@@ -79,6 +79,29 @@ def _integer(value: Any, label: str, *, lower: int, upper: int) -> int:
     return int(value)
 
 
+def _float32_replay_number(value: Any, label: str) -> np.float32:
+    """Return a replay scalar, rejecting collapse to a different regime.
+
+    The recurrence executes in float32, while config values arrive as
+    float64 JSON numbers. A positive step size, gamma, or lamda below the
+    float32 subnormal range would replay as exactly zero (for lamda, that
+    also selects the frozen-inactive-head branch), and a value below one
+    that rounds to float32 one would replay as the endpoint. Exact zero
+    and exact one remain legal; ordinary float32 rounding is unchanged.
+    """
+    converted = _number(value, label, lower=0, upper=1)
+    narrowed = np.float32(converted)
+    _require(
+        not (converted > 0.0 and narrowed == 0.0),
+        f"{label} must not collapse to float32 zero",
+    )
+    _require(
+        not (converted < 1.0 and narrowed == 1.0),
+        f"{label} must not collapse to float32 one",
+    )
+    return narrowed
+
+
 def _array(value: Any, shape: tuple[int, ...], label: str) -> NDArray[np.float64]:
     _require(type(value) is list, f"{label} must be a JSON array")
     _require(
@@ -202,9 +225,9 @@ def check_record(record: dict[str, Any]) -> dict[str, Any]:
     for name in ("epsilon_start", "epsilon_end", "leaky_relu_slope"):
         _number(config[name], f"config {name}", lower=0, upper=1)
     _number(config["sparsity"], "config sparsity", lower=0, upper=0)
-    alpha = np.float32(_number(config["step_size"], "config step_size", lower=0, upper=1))
-    gamma = np.float32(_number(config["gamma"], "config gamma", lower=0, upper=1))
-    lamda = np.float32(_number(config["lamda"], "config lamda", lower=0, upper=1))
+    alpha = _float32_replay_number(config["step_size"], "config step_size")
+    gamma = _float32_replay_number(config["gamma"], "config gamma")
+    lamda = _float32_replay_number(config["lamda"], "config lamda")
     up = _number(env.get("p_right_up"), "p_right_up", lower=0, upper=1)
     down = _number(env.get("p_right_down"), "p_right_down", lower=0, upper=1)
     _require(up > 0 and down > 0 and up + down <= 1, "invalid transition probabilities")
