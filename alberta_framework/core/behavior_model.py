@@ -57,10 +57,25 @@ def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _IN
 
 
 def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
-    """Validate only trusted concrete host scalar types at the float32 sink."""
+    """Validate only trusted concrete host scalar types at the float32 sink.
+
+    A nonzero value that narrows to a float32 subnormal (or to zero) is
+    rejected: XLA flushes subnormal operands in arithmetic, so an accepted
+    ``min_probability=1e-40`` floors selected probabilities at exactly 0.0
+    and the log-likelihood is ``-inf``, and a subnormal ``step_size``,
+    ``ratio_clip``, or ``diagnostic_decay`` silently behaves as zero while
+    the host config still reports it as nonzero.
+    """
     if not _has_exact_type(value, _ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
         raise ValueError(f"{name} must be a finite real scalar")
-    return validated_float32_scalar(name, value, **bounds)
+    validated = validated_float32_scalar(name, value, **bounds)
+    narrowed = float(np.float32(validated))
+    smallest_normal = float(np.finfo(np.float32).tiny)
+    if validated != 0.0 and abs(narrowed) < smallest_normal:
+        raise ValueError(
+            f"{name} must be at least {smallest_normal} in float32 when nonzero"
+        )
+    return validated
 
 
 def _resource_counts(n_actions: int, feature_dim: int) -> tuple[int, int]:
@@ -517,10 +532,6 @@ class BehaviorModelConfig:
         _resource_counts(self.n_actions, 1)
         step_size = _validated_config_float("step_size", self.step_size, lower=0.0)
         temperature = _validated_config_float("temperature", self.temperature, positive=True)
-        if temperature < float(np.finfo(np.float32).tiny):
-            raise ValueError(
-                f"temperature must be at least {np.finfo(np.float32).tiny} in float32"
-            )
         l2_penalty = _validated_config_float("l2_penalty", self.l2_penalty, lower=0.0)
         max_gradient_norm = (
             _validated_config_float(
