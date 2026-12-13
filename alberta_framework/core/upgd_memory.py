@@ -28,7 +28,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.optimizers import ObGDBounding
 from alberta_framework.core.prototype_memory import (
     PrototypeMemoryConfig,
@@ -174,9 +177,35 @@ def _require_real(name: str, value: object) -> float:
     return validated_float32_scalar(name, value)
 
 
-def _require_unit_interval(name: str, value: object) -> float:
+def _require_nonnegative_float32(
+    name: str,
+    value: object,
+    *,
+    upper: float | None = None,
+    upper_inclusive: bool = True,
+) -> float:
     _trusted_real(name, value)
-    return validated_float32_scalar(name, value, lower=0.0, upper=1.0)
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name,
+        value,
+        lower=0.0,
+        upper=upper,
+        upper_inclusive=upper_inclusive,
+    )
+    # A plain ``lower=0.0`` domain includes float32 zero, so it cannot
+    # distinguish exact zero from a positive host value that narrows to
+    # zero (at or below the round-to-nearest-even threshold ``2**-150``).
+    # Such a value would execute as exact zero -- no EMA decay, step size,
+    # blend scale, threshold, or adaptation rate -- while serializing as
+    # the configured positive number, so refuse it like ``positive=True``
+    # fields already do. Exact ``0.0`` and ``2.0**-149`` remain valid.
+    if 0 < numerator * 2**150 <= denominator:
+        raise ValueError(f"{name} must not narrow to float32 zero")
+    return stored
+
+
+def _require_unit_interval(name: str, value: object) -> float:
+    return _require_nonnegative_float32(name, value, upper=1.0)
 
 
 def _require_half_open_unit_interval(name: str, value: object) -> float:
@@ -190,19 +219,16 @@ def _require_half_open_unit_interval(name: str, value: object) -> float:
 
 
 def _require_half_open_zero_one_interval(name: str, value: object) -> float:
-    _trusted_real(name, value)
-    return validated_float32_scalar(
+    return _require_nonnegative_float32(
         name,
         value,
-        lower=0.0,
         upper=1.0,
         upper_inclusive=False,
     )
 
 
 def _require_nonnegative_real(name: str, value: object) -> float:
-    _trusted_real(name, value)
-    return validated_float32_scalar(name, value, lower=0.0)
+    return _require_nonnegative_float32(name, value)
 
 
 def _require_positive_real(name: str, value: object) -> float:
