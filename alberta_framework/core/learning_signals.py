@@ -52,7 +52,6 @@ from jax import Array
 from jaxtyping import Bool, Float, Int
 
 from alberta_framework.core._float32_scalars import (
-    validated_float32_scalar,
     validated_float32_scalar_with_ratio,
 )
 
@@ -144,6 +143,24 @@ def _saturating_counter_sum(left: Array, right: Array) -> Array:
     return left + jnp.minimum(right, maximum - left)
 
 
+def _validated_decay(name: str, value: object) -> tuple[float, int, int]:
+    """Validate a decay in [0, 1), rejecting nonzero values that narrow to 0.
+
+    The plain ``lower=0.0`` domain includes float32 zero, so a positive host
+    value at or below ``2**-150`` would be stored exactly yet consumed as
+    ``0.0`` by the float32 EMA, silently disabling the persistence the caller
+    configured.  Exact zero and the smallest float32 subnormal stay valid.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0, upper_inclusive=False
+    )
+    if numerator > 0 and numerator * 2**150 <= denominator:
+        raise ValueError(
+            f"{name} must be exactly 0 or remain positive once narrowed to float32"
+        )
+    return stored, numerator, denominator
+
+
 @dataclasses.dataclass(frozen=True)
 class LearningSignalEstimatorConfig:
     """Static shape, timescale, calibration, and numerical-safety contract.
@@ -231,31 +248,17 @@ class LearningSignalEstimatorConfig:
                 "max_observed_loss",
             )
         }
-        fast_loss_decay, fast_n, fast_d = validated_float32_scalar_with_ratio(
-            "fast_loss_decay",
-            self.fast_loss_decay,
-            lower=0.0,
-            upper=1.0,
-            upper_inclusive=False,
+        fast_loss_decay, fast_n, fast_d = _validated_decay(
+            "fast_loss_decay", self.fast_loss_decay
         )
-        slow_loss_decay, slow_n, slow_d = validated_float32_scalar_with_ratio(
-            "slow_loss_decay",
-            self.slow_loss_decay,
-            lower=0.0,
-            upper=1.0,
-            upper_inclusive=False,
+        slow_loss_decay, slow_n, slow_d = _validated_decay(
+            "slow_loss_decay", self.slow_loss_decay
         )
         if not _ratio_less((fast_n, fast_d), (slow_n, slow_d)) or not (
             fast_loss_decay < slow_loss_decay
         ):
             raise ValueError("fast_loss_decay must be smaller than slow_loss_decay")
-        change_decay = validated_float32_scalar(
-            "change_decay",
-            self.change_decay,
-            lower=0.0,
-            upper=1.0,
-            upper_inclusive=False,
-        )
+        change_decay, _, _ = _validated_decay("change_decay", self.change_decay)
         object.__setattr__(self, "fast_loss_decay", fast_loss_decay)
         object.__setattr__(self, "slow_loss_decay", slow_loss_decay)
         object.__setattr__(self, "change_decay", change_decay)
