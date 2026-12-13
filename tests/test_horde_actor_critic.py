@@ -196,6 +196,55 @@ def test_horde_actor_critic_config_roundtrip_and_exports() -> None:
     assert CoreHordeActorCriticAgent is HordeActorCriticAgent
 
 
+@pytest.mark.parametrize(
+    ("config_cls", "kwargs"),
+    [
+        (HordeActorCriticConfig, {"actor_lamda": 1e-50}),
+        (HordeActorCriticConfig, {"actor_lamda": 1.0 - 2.0**-25}),
+        (QHordeActorCriticConfig, {"gamma": 1e-50}),
+        (QHordeActorCriticConfig, {"gamma": 1.0 - 2.0**-25}),
+        (QHordeActorCriticConfig, {"actor_lamda": 2.0**-150}),
+    ],
+)
+def test_horde_actor_configs_reject_endpoint_narrowing(config_cls, kwargs) -> None:
+    # Positive-but-sub-float32 values execute as 0.0 and below-one values
+    # within half a float32 ulp execute as 1.0, silently switching the
+    # discount/trace regime while to_config() records the host value.
+    with pytest.raises(ValueError, match="once narrowed to float32"):
+        config_cls(n_actions=2, **kwargs)
+
+
+def test_nonlinear_horde_actor_configs_reject_endpoint_narrowing() -> None:
+    from alberta_framework.core.horde_actor_critic import (
+        NonlinearHordeActorCriticConfig,
+        NonlinearQHordeActorCriticConfig,
+    )
+
+    for kwargs in (
+        {"actor_lamda": 1e-50},
+        {"leaky_relu_slope": 1e-50},
+        {"actor_epsilon": 1e-50},
+        {"actor_td_error_normalizer_decay": 1e-50},
+    ):
+        with pytest.raises(ValueError, match="must remain nonzero"):
+            NonlinearHordeActorCriticConfig(n_actions=2, **kwargs)
+    with pytest.raises(ValueError, match="must remain nonzero"):
+        NonlinearQHordeActorCriticConfig(n_actions=2, gamma=1e-50)
+    with pytest.raises(ValueError, match="must remain below one"):
+        NonlinearQHordeActorCriticConfig(
+            n_actions=2, actor_lamda=1.0 - 2.0**-25
+        )
+
+
+def test_horde_actor_exact_endpoints_stay_legal() -> None:
+    assert HordeActorCriticConfig(n_actions=2, actor_lamda=0.0).actor_lamda == 0.0
+    assert HordeActorCriticConfig(n_actions=2, actor_lamda=1.0).actor_lamda == 1.0
+    cfg = QHordeActorCriticConfig(
+        n_actions=2, gamma=1.0 - 2.0**-24, actor_lamda=2.0**-149
+    )
+    assert cfg.gamma == 1.0 - 2.0**-24
+    assert cfg.actor_lamda == 2.0**-149
+
 def test_horde_actor_critic_update_is_jittable() -> None:
     agent = _make_agent(n_demons=2)
     state = agent.init(feature_dim=2, key=jr.key(2)).replace(  # type: ignore[attr-defined]
