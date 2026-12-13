@@ -432,6 +432,29 @@ def _summary_quartile(sorted_values: NDArray[np.float64], quarter: int) -> float
     return (1.0 - weight) * lower + weight * upper
 
 
+def _finite_median(values: NDArray[np.float64]) -> float:
+    """Median of finite values, in their original units.
+
+    Scaling every value by the sample maximum before taking the median
+    flushes a tiny middle pair to zero beside cancelling extremes
+    (``[-1e308, 1e-16, 2e-16, 1e308]`` reported ``0.0``, not ``1.5e-16``),
+    while the naive middle-pair average overflows for two huge values.
+    Keep the naive average whenever it is finite -- bit-identical to
+    ``np.median`` there -- and halve the pair first only when it is not.
+    """
+    ordered = np.sort(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return float(ordered[middle])
+    lower = float(ordered[middle - 1])
+    upper = float(ordered[middle])
+    with np.errstate(over="ignore", invalid="ignore"):
+        naive = (lower + upper) / 2.0
+    if math.isfinite(naive):
+        return naive
+    return lower / 2.0 + upper / 2.0
+
+
 def compute_statistics(
     values: NDArray[np.float64] | list[float],
     confidence_level: float = 0.95,
@@ -1474,29 +1497,26 @@ def bootstrap_ci(
     require_step_units(n_bootstrap, sample_count, _BOOTSTRAP_BUDGET)
     rng = np.random.default_rng(_require_bootstrap_seed(seed))
 
-    stat_func = np.mean if statistic == "mean" else np.median
-    work = np.asarray(arr, dtype=np.float64)
-    scaled, scale_array = _scaled_float64_values(arr, name="values", axis=None)
-    scale = float(scale_array.item())
+    work = _finite_float64_values(arr, name="values")
     if statistic == "mean":
         point_estimate = _compensated_mean(work, name="values")
         bootstrap_stats = _bootstrap_compensated_means(
             work, rng, n_bootstrap, name="values"
         )
-        restore = 1.0
     else:
-        point_estimate = float(stat_func(scaled) * scale)
+        # No max-abs scaling: it flushes a tiny middle pair to zero beside
+        # cancelling extremes. _finite_median stays in original units.
+        point_estimate = _finite_median(work)
         bootstrap_stats_list: list[float] = []
         for _ in range(n_bootstrap):
-            sample = rng.choice(scaled, size=len(scaled), replace=True)
-            bootstrap_stats_list.append(float(stat_func(sample)))
+            sample = rng.choice(work, size=len(work), replace=True)
+            bootstrap_stats_list.append(_finite_median(sample))
         bootstrap_stats = np.asarray(bootstrap_stats_list, dtype=np.float64)
-        restore = scale
 
     # Percentile method
     lower_percentile = (1 - confidence_level) / 2 * 100
     upper_percentile = (1 + confidence_level) / 2 * 100
-    ci_lower = float(np.percentile(bootstrap_stats, lower_percentile) * restore)
-    ci_upper = float(np.percentile(bootstrap_stats, upper_percentile) * restore)
+    ci_lower = float(np.percentile(bootstrap_stats, lower_percentile))
+    ci_upper = float(np.percentile(bootstrap_stats, upper_percentile))
 
     return point_estimate, ci_lower, ci_upper
