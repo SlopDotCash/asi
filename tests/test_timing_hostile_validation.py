@@ -62,6 +62,14 @@ def test_format_rejects_negative() -> None:
         format_duration(Fraction(10**10_000, 1))
 
 
+def test_format_negative_zero_is_unsigned_zero() -> None:
+    # -0.0 is a valid non-negative duration (a zero-length measurement can
+    # carry the sign bit); formatting it as "-0.00s" reports a negative
+    # duration that never happened.
+    assert format_duration(-0.0) == "0.00s"
+    assert format_duration(np.float64(-0.0)) == "0.00s"
+
+
 def test_format_valid_cases() -> None:
     assert format_duration(0.5) == "0.50s"
     assert format_duration(90.5) == "1m 30.50s"
