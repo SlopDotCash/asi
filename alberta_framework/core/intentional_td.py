@@ -119,14 +119,19 @@ def _scale_safe_ratio(numerator: Array, denominator: Array) -> Array:
 
 
 def _scaled_trace_step(scale: float | Array, error: Array, trace_term: Array) -> Array:
-    """Compute (scale * error) * trace_term without overflow or 0 * inf NaN."""
+    """Compute (scale * error) * trace_term without overflow, underflow, or 0 * inf NaN."""
     scale_arr = jnp.asarray(scale, dtype=trace_term.dtype)
     direct = (scale_arr * error) * trace_term
     m_s, e_s = jnp.frexp(scale_arr)
     m_e, e_e = jnp.frexp(error)
     m_t, e_t = jnp.frexp(trace_term)
     rescaled = jnp.ldexp((m_s * m_e) * m_t, e_s + e_e + e_t)
-    step = jnp.where(jnp.isfinite(direct), direct, rescaled)
+    # The direct product is also finite-but-wrong when scale * error
+    # underflows float32 to zero before the trace factor can restore a
+    # representable step; the rescaled value is nonzero exactly then (a
+    # genuinely zero factor makes it zero too).
+    lost_to_underflow = (direct == 0.0) & (rescaled != 0.0)
+    step = jnp.where(jnp.isfinite(direct) & ~lost_to_underflow, direct, rescaled)
     return jnp.where(trace_term == 0.0, jnp.zeros_like(trace_term), step)
 
 
