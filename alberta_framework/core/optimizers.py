@@ -126,6 +126,41 @@ def _validated_idbd_step_size(
     return stored
 
 
+def _validated_obgd_scalar(
+    name: str,
+    value: object,
+    *,
+    upper: float | None = None,
+) -> float:
+    """Validate an ObGD scalar without narrowing it onto a different endpoint.
+
+    ``kappa``/``gamma``/``lamda`` all admit exact zero, and the trace
+    factors also admit exact one, so the shared validator's narrowed-domain
+    check admits host values that execute as a different regime at the
+    float32 sink: a positive value at or below half the smallest float32
+    subnormal (2**-150) flushes to 0.0 (bounding disabled, or no trace
+    decay), and a trace factor in [1 - 2**-25, 1) rounds to 1.0 (a trace
+    that never decays), while ``to_config`` keeps recording the host value.
+    Reject both flushes; exact endpoints and the nearest representable
+    interior values (2**-149, 1 - 2**-24) stay legal.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name,
+        value,
+        lower=0.0,
+        upper=upper,
+    )
+    if numerator != 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        upper is not None
+        and numerator < denominator
+        and numerator * (1 << 25) >= denominator * ((1 << 25) - 1)
+    ):
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
+    return stored
+
+
 def _finite_idbd_log_step_size(value: float) -> Array:
     """Keep the float32 log finite when an accepted step size is subnormal."""
     direct = jnp.log(jnp.asarray(value, dtype=jnp.float32))
@@ -1885,9 +1920,9 @@ class ObGD(Optimizer[ObGDState]):
                 ``gamma`` / ``lamda`` are not finite non-bool reals in ``[0, 1]``.
         """
         self._step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        self._kappa = validated_float32_scalar("kappa", kappa, lower=0.0)
-        self._gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
-        self._lamda = validated_float32_scalar("lamda", lamda, lower=0.0, upper=1.0)
+        self._kappa = _validated_obgd_scalar("kappa", kappa)
+        self._gamma = _validated_obgd_scalar("gamma", gamma, upper=1.0)
+        self._lamda = _validated_obgd_scalar("lamda", lamda, upper=1.0)
 
     def to_config(self) -> dict[str, Any]:
         """Serialize configuration to dict."""

@@ -921,6 +921,49 @@ class TestObGD:
         with pytest.raises(ValueError, match=field):
             ObGD(**{field: value})  # type: ignore[arg-type]
 
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"kappa": 1e-50},
+            {"gamma": 1e-50, "lamda": 1.0},
+            {"gamma": 1.0, "lamda": 1e-50},
+        ],
+    )
+    def test_rejects_positive_scalars_that_narrow_to_float32_zero(
+        self, kwargs: dict[str, float]
+    ) -> None:
+        # 1e-50 is positive on the host but below half the smallest float32
+        # subnormal, so the sink would execute exact zero (bounding off /
+        # no trace decay) while to_config recorded a nonzero value.
+        with pytest.raises(ValueError, match="must remain nonzero"):
+            ObGD(**kwargs)
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"gamma": 1.0 - 2.0**-25, "lamda": 1.0},
+            {"gamma": 1.0, "lamda": 1.0 - 2.0**-25},
+        ],
+    )
+    def test_rejects_trace_factors_below_one_that_narrow_to_float32_one(
+        self, kwargs: dict[str, float]
+    ) -> None:
+        # 1 - 2**-25 is below one on the host but rounds (ties to even) to
+        # float32 1.0, so the eligibility trace would never decay.
+        with pytest.raises(ValueError, match="must remain below one"):
+            ObGD(**kwargs)
+
+    def test_exact_endpoints_and_nearest_interior_values_stay_legal(self) -> None:
+        optimizer = ObGD(
+            kappa=2.0**-149,
+            gamma=1.0,
+            lamda=1.0 - 2.0**-24,
+        )
+        assert optimizer._kappa == 2.0**-149
+        assert optimizer._gamma == 1.0
+        assert optimizer._lamda == 1.0 - 2.0**-24
+        assert ObGD(kappa=0.0, gamma=0.0, lamda=0.0).to_config()["gamma"] == 0.0
+
     def test_update_returns_correct_shapes(self, sample_observation):
         """ObGD update should return correctly shaped deltas."""
         optimizer = ObGD()
