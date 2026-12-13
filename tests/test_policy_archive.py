@@ -38,6 +38,18 @@ def test_one_model_and_fixed_snapshot_controls() -> None:
     assert [entry.identity for entry in fixed.entries] == ["a"]
 
 
+def test_fixed_snapshot_ignores_oversized_and_duplicate_candidates() -> None:
+    fixed = BoundedPolicyArchive(
+        byte_budget=21, min_latent_distance=0.0, mode="fixed_snapshot"
+    ).add(_entry("a", (0.0,), 1.0))
+
+    oversized = PolicyEntry(
+        identity="longer-name", policy_bytes=bytes(100), latent=(0.0,), score=2.0
+    )
+    assert fixed.add(oversized) is fixed
+    assert fixed.add(_entry("a", (1.0,), 2.0)) is fixed
+
+
 @pytest.mark.parametrize("mode", ["one_model", "fixed_snapshot"])
 def test_single_policy_controls_reject_adopted_multi_entry_state(mode: str) -> None:
     first = _entry("first", (0.0,), 1.0)
