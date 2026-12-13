@@ -102,6 +102,8 @@ class FrozenFeatureCeiling:
         resolved = _nonnegative(
             "example_bytes", example_bytes, maximum=_MAX_PERSISTENT_BYTES
         )
+        if self.replay_capacity and resolved == 0:
+            raise ValueError("example_bytes must be positive when replay_capacity is positive")
         if self.replay_capacity and resolved > _MAX_PERSISTENT_BYTES // self.replay_capacity:
             raise ValueError("derived replay bytes exceed 256 MiB")
         return self.replay_capacity * resolved
