@@ -829,6 +829,12 @@ class ThroughputMeasurement:
     @property
     def events_per_second(self) -> float:
         """Throughput in events per second."""
+        if math.isnan(self.elapsed_s):
+            return float("nan")
+        if self.n_events == 0:
+            # No events is a zero rate even when the measured window is
+            # empty; only a positive count in no time is unbounded.
+            return 0.0
         if self.elapsed_s <= 0.0:
             return float("inf")
         return self.n_events / self.elapsed_s
