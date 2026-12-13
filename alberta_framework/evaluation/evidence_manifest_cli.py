@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -33,6 +34,33 @@ def _resolved_new_output(path: Path) -> Path:
             "pass --output with a new path"
         )
     return resolved
+
+
+def _publish_new_output(output_path: Path, serialized: str) -> None:
+    """Publish a complete manifest at a new path, or leave no file there.
+
+    Writing directly to the requested path would leave a truncated manifest
+    behind on a failed write, and the no-overwrite rule would then refuse
+    every retry to that path. Stage beside it and hard-link into place:
+    the link fails if the path appeared meanwhile, so an existing file is
+    still never overwritten.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    while True:
+        temporary = output_path.parent / f".{output_path.name}.{secrets.token_hex(8)}.tmp"
+        try:
+            descriptor = os.open(temporary, flags, 0o666)
+        except FileExistsError:
+            continue
+        break
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(temporary, output_path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _emit_error(error: OSError) -> None:
@@ -75,8 +103,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if output_path is not None:
         try:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            with output_path.open("x", encoding="utf-8") as handle:
-                handle.write(serialized)
+            _publish_new_output(output_path, serialized)
         except OSError as error:
             _emit_error(error)
             return 2
