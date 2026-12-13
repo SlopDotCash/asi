@@ -100,6 +100,10 @@ def format_duration(seconds: object) -> str:
     sec = _require_finite_real("seconds", seconds)
     if sec < 0:
         raise ValueError("seconds must be a finite real number")
+    if sec == 0:
+        # Canonicalize -0.0 (a valid zero duration) so it never formats
+        # with a negative sign.
+        sec = 0.0
     if sec > _MAX_DURATION_SECONDS:
         raise ValueError("seconds exceeds the telemetry formatting bound")
     rounded_seconds = round(sec, 2)
