@@ -56,6 +56,26 @@ class TestConfig:
         with pytest.raises(ValueError, match="step_size"):
             _simple_config(step_size=0.0)
 
+    @pytest.mark.parametrize("field", ["gammas", "lamdas"])
+    def test_unit_scalars_must_not_narrow_to_float32_zero(self, field):
+        # 2**-150 is half the smallest float32 subnormal: ties-to-even
+        # narrows it to exactly 0.0 in the stacked float32 arrays, even
+        # though the stored/to_config value stays nonzero.
+        tiny = 2.0**-150
+        with pytest.raises(ValueError, match="narrows to float32 zero"):
+            _simple_config(n_demons=1, cumulant_indices=(0,), **{field: (tiny,)})
+        with pytest.raises(ValueError, match="narrows to float32 zero"):
+            if field == "gammas":
+                nexting_spec(feature_dim=2, cumulant_indices=(0,), gammas=(tiny,))
+            else:
+                nexting_spec(feature_dim=2, cumulant_indices=(0,), lamda=tiny)
+        # Exact zero and the smallest float32 subnormal remain valid.
+        for value in (0.0, 2.0**-149):
+            cfg = _simple_config(
+                n_demons=1, cumulant_indices=(0,), **{field: (value,)}
+            )
+            assert getattr(cfg, field) == (value,)
+
     @pytest.mark.parametrize("step_size", [math.nan, math.inf, -math.inf])
     def test_step_size_must_be_finite_and_positive(self, step_size: float) -> None:
         with pytest.raises(ValueError, match="step_size"):

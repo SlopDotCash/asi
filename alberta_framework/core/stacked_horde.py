@@ -52,7 +52,9 @@ from jax import Array
 from jaxtyping import Bool, Float
 
 from alberta_framework._float32 import round_real_to_float32_with_ratio
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar_with_ratio,
+)
 
 __all__ = [
     "StackedHordeConfig",
@@ -129,6 +131,26 @@ def _require_positive_normal_float32_step_size(value: object) -> float:
     # Preserve an already JSON-safe builtin float for payload compatibility.
     # Every other accepted Real is stored as the validated binary32 value.
     return cast(float, value) if preserve_builtin_float else narrowed
+
+
+def _require_unit_float32_scalar(name: str, value: object) -> float:
+    """Validate a [0, 1] scalar without silently narrowing it to float32 zero.
+
+    Exact zero is a legitimate gamma/lamda (no bootstrapping / no trace),
+    but a positive host value at or below half the smallest float32
+    subnormal (2**-150, ties-to-even) executes as exactly 0.0 once stored
+    in the stacked float32 arrays, while ``to_config`` would keep reporting
+    the nonzero host value.  Reject that mismatch; the smallest float32
+    subnormal itself (2**-149) remains accepted.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator != 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(
+            f"{name} must not be a positive value that narrows to float32 zero"
+        )
+    return stored
 
 
 def _importance_ratio_operand(value: object) -> Array:
@@ -404,15 +426,11 @@ class StackedHordeConfig:
                 raise ValueError(f"{name} must have length n_demons={n_demons}")
 
         gammas = tuple(
-            validated_float32_scalar(
-                f"gammas[{i}]", value, lower=0.0, upper=1.0
-            )
+            _require_unit_float32_scalar(f"gammas[{i}]", value)
             for i, value in enumerate(raw_sequences["gammas"])
         )
         lamdas = tuple(
-            validated_float32_scalar(
-                f"lamdas[{i}]", value, lower=0.0, upper=1.0
-            )
+            _require_unit_float32_scalar(f"lamdas[{i}]", value)
             for i, value in enumerate(raw_sequences["lamdas"])
         )
 
@@ -502,10 +520,10 @@ def nexting_spec(
         for i, value in enumerate(raw_indices)
     )
     canonical_gammas = tuple(
-        validated_float32_scalar(f"gammas[{i}]", value, lower=0.0, upper=1.0)
+        _require_unit_float32_scalar(f"gammas[{i}]", value)
         for i, value in enumerate(raw_gammas)
     )
-    canonical_lamda = validated_float32_scalar("lamda", lamda, lower=0.0, upper=1.0)
+    canonical_lamda = _require_unit_float32_scalar("lamda", lamda)
     idxs: list[int] = []
     gs: list[float] = []
     for c in canonical_indices:
