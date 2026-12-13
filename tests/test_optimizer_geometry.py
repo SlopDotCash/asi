@@ -493,27 +493,57 @@ def test_geometry_guard_leaves_every_representable_magnitude_alone(scale: np.flo
         assert bool(jnp.all(jnp.isfinite(safe)))
 
 
-def test_geometry_dual_update_flushes_the_entries_before_the_guard_can_see_them() -> None:
-    # An all-subnormal momentum matrix is destroyed one step earlier than the
-    # matrix sign: adding the constraint shift flushes every operand, so the
-    # matrix sign is handed the exact zero matrix and answering with a zero update
-    # is correct for the value it received. The loss is in the caller's
-    # arithmetic and this guard cannot reach it, which is recorded here rather
-    # than claimed as coverage.
+def test_geometry_dual_update_rejects_entries_the_backend_flushed() -> None:
+    # The magnitude bits are still present on entry, before the shift/conflict
+    # arithmetic flushes all-subnormal operands to exact zeros. Without an
+    # entry witness the transaction certified each loss as valid: a zero
+    # update for all-subnormal momentum, an ignored all-subnormal constraint
+    # set, and a silently zeroed all-subnormal multiplier.
     momentum = _scaled_matrix(_DESTROYED_SCALES[0])
     assert bool(_nonzero_magnitude_bits(momentum))
     assert not bool(_nonzero_magnitude_bits(momentum + jnp.zeros_like(momentum)))
 
-    update, dual, dual_valid = muon_ogd_dual_update_transaction(
-        momentum,
-        jnp.zeros((1, 2, 2), dtype=jnp.float32),
-        jnp.zeros((1,), dtype=jnp.float32),
-        dual_learning_rate=0.25,
-        dual_steps=2,
+    normal = _scaled_matrix(np.float32(1.0))
+    constraint = jnp.zeros((1, 2, 2), dtype=jnp.float32).at[0, 0, 0].set(1.0)
+    flushed = jnp.asarray(np.full((1, 2, 2), _DESTROYED_SCALES[0], dtype=np.float32))
+    cases = (
+        (momentum, jnp.zeros((1, 2, 2), dtype=jnp.float32), jnp.zeros((1,), dtype=jnp.float32)),
+        (normal, flushed, jnp.ones((1,), dtype=jnp.float32)),
+        (normal, constraint, jnp.asarray(np.array([_DESTROYED_SCALES[0]], dtype=np.float32))),
     )
-    assert bool(dual_valid)
-    np.testing.assert_array_equal(update, jnp.zeros_like(update))
-    np.testing.assert_array_equal(dual, jnp.zeros_like(dual))
+    for value, constraints, dual in cases:
+        update, safe_dual, dual_valid = muon_ogd_dual_update_transaction(
+            value,
+            constraints,
+            dual,
+            dual_learning_rate=0.25,
+            dual_steps=2,
+        )
+        assert not bool(dual_valid)
+        np.testing.assert_array_equal(update, jnp.zeros_like(update))
+        np.testing.assert_array_equal(safe_dual, jnp.zeros_like(safe_dual))
+        with pytest.raises(ValueError, match="Muon-OGD update must be finite"):
+            muon_ogd_dual_update(
+                value,
+                constraints,
+                dual,
+                dual_learning_rate=0.25,
+                dual_steps=2,
+            )
+
+    # Exact zeros and the empty-constraint reduction stay valid.
+    for value, constraints, dual in (
+        (jnp.zeros((2, 2), dtype=jnp.float32), constraint * 0, jnp.zeros((1,), dtype=jnp.float32)),
+        (normal, jnp.zeros((0, 2, 2), dtype=jnp.float32), jnp.zeros((0,), dtype=jnp.float32)),
+    ):
+        _, _, dual_valid = muon_ogd_dual_update_transaction(
+            value,
+            constraints,
+            dual,
+            dual_learning_rate=0.25,
+            dual_steps=2,
+        )
+        assert bool(dual_valid)
 
 
 def test_geometry_zero_matrix_keeps_its_reserved_valid_zero_answer() -> None:
