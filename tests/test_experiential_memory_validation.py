@@ -425,3 +425,23 @@ def test_eviction_weight_sum_must_be_positive_at_the_float32_sink() -> None:
             eviction_utility_weight=tiny,
             eviction_recency_weight=tiny,
         )
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["min_similarity", "max_uncertainty", "max_safety_cost", "utility_decay"],
+)
+def test_nonnegative_config_scalars_reject_float32_underflow(field: str) -> None:
+    common = {
+        "capacity": 4,
+        "observation_dim": 2,
+        "key_dim": 2,
+        "action_dim": 1,
+        "outcome_dim": 1,
+    }
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        ExperientialMemoryConfig(**common, **{field: 2.0**-150})
+    # Exact zero and the smallest float32 subnormal remain valid.
+    assert getattr(ExperientialMemoryConfig(**common, **{field: 0.0}), field) == 0.0
+    smallest = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+    assert getattr(ExperientialMemoryConfig(**common, **{field: smallest}), field) == smallest
