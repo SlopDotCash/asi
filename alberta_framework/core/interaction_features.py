@@ -35,7 +35,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int, PRNGKeyArray, UInt
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
     load_checkpoint_metadata,
@@ -94,6 +97,27 @@ _ACTUAL_INT_TYPES = frozenset(
         np.ulonglong,
     }
 )
+
+
+def _validated_nonnegative_float32_scalar(
+    name: str,
+    value: object,
+    *,
+    upper: float | None = None,
+    upper_inclusive: bool = True,
+) -> float:
+    """Validate a nonnegative float32 sink without erasing a nonzero value.
+
+    A positive host scalar at or below ``2**-150`` narrows to float32 zero,
+    so the stored/serialized config would disagree with every float32
+    consumer; reject it instead of silently changing its meaning.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=upper, upper_inclusive=upper_inclusive
+    )
+    if numerator > 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _require_int32(
@@ -728,42 +752,39 @@ class FixedBudgetInteractionLearner:
         ):
             if type(value) is not bool:
                 raise ValueError(f"{name} must be boolean")
-        step_size_output = validated_float32_scalar("step_size_output", step_size_output, lower=0.0)
-        utility_decay = validated_float32_scalar(
+        step_size_output = _validated_nonnegative_float32_scalar("step_size_output", step_size_output)
+        utility_decay = _validated_nonnegative_float32_scalar(
             "utility_decay",
             utility_decay,
-            lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
         promotion_margin = validated_float32_scalar(
             "promotion_margin", promotion_margin, positive=True
         )
-        promotion_blend = validated_float32_scalar(
-            "promotion_blend", promotion_blend, lower=0.0, upper=1.0
+        promotion_blend = _validated_nonnegative_float32_scalar(
+            "promotion_blend", promotion_blend, upper=1.0
         )
-        task_activity_decay = validated_float32_scalar(
+        task_activity_decay = _validated_nonnegative_float32_scalar(
             "task_activity_decay",
             task_activity_decay,
-            lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
-        future_utility_mix = validated_float32_scalar(
-            "future_utility_mix", future_utility_mix, lower=0.0, upper=1.0
+        future_utility_mix = _validated_nonnegative_float32_scalar(
+            "future_utility_mix", future_utility_mix, upper=1.0
         )
         if utility_retention_decay is not None:
-            utility_retention_decay = validated_float32_scalar(
+            utility_retention_decay = _validated_nonnegative_float32_scalar(
                 "utility_retention_decay",
                 utility_retention_decay,
-                lower=0.0,
                 upper=1.0,
                 upper_inclusive=False,
             )
             if utility_retention_decay < utility_decay:
                 raise ValueError("utility_retention_decay must be in [utility_decay, 1) when set")
-        utility_evidence_threshold = validated_float32_scalar(
-            "utility_evidence_threshold", utility_evidence_threshold, lower=0.0
+        utility_evidence_threshold = _validated_nonnegative_float32_scalar(
+            "utility_evidence_threshold", utility_evidence_threshold
         )
 
         _require_state_resources(
@@ -889,8 +910,8 @@ class FixedBudgetInteractionLearner:
             raise ValueError(
                 "stale_retirement_interval must be None or a positive int32-safe integer"
             )
-        candidate_promotion_floor = validated_float32_scalar(
-            "candidate_promotion_floor", candidate_promotion_floor, lower=0.0
+        candidate_promotion_floor = _validated_nonnegative_float32_scalar(
+            "candidate_promotion_floor", candidate_promotion_floor
         )
         if (
             retire_stale_features
@@ -928,10 +949,9 @@ class FixedBudgetInteractionLearner:
                 "requires independent_relevance_probe"
             )
         if candidate_utility_retention_decay is not None:
-            candidate_utility_retention_decay = validated_float32_scalar(
+            candidate_utility_retention_decay = _validated_nonnegative_float32_scalar(
                 "candidate_utility_retention_decay",
                 candidate_utility_retention_decay,
-                lower=0.0,
                 upper=1.0,
                 upper_inclusive=False,
             )
@@ -939,10 +959,9 @@ class FixedBudgetInteractionLearner:
                 raise ValueError(
                     "candidate_utility_retention_decay must be in [utility_decay, 1) when set"
                 )
-        scale_normalizer_decay = validated_float32_scalar(
+        scale_normalizer_decay = _validated_nonnegative_float32_scalar(
             "scale_normalizer_decay",
             scale_normalizer_decay,
-            lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
@@ -963,7 +982,7 @@ class FixedBudgetInteractionLearner:
         if type(generator_mix) is not tuple or len(generator_mix) != 3:
             raise ValueError("generator_mix must be a tuple of three entries")
         validated_generator_mix = tuple(
-            validated_float32_scalar(f"generator_mix[{index}]", value, lower=0.0)
+            _validated_nonnegative_float32_scalar(f"generator_mix[{index}]", value)
             for index, value in enumerate(generator_mix)
         )
         generator_mix = (
