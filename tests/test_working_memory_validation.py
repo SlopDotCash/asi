@@ -457,3 +457,27 @@ def test_working_transform_resource_preflight_precedes_jax_conversion() -> None:
             HostArray(1),  # type: ignore[arg-type]
             HostArray(1),  # type: ignore[arg-type]
         )
+
+
+# ---------------------------------------------------------------------------
+# Nonnegative config scalars must not narrow to float32 zero
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["observation_decay_rates", "action_decay_rates", "reward_decay_rates"],
+)
+def test_decay_rate_rejects_value_narrowing_to_float32_zero(field: str) -> None:
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        _base_cfg(**{field: (2.0**-150,)})
+    # Exact zero and the smallest positive subnormal float32 stay valid.
+    assert getattr(_base_cfg(**{field: (0.0,)}), field) == (0.0,)
+    assert getattr(_base_cfg(**{field: (2.0**-149,)}), field) == (2.0**-149,)
+
+
+def test_gate_threshold_rejects_value_narrowing_to_float32_zero() -> None:
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        _base_cfg(gate_threshold=2.0**-150)
+    assert _base_cfg(gate_threshold=0.0).gate_threshold == 0.0
+    assert _base_cfg(gate_threshold=2.0**-149).gate_threshold == 2.0**-149
