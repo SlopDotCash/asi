@@ -432,6 +432,29 @@ def _summary_quartile(sorted_values: NDArray[np.float64], quarter: int) -> float
     return (1.0 - weight) * lower + weight * upper
 
 
+def _linear_percentile(values: NDArray[np.float64], percentile: float) -> float:
+    """NumPy's linear percentile, without overflowing opposite extremes.
+
+    ``np.percentile`` interpolates as ``lower + (upper - lower) * weight``;
+    between ``-float64_max`` and ``+float64_max`` that subtraction overflows
+    and the interval comes back as ``(inf, -inf)``. Weighted terms stay
+    finite, matching :func:`_summary_quartile`.
+    """
+    ordered = np.sort(values)
+    position = percentile / 100.0 * (len(ordered) - 1)
+    index = int(math.floor(position))
+    if index >= len(ordered) - 1:
+        return float(ordered[-1])
+    weight = position - index
+    lower = float(ordered[index])
+    if weight == 0.0:
+        return lower
+    upper = float(ordered[index + 1])
+    if (lower >= 0.0) == (upper >= 0.0):
+        return lower + (upper - lower) * weight
+    return (1.0 - weight) * lower + weight * upper
+
+
 def compute_statistics(
     values: NDArray[np.float64] | list[float],
     confidence_level: float = 0.95,
@@ -1496,7 +1519,7 @@ def bootstrap_ci(
     # Percentile method
     lower_percentile = (1 - confidence_level) / 2 * 100
     upper_percentile = (1 + confidence_level) / 2 * 100
-    ci_lower = float(np.percentile(bootstrap_stats, lower_percentile) * restore)
-    ci_upper = float(np.percentile(bootstrap_stats, upper_percentile) * restore)
+    ci_lower = _linear_percentile(bootstrap_stats, lower_percentile) * restore
+    ci_upper = _linear_percentile(bootstrap_stats, upper_percentile) * restore
 
     return point_estimate, ci_lower, ci_upper
