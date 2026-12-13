@@ -736,7 +736,11 @@ def generate_markdown_table(
             "Error" if metric == "squared_error" else _escape_markdown_method_name(metric)
         )
     else:
-        _require_exact_str("metric_label", metric_label)
+        # An explicit label is still one header cell: a pipe or line break in
+        # it must not add columns/rows the way an unescaped method name would.
+        metric_label = _escape_markdown_method_name(
+            _require_exact_str("metric_label", metric_label)
+        )
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
     if significance_results is not None:
         _preflight_significance_results(significance_results)
