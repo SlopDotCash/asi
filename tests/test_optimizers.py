@@ -20,7 +20,7 @@ from alberta_framework import (
     ObGDBounding,
     optimizer_from_config,
 )
-from alberta_framework.core.optimizers import TDIDBD, AutoTDIDBD
+from alberta_framework.core.optimizers import AGCBounding, TDIDBD, AutoTDIDBD
 
 _INT32_MAX = 2**31 - 1
 
@@ -125,6 +125,40 @@ class TestLMS:
         optimizer = LMS(step_size=0.0)
         assert optimizer.to_config()["step_size"] == 0.0
         assert optimizer.init(1).step_size == 0.0
+
+    @pytest.mark.parametrize("step_size", [1e-50, 2**-150])
+    def test_positive_step_size_must_survive_float32_narrowing(
+        self, step_size: float
+    ) -> None:
+        with pytest.raises(ValueError, match="remain nonzero"):
+            LMS(step_size=step_size)
+
+    def test_smallest_subnormal_step_size_remains_legal(self) -> None:
+        smallest = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+        assert float(LMS(step_size=smallest).init(1).step_size) == smallest
+
+
+class TestAGCBoundingNarrowing:
+    """Positive AGC scalars must not silently execute as float32 zero."""
+
+    @pytest.mark.parametrize("field", ["clip_factor", "eps"])
+    @pytest.mark.parametrize("value", [1e-50, 2**-150])
+    def test_positive_scalar_must_survive_float32_narrowing(
+        self, field: str, value: float
+    ) -> None:
+        with pytest.raises(ValueError, match="remain nonzero"):
+            AGCBounding(**{field: value})  # type: ignore[arg-type]
+
+    def test_exact_zero_and_smallest_subnormal_remain_legal(self) -> None:
+        smallest = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+        assert AGCBounding(clip_factor=0.0, eps=0.0).to_config() == {
+            "type": "AGCBounding",
+            "clip_factor": 0.0,
+            "eps": 0.0,
+        }
+        config = AGCBounding(clip_factor=smallest, eps=smallest).to_config()
+        assert config["clip_factor"] == smallest
+        assert config["eps"] == smallest
 
 
 class TestIDBD:
@@ -349,6 +383,18 @@ class TestAutostep:
     def test_rejects_illegal_meta_step_size(self, meta_step_size: object) -> None:
         with pytest.raises(ValueError, match="meta_step_size"):
             Autostep(meta_step_size=meta_step_size)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("meta_step_size", [1e-50, 2**-150])
+    def test_positive_meta_step_size_must_survive_float32_narrowing(
+        self, meta_step_size: float
+    ) -> None:
+        with pytest.raises(ValueError, match="remain nonzero"):
+            Autostep(meta_step_size=meta_step_size)
+
+    def test_zero_and_smallest_subnormal_meta_step_size_remain_legal(self) -> None:
+        smallest = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+        assert float(Autostep(meta_step_size=0.0).init(1).meta_step_size) == 0.0
+        assert float(Autostep(meta_step_size=smallest).init(1).meta_step_size) == smallest
 
     @pytest.mark.parametrize("tau", [float("nan"), float("inf"), 0.0, -0.1, True, False])
     def test_rejects_illegal_tau(self, tau: object) -> None:
