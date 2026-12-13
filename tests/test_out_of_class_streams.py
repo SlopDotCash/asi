@@ -25,6 +25,7 @@ from alberta_framework.streams.out_of_class import (
     CompositionalStream,
     FrequencyMismatchStream,
     OutOfClassPolynomialStream,
+    _weighted_triple_product,
 )
 
 
@@ -1453,3 +1454,24 @@ def test_polynomial_stream_accepts_all_numpy_real_families_for_multiplier(dtype_
     val = np.dtype(dtype_code).type(1)
     s = OutOfClassPolynomialStream(feature_dim=4, noise_std=val)
     assert s is not None
+
+
+def test_weighted_triple_product_recovers_pair_underflow() -> None:
+    # left * middle underflows float32 to 0.0, so the direct product is
+    # 0.0 even though weight * left * middle * right == 1e8 exactly.
+    result = _weighted_triple_product(
+        jnp.asarray(1e38, dtype=jnp.float32),
+        jnp.asarray(1e-30, dtype=jnp.float32),
+        jnp.asarray(1e-30, dtype=jnp.float32),
+        jnp.asarray(1e30, dtype=jnp.float32),
+    )
+    assert bool(jnp.isfinite(result))
+    assert float(result) == pytest.approx(1e8, rel=1e-5)
+    # A genuinely zero factor still yields exactly zero.
+    zero = _weighted_triple_product(
+        jnp.asarray(1e38, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.asarray(1e-30, dtype=jnp.float32),
+        jnp.asarray(1e30, dtype=jnp.float32),
+    )
+    assert float(zero) == 0.0
