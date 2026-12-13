@@ -666,7 +666,7 @@ class AverageRewardHordeActorCriticConfig:
             object.__setattr__(
                 self,
                 name,
-                validated_float32_scalar(name, getattr(self, name), lower=0.0),
+                _validated_nonnegative_float32_scalar(name, getattr(self, name)),
             )
         for name in ("temperature", "actor_update_clip", "logit_clip"):
             object.__setattr__(
@@ -677,7 +677,7 @@ class AverageRewardHordeActorCriticConfig:
         object.__setattr__(
             self,
             "epsilon",
-            validated_float32_scalar("epsilon", self.epsilon, lower=0.0, upper=1.0),
+            _validated_nonnegative_float32_scalar("epsilon", self.epsilon, upper=1.0),
         )
         if self.hidden_sizes:
             _preflight_actor_state(self.n_actions, 1, self.hidden_sizes)
@@ -2154,16 +2154,15 @@ class DifferentialSARSAConfig:
             object.__setattr__(
                 self,
                 name,
-                validated_float32_scalar(name, getattr(self, name), lower=0.0),
+                _validated_nonnegative_float32_scalar(name, getattr(self, name)),
             )
         for name in ("trace_decay", "epsilon_start", "epsilon_end"):
             object.__setattr__(
                 self,
                 name,
-                validated_float32_scalar(
+                _validated_nonnegative_float32_scalar(
                     name,
                     getattr(self, name),
-                    lower=0.0,
                     upper=1.0,
                 ),
             )
@@ -2346,7 +2345,9 @@ class DifferentialSARSAAgent:
         """Initialize Q weights, traces, reward-rate estimate, and RNG."""
         feature_dim = _require_int32("feature_dim", feature_dim, minimum=1)
         _preflight_differential_sarsa_state(self._config.n_actions, feature_dim)
-        average_reward = validated_float32_scalar("average_reward", average_reward)
+        average_reward = _validated_float32_scalar_preserving_nonzero(
+            "average_reward", average_reward
+        )
         cfg = self._config
         zeros_q = jnp.zeros((cfg.n_actions, feature_dim), dtype=jnp.float32)
         zeros_bias = jnp.zeros((cfg.n_actions,), dtype=jnp.float32)
