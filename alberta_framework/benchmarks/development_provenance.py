@@ -86,7 +86,10 @@ def _canonical(
     if type(value) is float:
         if not math.isfinite(value):
             raise ValueError("registry floats must be finite")
-        return value
+        # Negative zero is numerically equal to zero (and equal under the
+        # strict-JSON exact comparison); canonicalize its sign bit away so
+        # equal registries share one identity hash.
+        return 0.0 if value == 0.0 else value
     if type(value) is bool or value is None:
         return value
     raise TypeError(f"unsupported registry value: {type(value).__name__}")
