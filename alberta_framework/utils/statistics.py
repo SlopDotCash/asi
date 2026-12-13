@@ -432,6 +432,38 @@ def _summary_quartile(sorted_values: NDArray[np.float64], quarter: int) -> float
     return (1.0 - weight) * lower + weight * upper
 
 
+def _percentile_linear(values: NDArray[np.float64], percent: float) -> float:
+    """Linear-interpolation percentile that cannot overflow on opposite extremes.
+
+    ``np.percentile`` interpolates as ``lower + (upper - lower) * weight``;
+    for adjacent order statistics near opposite ends of float64 the
+    subtraction overflows, so the result is inf or -inf instead of a value
+    between the two (``np.percentile([-1.7e308, 1.7e308], 2.5)`` is inf).
+    The weighted form ``_summary_quartile`` already uses cannot overflow:
+    same-sign endpoints subtract safely, and opposite-sign endpoints are
+    combined as a convex combination. The rank is computed exactly from
+    the binary64 ``percent`` so the selected neighbours match the
+    percentile definition.
+    """
+    ordered = np.sort(values)
+    if ordered.size == 1:
+        return float(ordered[0])
+    rank = Fraction(percent) * (ordered.size - 1) / 100
+    index = rank.numerator // rank.denominator
+    if index >= ordered.size - 1:
+        return float(ordered[-1])
+    weight = float(rank - index)
+    lower = float(ordered[index])
+    if weight == 0.0:
+        return lower
+    upper = float(ordered[index + 1])
+    if (lower >= 0.0) == (upper >= 0.0):
+        # Same-sign differences fit even when adding the endpoints would not.
+        return lower + (upper - lower) * weight
+    # Opposite-sign subtraction may overflow; weighted terms cannot do so.
+    return (1.0 - weight) * lower + weight * upper
+
+
 def compute_statistics(
     values: NDArray[np.float64] | list[float],
     confidence_level: float = 0.95,
@@ -1452,8 +1484,9 @@ def bootstrap_ci(
     Raises:
         ValueError: If ``values`` is empty or contains a non-finite sample,
             ``statistic`` is not ``"mean"`` or ``"median"``, ``confidence_level``
-            is not strictly between 0 and 1, ``n_bootstrap`` is not positive, or
-            ``seed`` is not a non-negative integer.
+            is not strictly between 0 and 1, ``n_bootstrap`` is not positive,
+            ``seed`` is not a non-negative integer, or the interval cannot be
+            represented as finite float64 statistics.
     """
     arr = _require_sample_vector(values, name="values")
     if len(arr) == 0:
@@ -1483,20 +1516,28 @@ def bootstrap_ci(
         bootstrap_stats = _bootstrap_compensated_means(
             work, rng, n_bootstrap, name="values"
         )
-        restore = 1.0
     else:
         point_estimate = float(stat_func(scaled) * scale)
         bootstrap_stats_list: list[float] = []
         for _ in range(n_bootstrap):
             sample = rng.choice(scaled, size=len(scaled), replace=True)
             bootstrap_stats_list.append(float(stat_func(sample)))
-        bootstrap_stats = np.asarray(bootstrap_stats_list, dtype=np.float64)
-        restore = scale
+        # Restore the scaled medians to the original units before the
+        # percentile step, so both statistics share one percentile path.
+        bootstrap_stats = np.asarray(bootstrap_stats_list, dtype=np.float64) * scale
 
-    # Percentile method
+    # Percentile method. ``np.percentile`` interpolates by subtracting
+    # adjacent order statistics, which overflows when the bootstrap
+    # statistics sit near opposite ends of float64 (means of
+    # [1.7e308, -1.7e308] resamples): the returned interval was
+    # [inf, -inf], non-finite and inverted, with no error.
     lower_percentile = (1 - confidence_level) / 2 * 100
     upper_percentile = (1 + confidence_level) / 2 * 100
-    ci_lower = float(np.percentile(bootstrap_stats, lower_percentile) * restore)
-    ci_upper = float(np.percentile(bootstrap_stats, upper_percentile) * restore)
+    ci_lower = _percentile_linear(bootstrap_stats, lower_percentile)
+    ci_upper = _percentile_linear(bootstrap_stats, upper_percentile)
+    _require_finite_statistics(
+        np.asarray([point_estimate, ci_lower, ci_upper], dtype=np.float64),
+        name="values",
+    )
 
     return point_estimate, ci_lower, ci_upper
