@@ -1531,6 +1531,27 @@ def test_nonfinite_builder_hyperparameters_are_rejected(invalid: float) -> None:
         OnlineGatedStateBuilderConfig(observation_dim=1, initialization_scale=invalid)
 
 
+@pytest.mark.parametrize(
+    "field",
+    ["observation_decay_rates", "action_decay_rates", "outcome_decay_rates"],
+)
+def test_decay_rates_reject_values_that_narrow_to_float32_zero(field: str) -> None:
+    with pytest.raises(ValueError, match=field):
+        FixedTraceStateBuilderConfig(
+            observation_dim=2,
+            n_actions=1,
+            **{field: (2.0**-150,)},  # type: ignore[arg-type]
+        )
+
+    smallest_subnormal = 2.0**-149
+    cfg = FixedTraceStateBuilderConfig(
+        observation_dim=2,
+        n_actions=1,
+        **{field: (0.0, smallest_subnormal)},  # type: ignore[arg-type]
+    )
+    assert getattr(cfg, field) == (0.0, smallest_subnormal)
+
+
 def test_builder_configs_reject_booleans_and_non_integers() -> None:
     # Booleans
     with pytest.raises(ValueError, match="observation_dim"):

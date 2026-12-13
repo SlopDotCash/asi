@@ -56,7 +56,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int, UInt
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
     load_checkpoint_metadata,
@@ -106,16 +109,26 @@ def _require_decay_rates(name: str, value: object) -> tuple[float, ...]:
     if type(value) is not tuple:
         raise ValueError(f"{name} must be an actual tuple")
     rates = cast(tuple[object, ...], value)
-    return tuple(
-        validated_float32_scalar(
+    validated: list[float] = []
+    for index, rate in enumerate(rates):
+        stored, numerator, denominator = validated_float32_scalar_with_ratio(
             f"{name}[{index}]",
             rate,
             lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
-        for index, rate in enumerate(rates)
-    )
+        # The plain ``lower=0.0`` domain includes float32 zero, so a
+        # positive host rate at or below ``2**-150`` would be stored and
+        # serialized exactly yet consumed as ``0.0`` by the float32 trace
+        # bank, silently turning that trace into a copy of the current
+        # input.  Exact zero and the smallest float32 subnormal stay valid.
+        if numerator > 0 and numerator * 2**150 <= denominator:
+            raise ValueError(
+                f"{name}[{index}] must be 0 or remain positive once narrowed to float32"
+            )
+        validated.append(stored)
+    return tuple(validated)
 
 
 def _require_derived_int32(name: str, value: int, *, minimum: int = 0) -> int:
