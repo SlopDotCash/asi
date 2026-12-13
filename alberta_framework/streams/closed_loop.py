@@ -317,18 +317,31 @@ def _stationary_average_reward(
         The long-run average reward ``d @ step_rewards``.
 
     Raises:
-        ValueError: If the kernel is not square, has a row with no mass, or
-            does not induce a unichain (no unique stationary distribution).
+        ValueError: If the kernel is empty or not square, either input is
+            non-real or non-finite, a row has no mass, or the kernel does
+            not induce a unichain (no unique stationary distribution).
     """
-    kernel = np.asarray(transition, dtype=np.float64)
-    rewards = np.asarray(step_rewards, dtype=np.float64)
+    raw_kernel = np.asarray(transition)
+    raw_rewards = np.asarray(step_rewards)
+    if raw_kernel.dtype.kind not in "biuf" or raw_rewards.dtype.kind not in "biuf":
+        raise ValueError("transition kernel and step_rewards must be real numeric")
+    with np.errstate(over="ignore", invalid="ignore"):
+        kernel = raw_kernel.astype(np.float64)
+        rewards = raw_rewards.astype(np.float64)
     if kernel.ndim == 2:
         kernel = kernel[np.newaxis]
-    if kernel.ndim != 3 or kernel.shape[0] < 1 or kernel.shape[1] != kernel.shape[2]:
+    if (
+        kernel.ndim != 3
+        or kernel.shape[0] < 1
+        or kernel.shape[1] < 1
+        or kernel.shape[1] != kernel.shape[2]
+    ):
         raise ValueError("transition kernel must be square")
     n = int(kernel.shape[1])
     if rewards.shape != (n,):
         raise ValueError("step_rewards must have one entry per state")
+    if not np.all(np.isfinite(kernel)) or not np.all(np.isfinite(rewards)):
+        raise ValueError("transition kernel and step_rewards must be finite")
 
     if n > _MAX_EXACT_POLICY_STATES:
         return _birth_death_stationary_average_reward(kernel, rewards)
