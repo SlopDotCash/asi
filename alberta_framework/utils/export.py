@@ -636,9 +636,12 @@ def _significance_star_count(p_value: float, alpha: float) -> int:
         if p_value < 0.01:
             return 2
         return 1
-    if p_value < alpha / 100.0:
+    # Compare exactly: for a subnormal alpha, ``alpha / 100`` and even
+    # ``alpha / 10`` underflow to 0.0, which would demote a p-value of
+    # exactly 0 from the three-star tier to one star.
+    if Fraction(p_value) * 100 < Fraction(alpha):
         return 3
-    if p_value < alpha / 10.0:
+    if Fraction(p_value) * 10 < Fraction(alpha):
         return 2
     return 1
 
