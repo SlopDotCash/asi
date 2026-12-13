@@ -87,6 +87,44 @@ def _three_factor_product(first: Array, second: Array, third: Array) -> Array:
     return jnp.where(use_stable, stable, direct)
 
 
+def _flushed_factor_destroys_normal_term(
+    factor: Array, other: Array, gate: Array, *, candidate_dtype: np.dtype
+) -> Array:
+    """Report elements where a flushed subnormal factor loses a normal-sized term.
+
+    On a backend that flushes subnormal operands, ``factor == 0.0`` and
+    ``frexp(factor)`` both read as exact zero, so the three-factor product
+    silently drops the whole ``alpha * x * gate`` term even when the other
+    factor is large enough to make that term normal-sized (a subnormal
+    ``alpha`` times ``x = -3e38`` at gate 1 is about -0.88, not zero). The
+    mantissa bit pattern is the surviving witness: a zero exponent field with
+    a nonzero mantissa is a subnormal, and rescaling that mantissa by a power
+    of two expresses the lost term in units of the candidate's smallest
+    normal without ever materialising the flushed value. A lost term below
+    one smallest normal is not gated: it is subnormal-sized either way.
+    Exact zeros have a zero mantissa and never trip this.
+    """
+    width = factor.dtype.itemsize
+    unsigned = np.dtype(f"uint{8 * width}")
+    bits = jax.lax.bitcast_convert_type(factor, unsigned)
+    magnitude = jnp.bitwise_and(bits, jnp.asarray((1 << (8 * width - 1)) - 1, dtype=unsigned))
+    factor_info = jnp.finfo(factor.dtype)
+    mantissa_bits = jnp.bitwise_and(
+        magnitude, jnp.asarray((1 << factor_info.nmant) - 1, dtype=unsigned)
+    )
+    flushed_subnormal = (magnitude == mantissa_bits) & (mantissa_bits != 0) & (factor == 0.0)
+    # factor == mantissa_bits * 2**(minexp - nmant), so this rescaling gives
+    # the lost term divided by the candidate dtype's smallest normal.
+    rescaled = jnp.ldexp(
+        mantissa_bits.astype(candidate_dtype),
+        factor_info.minexp - factor_info.nmant - jnp.finfo(candidate_dtype).minexp,
+    )
+    lost_in_smallest_normals = _three_factor_product(
+        rescaled, other.astype(candidate_dtype), gate.astype(candidate_dtype)
+    )
+    return flushed_subnormal & (jnp.abs(lost_in_smallest_normals) >= 1.0)
+
+
 def _adalin_transaction(
     x: Array, alpha: Array, *, activation: Array, derivative: Array
 ) -> tuple[Array, Array]:
@@ -98,8 +136,19 @@ def _adalin_transaction(
         raise ValueError("broadcast output exceeds the 1000000-element limit")
     gate = jax.lax.stop_gradient(jnp.cos(0.5 * jnp.pi * jnp.abs(derivative)))
     candidate = activation + _three_factor_product(alpha, x, gate)
+    broadcast_x = jnp.broadcast_to(x, output_shape)
+    broadcast_alpha = jnp.broadcast_to(alpha, output_shape)
+    broadcast_gate = jnp.broadcast_to(gate, output_shape)
+    destroyed = _flushed_factor_destroys_normal_term(
+        broadcast_alpha, broadcast_x, broadcast_gate, candidate_dtype=candidate.dtype
+    ) | _flushed_factor_destroys_normal_term(
+        broadcast_x, broadcast_alpha, broadcast_gate, candidate_dtype=candidate.dtype
+    )
     valid = (
-        jnp.all(jnp.isfinite(x)) & jnp.all(jnp.isfinite(alpha)) & jnp.all(jnp.isfinite(candidate))
+        jnp.all(jnp.isfinite(x))
+        & jnp.all(jnp.isfinite(alpha))
+        & jnp.all(jnp.isfinite(candidate))
+        & jnp.logical_not(jnp.any(destroyed))
     )
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
     return safe, valid

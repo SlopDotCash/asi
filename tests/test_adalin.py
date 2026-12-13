@@ -19,6 +19,7 @@ from alberta_framework.benchmarks.adalin import (
     adalin_sgd_step,
     adalin_sgd_step_transaction,
     adalin_tanh,
+    adalin_tanh_transaction,
     initialize_adalin_state,
     make_pmnist_schedule,
     run_adalin_development,
@@ -41,6 +42,45 @@ def test_overflowing_relu_product_stays_finite() -> None:
     safe, valid = adalin_relu_transaction(x, alpha)
     np.testing.assert_array_equal(safe, expected)
     assert bool(valid)
+
+
+def test_flushed_subnormal_factor_losing_a_normal_term_is_rejected() -> None:
+    # A subnormal alpha flushes to exact zero in the product/frexp arithmetic,
+    # so at gate 1 (negative x for ReLU) alpha * x with x = -3e38 was
+    # certified as 0.0 even though the lost term is about -0.88. The mirror
+    # case (subnormal x, huge alpha) and the tanh gate lose the same term.
+    subnormal = np.float32(2.938736e-39)
+    huge = jnp.asarray(-3e38, dtype=jnp.float32)
+    flushed_alpha = jnp.asarray(subnormal)
+    assert bool(flushed_alpha == 0.0)
+    for evaluate in (adalin_relu_transaction, jax.jit(adalin_relu_transaction)):
+        safe, valid = evaluate(huge, flushed_alpha)
+        assert not bool(valid)
+        assert float(safe) == 0.0
+        safe, valid = evaluate(jnp.asarray(-subnormal), jnp.asarray(3e38, dtype=jnp.float32))
+        assert not bool(valid)
+        assert float(safe) == 0.0
+    with pytest.raises(ValueError, match="AdaLin activation must be finite"):
+        adalin_relu(huge, flushed_alpha)
+    safe, valid = adalin_tanh_transaction(jnp.asarray(3e38, dtype=jnp.float32), flushed_alpha)
+    assert not bool(valid)
+    assert float(safe) == 0.0
+
+    # The smallest-normal alpha still measures its full term, exact zeros of
+    # either sign keep the exact reduction, and a flushed alpha whose lost
+    # term is itself subnormal-sized (x = -1) is not gated.
+    smallest_normal = jnp.asarray(np.finfo(np.float32).smallest_normal)
+    safe, valid = adalin_relu_transaction(huge, smallest_normal)
+    assert bool(valid)
+    assert float(safe) == pytest.approx(-3.526483, rel=1e-6)
+    for x, alpha in (
+        (huge, jnp.asarray(0.0, dtype=jnp.float32)),
+        (jnp.asarray(-0.0, dtype=jnp.float32), jnp.asarray(3e38, dtype=jnp.float32)),
+        (jnp.asarray(-1.0, dtype=jnp.float32), flushed_alpha),
+    ):
+        safe, valid = adalin_relu_transaction(x, alpha)
+        assert bool(valid)
+        assert float(safe) == 0.0
 
 
 def test_gate_is_stop_gradient() -> None:
