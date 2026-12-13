@@ -65,7 +65,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.types import Observation
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite as _floating_tree_is_finite,
@@ -134,6 +137,27 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     return validated_float32_scalar(name, value, **bounds)
 
 
+def _validated_nonnegative_float(name: str, value: object, **bounds: Any) -> float:
+    """Validate a nonnegative float32 sink without erasing a nonzero value.
+
+    The plain ``lower=0`` domain includes float32 zero, so a positive host
+    value at or below ``2**-150`` would be accepted and then narrowed to
+    ``0.0`` where it is consumed: a nonzero trace decay / secondary step
+    size would silently disable its term, and a nonzero gamma would be
+    read as terminal (``gamma_s == 0``). Exact zero and the smallest
+    float32 subnormal remain valid.
+    """
+    actual_type = type(value)
+    if not any(actual_type is allowed_type for allowed_type in _TRUSTED_REAL_TYPES):
+        raise ValueError(f"{name} must be a finite real scalar")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, **bounds
+    )
+    if numerator != 0 and abs(numerator) * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
+
+
 def _skip_zero_scale(scale: Array, value: Array) -> Array:
     """Return 0 when ``scale`` is 0 so a 0*inf product cannot form."""
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
@@ -174,7 +198,7 @@ def _importance_ratio_operand(value: object) -> Array:
     """Validate a non-negative importance ratio before float32 narrowing."""
     actual_type = type(value)
     if any(actual_type is allowed_type for allowed_type in _TRUSTED_REAL_TYPES):
-        canonical = validated_float32_scalar("rho", value, lower=0.0)
+        canonical = _validated_nonnegative_float("rho", value, lower=0.0)
         return jnp.asarray(canonical, dtype=jnp.float32)
     return _array_metadata("rho", value, ())
 
@@ -183,7 +207,7 @@ def _interest_operand(value: object) -> Array:
     """Validate non-negative ETD interest before float32 narrowing."""
     actual_type = type(value)
     if any(actual_type is allowed_type for allowed_type in _TRUSTED_REAL_TYPES):
-        canonical = validated_float32_scalar("interest", value, lower=0.0)
+        canonical = _validated_nonnegative_float("interest", value, lower=0.0)
         return jnp.asarray(canonical, dtype=jnp.float32)
     return _array_metadata("interest", value, ())
 
@@ -192,7 +216,7 @@ def _discount_operand(value: object) -> Array:
     """Validate a discount in its exact host and consumed float32 domains."""
     actual_type = type(value)
     if any(actual_type is allowed_type for allowed_type in _TRUSTED_REAL_TYPES):
-        canonical = validated_float32_scalar("gamma", value, lower=0.0, upper=1.0)
+        canonical = _validated_nonnegative_float("gamma", value, lower=0.0, upper=1.0)
         return jnp.asarray(canonical, dtype=jnp.float32)
     return _array_metadata("gamma", value, ())
 
@@ -509,7 +533,7 @@ class OffPolicyTDLinearLearner:
                 disable clipping.
         """
         self._step_size = _validated_config_float("step_size", step_size, positive=True)
-        self._trace_decay = _validated_config_float(
+        self._trace_decay = _validated_nonnegative_float(
             "trace_decay", trace_decay, lower=0.0, upper=1.0
         )
         self._retrace_clip = _positive_float32_or_infinity("retrace_clip", retrace_clip)
@@ -745,7 +769,7 @@ class ETDLinearLearner:
             trace_decay: Eligibility trace decay lambda in [0, 1]
         """
         self._step_size = _validated_config_float("step_size", step_size, positive=True)
-        self._trace_decay = _validated_config_float(
+        self._trace_decay = _validated_nonnegative_float(
             "trace_decay", trace_decay, lower=0.0, upper=1.0
         )
 
@@ -986,10 +1010,10 @@ class GradientTDLinearLearner:
     ):
         """Initialize the learner."""
         self._step_size = _validated_config_float("step_size", step_size, positive=True)
-        self._secondary_step_size = _validated_config_float(
+        self._secondary_step_size = _validated_nonnegative_float(
             "secondary_step_size", secondary_step_size, lower=0.0
         )
-        self._trace_decay = _validated_config_float(
+        self._trace_decay = _validated_nonnegative_float(
             "trace_decay", trace_decay, lower=0.0, upper=1.0
         )
         self._ratio_clip = _positive_float32_or_infinity("ratio_clip", ratio_clip)
