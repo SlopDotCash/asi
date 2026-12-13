@@ -1177,3 +1177,15 @@ def test_sparse_features_clamps_indices_within_bin_bounds_on_nan_input() -> None
     assert bool(jnp.all(features.indices >= expected_offsets))
     assert bool(jnp.all(features.indices < expected_offsets + config.bins))
 
+
+
+def test_error_decay_rejects_values_that_narrow_to_float32_zero() -> None:
+    with pytest.raises(ValueError, match="error_decay must remain nonzero"):
+        SparseFTLWorldModelConfig(
+            observation_dim=1, action_dim=1, error_decay=2.0**-150
+        )
+    for value in (0.0, 2.0**-149):
+        cfg = SparseFTLWorldModelConfig(
+            observation_dim=1, action_dim=1, error_decay=value
+        )
+        assert cfg.error_decay == value
