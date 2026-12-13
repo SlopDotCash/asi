@@ -1921,6 +1921,37 @@ def test_actor_configs_reject_subnormal_float32_temperature(config_type: type) -
 
 
 @pytest.mark.parametrize(
+    ("config_type", "field"),
+    [
+        (HordeActorCriticConfig, "actor_lamda"),
+        (QHordeActorCriticConfig, "gamma"),
+        (QHordeActorCriticConfig, "actor_lamda"),
+        (NonlinearHordeActorCriticConfig, "actor_lamda"),
+        (NonlinearHordeActorCriticConfig, "actor_sparsity"),
+        (NonlinearHordeActorCriticConfig, "leaky_relu_slope"),
+        (NonlinearHordeActorCriticConfig, "actor_epsilon"),
+        (NonlinearHordeActorCriticConfig, "actor_td_error_normalizer_decay"),
+        (NonlinearQHordeActorCriticConfig, "gamma"),
+        (NonlinearQHordeActorCriticConfig, "actor_lamda"),
+        (NonlinearQHordeActorCriticConfig, "actor_sparsity"),
+        (NonlinearQHordeActorCriticConfig, "leaky_relu_slope"),
+    ],
+)
+def test_actor_configs_reject_nonnegative_scalars_that_narrow_to_float32_zero(
+    config_type: type, field: str
+) -> None:
+    """A positive ``lower=0`` scalar must not silently execute as exact zero."""
+    with pytest.raises(ValueError, match=f"{field} must not narrow to float32 zero"):
+        config_type(n_actions=2, **{field: 2.0**-150})
+
+    assert getattr(config_type(n_actions=2, **{field: 0.0}), field) == 0.0
+    smallest_subnormal = 2.0**-149
+    assert getattr(config_type(n_actions=2, **{field: smallest_subnormal}), field) == (
+        smallest_subnormal
+    )
+
+
+@pytest.mark.parametrize(
     "config",
     [
         HordeActorCriticConfig(n_actions=2),

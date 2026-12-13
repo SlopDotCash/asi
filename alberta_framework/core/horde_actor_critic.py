@@ -46,7 +46,7 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import validated_float32_scalar_with_ratio
 from alberta_framework.core.horde import HordeLearner, HordeUpdateResult
 from alberta_framework.core.initializers import sparse_init
 from alberta_framework.core.learners import (
@@ -139,7 +139,19 @@ def _validate_hidden_sizes(sizes: object) -> tuple[int, ...]:
 def _validated_actor_float(name: str, value: object, **bounds: Any) -> float:
     if type(value) not in (_ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
         raise ValueError(f"{name} must be a finite real scalar")
-    return validated_float32_scalar(name, value, **bounds)
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, **bounds
+    )
+    # A plain ``lower=0.0`` domain includes float32 zero, so it cannot
+    # distinguish exact zero from a positive host value that narrows to
+    # zero (at or below the round-to-nearest-even threshold ``2**-150``).
+    # Such a value would execute as exact zero -- no trace decay, discount,
+    # sparsity, slope, epsilon floor, or EMA decay -- while serializing as
+    # the configured positive number, so refuse it like ``positive=True``
+    # fields already do. Exact ``0.0`` and ``2.0**-149`` remain valid.
+    if bounds.get("lower") == 0.0 and 0 < numerator * 2**150 <= denominator:
+        raise ValueError(f"{name} must not narrow to float32 zero")
+    return stored
 
 
 def _validated_actor_temperature(value: object) -> float:
