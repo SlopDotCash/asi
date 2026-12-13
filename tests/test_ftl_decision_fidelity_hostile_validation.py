@@ -313,3 +313,13 @@ def test_decision_probe_set_rejects_hostile_arrays_and_cross_field_drift() -> No
             true_rewards=np.zeros((2, 2, 1), dtype=np.float64),
             true_returns=np.ones((2, 2), dtype=np.float64),
         )
+
+
+@pytest.mark.parametrize("value", [2.0**-150, 1e-50])
+def test_action_cost_rejects_float32_zero(value: float) -> None:
+    with pytest.raises(
+        ValueError, match="action_cost must remain nonzero once narrowed to float32"
+    ):
+        DecisionFidelityConfig(action_cost=value)
+    assert DecisionFidelityConfig(action_cost=0.0).action_cost == 0.0
+    assert DecisionFidelityConfig(action_cost=2.0**-149).action_cost == 2.0**-149
