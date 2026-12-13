@@ -51,7 +51,7 @@ from jax import Array
 from jaxtyping import Bool, Float, Int, UInt
 
 from alberta_framework._float32 import round_real_to_float32
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import validated_float32_scalar_with_ratio
 from alberta_framework.core.normalizers import (
     _checked_lifetime_words_increment,
     _lifetime_counter_valid,
@@ -810,17 +810,20 @@ class RecommendationProtocolConfig:
     acceptance_ema_decay: float = 0.95
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
+        # Preserve nonzero: a positive value <= 2**-150 narrows to float32
+        # zero at the EMA sink, silently turning decay into replacement.
+        decay, numerator, denominator = validated_float32_scalar_with_ratio(
             "acceptance_ema_decay",
-            validated_float32_scalar(
-                "acceptance_ema_decay",
-                self.acceptance_ema_decay,
-                lower=0.0,
-                upper=1.0,
-                upper_inclusive=False,
-            ),
+            self.acceptance_ema_decay,
+            lower=0.0,
+            upper=1.0,
+            upper_inclusive=False,
         )
+        if 0 < numerator and numerator * 2**150 <= denominator:
+            raise ValueError(
+                "acceptance_ema_decay must remain nonzero once narrowed to float32"
+            )
+        object.__setattr__(self, "acceptance_ema_decay", decay)
 
     def to_config(self) -> dict[str, Any]:
         """Serialize to a JSON-compatible dictionary."""
