@@ -325,3 +325,51 @@ def test_gated_update_rejects_poisoned_trace_even_with_zero_decay(poison: np.flo
     )
     assert not bool(result.update_applied)
     assert int(result.state.step_count) == 0
+
+
+@pytest.mark.parametrize(
+    ("beta", "expected"),
+    [
+        (float.fromhex("0x1.0p-126"), 3.526483),
+        (1e-20, 3e18),
+    ],
+)
+def test_tiny_normal_decay_persists_its_normal_sized_trace_term(
+    beta: float, expected: float
+) -> None:
+    """Persistence must not cancel through ``1 - (1 - beta)`` in float32."""
+    memory = WorkingMemoryFeaturizer(
+        WorkingMemoryConfig(
+            observation_dim=1,
+            action_dim=0,
+            reward_dim=0,
+            observation_decay_rates=(beta,),
+            action_decay_rates=(),
+            reward_decay_rates=(),
+        )
+    )
+    state = memory.init().replace(observation_traces=jnp.array([[3e38]], dtype=jnp.float32))
+    result = memory.update_checked(
+        state,
+        jnp.zeros(1, dtype=jnp.float32),
+        jnp.zeros(0, dtype=jnp.float32),
+        jnp.zeros(0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    np.testing.assert_allclose(result.state.observation_traces, [[expected]], rtol=1e-6)
+
+
+def test_subnormal_decay_rate_is_rejected_instead_of_flushing_to_zero() -> None:
+    with pytest.raises(ValueError, match="normal float32 decay rate"):
+        WorkingMemoryConfig(
+            observation_dim=1,
+            observation_decay_rates=(2.938736e-39,),
+        )
+
+
+def test_decay_rate_below_subnormal_floor_canonicalizes_to_zero() -> None:
+    config = WorkingMemoryConfig(
+        observation_dim=1,
+        observation_decay_rates=(1e-46,),
+    )
+    assert config.observation_decay_rates == (0.0,)
