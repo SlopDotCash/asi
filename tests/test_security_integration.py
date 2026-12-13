@@ -189,6 +189,17 @@ def test_throughput_measurement_to_dict_rejects_nonpositive_elapsed(
         measurement.to_dict()
 
 
+@pytest.mark.parametrize("elapsed_s", [0.0, -1.0])
+def test_throughput_measurement_zero_events_is_zero_rate(elapsed_s: float) -> None:
+    measurement = ThroughputMeasurement(n_events=0, elapsed_s=elapsed_s)
+    assert measurement.events_per_second == 0.0
+
+
+def test_throughput_measurement_zero_events_zero_elapsed_is_strict_json() -> None:
+    payload = ThroughputMeasurement(n_events=0, elapsed_s=0.0).to_dict()
+    assert payload == {"n_events": 0, "elapsed_s": 0.0, "events_per_second": 0.0}
+
+
 def test_throughput_measurement_to_dict_rejects_nan_elapsed() -> None:
     measurement = ThroughputMeasurement(n_events=3, elapsed_s=float("nan"))
     assert math.isnan(measurement.events_per_second)
