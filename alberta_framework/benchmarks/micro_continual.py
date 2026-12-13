@@ -106,7 +106,10 @@ from alberta_framework.benchmarks.upgd_ipmnist import (
     atomic_write_new,
     init_mlp_params,
 )
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +243,23 @@ def _require_float32_resource(name: str, scalars: int) -> None:
         raise ValueError(f"{name} byte count must fit signed int32")
 
 
+def _validated_nonnegative_float32_scalar(name: str, value: object) -> float:
+    """Validate a nonnegative scalar whose float32 sink must preserve nonzero.
+
+    ``lower=0.0`` alone permits a positive host value at or below ``2**-150``
+    to narrow to float32 zero, silently turning a nonzero spectrum/component/
+    offset scale into its exact-zero configuration at the JAX sink.  Exact
+    zero (the documented disabled/homogeneous setting) and the smallest
+    float32 subnormal remain valid.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0
+    )
+    if numerator != 0 and abs(numerator) * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
+
+
 def _materialized_stream_scalars(
     *, n_regimes: int, regime_length: int, dim: int, n_classes: int, n_components: int
 ) -> int:
@@ -347,11 +367,16 @@ class MicroStreamConfig:
             "scale_shift_max": {"positive": True},
         }
         for name, domain in float_domains.items():
-            canonical = validated_float32_scalar(
-                name,
-                getattr(self, name),
-                **cast(dict[str, Any], domain),
-            )
+            if name in {"spectrum_decades", "component_scale", "offset_scale"}:
+                canonical = _validated_nonnegative_float32_scalar(
+                    name, getattr(self, name)
+                )
+            else:
+                canonical = validated_float32_scalar(
+                    name,
+                    getattr(self, name),
+                    **cast(dict[str, Any], domain),
+                )
             object.__setattr__(self, name, canonical)
 
         scale_min_sink = float(np.float32(self.scale_shift_min))
