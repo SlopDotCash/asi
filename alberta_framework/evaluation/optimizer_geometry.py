@@ -126,12 +126,25 @@ def orthogonal_correction_transaction(update: Array, protected_basis: Array) -> 
     coordinates = basis @ vector
     projection = basis.T @ coordinates
     candidate = vector - projection
+    # An update or basis the backend flushed entirely reads as the exact-zero
+    # reduction: an all-subnormal float32 update certifies a zero correction
+    # even under an empty basis, where the correction must return the update
+    # bit-identically, and an all-subnormal basis certifies the update as
+    # already orthogonal to a direction the arithmetic has lost. The bitwise
+    # witness separates both from genuine zeros; see
+    # spectral_matrix_sign_transaction. An empty basis has no entries to lose.
+    destroyed = _nonzero_magnitude_bits(vector) & (jnp.max(jnp.abs(vector)) == 0.0)
+    if basis.size:
+        destroyed = destroyed | (
+            _nonzero_magnitude_bits(basis) & (jnp.max(jnp.abs(basis)) == 0.0)
+        )
     valid = (
         jnp.all(jnp.isfinite(vector))
         & jnp.all(jnp.isfinite(basis))
         & jnp.all(jnp.isfinite(coordinates))
         & jnp.all(jnp.isfinite(projection))
         & jnp.all(jnp.isfinite(candidate))
+        & jnp.logical_not(destroyed)
     )
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
     return safe, valid
