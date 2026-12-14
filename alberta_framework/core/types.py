@@ -19,7 +19,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar_with_ratio
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.normalizers import (
     AnyNormalizerState,
 )
@@ -55,6 +58,24 @@ def _require_exact_bool(name: str, value: object) -> bool:
     if type(value) is not bool:
         raise ValueError(f"{name} must be an actual bool")
     return value
+
+
+def _require_feature_dim(value: object) -> int:
+    if all(type(value) is not allowed for allowed in _ACTUAL_INT_TYPES):
+        raise ValueError(f"feature_dim must be an integer in [1, {_INT32_MAX}]")
+    number = operator.index(cast(SupportsIndex, value))
+    if not 1 <= number <= _INT32_MAX:
+        raise ValueError(f"feature_dim must be an integer in [1, {_INT32_MAX}]")
+    return number
+
+
+def _require_host_seconds(name: str, value: object) -> float:
+    if all(type(value) is not allowed for allowed in _ACTUAL_REAL_SCALAR_TYPES):
+        raise ValueError(f"{name} must be a finite non-negative real")
+    seconds = float(cast(Real, value))
+    if not math.isfinite(seconds) or seconds < 0.0:
+        raise ValueError(f"{name} must be a finite non-negative real")
+    return seconds
 
 
 @chex.dataclass(frozen=True)
@@ -585,6 +606,11 @@ def create_obgd_state(
     Returns:
         Initial ObGD state
     """
+    feature_dim = _require_feature_dim(feature_dim)
+    step_size = validated_float32_scalar("step_size", step_size, positive=True)
+    kappa = validated_float32_scalar("kappa", kappa, lower=0.0)
+    gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+    lamda = validated_float32_scalar("lamda", lamda, lower=0.0, upper=1.0)
     return ObGDState(
         step_size=jnp.array(step_size, dtype=jnp.float32),
         kappa=jnp.array(kappa, dtype=jnp.float32),
@@ -629,6 +655,14 @@ def create_tdidbd_state(
     Returns:
         Initial TD-IDBD state
     """
+    feature_dim = _require_feature_dim(feature_dim)
+    initial_step_size = validated_float32_scalar(
+        "initial_step_size", initial_step_size, positive=True
+    )
+    meta_step_size = validated_float32_scalar("meta_step_size", meta_step_size, lower=0.0)
+    trace_decay = validated_float32_scalar(
+        "trace_decay", trace_decay, lower=0.0, upper=1.0
+    )
     log_step_size = finite_float32_log(initial_step_size)
     return TDIDBDState(
         log_step_sizes=jnp.full(feature_dim, log_step_size, dtype=jnp.float32),
@@ -662,6 +696,17 @@ def create_autotdidbd_state(
     Returns:
         Initial AutoTDIDBD state
     """
+    feature_dim = _require_feature_dim(feature_dim)
+    initial_step_size = validated_float32_scalar(
+        "initial_step_size", initial_step_size, positive=True
+    )
+    meta_step_size = validated_float32_scalar("meta_step_size", meta_step_size, lower=0.0)
+    trace_decay = validated_float32_scalar(
+        "trace_decay", trace_decay, lower=0.0, upper=1.0
+    )
+    normalizer_decay = validated_float32_scalar(
+        "normalizer_decay", normalizer_decay, positive=True
+    )
     log_step_size = finite_float32_log(initial_step_size)
     return AutoTDIDBDState(
         log_step_sizes=jnp.full(feature_dim, log_step_size, dtype=jnp.float32),
@@ -688,7 +733,8 @@ def agent_age_s(state: object) -> float:
     Returns:
         Seconds elapsed since the agent was initialized
     """
-    return time.time() - getattr(state, "birth_timestamp", 0.0)
+    birth = _require_host_seconds("birth_timestamp", getattr(state, "birth_timestamp", 0.0))
+    return time.time() - birth
 
 
 def agent_uptime_s(state: object) -> float:
@@ -700,7 +746,7 @@ def agent_uptime_s(state: object) -> float:
     Returns:
         Cumulative seconds the agent has spent inside learning loops
     """
-    return float(getattr(state, "uptime_s", 0.0))
+    return _require_host_seconds("uptime_s", getattr(state, "uptime_s", 0.0))
 
 
 # =============================================================================
