@@ -1861,6 +1861,12 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
         raw_seeds = list(range(args.seed_start, args.seed_start + args.seeds))
     seeds = require_unique_jax_seeds(raw_seeds, name="seeds")
 
+    if args.partial_out is not None:
+        if len(learners) != 1:
+            raise SystemExit("--partial-out expects exactly one learner per shard")
+        if len(seeds) != 1:
+            raise SystemExit("--partial-out expects exactly one seed per v2 shard")
+
     logger.info("loading MNIST from data_home=%s", data_home)
     data_x, data_y = load_mnist_train(data_home)
     logger.info("train split: x=%s y=%s", data_x.shape, data_y.shape)
@@ -1883,10 +1889,6 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
         )
 
     if args.partial_out is not None:
-        if len(learners) != 1:
-            raise SystemExit("--partial-out expects exactly one learner per shard")
-        if len(seeds) != 1:
-            raise SystemExit("--partial-out expects exactly one seed per v2 shard")
         atomic_write_new_json(args.partial_out, partial_payload(results[learners[0]]))
         logger.info("wrote shard %s", args.partial_out)
         return
