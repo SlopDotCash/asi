@@ -102,3 +102,18 @@ def test_ceiling_accepts_bounded_compressed_npz(tmp_path: Path) -> None:
     )
     report = build_ceiling_summary(ceiling, tmp_path / "confirm")
     assert report["stationary_sigma0_ndecay099"]["avg_online_mean"] == 1.0
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    from alberta_framework.benchmarks import ipmnist_campaign_tools
+    for argv in (
+        ["frontier", "--screen", "a", "--confirm", "b"],
+        ["ceiling", "--ceiling", "a", "--confirm", "b"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            ipmnist_campaign_tools._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = ipmnist_campaign_tools._parser().parse_args(["frontier", "--screen-dir", "a", "--confirm-dir", "b", "--threshold", "0.5"])
+    assert args.command == 'frontier' and args.threshold == 0.5
