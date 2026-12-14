@@ -225,11 +225,25 @@ def build_rule_discovery_summary(
     return maintained
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store an option, rejecting a repeated occurrence instead of last-wins."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # type: ignore[override]
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--screen-dir", type=Path, required=True)
-    parser.add_argument("--confirm-dir", type=Path, required=True)
-    parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    parser.add_argument("--screen-dir", type=Path, required=True, action=_SingleValueAction)
+    parser.add_argument("--confirm-dir", type=Path, required=True, action=_SingleValueAction)
+    parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2], action=_SingleValueAction)
     return parser
 
 
