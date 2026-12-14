@@ -345,3 +345,25 @@ def test_receipt_tampering_or_external_executor_mismatch_fails_replay() -> None:
             direct.to_dict(),
             expected_executor_qualification_receipt_sha256="b" * 64,
         )
+
+
+def test_materialization_rejects_double_quote_in_probe_source_path(tmp_path: Path) -> None:
+    """A quote breaks the CSV-style ``--mount`` field like a comma does.
+
+    ``materialize_collector_commands`` already rejects commas and control
+    characters because the bind-mount argument cannot represent them, but a
+    double quote in the host path was substituted verbatim, producing a
+    mount argument Docker's CSV parser cannot read back as the verified
+    source path.
+    """
+    quoted_dir = tmp_path / 'probe"dir'
+    quoted_dir.mkdir()
+    source = quoted_dir / "probe.py"
+    source.write_bytes(b"print('probe')\n")
+    plan = qualification.build_host_qualification_plan(source)
+
+    with pytest.raises(
+        qualification.ForagerRngParityQualificationError,
+        match="cannot be represented by the OCI bind contract",
+    ):
+        qualification.materialize_collector_commands(plan, source)
