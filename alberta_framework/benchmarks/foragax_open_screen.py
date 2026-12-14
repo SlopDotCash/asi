@@ -3477,23 +3477,24 @@ def validate_screen(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Strict, resumable, nonpromoting CPU OCI harness for the two frozen current-Foragax "
             "FOV development screens."
         )
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    run = subparsers.add_parser("run", help="execute/resume every candidate and aggregate")
+    run = subparsers.add_parser("run", allow_abbrev=False, help="execute/resume every candidate and aggregate")
     run.add_argument("--protocol-dir", type=Path, required=True)
     run.add_argument("--output-dir", type=Path, required=True)
     run.add_argument("--image-id", required=True)
     run.add_argument("--docker", default="docker")
     validate_protocol = subparsers.add_parser(
-        "validate-protocol", help="validate frozen protocol/configuration bytes without execution"
+        "validate-protocol", allow_abbrev=False, help="validate frozen protocol/configuration bytes without execution"
     )
     validate_protocol.add_argument("--protocol-dir", type=Path, required=True)
     validate = subparsers.add_parser(
-        "validate-results", help="read-only validation and exact aggregate recomputation"
+        "validate-results", allow_abbrev=False, help="read-only validation and exact aggregate recomputation"
     )
     validate.add_argument("--protocol-dir", type=Path, required=True)
     validate.add_argument("--output-dir", type=Path, required=True)

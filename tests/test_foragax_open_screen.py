@@ -1297,3 +1297,17 @@ def test_inspect_image_accepts_finite_inspect_json(monkeypatch: pytest.MonkeyPat
         "entrypoint": screen._EXPECTED_IMAGE_ENTRYPOINT,
         "working_dir": screen._EXPECTED_IMAGE_WORKDIR,
     }
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["run", "--protocol", "a", "--output", "b", "--image", "i"],
+        ["validate-results", "--protocol", "a", "--output", "b"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            screen._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = screen._parser().parse_args(["run", "--protocol-dir", "a", "--output-dir", "b", "--image-id", "i"])
+    assert args.command == 'run' and args.image_id == 'i'
