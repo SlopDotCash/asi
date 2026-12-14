@@ -645,7 +645,7 @@ def validate_result(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("manifest", nargs="?", type=Path)
     parser.add_argument("--dataset-root", type=Path)
     parser.add_argument(

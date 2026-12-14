@@ -451,3 +451,11 @@ def test_decode_still_rejects_invalid_json() -> None:
     with pytest.raises(ClearQualificationError, match="not valid JSON|JSON"):
         _decode(b"{", limit=1 << 20, label="dataset manifest")
 
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--dataset-r", "/tmp"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --dataset-r" in capsys.readouterr().err
