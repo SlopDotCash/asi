@@ -263,6 +263,10 @@ def floating_tree_is_finite(tree: object) -> Bool[Array, ""]:
     valid = jnp.asarray(True, dtype=jnp.bool_)
     for leaf in _tree_leaves(tree):
         array = jnp.asarray(leaf)
+        if array.dtype.kind not in "biufc":
+            # A string/None/object leaf is not a numeric update value; letting
+            # it pass vacuously would fail the transaction gate open.
+            return jnp.asarray(False, dtype=jnp.bool_)
         if jnp.issubdtype(array.dtype, jnp.inexact):
             valid = valid & jnp.all(jnp.isfinite(array))
     return valid
