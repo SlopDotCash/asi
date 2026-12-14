@@ -6999,6 +6999,7 @@ def _configure_logging() -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description="Run or resume a strict Alberta-only Forager variant matrix."
     )
     parser.add_argument("manifest", type=Path, help="Strict JSON matrix manifest")
