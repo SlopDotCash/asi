@@ -404,6 +404,20 @@ class TestAdam:
         with pytest.raises(ValueError, match="param"):
             optimizer.update_from_gradient(state, jnp.ones(3), error=None)
 
+    def test_weight_decay_narrowing_to_float32_zero_is_rejected(self):
+        """A positive ``weight_decay`` that narrows to float32 zero must fail closed."""
+        with pytest.raises(ValueError, match="must remain nonzero once narrowed"):
+            Adam(step_size=0.01, weight_decay=1e-50)
+        with pytest.raises(ValueError, match="must remain nonzero once narrowed"):
+            Adam(step_size=0.01, weight_decay=2.0**-150)
+
+    def test_weight_decay_smallest_subnormal_and_zero_still_accepted(self):
+        """Exact zero disables decay; the smallest float32 subnormal is a real decay."""
+        assert Adam(step_size=0.01, weight_decay=0.0).to_config()["weight_decay"] == 0.0
+        tiny = Adam(step_size=0.01, weight_decay=1e-45)
+        assert tiny.gradient_update_requires_param()
+        assert tiny.to_config()["weight_decay"] == pytest.approx(1e-45)
+
     def test_weight_decay_config_roundtrip(self):
         """``weight_decay`` must survive the config roundtrip."""
         from alberta_framework.core.optimizers import optimizer_from_config
