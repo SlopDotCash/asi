@@ -718,10 +718,25 @@ def _fields(actual: dict[str, object], expected: tuple[str, ...], *, name: str) 
         raise ValueError(f"{name} fields do not match the exact schema")
 
 
+def _floats_bitwise_equal(actual: float, expected: float) -> bool:
+    """Return finite float equality down to the sign bit of zero.
+
+    ``-0.0 == 0.0`` is True, but the canonical JSON bytes (and therefore the
+    ``result_sha256`` digest and retained artifact filename) distinguish
+    ``-0.0`` from ``0.0``.  An exact frozen-record comparison must not
+    certify a record whose zero sign differs from the recomputed frozen run.
+    """
+    return (
+        math.isfinite(actual)
+        and actual == expected
+        and math.copysign(1.0, actual) == math.copysign(1.0, expected)
+    )
+
+
 def _same_float(actual: object, expected: object, *, name: str) -> None:
     if type(actual) is not float or type(expected) is not float:
         raise ValueError(f"{name} must be a float")
-    if not math.isfinite(actual) or actual != expected:
+    if not _floats_bitwise_equal(actual, expected):
         raise ValueError(f"{name} does not match the frozen evaluation")
 
 
@@ -763,7 +778,7 @@ def _exact_equal(actual: object, expected: object) -> bool:
         return -_INT64_MAX <= actual_integer <= _INT64_MAX and actual_integer == expected
     if type(expected) is float:
         actual_float = cast(float, actual)
-        return math.isfinite(actual_float) and actual_float == expected
+        return _floats_bitwise_equal(actual_float, expected)
     if type(expected) in (bool, type(None)):
         return actual == expected
     return False
