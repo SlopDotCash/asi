@@ -1098,6 +1098,12 @@ def _validate_ia_evidence_artifact(
 ) -> IAArtifactValidation:
     """Implement strict validation and the registry's nonpromoting projection."""
 
+    if type(artifact) is not dict:
+        return IAArtifactValidation(
+            valid=False,
+            accepted=False,
+            errors=("artifact must be an exact dictionary",),
+        )
     errors: list[str] = []
     schema = artifact.get("schema_version")
     is_replay = schema == REPLAY_SCHEMA_VERSION
