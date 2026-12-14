@@ -615,3 +615,25 @@ def test_rls_update_preserves_finite_cancelling_covariance_matvec() -> None:
     chex.assert_tree_all_finite(result.state.weights)
     chex.assert_tree_all_finite(result.state.covariance)
     chex.assert_tree_all_finite(result.gain)
+
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("weights", jnp.zeros((4, 1), dtype=jnp.float32)),
+        ("covariance", jnp.zeros((4, 3), dtype=jnp.float32)),
+        ("abs_error_ema", jnp.zeros((2,), dtype=jnp.float32)),
+        ("step_count", jnp.zeros((2,), dtype=jnp.int32)),
+    ],
+)
+def test_rls_reward_model_rejects_wrong_shaped_state_fields(field, value) -> None:
+    model = RLSRewardModel(RLSRewardModelConfig(feature_dim=4))
+    state = model.init().replace(**{field: value})
+    features = jnp.zeros((4,), dtype=jnp.float32)
+
+    with pytest.raises(ValueError, match=rf"state\.{field} must have shape"):
+        model.update(state, features, jnp.array(0.0, dtype=jnp.float32))
+    if field == "weights":
+        with pytest.raises(ValueError, match=r"state\.weights must have shape"):
+            model.predict(state, features)
