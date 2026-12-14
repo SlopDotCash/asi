@@ -103,6 +103,16 @@ def test_parser_exposes_causal_map_policy() -> None:
     assert args.agents == ["causal-map"]
 
 
+def test_main_rejects_duplicate_agent_selection_before_running() -> None:
+    """A repeated --agent reruns identical seeds, then summary rejects them.
+
+    Fail at CLI validation instead of after the duplicate benchmark runs.
+    """
+    with pytest.raises(SystemExit) as error:
+        forager_cli.main(["--agent", "random", "--agent", "random"])
+    assert error.value.code == 2
+
+
 def test_explicit_int_or_default_keeps_requested_zero() -> None:
     """``0 or default`` is the live hole: argparse 0 must not become missing."""
     assert forager_cli._explicit_int_or_default(None, 100_000) == 100_000
