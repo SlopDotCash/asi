@@ -38,8 +38,17 @@ def test_array_identity_binds_empty_arrays(shape: tuple[int, ...]) -> None:
         np.zeros(2, dtype=[("a", "<i4"), ("b", "<f4")]),
         np.zeros(2, dtype=[("a", "<f4"), ("b", "<i4")]),
         np.zeros(2, dtype="V8"),
+        np.zeros(1, dtype=(np.float64, (2, 3))),
+        np.zeros(1, dtype=(np.float64, (3, 2))),
     ],
-    ids=["object", "structured-int-first", "structured-float-first", "void"],
+    ids=[
+        "object",
+        "structured-int-first",
+        "structured-float-first",
+        "void",
+        "subarray-2x3",
+        "subarray-3x2",
+    ],
 )
 def test_array_identity_rejects_dtypes_it_cannot_bind(array: np.ndarray) -> None:
     with pytest.raises(ValueError, match="dtype"):
