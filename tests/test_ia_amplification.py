@@ -495,3 +495,11 @@ def test_ia_configs_reject_class_spoofed_scalars() -> None:
         RecommendationProtocolConfig(  # type: ignore[arg-type]
             acceptance_ema_decay=Spoof()
         )
+
+
+def test_acceptance_ema_decay_rejects_values_that_narrow_to_float32_zero() -> None:
+    with pytest.raises(ValueError, match="acceptance_ema_decay must remain nonzero"):
+        RecommendationProtocolConfig(acceptance_ema_decay=2.0**-150)
+    for value in (0.0, 2.0**-149):
+        cfg = RecommendationProtocolConfig(acceptance_ema_decay=value)
+        assert cfg.acceptance_ema_decay == value
