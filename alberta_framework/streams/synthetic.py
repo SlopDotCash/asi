@@ -1052,7 +1052,24 @@ class ScaledStreamWrapper:
             with np.errstate(over="ignore", under="ignore", invalid="ignore"):
                 raw_feature_scales = jnp.asarray(feature_scales.astype(np.float32))
         else:
-            raw_feature_scales = jnp.asarray(feature_scales)
+            try:
+                if (
+                    isinstance(feature_scales, np.ndarray)
+                    and feature_scales.dtype.kind in "iu"
+                ):
+                    # NumPy converts int64/uint64 straight to float32.  JAX
+                    # with x64 disabled truncates them through int32 first,
+                    # silently turning 2**63 - 1 into -1.0 and 2**40 into 0.
+                    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                        raw_feature_scales = jnp.asarray(
+                            feature_scales.astype(np.float32)
+                        )
+                else:
+                    raw_feature_scales = jnp.asarray(feature_scales)
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValueError(
+                    "feature_scales must be a real numeric array"
+                ) from error
         if jnp.issubdtype(raw_feature_scales.dtype, jnp.bool_):
             raise ValueError("feature_scales must not contain boolean values")
         if jnp.issubdtype(raw_feature_scales.dtype, jnp.complexfloating):
@@ -1073,6 +1090,20 @@ class ScaledStreamWrapper:
                 raise ValueError(
                     "feature_scales must not contain a nonzero value that "
                     "narrows to float32 zero"
+                )
+            # The stored scale must be the correctly rounded float32 of the
+            # requested value.  Anything else means the conversion truncated
+            # (e.g. an int64 scale routed through int32), which can flip a
+            # channel's sign or collapse its magnitude without a word.
+            with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                expected = requested.astype(np.float32).astype(np.float64)
+            mismatched = (expected != narrowed) & ~(
+                np.isnan(expected) & np.isnan(narrowed)
+            )
+            if bool(np.any(mismatched)):
+                raise ValueError(
+                    "feature_scales must narrow to float32 without "
+                    "truncation or sign change"
                 )
         if object_scales is not None and object_scales.shape == self._feature_scales.shape:
             if any(
