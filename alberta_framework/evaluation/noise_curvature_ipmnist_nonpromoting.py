@@ -142,7 +142,7 @@ def _float(value: object, *, context: str, nonnegative: bool = False, unit: bool
         raise ValueError(f"{context} must be nonnegative")
     if unit and not 0.0 <= value <= 1.0:
         raise ValueError(f"{context} must lie in [0,1]")
-    return value
+    return 0.0 if value == 0.0 else value
 
 
 def _strings(value: object, *, context: str) -> tuple[str, ...]:
@@ -365,8 +365,9 @@ def validate_noise_curvature_development_result(payload: object) -> dict[str, ob
         "n_classes": n_classes,
         "observations": observations,
         "updates": updates,
+        "hyperparameters": normalized_hp,
         "metrics": normalized_metrics,
-        "resources": dict(resources),
+        "resources": {**resources, "timing_seconds": timing},
     }
 
 
