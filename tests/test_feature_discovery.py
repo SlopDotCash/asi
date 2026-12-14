@@ -3898,3 +3898,24 @@ def test_feature_discovery_nonfinite_observation_fails_visible(bad_value: float)
     assert bool(jnp.all(jnp.isnan(learner.constructed_features(state, obs))))
     assert bool(jnp.all(jnp.isnan(learner.augmented_observation(state, obs)[3:])))
     assert bool(jnp.all(jnp.isnan(learner.predict(state, obs))))
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["promotion_blend", "future_utility_mix", "resource_discount"],
+)
+def test_feature_discovery_rejects_unit_scalar_that_narrows_to_float32_one(
+    field: str,
+) -> None:
+    """A unit scalar below one must not execute as exact one in float32."""
+    with pytest.raises(ValueError, match="must remain below one"):
+        FixedBudgetFeatureLearner(4, 2, **{field: 1.0 - 2.0**-30})  # type: ignore[arg-type]
+
+    exact_one = FixedBudgetFeatureLearner(4, 2, **{field: 1.0})  # type: ignore[arg-type]
+    assert getattr(exact_one, f"_{field}") == 1.0
+
+    largest_below_one = 1.0 - 2.0**-24
+    below = FixedBudgetFeatureLearner(
+        4, 2, **{field: largest_below_one}  # type: ignore[arg-type]
+    )
+    assert getattr(below, f"_{field}") == largest_below_one
