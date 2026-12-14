@@ -65,7 +65,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.types import Observation
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite as _floating_tree_is_finite,
@@ -134,6 +137,27 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     return validated_float32_scalar(name, value, **bounds)
 
 
+def _validated_unit_config_float(name: str, value: object) -> float:
+    """Validate a [0, 1] scalar without losing below-one to float32 one.
+
+    The inclusive upper bound lets a host value strictly below one within
+    half a float32 ulp of it pass, yet the float32 learner consumes it as
+    exactly 1.0 (frozen eligibility traces or a complete discount).  Exact
+    1.0 and the largest float32 below one stay legal.
+    """
+    actual_type = type(value)
+    if not any(actual_type is allowed_type for allowed_type in _TRUSTED_REAL_TYPES):
+        raise ValueError(f"{name} must be a finite real scalar")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    # Reject exact values in [1 - 2**-25, 1): they round to float32 1.0
+    # (ties-to-even at the midpoint, whose even neighbour is 1.0).
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} must be 1 or remain below 1 once narrowed to float32")
+    return stored
+
+
 def _skip_zero_scale(scale: Array, value: Array) -> Array:
     """Return 0 when ``scale`` is 0 so a 0*inf product cannot form."""
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
@@ -192,7 +216,7 @@ def _discount_operand(value: object) -> Array:
     """Validate a discount in its exact host and consumed float32 domains."""
     actual_type = type(value)
     if any(actual_type is allowed_type for allowed_type in _TRUSTED_REAL_TYPES):
-        canonical = validated_float32_scalar("gamma", value, lower=0.0, upper=1.0)
+        canonical = _validated_unit_config_float("gamma", value)
         return jnp.asarray(canonical, dtype=jnp.float32)
     return _array_metadata("gamma", value, ())
 
@@ -509,9 +533,7 @@ class OffPolicyTDLinearLearner:
                 disable clipping.
         """
         self._step_size = _validated_config_float("step_size", step_size, positive=True)
-        self._trace_decay = _validated_config_float(
-            "trace_decay", trace_decay, lower=0.0, upper=1.0
-        )
+        self._trace_decay = _validated_unit_config_float("trace_decay", trace_decay)
         self._retrace_clip = _positive_float32_or_infinity("retrace_clip", retrace_clip)
 
     @property
@@ -745,9 +767,7 @@ class ETDLinearLearner:
             trace_decay: Eligibility trace decay lambda in [0, 1]
         """
         self._step_size = _validated_config_float("step_size", step_size, positive=True)
-        self._trace_decay = _validated_config_float(
-            "trace_decay", trace_decay, lower=0.0, upper=1.0
-        )
+        self._trace_decay = _validated_unit_config_float("trace_decay", trace_decay)
 
     @property
     def step_size(self) -> float:
@@ -989,9 +1009,7 @@ class GradientTDLinearLearner:
         self._secondary_step_size = _validated_config_float(
             "secondary_step_size", secondary_step_size, lower=0.0
         )
-        self._trace_decay = _validated_config_float(
-            "trace_decay", trace_decay, lower=0.0, upper=1.0
-        )
+        self._trace_decay = _validated_unit_config_float("trace_decay", trace_decay)
         self._ratio_clip = _positive_float32_or_infinity("ratio_clip", ratio_clip)
 
     @property
