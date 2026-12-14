@@ -156,6 +156,17 @@ def _validated_float32_scalar(
     )
     if numerator != 0 and abs(numerator) * (1 << 150) <= denominator:
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        upper == 1.0
+        and upper_inclusive
+        and numerator < denominator
+        and (denominator - numerator) * (1 << 25) <= denominator
+    ):
+        # A unit-interval scalar strictly below one but within half a
+        # float32 ulp of it narrows to exactly 1.0 at its float32 sink,
+        # silently turning a partial blend/discount into a full one.
+        # Exact 1.0 stays legal.
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
     return stored
 
 
