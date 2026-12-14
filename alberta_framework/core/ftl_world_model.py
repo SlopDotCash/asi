@@ -48,7 +48,10 @@ from jax import Array
 from jaxtyping import Bool, Float, Int
 
 from alberta_framework._float32 import round_real_to_float32
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.update_safety import neutralize_array, select_transaction
 
 _FLOAT32_TINY = 2.0**-126
@@ -293,13 +296,22 @@ class SparseFTLWorldModelConfig:
             bins,
         )
         ridge = _finite_positive_normal_float32("ridge", self.ridge)
-        statistics_decay = validated_float32_scalar(
-            "statistics_decay",
-            self.statistics_decay,
-            positive=True,
-            upper=1.0,
-            upper_inclusive=True,
+        statistics_decay, decay_numerator, decay_denominator = (
+            validated_float32_scalar_with_ratio(
+                "statistics_decay",
+                self.statistics_decay,
+                positive=True,
+                upper=1.0,
+                upper_inclusive=True,
+            )
         )
+        if (
+            decay_numerator < decay_denominator
+            and decay_numerator * 2**25 >= decay_denominator * (2**25 - 1)
+        ):
+            raise ValueError(
+                "statistics_decay below one must not narrow to float32 one"
+            )
         prediction_clip = _finite_positive_normal_float32(
             "prediction_clip",
             self.prediction_clip,
