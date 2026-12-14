@@ -118,6 +118,24 @@ def _scale_safe_ratio(numerator: Array, denominator: Array) -> Array:
     return jnp.ldexp(numerator, -exponent) / mantissa
 
 
+def _scale_safe_trace_ratio(trace: Array, divisor: Array, norm_scale: Array) -> Array:
+    """Compute ``trace / (divisor * norm_scale)`` without forming either quotient.
+
+    The RMS divisor can sit at its ``1e-8`` floor while the trace is wide, so
+    ``trace / divisor`` overflows float32 even though dividing by the trace
+    norm afterwards brings the factored update back into range.  Splitting
+    every factor with ``frexp`` keeps the mantissa quotient bounded and
+    restores the combined exponent only at the end.
+    """
+    trace_mantissa, trace_exponent = jnp.frexp(trace)
+    divisor_mantissa, divisor_exponent = jnp.frexp(divisor)
+    norm_mantissa, norm_exponent = jnp.frexp(norm_scale)
+    return jnp.ldexp(
+        trace_mantissa / (divisor_mantissa * norm_mantissa),
+        trace_exponent - divisor_exponent - norm_exponent,
+    )
+
+
 def _scaled_trace_step(scale: float | Array, error: Array, trace_term: Array) -> Array:
     """Compute (scale * error) * trace_term without overflow or 0 * inf NaN."""
     scale_arr = jnp.asarray(scale, dtype=trace_term.dtype)
@@ -247,9 +265,20 @@ def intentional_td_update(
     factored_delta = _scaled_trace_step(
         config.eta / jnp.maximum(sqrt_sigma, 1e-4),
         safe_error,
-        _scale_safe_ratio(scaled_trace, jnp.maximum(sqrt_norm_trace, 1e-4)),
+        _scale_safe_trace_ratio(
+            trace, divisor, jnp.maximum(sqrt_norm_trace, 1e-4)
+        ),
     )
-    changed = weights + jnp.where(jnp.isfinite(normalizer), direct_delta, factored_delta)
+    # The direct step is exact on the ordinary path, but a scaled trace that
+    # overflowed the RMS divisor makes it infinite even when the factored
+    # form above is representable; only then (or when the normalizer itself
+    # overflowed) does the factored step take over.
+    delta = jnp.where(
+        jnp.isfinite(normalizer) & jnp.isfinite(direct_delta),
+        direct_delta,
+        factored_delta,
+    )
+    changed = weights + delta
     return changed, IntentionalTDState(  # type: ignore[call-arg]
         trace=jnp.where(terminated, jnp.zeros_like(trace), trace),
         squared_gradient=second,
