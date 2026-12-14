@@ -51,6 +51,7 @@ def _resolved_new_output(path: Path) -> Path:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=("Run or verify the frozen Gaussian/L2 recurring pair-feature gate.")
     )
     parser.add_argument(
