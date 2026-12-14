@@ -860,31 +860,57 @@ def _score(args: argparse.Namespace) -> None:
     )
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--contract", required=True)
+    parser.add_argument("--contract", required=True, action=_SingleValueAction)
     subparsers = parser.add_subparsers(dest="operation", required=True)
     run = subparsers.add_parser("run", allow_abbrev=False)
-    run.add_argument("--python", required=True)
-    run.add_argument("--source-root", required=True)
-    run.add_argument("--entrypoint", required=True)
-    run.add_argument("--python-import-root", required=True)
-    run.add_argument("--config", required=True)
-    run.add_argument("--source-inventory-sha256", required=True)
-    run.add_argument("--configuration-sha256", required=True)
-    run.add_argument("--invocation-style", required=True)
-    run.add_argument("--result-root", required=True)
-    run.add_argument("--seed", type=int, required=True)
-    run.add_argument("--horizon", type=int, required=True)
+    run.add_argument("--python", required=True, action=_SingleValueAction)
+    run.add_argument("--source-root", required=True, action=_SingleValueAction)
+    run.add_argument("--entrypoint", required=True, action=_SingleValueAction)
+    run.add_argument("--python-import-root", required=True, action=_SingleValueAction)
+    run.add_argument("--config", required=True, action=_SingleValueAction)
+    run.add_argument("--source-inventory-sha256", required=True, action=_SingleValueAction)
+    run.add_argument("--configuration-sha256", required=True, action=_SingleValueAction)
+    run.add_argument("--invocation-style", required=True, action=_SingleValueAction)
+    run.add_argument("--result-root", required=True, action=_SingleValueAction)
+    run.add_argument("--seed", type=int, required=True, action=_SingleValueAction)
+    run.add_argument("--horizon", type=int, required=True, action=_SingleValueAction)
     score = subparsers.add_parser("score", allow_abbrev=False)
-    score.add_argument("--python", required=True)
-    score.add_argument("--raw-archive", required=True)
-    score.add_argument("--raw-archive-sha256", required=True)
-    score.add_argument("--scorer", required=True)
-    score.add_argument("--scorer-sha256", required=True)
-    score.add_argument("--result-root", required=True)
-    score.add_argument("--seed", type=int, required=True)
-    score.add_argument("--horizon", type=int, required=True)
+    score.add_argument("--python", required=True, action=_SingleValueAction)
+    score.add_argument("--raw-archive", required=True, action=_SingleValueAction)
+    score.add_argument("--raw-archive-sha256", required=True, action=_SingleValueAction)
+    score.add_argument("--scorer", required=True, action=_SingleValueAction)
+    score.add_argument("--scorer-sha256", required=True, action=_SingleValueAction)
+    score.add_argument("--result-root", required=True, action=_SingleValueAction)
+    score.add_argument("--seed", type=int, required=True, action=_SingleValueAction)
+    score.add_argument("--horizon", type=int, required=True, action=_SingleValueAction)
     return parser
 
 
