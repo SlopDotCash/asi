@@ -83,6 +83,12 @@ _TRUSTED_REAL_TYPES = _ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES
 _INFINITY_TYPES = _ACTUAL_FLOAT_TYPES - {Fraction}
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
+
 def _require_feature_dim(
     value: object,
     *,
@@ -1213,6 +1219,7 @@ def run_gradient_td_learning_loop(
     rhos: Array,
 ) -> GradientTDArrayResult:
     """Run Gradient-TD/TDC over arrays using ``jax.lax.scan``."""
+    _require_exact_identity("learner", learner, GradientTDLinearLearner)
 
     state, feature_dim = _gradient_state_contract(state)
     try:
