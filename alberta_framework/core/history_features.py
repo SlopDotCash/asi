@@ -132,16 +132,36 @@ def _require_decay_rates(value: object) -> tuple[float, ...]:
         raise ValueError(
             f"decay_rates must contain at most {_MAX_HISTORY_DECAY_RATES} rates"
         )
-    return tuple(
-        validated_float32_scalar(
+    checked: list[float] = []
+    smallest_normal = float(np.finfo(np.float32).tiny)
+    for index, rate in enumerate(rates):
+        stored = validated_float32_scalar(
             f"decay_rates[{index}]",
             rate,
             lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
-        for index, rate in enumerate(rates)
-    )
+        narrowed = float(np.float32(stored))
+        if narrowed == 0.0:
+            # A rate below the float32 sink is the exact-zero reduction;
+            # store it as such instead of a nonzero host value the step
+            # silently executes as zero.
+            checked.append(0.0)
+        elif narrowed < smallest_normal:
+            # A nonzero subnormal decay flushes to zero in the step
+            # arithmetic, so the carried term beta * trace is dropped
+            # even when it is normal-sized (beta ~2.9e-39 carrying a
+            # 3e38 trace loses ~0.88). Fail closed like the other
+            # float32-sink validators instead of laundering it into
+            # the exact-zero reduction.
+            raise ValueError(
+                f"decay_rates[{index}] is subnormal once narrowed to "
+                "float32 and would flush to zero"
+            )
+        else:
+            checked.append(stored)
+    return tuple(checked)
 
 
 def _require_channels(value: object, raw_dim: int) -> tuple[int, ...] | None:
