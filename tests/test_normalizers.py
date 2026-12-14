@@ -1309,3 +1309,49 @@ def test_zero_decay_refused_update_with_nonfinite_state_returns_finite_zeros(
     chex.assert_trees_all_equal(result.state, state)
     assert bool(jnp.all(jnp.isfinite(result.normalized)))
     chex.assert_trees_all_equal(result.normalized, jnp.zeros(1, dtype=jnp.float32))
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize(
+    "normalizer",
+    [
+        pytest.param(EMANormalizer(decay=0.99), id="ema"),
+        pytest.param(WelfordNormalizer(), id="welford"),
+        pytest.param(StreamingBatchNormalizer(momentum=0.99), id="streaming-batch"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("mean", "var"),
+    [
+        pytest.param([0.0, 0.0], [-1.0, 1.0], id="negative-variance"),
+        pytest.param([jnp.inf, 0.0], [1.0, 1.0], id="infinite-mean"),
+        pytest.param([0.0, 0.0], [jnp.nan, 1.0], id="nan-variance"),
+    ],
+)
+def test_normalize_only_zeroes_coordinates_with_unusable_moments(
+    compiled, normalizer, mean, var
+):
+    """normalize_only must fail closed like the diagnostics path.
+
+    A negative variance makes ``sqrt`` produce NaN and a non-finite mean
+    or variance leaks inf/NaN, even for a finite observation. The
+    diagnostics path already refuses such state with finite zeros; the
+    inference-only path must zero only the corrupt coordinate and keep
+    normalizing the healthy one.
+    """
+    import jax
+
+    state = normalizer.init(2).replace(
+        mean=jnp.asarray(mean, dtype=jnp.float32),
+        var=jnp.asarray(var, dtype=jnp.float32),
+    )
+    observation = jnp.asarray([0.5, 2.0], dtype=jnp.float32)
+    normalize_only = normalizer.normalize_only
+    if compiled:
+        normalize_only = jax.jit(normalize_only)
+    out = normalize_only(state, observation)
+
+    assert bool(jnp.all(jnp.isfinite(out)))
+    chex.assert_trees_all_equal(out[0], jnp.zeros((), dtype=jnp.float32))
+    # Healthy coordinate: (2.0 - 0.0) / (sqrt(1.0) + epsilon) ~= 2.0.
+    np.testing.assert_allclose(out[1], 2.0, rtol=1e-4)
