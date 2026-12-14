@@ -402,7 +402,19 @@ def paired_bootstrap_mean_interval(
 ) -> dict[str, object]:
     """Deterministic percentile interval over paired per-seed differences."""
 
-    values = np.asarray(tuple(differences), dtype=np.float64)
+    if type(differences) not in (list, tuple) or any(
+        type(value) not in (int, float) for value in differences
+    ):
+        raise TypeError(
+            "differences must be an exact list or tuple of exact numbers"
+        )
+    if type(seed_offset) is not int:
+        raise TypeError("seed_offset must be an exact integer")
+    try:
+        converted = [float(value) for value in differences]
+    except OverflowError:
+        raise ValueError("paired bootstrap values must be finite") from None
+    values = np.asarray(converted, dtype=np.float64)
     if values.ndim != 1 or values.size == 0:
         raise ValueError("paired bootstrap requires a non-empty vector")
     if not np.all(np.isfinite(values)):
