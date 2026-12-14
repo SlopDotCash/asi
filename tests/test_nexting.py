@@ -921,3 +921,27 @@ def test_rmse_and_running_rmse_promote_integer_dtypes_and_reject_bool_complex() 
         with pytest.raises(ValueError):
             per_horizon_running_rmse(bad, jnp.zeros((2, 1), dtype=jnp.float32), window_size=1)
 
+
+
+def test_forward_view_discounted_return_survives_later_overflow() -> None:
+    """An unrepresentable later return must not poison an earlier one.
+
+    With ``c = [0, max, max]`` and ``gamma = 0.5`` in float32, the exact
+    returns are ``[0.75 * max, 1.5 * max, max]``.  Only the middle return
+    exceeds float32; materializing it as ``inf`` in the reverse scan used
+    to make the first return ``0.5 * inf == inf`` as well.
+    """
+    maximum = jnp.finfo(jnp.float32).max
+    cumulants = jnp.array([0.0, maximum, maximum], dtype=jnp.float32)
+
+    returns = forward_view_returns(cumulants, gamma=0.5)
+
+    assert bool(jnp.isfinite(returns[0]))
+    assert float(returns[0]) == pytest.approx(0.75 * float(maximum), rel=1e-7)
+    assert bool(jnp.isinf(returns[1]))
+    assert float(returns[2]) == float(maximum)
+    # The multi-horizon wrapper shares the same scan.
+    multi = multi_horizon_returns(
+        cumulants, jnp.array([0.5], dtype=jnp.float32)
+    )
+    assert float(multi[0, 0]) == pytest.approx(0.75 * float(maximum), rel=1e-7)
