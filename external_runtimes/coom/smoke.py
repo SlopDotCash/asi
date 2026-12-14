@@ -975,7 +975,7 @@ def validate_receipt_file(path: Path) -> dict[str, object]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--output", type=Path, help="atomically retain a new receipt")
     mode.add_argument(
