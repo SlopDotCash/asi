@@ -95,6 +95,8 @@ def _alpha(value: object) -> float:
     resolved = float(value)
     if not math.isfinite(resolved) or not 0.0 <= resolved <= 1.0:
         raise ValueError("alpha must be a finite real number in [0, 1]")
+    if 1.0 - 2**-25 <= resolved < 1.0:
+        raise ValueError("alpha must not narrow to float32 one from below one")
     return resolved
 
 
