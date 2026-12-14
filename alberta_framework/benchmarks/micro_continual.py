@@ -760,8 +760,26 @@ def two_class_bayes_accuracy(mu0: Array, mu1: Array, dim_sigma: Array) -> float:
     class means — the closed-form cross-check for the Monte-Carlo reference
     (applies to ``n_components=1`` geometries).
     """
-    whitened = (jnp.asarray(mu0) - jnp.asarray(mu1)) / jnp.asarray(dim_sigma)
-    delta = float(jnp.sqrt(jnp.sum(whitened * whitened)))
+    resolved: dict[str, np.ndarray] = {}
+    for name, value in (("mu0", mu0), ("mu1", mu1), ("dim_sigma", dim_sigma)):
+        if isinstance(value, np.ma.MaskedArray):
+            raise ValueError(f"{name} must be a finite real vector, not masked")
+        try:
+            array = np.asarray(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name} must be a finite real vector") from exc
+        if array.ndim != 1 or array.size == 0 or array.dtype.kind not in {"f", "i", "u"}:
+            raise ValueError(f"{name} must be a non-empty finite real vector")
+        vector = np.asarray(array, dtype=np.float64)
+        if not bool(np.all(np.isfinite(vector))):
+            raise ValueError(f"{name} must contain only finite values")
+        resolved[name] = vector
+    if not (resolved["mu0"].shape == resolved["mu1"].shape == resolved["dim_sigma"].shape):
+        raise ValueError("mu0, mu1, and dim_sigma must share one vector shape")
+    if bool(np.any(resolved["dim_sigma"] <= 0.0)):
+        raise ValueError("dim_sigma must be strictly positive in every dimension")
+    whitened = (resolved["mu0"] - resolved["mu1"]) / resolved["dim_sigma"]
+    delta = float(np.sqrt(np.sum(whitened * whitened)))
     return 0.5 * (1.0 + math.erf(delta / (2.0 * math.sqrt(2.0))))
 
 
@@ -1152,7 +1170,26 @@ def run_micro_arm(
 
 def micro_shard_path(out_dir: Path | str, family: str, arm_name: str, seed: int) -> Path:
     """Canonical shard location: ``{out}/{family}_{arm}_seed{seed}.json``."""
-    return Path(out_dir) / f"{family}_{arm_name}_seed{seed}.json"
+    if type(out_dir) is str:
+        if not out_dir:
+            raise ValueError("out_dir must be a non-empty exact str or pathlib Path")
+        directory = Path(out_dir)
+    elif isinstance(out_dir, Path) and type(out_dir).__module__.startswith("pathlib"):
+        directory = Path(out_dir)
+    else:
+        raise ValueError("out_dir must be a non-empty exact str or pathlib Path")
+    for name, value in (("family", family), ("arm_name", arm_name)):
+        if (
+            type(value) is not str
+            or not value
+            or value in {".", ".."}
+            or "/" in value
+            or "\\" in value
+            or "\x00" in value
+        ):
+            raise ValueError(f"{name} must be a non-empty path-free exact string")
+    resolved_seed = require_jax_seed(seed, name="seed")
+    return directory / f"{family}_{arm_name}_seed{resolved_seed}.json"
 
 
 def micro_shard_payload(result: MicroRunResult) -> dict[str, Any]:
@@ -2166,7 +2203,9 @@ def _digits_cache(crop: bool) -> tuple[np.ndarray, np.ndarray]:
 
 def load_digits_features(crop: bool) -> tuple[np.ndarray, np.ndarray]:
     """Digit features scaled to ``[-1, 1]`` (optionally 7x7-cropped) + labels."""
-    x, y = _digits_cache(bool(crop))
+    if type(crop) is not bool:
+        raise TypeError("crop must be an exact bool")
+    x, y = _digits_cache(crop)
     return x.copy(), y.copy()
 
 
