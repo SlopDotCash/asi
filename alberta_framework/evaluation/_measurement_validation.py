@@ -45,6 +45,8 @@ def validate_interval_bounds(
 ) -> None:
     """Validate ordering and the open-unit confidence domain."""
 
+    if not math.isfinite(lower) or not math.isfinite(upper):
+        raise ValueError("interval bounds must be finite")
     if lower > upper:
         raise ValueError("lower must not exceed upper")
     if not 0.0 < confidence_level < 1.0:
