@@ -202,3 +202,26 @@ def test_all_pairs_feature_dim_bound_matches_representable_evidence() -> None:
     replace(RecurringFeatureProtocol(), feature_dim=91).validate()
     with pytest.raises(ValueError, match=r"feature_dim must be in \[6, 91\]"):
         replace(RecurringFeatureProtocol(), feature_dim=92).validate()
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    bad = 1.0 - 2**-30
+    for field in ("promotion_blend", "future_utility_mix"):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            replace(RecurringFeatureProtocol(), **{field: bad}).validate()
+    for field in (
+        "minimum_retained_all_critical_rate",
+        "minimum_obsolete_eviction_rate",
+    ):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            replace(RecurringFeatureGateCriteria(), **{field: bad})
+    for legal in (1.0, 1.0 - 2**-24):
+        replace(
+            RecurringFeatureProtocol(),
+            promotion_blend=legal,
+            future_utility_mix=legal,
+        ).validate()
+        RecurringFeatureGateCriteria(
+            minimum_retained_all_critical_rate=legal,
+            minimum_obsolete_eviction_rate=legal,
+        ).validate()
