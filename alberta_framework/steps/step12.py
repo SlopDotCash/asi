@@ -29,6 +29,7 @@ References:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from numbers import Integral
 from typing import Any, cast
@@ -469,6 +470,111 @@ def _validate_ia_facade_config(config: Step12IAConfig) -> None:
     config.to_ia_config()
 
 
+# The agent-config projection carries one five-node dict per subtask spec
+# (up to _MAX_SUBTASK_SPECS of them) inside the cortex STOMP frame plus
+# the cerebellum/OaK/IA wrappers, so the closed-JSON walk budget is sized
+# to that worst legitimate projection while still stopping a
+# shared-subtree payload from expanding exponentially before the
+# projection comparison.
+_MAX_AGENT_CONFIG_NODES = 6 * _MAX_SUBTASK_SPECS + 128
+
+
+def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
+    """Require an acyclic tree of exact built-in JSON identities."""
+    if type(value) is not dict:
+        raise ValueError(f"{name} must be an actual dict")
+    active_containers: set[int] = set()
+    stack: list[tuple[bool, object]] = [(True, value)]
+    nodes = 0
+    while stack:
+        entering, item = stack.pop()
+        if not entering:
+            active_containers.remove(id(item))
+            continue
+        nodes += 1
+        if nodes > _MAX_AGENT_CONFIG_NODES:
+            raise ValueError(f"{name} exceeds the agent config node limit")
+        if type(item) is dict:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            mapping = cast(dict[object, object], item)
+            if any(type(key) is not str for key in mapping):
+                raise ValueError(f"{name} keys must be exact strings")
+            stack.append((False, item))
+            stack.extend((True, child) for child in mapping.values())
+        elif type(item) is list:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            stack.append((False, item))
+            stack.extend((True, child) for child in cast(list[object], item))
+        elif item is None or type(item) in (str, bool, int):
+            continue
+        elif type(item) is float:
+            if not math.isfinite(item):
+                raise ValueError(f"{name} floats must be finite")
+        else:
+            raise ValueError(f"{name} must contain only exact JSON identities")
+    return cast(dict[str, Any], value)
+
+
+def _exact_json_matches(actual: object, expected: object) -> bool:
+    """Compare exact JSON identities without bool/int or signed-zero aliases."""
+    stack: list[tuple[object, object]] = [(actual, expected)]
+    while stack:
+        left, right = stack.pop()
+        if type(left) is not type(right):
+            return False
+        if type(left) is dict:
+            left_mapping = cast(dict[str, object], left)
+            right_mapping = cast(dict[str, object], right)
+            if set(left_mapping) != set(right_mapping):
+                return False
+            stack.extend(
+                (left_mapping[key], right_mapping[key]) for key in right_mapping
+            )
+        elif type(left) is list:
+            left_list = cast(list[object], left)
+            right_list = cast(list[object], right)
+            if len(left_list) != len(right_list):
+                return False
+            stack.extend(zip(left_list, right_list, strict=True))
+        elif type(left) is float:
+            left_float = cast(float, left)
+            right_float = cast(float, right)
+            if left_float != right_float or math.copysign(1.0, left_float) != math.copysign(
+                1.0, right_float
+            ):
+                return False
+        elif left != right:
+            return False
+    return True
+
+
+def _validated_agent_config(
+    config: Step12IAConfig,
+    value: object,
+) -> dict[str, Any]:
+    """Bind the recorded agent identity to the record's own config.
+
+    The closed-JSON walk runs first so hostile leaves never reach an
+    equality hook; its node budget also stops a shared-subtree payload
+    from expanding exponentially before the projection comparison.  The
+    fresh projection is stored, so later mutation of the caller's dict
+    cannot rewrite the frozen record.
+    """
+    _require_closed_json_object("agent_config", value)
+    expected = config.to_ia_config().to_config()
+    if not _exact_json_matches(value, expected):
+        raise ValueError(
+            "agent_config must match the exact Step12IAConfig projection"
+        )
+    return expected
+
+
 @dataclass(frozen=True)
 class Step12SmokeResult:
     """Summary returned by :func:`run_step12_smoke`."""
@@ -506,6 +612,31 @@ class Step12SmokeResult:
                 require_step_shape(name, getattr(self, name), steps=self.steps),
             )
         object.__setattr__(self, "finite", _require_bool("finite", self.finite))
+        if self.predictions_shape != (self.steps, self.config.n_demons):
+            raise ValueError(
+                "predictions_shape must be exactly (steps, n_demons)"
+            )
+        if self.cerebellum_errors_shape != (self.steps, self.config.n_demons):
+            raise ValueError(
+                "cerebellum_errors_shape must be exactly (steps, n_demons)"
+            )
+        if self.recommendations_shape != (self.steps,):
+            raise ValueError("recommendations_shape must be exactly (steps,)")
+        if self.augmented_obs_shape != (
+            self.steps,
+            self.config.observation_dim + self.config.n_demons,
+        ):
+            raise ValueError(
+                "augmented_obs_shape must be exactly "
+                "(steps, observation_dim + n_demons)"
+            )
+        if self.cortex_td_errors_shape != (self.steps,):
+            raise ValueError("cortex_td_errors_shape must be exactly (steps,)")
+        object.__setattr__(
+            self,
+            "agent_config",
+            _validated_agent_config(self.config, self.agent_config),
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation."""
@@ -519,7 +650,9 @@ class Step12SmokeResult:
             "augmented_obs_shape": list(self.augmented_obs_shape),
             "cortex_td_errors_shape": list(self.cortex_td_errors_shape),
             "finite": self.finite,
-            "agent_config": self.agent_config,
+            # Fresh projection: mutating the returned dict must not
+            # rewrite the frozen record.
+            "agent_config": self.config.to_ia_config().to_config(),
         }
 
 

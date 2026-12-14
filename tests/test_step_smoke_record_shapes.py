@@ -145,7 +145,16 @@ def _records_and_shape_fields() -> tuple[tuple[object, tuple[str, ...]], ...]:
         ),
         (
             Step12SmokeResult(
-                Step12IAConfig(), 8, 0, (8, 4), (8, 4), (8,), (8, 8), (8,), True, {}
+                Step12IAConfig(),
+                8,
+                0,
+                (8, 4),
+                (8, 4),
+                (8,),
+                (8, 8),
+                (8,),
+                True,
+                Step12IAConfig().to_ia_config().to_config(),
             ),
             (
                 "predictions_shape",
