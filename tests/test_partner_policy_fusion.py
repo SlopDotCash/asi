@@ -1203,3 +1203,18 @@ def test_config_and_sequence_contracts_reject_collapsed_thresholds_and_bad_shape
     with pytest.raises(ValueError, match="feedback sequence arrays violate their fixed contract"):
         fusion.feedback_sequence(fusion.init(), bad_feedback)
 
+
+
+def test_unit_fields_below_one_narrow_to_float32_one_rejected() -> None:
+    for name in ("safety_target_weight", "clarification_confidence_threshold"):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            PartnerPolicyFusionConfig(
+                max_partners=1,
+                context_dim=2,
+                n_actions=2,
+                **{name: 1.0 - 2**-30},
+            )
+        for legal in (1.0, 1.0 - 2**-24):
+            PartnerPolicyFusionConfig(
+                max_partners=1, context_dim=2, n_actions=2, **{name: legal}
+            )
