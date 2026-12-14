@@ -105,6 +105,12 @@ def _parse_ints(value: str) -> tuple[int, ...]:
         raise argparse.ArgumentTypeError("expected comma-separated integers") from exc
     if not values:
         raise argparse.ArgumentTypeError("at least one integer is required")
+    return values
+
+
+def _parse_seeds(value: str) -> tuple[int, ...]:
+    """Parse evaluation seeds, which must be unique unlike layer widths."""
+    values = _parse_ints(value)
     if len(set(values)) != len(values):
         raise argparse.ArgumentTypeError("seed values must be unique")
     return values
@@ -326,7 +332,7 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--steps", type=int)
-    parser.add_argument("--seeds", type=_parse_ints)
+    parser.add_argument("--seeds", type=_parse_seeds)
     parser.add_argument(
         "--paper-protocol",
         action="store_true",
