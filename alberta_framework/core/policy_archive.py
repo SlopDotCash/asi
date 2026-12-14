@@ -202,13 +202,16 @@ class BoundedPolicyArchive:
         """Return the deterministic successor archive."""
         if type(entry) is not PolicyEntry:
             raise ValueError("entry must be an exact PolicyEntry")
+        if self.mode == "fixed_snapshot" and self.entries:
+            # The snapshot is fixed: later candidates are ignored by
+            # definition, so their identity or size must not fail the
+            # control arm that will never retain them.
+            return self
         if any(old.identity == entry.identity for old in self.entries):
             raise ValueError("entry identity already exists")
         if entry.persistent_bytes > self.byte_budget:
             raise ValueError("candidate would exceed byte budget")
         candidates: tuple[PolicyEntry, ...]
-        if self.mode == "fixed_snapshot" and self.entries:
-            return self
         if self.mode == "one_model":
             candidates = (entry,)
         elif not self.entries:
