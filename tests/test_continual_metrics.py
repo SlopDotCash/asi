@@ -14,6 +14,7 @@ from alberta_framework.utils.metrics import (
     StabilityGap,
     compare_learners,
     compute_backward_transfer,
+    compute_cumulative_error,
     compute_forward_transfer,
     compute_per_task_forgetting,
     compute_prequential_performance,
@@ -91,6 +92,20 @@ def test_signed_metric_means_keep_tiny_remainder_across_full_range(values: list[
     assert summary["mean"] == pytest.approx(expected, abs=0.0)
     assert summary["final_100_mean"] == pytest.approx(expected, abs=0.0)
     assert summary["cumulative"] == pytest.approx(1e-100, abs=0.0)
+
+
+def test_cumulative_error_preserves_residual_beside_large_offset() -> None:
+    """A small error between large cancelling offsets must survive prefixes."""
+    history = [{"squared_error": value} for value in (1e16, 1.0, -1e16)]
+    cumulative = compute_cumulative_error(history)
+    assert cumulative[0] == 1e16
+    assert cumulative[-1] == 1.0
+
+
+def test_cumulative_error_rejects_unrepresentable_prefix() -> None:
+    history = [{"squared_error": 1e308}, {"squared_error": 1e308}]
+    with pytest.raises(ValueError, match="cumulative error must remain finite"):
+        compute_cumulative_error(history)
 
 
 def test_compare_learners_rejects_unrepresentable_cumulative_value() -> None:

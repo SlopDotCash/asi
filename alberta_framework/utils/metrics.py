@@ -747,9 +747,22 @@ def compute_cumulative_error(
     """
     _require_exact_str("error_key", error_key)
     errors = _metric_history_values(metrics_history, error_key, name="metrics_history")
-    cumulative = np.cumsum(errors, dtype=np.float64)
-    if np.any(~np.isfinite(cumulative)):
-        raise ValueError("cumulative error must remain finite")
+    # Accumulate in exact binary64 units (multiples of 2**-1074, as in
+    # _exact_rolling_means) and round only each returned prefix. A plain
+    # np.cumsum erases a small residual beside a large offset --
+    # [1e16, 1.0, -1e16] accumulated to 0.0 instead of 1.0 -- even though
+    # compare_learners' compensated cumulative keeps it.
+    unit_exponent = 1074
+    divisor = 1 << unit_exponent
+    total = 0
+    cumulative = np.empty(errors.size, dtype=np.float64)
+    for index, value in enumerate(errors):
+        numerator, denominator = float(value).as_integer_ratio()
+        total += numerator << (unit_exponent - (denominator.bit_length() - 1))
+        try:
+            cumulative[index] = total / divisor
+        except OverflowError:
+            raise ValueError("cumulative error must remain finite") from None
     return cumulative
 
 
