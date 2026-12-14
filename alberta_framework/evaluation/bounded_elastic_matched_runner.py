@@ -1261,12 +1261,16 @@ def _run_and_publish_bounded_elastic_matched_authorized(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", action="store_true")
-    parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
+    parser.add_argument("--data-home", type=Path, default=None)
     args = parser.parse_args(argv)
     if args.catalog:
+        if args.data_home is not None:
+            parser.error("--catalog and --data-home are mutually exclusive")
         print(json.dumps(frozen_plan(), sort_keys=True))
         return 0
-    run_and_publish_bounded_elastic_matched(args.data_home)
+    run_and_publish_bounded_elastic_matched(
+        args.data_home if args.data_home is not None else default_openml_data_home()
+    )
     return 0
 
 
