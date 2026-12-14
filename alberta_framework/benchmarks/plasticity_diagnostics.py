@@ -920,7 +920,7 @@ def _preflight_dataset_npz(source: IO[bytes]) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--dataset", type=Path)
     parser.add_argument("--seed", type=int, default=FROZEN_SEEDS[0])
     parser.add_argument("--profile", choices=tuple(PROFILES), default="contract-smoke")
