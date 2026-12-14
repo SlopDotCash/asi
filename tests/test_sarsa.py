@@ -2161,6 +2161,26 @@ def test_sarsa_config_rejects_exact_nonzero_longdouble_underflow(field: str) -> 
         SARSAConfig(n_actions=2, **{field: nonzero})
 
 
+@pytest.mark.parametrize("field", ("gamma", "epsilon_start", "epsilon_end"))
+@pytest.mark.parametrize("value", (1e-40, np.float32(1e-40)))
+def test_sarsa_config_rejects_subnormal_probabilities(field: str, value: object) -> None:
+    # Subnormal float32 values flush to zero in compiled XLA kernels, so a
+    # subnormal gamma/epsilon would silently behave as exact zero. This is
+    # the same zero-or-normal rule GVFSpec applies to gamma/lamda.
+    with pytest.raises(ValueError, match=rf"{field}.*zero or a normal"):
+        SARSAConfig(n_actions=2, **{field: value})
+
+
+def test_sarsa_config_accepts_zero_and_smallest_normal_probabilities() -> None:
+    tiny = float(np.finfo(np.float32).tiny)
+    config = SARSAConfig(
+        n_actions=2, gamma=tiny, epsilon_start=tiny, epsilon_end=0.0
+    )
+    assert config.gamma == tiny
+    assert config.epsilon_start == tiny
+    assert config.epsilon_end == 0.0
+
+
 def test_sarsa_decay_relationship_uses_exact_host_values() -> None:
     start = np.nextafter(np.longdouble(0.5), np.longdouble(0.0))
     with pytest.raises(ValueError, match="epsilon_end must not exceed"):
@@ -2232,6 +2252,28 @@ def test_sarsa_agent_rejects_exact_nonzero_longdouble_underflow(field: str) -> N
             hidden_sizes=(),
             **{field: nonzero},
         )
+
+
+@pytest.mark.parametrize("field", ("lamda", "utility_decay"))
+def test_sarsa_agent_rejects_subnormal_decays(field: str) -> None:
+    with pytest.raises(ValueError, match=rf"{field}.*zero or a normal"):
+        SARSAAgent(
+            SARSAConfig(n_actions=2),
+            hidden_sizes=(),
+            **{field: 1e-40},
+        )
+
+
+def test_sarsa_agent_accepts_zero_and_smallest_normal_decays() -> None:
+    tiny = float(np.finfo(np.float32).tiny)
+    agent = SARSAAgent(
+        SARSAConfig(n_actions=2),
+        hidden_sizes=(),
+        sparsity=0.0,
+        lamda=tiny,
+        utility_decay=0.0,
+    )
+    assert agent is not None
 
 
 def test_sarsa_agent_roundtrip_and_exact_schema() -> None:
