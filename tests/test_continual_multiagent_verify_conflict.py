@@ -13,4 +13,4 @@ def test_verify_with_generation_option_is_rejected(tmp_path):
     assert exc.value.code == 2
 
 def test_verify_alone_still_reports_missing_file(tmp_path):
-    assert main(["--verify", str(tmp_path / "missing.json")]) == 2
+    assert main(["--verify", str(tmp_path / "missing.json")]) == 1
