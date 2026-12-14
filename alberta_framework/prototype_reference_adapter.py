@@ -618,6 +618,8 @@ class PrototypeReferenceAdapter:
             next_observation = transaction.next_decision_observation.to_numpy()
             reward = _float32_scalar(transaction.reward, name="reward")
             discount = _float32_scalar(transaction.discount, name="discount")
+            if (transaction.reward == 0.0) != (float(reward) == 0.0):
+                raise ValueError("reward changes zero/nonzero semantics in float32")
             if not (0.0 <= float(discount) <= 1.0):
                 raise ValueError("discount must be in [0, 1] in float32")
             if (transaction.discount == 0.0) != (float(discount) == 0.0):
