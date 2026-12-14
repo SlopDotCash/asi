@@ -652,15 +652,22 @@ def _distinct_alphas(
 def _significance_legend_markdown(
     significance_results: dict[tuple[str, str], "SignificanceResult"],
 ) -> str:
-    """Legend stating each tier's actual boundary for the alphas present."""
+    """Legend stating each tier's actual boundary for the alphas present.
+
+    Boundaries use the shortest round-trip text (_exported_number), never a
+    fixed-precision rounding: a corrected alpha such as 0.05/3 is a repeating
+    decimal, and a rounded boundary would imply a star tier the count does
+    not award.
+    """
     if _all_default_alpha(significance_results):
         return _LEGACY_MD_LEGEND
     segments = []
     for alpha in _distinct_alphas(significance_results):
         tier2, tier3 = (0.01, 0.001) if alpha == 0.05 else (alpha / 10.0, alpha / 100.0)
         segments.append(
-            f"alpha = {alpha:g}: \\* p < {alpha:g}, \\*\\* p < {tier2:g}, "
-            f"\\*\\*\\* p < {tier3:g}"
+            f"alpha = {_exported_number(alpha)}: \\* p < {_exported_number(alpha)}, "
+            f"\\*\\* p < {_exported_number(tier2)}, "
+            f"\\*\\*\\* p < {_exported_number(tier3)}"
         )
     return "; ".join(segments)
 
@@ -675,8 +682,9 @@ def _significance_legend_latex(
     for alpha in _distinct_alphas(significance_results):
         tier2, tier3 = (0.01, 0.001) if alpha == 0.05 else (alpha / 10.0, alpha / 100.0)
         segments.append(
-            f"alpha = {alpha:g}: $^*$ $p < {alpha:g}$, $^{{**}}$ $p < {tier2:g}$, "
-            f"$^{{***}}$ $p < {tier3:g}$"
+            f"alpha = {_exported_number(alpha)}: $^*$ $p < {_exported_number(alpha)}$, "
+            f"$^{{**}}$ $p < {_exported_number(tier2)}$, "
+            f"$^{{***}}$ $p < {_exported_number(tier3)}$"
         )
     return r"\footnotesize{" + "; ".join(segments) + "}"
 
