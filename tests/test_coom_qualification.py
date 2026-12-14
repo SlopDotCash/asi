@@ -168,3 +168,13 @@ def test_protocol_rejects_hostile_unbounded_or_changed_axes(
 ) -> None:
     with pytest.raises(ValueError):
         COOMSmokeProtocol(**changes)  # type: ignore[arg-type]
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    from alberta_framework.benchmarks import coom_qualification as _lane
+    with pytest.raises(SystemExit) as excinfo:
+        _lane.main(["--catalog-o"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --catalog-o" in capsys.readouterr().err
