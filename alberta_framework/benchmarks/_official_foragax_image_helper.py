@@ -769,26 +769,57 @@ def finalize_image(
     attestation_root.chmod(0o555)
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     subparsers = parser.add_subparsers(dest="command", required=True)
     extract = subparsers.add_parser("extract-source", allow_abbrev=False)
-    extract.add_argument("--archive", type=Path, required=True)
-    extract.add_argument("--destination", type=Path, required=True)
-    extract.add_argument("--commit", required=True)
-    extract.add_argument("--lock-sha256", required=True)
+    extract.add_argument("--archive", type=Path, required=True, action=_SingleValueAction)
+    extract.add_argument("--destination", type=Path, required=True, action=_SingleValueAction)
+    extract.add_argument("--commit", required=True, action=_SingleValueAction)
+    extract.add_argument("--lock-sha256", required=True, action=_SingleValueAction)
     cache = subparsers.add_parser("extract-cache", allow_abbrev=False)
-    cache.add_argument("--archive", type=Path, required=True)
-    cache.add_argument("--destination", type=Path, required=True)
+    cache.add_argument("--archive", type=Path, required=True, action=_SingleValueAction)
+    cache.add_argument("--destination", type=Path, required=True, action=_SingleValueAction)
     debian = subparsers.add_parser("verify-debian", allow_abbrev=False)
-    debian.add_argument("--manifest", type=Path, required=True)
+    debian.add_argument("--manifest", type=Path, required=True, action=_SingleValueAction)
     debian.add_argument("--allow-unbound", action="store_true")
     finalize = subparsers.add_parser("finalize", allow_abbrev=False)
-    finalize.add_argument("--source-root", type=Path, required=True)
-    finalize.add_argument("--runtime-root", type=Path, required=True)
-    finalize.add_argument("--launcher", type=Path, required=True)
-    finalize.add_argument("--build-attestation", type=Path, required=True)
-    finalize.add_argument("--attestation-root", type=Path, required=True)
+    finalize.add_argument("--source-root", type=Path, required=True, action=_SingleValueAction)
+    finalize.add_argument("--runtime-root", type=Path, required=True, action=_SingleValueAction)
+    finalize.add_argument("--launcher", type=Path, required=True, action=_SingleValueAction)
+    finalize.add_argument(
+        "--build-attestation",
+        type=Path,
+        required=True,
+        action=_SingleValueAction,
+    )
+    finalize.add_argument("--attestation-root", type=Path, required=True, action=_SingleValueAction)
     return parser
 
 
