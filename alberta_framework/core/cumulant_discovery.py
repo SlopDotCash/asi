@@ -98,7 +98,7 @@ def _require_float32(
 ) -> float:
     if type(value) not in _ACTUAL_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
-    stored, numerator, _ = validated_float32_scalar_with_ratio(
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
         name,
         value,
         lower=lower,
@@ -109,6 +109,13 @@ def _require_float32(
     narrowed = float(np.float32(stored))
     if preserve_nonzero and numerator != 0 and narrowed == 0.0:
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        upper == 1.0
+        and upper_inclusive
+        and numerator < denominator
+        and numerator * 2**25 >= denominator * (2**25 - 1)
+    ):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     return stored
 
 
