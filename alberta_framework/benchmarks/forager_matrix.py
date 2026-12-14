@@ -7005,8 +7005,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        required=True,
-        help="Immutable resumable artifact directory",
+        help="Immutable resumable artifact directory (required unless --dry-run)",
     )
     parser.add_argument(
         "--dry-run",
@@ -7019,7 +7018,12 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point; available as ``python -m ...forager_matrix``."""
     _configure_logging()
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.dry_run and args.output_dir is not None:
+        parser.error("--dry-run cannot be combined with --output-dir")
+    if not args.dry_run and args.output_dir is None:
+        parser.error("--output-dir is required unless --dry-run is given")
     try:
         report = run_forager_matrix(
             args.manifest,
