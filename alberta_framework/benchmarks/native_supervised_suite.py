@@ -329,13 +329,18 @@ class SuiteResult:
     task_information_used_by_learner: bool = False
 
     def __post_init__(self) -> None:
-        if self.schema != SCHEMA or self.seed not in FROZEN_SEEDS:
+        if (
+            type(self.schema) is not str
+            or self.schema != SCHEMA
+            or type(self.seed) is not int
+            or self.seed not in FROZEN_SEEDS
+        ):
             raise ValueError("schema or frozen seed mismatch")
         spec = benchmark_spec(self.benchmark_id)
         _exact_int(self.examples_per_task, "examples_per_task", 1, MAX_EXAMPLES_PER_TASK)
         _exact_int(self.replay_capacity, "replay_capacity", 1, 64)
         _exact_int(self.input_dim, "input_dim", 1, MAX_INPUT_DIM)
-        if self.n_classes != spec.n_classes:
+        if type(self.n_classes) is not int or self.n_classes != spec.n_classes:
             raise ValueError("class count differs from the catalog")
         for name in ("dataset_sha256", "schedule_sha256", "source_sha256"):
             _digest(getattr(self, name), name)
@@ -349,11 +354,16 @@ class SuiteResult:
             raise ValueError("arms differ from the frozen roster")
         flags = (
             self.development_only,
-            not self.scientific_promotion_allowed,
+            self.scientific_promotion_allowed,
             self.negative_results_must_be_retained,
-            not self.task_information_used_by_learner,
+            self.task_information_used_by_learner,
         )
-        if any(type(flag) is not bool or not flag for flag in flags):
+        if any(type(flag) is not bool for flag in flags) or flags != (
+            True,
+            False,
+            True,
+            False,
+        ):
             raise ValueError("result must remain nonpromoting, retained, and task-agnostic")
 
 
