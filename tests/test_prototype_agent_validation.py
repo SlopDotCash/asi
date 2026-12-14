@@ -303,3 +303,19 @@ def test_prototype_valid_construction() -> None:
     assert restored == cfg
     gru = GRUPerceptionConfig(observation_dim=4, hidden_dim=4)
     assert gru.augmented_dim() == 8
+
+
+def test_prototype_config_rejects_wrong_type_oak_and_dreaming() -> None:
+    """oak/dreaming must be gated like the other nested config fields."""
+    from alberta_framework.core.dreaming import DreamingConfig
+
+    for bad in (False, 0, "", "x", {}):
+        with pytest.raises(ValueError, match="oak must be an OaKConfig"):
+            PrototypeAgentConfig(oak=bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="dreaming must be a DreamingConfig"):
+            PrototypeAgentConfig(dreaming=bad)  # type: ignore[arg-type]
+    cfg = PrototypeAgentConfig(dreaming=DreamingConfig(warmup_steps=3))
+    assert cfg.dreaming is not None
+    assert cfg.dreaming.warmup_steps == 3
+    assert PrototypeAgentConfig().dreaming is None
+    assert isinstance(PrototypeAgentConfig().oak, OaKConfig)

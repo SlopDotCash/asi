@@ -749,6 +749,13 @@ class PrototypeAgentConfig:
     prototype_feature_lifecycle: PrototypeFeatureLifecycleConfig | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.oak, OaKConfig):
+            raise ValueError("oak must be an OaKConfig")
+        if self.dreaming is not None and not isinstance(
+            self.dreaming,
+            DreamingConfig,
+        ):
+            raise ValueError("dreaming must be a DreamingConfig")
         feature_lifecycle = self.prototype_feature_lifecycle
         if feature_lifecycle is not None and not isinstance(
             feature_lifecycle,
@@ -2632,7 +2639,11 @@ class PrototypeAgent:
             self._buffer = RecentObservationBuffer(
                 config.buffer_capacity, config.oak.observation_dim
             )
-            self._dreamer = GuardedDreamer(config.dreaming or DreamingConfig())
+            self._dreamer = GuardedDreamer(
+                config.dreaming
+                if config.dreaming is not None
+                else DreamingConfig()
+            )
         elif config.world_model_ensemble is not None:
             self._world_model_ensemble = WorldModelEnsemble(
                 config.world_model_ensemble
