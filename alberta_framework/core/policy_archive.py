@@ -182,6 +182,35 @@ class BoundedPolicyArchive:
             return nearest, exact_min_sq < threshold_sq
         return nearest, nearest_dist < self.min_latent_distance
 
+    def _within_threshold_indices(self, query: tuple[float, ...]) -> tuple[int, ...]:
+        """Indices of retained entries strictly inside ``min_latent_distance``.
+
+        Uses the same exact-rational fallback as the nearest-entry check so
+        overflowed or threshold-adjacent float64 distances cannot misclassify
+        an entry as separated.
+        """
+        if self.min_latent_distance <= 0.0:
+            return ()
+        threshold_sq: Fraction | None = None
+        within: list[int] = []
+        for idx, entry in enumerate(self.entries):
+            dist = math.dist(query, entry.latent)
+            if math.isinf(dist):
+                if threshold_sq is None:
+                    threshold_sq = Fraction(self.min_latent_distance) ** 2
+                if self._exact_squared_distance(query, entry.latent) < threshold_sq:
+                    within.append(idx)
+                continue
+            tol = max(math.ulp(self.min_latent_distance), math.ulp(dist)) * 8.0
+            if abs(dist - self.min_latent_distance) <= tol:
+                if threshold_sq is None:
+                    threshold_sq = Fraction(self.min_latent_distance) ** 2
+                if self._exact_squared_distance(query, entry.latent) < threshold_sq:
+                    within.append(idx)
+            elif dist < self.min_latent_distance:
+                within.append(idx)
+        return tuple(within)
+
     def retrieve_nearest(self, latent: tuple[float, ...]) -> PolicyEntry | None:
         """Return the first nearest retained policy for an exact latent query."""
         if (
@@ -216,13 +245,21 @@ class BoundedPolicyArchive:
         else:
             if len(entry.latent) != len(self.entries[0].latent):
                 raise ValueError("all latent descriptors must have equal width")
-            nearest, within_threshold = self._nearest_index_and_within_threshold(
-                entry.latent
-            )
-            if within_threshold:
-                if entry.score <= self.entries[nearest].score:
+            within = self._within_threshold_indices(entry.latent)
+            if within:
+                # The candidate cannot coexist with any entry inside the
+                # separation threshold. It is admitted only by outscoring
+                # and evicting every such entry; replacing just the nearest
+                # would leave a retained pair closer than
+                # min_latent_distance.
+                if entry.score <= max(self.entries[idx].score for idx in within):
                     return self
-                candidates = self.entries[:nearest] + (entry,) + self.entries[nearest + 1 :]
+                evicted = frozenset(within)
+                retained = [
+                    old for idx, old in enumerate(self.entries) if idx not in evicted
+                ]
+                retained.insert(within[0], entry)
+                candidates = tuple(retained)
             else:
                 if len(self.entries) >= _MAX_ARCHIVE_ENTRIES:
                     raise ValueError("candidate would exceed archive entry limit")
