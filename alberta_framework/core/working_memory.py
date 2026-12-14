@@ -288,6 +288,8 @@ def _validate_decay_rates(name: str, rates: object) -> tuple[float, ...]:
 
 
 def _validate_config(config: WorkingMemoryConfig) -> None:
+    if not isinstance(config, WorkingMemoryConfig):
+        raise TypeError("config must be a WorkingMemoryConfig")
     observation_dim = _require_int32("observation_dim", config.observation_dim, minimum=1)
     action_dim = _require_int32("action_dim", config.action_dim, minimum=0)
     reward_dim = _require_int32("reward_dim", config.reward_dim, minimum=0)
