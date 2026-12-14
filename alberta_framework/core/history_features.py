@@ -142,7 +142,11 @@ def _require_decay_rates(value: object) -> tuple[float, ...]:
         )
         for index, rate in enumerate(rates)
     )
-    if len(set(canonical)) != len(canonical):
+    # Uniqueness is judged on the float32 rates the EMA sink actually uses:
+    # distinct host floats (e.g. 0.5 and 0.5 + 1e-9) can collapse to the
+    # same float32 rate and would build identical trace rows.
+    narrowed = tuple(float(np.float32(rate)) for rate in canonical)
+    if len(set(narrowed)) != len(narrowed):
         raise ValueError("decay_rates must be unique")
     return canonical
 
