@@ -506,3 +506,16 @@ def test_smooth_leaky_training_gradient_is_finite_in_saturation_tails(
     np.testing.assert_allclose(derivatives[jnp.asarray([0, 4])], expected_tails, rtol=1e-6)
     if arm.endswith("_off"):
         np.testing.assert_array_equal(derivatives, jnp.ones_like(values))
+
+
+def test_probability_below_one_narrow_to_float32_one_rejected() -> None:
+    weights = jnp.ones((1, 1), dtype=jnp.float32)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        adamo_update(
+            weights, weights, weights, weights,
+            step=1, learning_rate=0.1, isometry_strength=0.0, beta1=1.0 - 2**-30,
+        )
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        utility_scaled_pull(weights, weights, weights, strength=1.0 - 2**-30, mode="l2_init")
+    for legal in (1.0, 1.0 - 2**-24):
+        utility_scaled_pull(weights, weights, weights, strength=legal, mode="l2_init")
