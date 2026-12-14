@@ -8103,6 +8103,10 @@ def save_prototype_checkpoint(
     and a digest that makes accidental config/metadata edits fail closed.
     """
 
+    if type(agent) is not PrototypeAgent:
+        raise TypeError("agent must be an exact PrototypeAgent")
+    if type(state) is not PrototypeAgentState:
+        raise TypeError("state must be an exact PrototypeAgentState")
     if not bool(agent._checkpoint_state_valid(state)):
         raise ValueError("cannot save an inconsistent PrototypeAgent state")
 
