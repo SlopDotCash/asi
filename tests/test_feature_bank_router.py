@@ -805,3 +805,17 @@ def test_router_rejects_narrowed_int64_counters_and_sequence_descriptor_wrapping
         FeatureBankRouter(object())  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="state must be a FeatureBankRouterState"):
         router.route(object(), consumers, _NEW)  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(jax.config.x64_enabled, reason="wide leaves are exact with x64")
+@pytest.mark.parametrize("dtype", [np.float64, np.int64, np.uint64, np.complex128])
+def test_router_rejects_wide_consumer_leaf_that_jax_would_narrow(dtype: Any) -> None:
+    router = _router()
+    state = router.init(_OLD)
+    wide = np.ones((1, router.config.total_feature_dim), dtype=dtype)
+
+    with pytest.raises(TypeError, match="would narrow"):
+        router.route(state, {"wide": wide}, _NEW)
+    with pytest.raises(TypeError, match="would narrow"):
+        router.resource_budget(state, {"wide": wide})
