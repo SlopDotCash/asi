@@ -111,6 +111,16 @@ def _validated_config_float(
     )
     if numerator != 0 and abs(numerator) * (1 << 149) <= denominator:
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        lower == -1.0
+        and upper == 1.0
+        and upper_inclusive
+        and abs(numerator) < denominator
+        and abs(numerator) * 2**25 >= denominator * (2**25 - 1)
+    ):
+        raise ValueError(
+            f"{name} inside (-1, 1) must not narrow to a float32 endpoint"
+        )
     return stored
 
 
