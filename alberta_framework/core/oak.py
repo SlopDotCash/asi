@@ -45,7 +45,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int, UInt
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.normalizers import (
     _checked_lifetime_words_increment,
     _lifetime_counter_valid,
@@ -113,6 +116,21 @@ def _require_uint64(
     if not minimum <= canonical <= maximum:
         raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
     return canonical
+
+
+def _validated_unit_config_float(name: str, value: object) -> float:
+    """Validate a unit-interval float32 sink without collapsing below-one to one.
+
+    A value strictly below one within half a float32 ulp of it narrows to
+    exactly ``1.0``, silently freezing the utility EMA; reject it instead.
+    Exact ``1.0`` stays legal.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator < denominator and (denominator - numerator) * (1 << 25) <= denominator:
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
+    return stored
 
 
 def _require_exact_bool(name: str, value: object) -> bool:
@@ -202,9 +220,7 @@ class OaKConfig:
         object.__setattr__(
             self,
             "utility_ema_decay",
-            validated_float32_scalar(
-                "utility_ema_decay", self.utility_ema_decay, lower=0.0, upper=1.0
-            ),
+            _validated_unit_config_float("utility_ema_decay", self.utility_ema_decay),
         )
         object.__setattr__(
             self,

@@ -504,3 +504,14 @@ def test_scan_preserves_base_learner_host_clocks() -> None:
     assert clocks.birth_timestamp == birth
     assert type(clocks.uptime_s) is float
     assert clocks.uptime_s == uptime
+
+
+def test_utility_ema_decay_below_one_that_narrows_to_float32_one_is_rejected() -> None:
+    """A decay below one must not execute as exact one in float32."""
+    with pytest.raises(ValueError, match="must remain below one"):
+        _oak_cfg(utility_ema_decay=1.0 - 2.0**-30)
+    assert _oak_cfg(utility_ema_decay=1.0).utility_ema_decay == 1.0
+    largest_below_one = 1.0 - 2.0**-24
+    assert _oak_cfg(utility_ema_decay=largest_below_one).utility_ema_decay == (
+        largest_below_one
+    )
