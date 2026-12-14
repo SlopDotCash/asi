@@ -61,7 +61,10 @@ from jax import Array
 from jax.typing import ArrayLike
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.multi_head_learner import (
     AnyOptimizer,
     MultiHeadMLPLearner,
@@ -243,6 +246,26 @@ def _preflight_latent_update_working_set(
         )
 
 
+def _validated_config_scalar(name: str, value: object, **bounds: Any) -> float:
+    """Validate one float32-consumed config scalar without erasing a nonzero.
+
+    The nonnegative fields admit exact zero, so the shared validator's
+    narrowed-domain check also admits a positive host value below half the
+    smallest float32 subnormal (2**-150), which then executes as exactly
+    0.0 at every float32 sink while the recorded config keeps the nonzero
+    host value. Reject that flush instead of silently changing the
+    configured decay, discount, sparsity, slope, scale, or threshold to
+    its zero endpoint.
+    """
+
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, **bounds
+    )
+    if numerator != 0 and abs(numerator) * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
+
+
 @dataclasses.dataclass(frozen=True)
 class LatentWorldModelConfig:
     """Configuration for :class:`LatentWorldModel`.
@@ -351,7 +374,7 @@ class LatentWorldModelConfig:
             object.__setattr__(
                 self,
                 name,
-                validated_float32_scalar(name, getattr(self, name), **bounds),
+                _validated_config_scalar(name, getattr(self, name), **bounds),
             )
 
         _require_int32_product(
