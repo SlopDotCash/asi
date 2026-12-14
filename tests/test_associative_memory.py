@@ -1003,6 +1003,34 @@ def test_associative_memory_rejects_exact_fraction_boundaries(
         )
 
 
+@pytest.mark.parametrize("field", ["retention", "utility_decay"])
+def test_associative_memory_rejects_decay_that_narrows_to_float32_one(
+    field: str,
+) -> None:
+    """A decay below one must not execute as exact one in float32."""
+    for refused in (1.0 - 2.0**-30, Fraction(2**30 - 1, 2**30)):
+        with pytest.raises(ValueError, match="must remain below one"):
+            AssociativeMemoryConfig(
+                vocab_size=4,
+                block_size=8,
+                **{field: refused},  # type: ignore[arg-type]
+            )
+
+    assert getattr(
+        AssociativeMemoryConfig(vocab_size=4, block_size=8, **{field: 1.0}),  # type: ignore[arg-type]
+        field,
+    ) == 1.0
+    largest_below_one = 1.0 - 2.0**-24
+    assert getattr(
+        AssociativeMemoryConfig(
+            vocab_size=4,
+            block_size=8,
+            **{field: largest_below_one},  # type: ignore[arg-type]
+        ),
+        field,
+    ) == largest_below_one
+
+
 def test_associative_memory_rejects_class_property_spoofing_float() -> None:
     class ClassSpoof:
         @property

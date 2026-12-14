@@ -139,6 +139,11 @@ def _require_unit_interval(name: str, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{name} must be in [0, 1], got invalid value")
+    if numerator < denominator and narrowed == 1.0:
+        # A decay strictly below one but within half a float32 ulp of it
+        # narrows to exactly 1.0, silently disabling decay at its float32
+        # sink. Exact 1.0 stays legal.
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
     return canonical_float32_storage(real, narrowed)
 
 
