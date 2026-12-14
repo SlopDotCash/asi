@@ -88,6 +88,7 @@ def _atomic_create_text(path: Path, contents: str) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Generate or verify the frozen exhaustive-pair scale-robustness evidence artifact."
         )
