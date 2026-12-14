@@ -1320,3 +1320,22 @@ def test_current_rule_discovery_legacy_payload_reconstructs_exactly() -> None:
     )
 
     assert actual == expected
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        campaign_tools_module.main(
+            [
+                "frontier",
+                "--screen-dir",
+                "screen",
+                "--confirm-dir",
+                "confirm",
+                "--threshol",
+                "0.5",
+            ]
+        )
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --threshol" in capsys.readouterr().err
