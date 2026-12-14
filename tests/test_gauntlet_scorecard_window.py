@@ -10,6 +10,7 @@ from alberta_framework.streams.gauntlet import (
     gauntlet_scorecard,
     lifetime_scorecard,
     savings_ratio,
+    segment_mse,
     segment_slice,
 )
 
@@ -171,3 +172,46 @@ def test_gauntlet_scorecard_default_window_stays_200_for_long_segments() -> None
     card = gauntlet_scorecard(sq, config)
     np.testing.assert_allclose(np.asarray(card["early_mse_c_first"]), 4.0, rtol=1e-6)
     np.testing.assert_allclose(np.asarray(card["savings_c"]), 4.0, rtol=1e-6)
+
+
+def test_scorecard_window_means_stay_finite_for_huge_finite_errors() -> None:
+    """A window mean must not overflow when every squared error is finite.
+
+    ``jnp.mean`` sums before dividing: 200 entries at half the float32
+    maximum have a representable mean (half the maximum) but an infinite
+    float32 sum, which used to report ``inf`` MSE and ``nan`` savings.
+    """
+    half_maximum = np.finfo(np.float32).max / np.float32(2.0)
+    errors = jnp.full((2, 9 * 100), half_maximum, dtype=jnp.float32)
+
+    np.testing.assert_allclose(
+        np.asarray(early_window_mse(errors, segment=2, segment_length=100, window=100)),
+        half_maximum,
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        np.asarray(segment_mse(errors, segment=2, segment_length=100)),
+        half_maximum,
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        np.asarray(savings_ratio(errors, 2, 4, segment_length=100, window=100)),
+        1.0,
+        rtol=1e-6,
+    )
+
+    config = GauntletConfig(segment_length=100, relevant_dim=2, irrelevant_dim=0)
+    card = gauntlet_scorecard(errors, config)
+    for value in card.values():
+        assert bool(jnp.all(jnp.isfinite(value)))
+
+    lifetime = lifetime_scorecard(
+        jnp.full((2, 2 * 4 * 100), half_maximum, dtype=jnp.float32),
+        config,
+        n_cycles=2,
+        window=100,
+    )
+    np.testing.assert_allclose(
+        np.asarray(lifetime["fresh_early"]), half_maximum, rtol=1e-6
+    )
+    np.testing.assert_allclose(np.asarray(lifetime["savings_c"]), 1.0, rtol=1e-6)
