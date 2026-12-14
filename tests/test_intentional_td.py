@@ -390,3 +390,22 @@ def test_extreme_finite_trace_keeps_the_factored_update(compiled):
 
     changed, _ = (jax.jit(update) if compiled else update)(weights, state)
     np.testing.assert_allclose(changed, [0.1 / 3.0, 0.0], rtol=2.0e-6, atol=0.0)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_fixed_step_control_recovers_step_lost_to_pair_underflow(compiled):
+    # eta * td_error = 1e-48 underflows float32 to zero before the trace
+    # factor is applied, even though eta * td_error * trace = 1e-10 is
+    # representable. The rescaled product must supply the step.
+    weights = jnp.zeros(1, dtype=jnp.float32)
+    config = IntentionalTDConfig(eta=1.0e-38, lamda=0.0, enabled=False)
+    gradient = jnp.array([1.0e38], dtype=jnp.float32)
+    td_error = jnp.array(1.0e-10, dtype=jnp.float32)
+
+    def update(w, state):
+        return intentional_td_update(w, state, gradient, td_error, config)
+
+    changed, _ = (jax.jit(update) if compiled else update)(
+        weights, init_intentional_td(weights)
+    )
+    np.testing.assert_allclose(changed, [1.0e-10], rtol=2.0e-6, atol=0.0)
