@@ -106,3 +106,17 @@ def test_baseline_optimizer_ctors_canonicalize_numpy_floats(np_type: type) -> No
     )
     assert opt.to_config()["initial_step_size"] == pytest.approx(0.05)
     assert type(opt.to_config()["initial_step_size"]) is float
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    bad = 1.0 - 2**-30
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        AdaGain(forgetting_rate=bad)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        RMSprop(decay=bad)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        NADALINE(decay=bad)
+    for legal in (1.0, 1.0 - 2**-24):
+        assert AdaGain(forgetting_rate=legal).to_config()["forgetting_rate"] == legal
+        assert RMSprop(decay=legal).to_config()["decay"] == legal
+        assert NADALINE(decay=legal).to_config()["decay"] == legal
