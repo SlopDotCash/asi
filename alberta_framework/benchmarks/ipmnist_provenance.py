@@ -95,11 +95,20 @@ def source_identities(
 
 
 def repository_specification_identities(repository_root: Path) -> list[dict[str, Any]]:
-    """Bind the project metadata and resolved lock used by the checkout."""
+    """Bind the project metadata and resolved lock used by the checkout.
+
+    Both files are required: silently omitting a missing one would record
+    provenance that looks environment-bound while binding neither the
+    project metadata nor the resolved lock (or only one of them).
+    """
     candidates = (repository_root / "pyproject.toml", repository_root / "uv.lock")
-    return input_file_identities(
-        (path for path in candidates if path.is_file()), relative_to=repository_root
-    )
+    missing = [path.name for path in candidates if not path.is_file()]
+    if missing:
+        raise ValueError(
+            "repository specification files missing under "
+            f"{repository_root}: {', '.join(missing)}"
+        )
+    return input_file_identities(candidates, relative_to=repository_root)
 
 
 def analysis_provenance(
