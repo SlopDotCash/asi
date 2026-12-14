@@ -83,6 +83,8 @@ def _require_nonnegative_real(name: str, value: object) -> float:
     real, numerator, _, narrowed = _finite_real_and_float32(name, value)
     if real < 0.0 or numerator < 0 or narrowed < 0.0:
         raise ValueError(f"{name} must be non-negative")
+    if numerator > 0 and narrowed == 0.0:
+        raise ValueError(f"{name} must not narrow to float32 zero")
     return _canonical_float32_storage(real, narrowed)
 
 
