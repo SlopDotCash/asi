@@ -482,12 +482,38 @@ def _prepare_data_root(output_root: Path) -> Path:
     return data_root
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--configuration", type=Path, required=True)
-    parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--horizon", type=int, required=True)
-    parser.add_argument("--output-root", type=Path, required=True)
+    parser.add_argument("--configuration", type=Path, required=True, action=_SingleValueAction)
+    parser.add_argument("--seed", type=int, required=True, action=_SingleValueAction)
+    parser.add_argument("--horizon", type=int, required=True, action=_SingleValueAction)
+    parser.add_argument("--output-root", type=Path, required=True, action=_SingleValueAction)
     return parser
 
 
