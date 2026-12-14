@@ -754,6 +754,26 @@ class TestCompositionalFeatureLearner:
             else:
                 raise AssertionError("invalid operation prior was accepted")
 
+    def test_operation_prior_huge_equal_weights_normalize(self) -> None:
+        """Equal float32-maximum weights are a valid 50/50 prior.
+
+        The float32 total of two maxima overflows to ``inf``, so summing in
+        float32 refused this prior as non-positive mass (and normalizing by
+        that total would have zeroed every probability).
+        """
+        maximum = float(np.finfo(np.float32).max)
+        learner = CompositionalFeatureLearner(
+            n_features=8,
+            n_tasks=1,
+            operation_prior=(0.0, maximum, maximum, 0.0, 0.0),
+        )
+
+        logits = np.asarray(learner._op_logits(), dtype=np.float64)
+
+        assert np.isneginf(logits[0])
+        np.testing.assert_allclose(logits[1:3], np.log(0.5), rtol=1e-6)
+        assert np.all(np.isneginf(logits[3:]))
+
     def test_replacement_event_occurs(self) -> None:
         learner = CompositionalFeatureLearner(
             n_features=6,
