@@ -185,6 +185,8 @@ def _finite_number(value: object) -> float | None:
 def canonical_scientific_bytes(payload: Mapping[str, object]) -> bytes:
     """Return the documented canonical representation for hashing."""
 
+    if type(payload) is not dict:
+        raise TypeError("payload must be an exact dictionary")
     return json.dumps(
         payload,
         sort_keys=True,
@@ -872,6 +874,8 @@ def build_ftl_decision_artifact(
 def artifact_json(artifact: Mapping[str, object]) -> str:
     """Serialize strict, human-readable standard JSON."""
 
+    if type(artifact) is not dict:
+        raise TypeError("artifact must be an exact dictionary")
     return (
         json.dumps(
             artifact,
@@ -1395,9 +1399,15 @@ def validate_ftl_decision_artifact(
         ):
             errors.append("scientific_digest.sha256 must be 64 lowercase hexadecimal characters")
         elif scientific is not None:
-            expected_digest = scientific_payload_sha256(scientific)
-            if recorded != expected_digest:
-                errors.append("scientific_digest.sha256 does not match scientific payload")
+            try:
+                expected_digest = scientific_payload_sha256(scientific)
+            except (TypeError, ValueError) as error:
+                errors.append(f"scientific_payload is not canonical JSON: {error}")
+            else:
+                if recorded != expected_digest:
+                    errors.append(
+                        "scientific_digest.sha256 does not match scientific payload"
+                    )
 
     if operational is not None:
         _validate_operational(

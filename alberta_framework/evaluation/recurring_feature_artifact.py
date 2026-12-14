@@ -137,6 +137,8 @@ def _frozen_feature_dim(value: object, *, name: str) -> int:
 def canonical_scientific_bytes(payload: Mapping[str, object]) -> bytes:
     """Return the declared canonical representation for digesting."""
 
+    if type(payload) is not dict:
+        raise TypeError("payload must be an exact dictionary")
     return json.dumps(
         payload,
         sort_keys=True,
@@ -845,6 +847,8 @@ def build_recurring_feature_artifact(
 def artifact_json(artifact: Mapping[str, object]) -> str:
     """Serialize strict, human-readable standard JSON."""
 
+    if type(artifact) is not dict:
+        raise TypeError("artifact must be an exact dictionary")
     return (
         json.dumps(
             artifact,
