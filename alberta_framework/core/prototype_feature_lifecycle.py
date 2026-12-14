@@ -2126,6 +2126,8 @@ def save_prototype_feature_lifecycle_checkpoint(
 
     if type(lifecycle) is not PrototypeFeatureLifecycle:
         raise TypeError("lifecycle must be a PrototypeFeatureLifecycle")
+    if type(state) is not PrototypeFeatureLifecycleState:
+        raise TypeError("state must be an exact PrototypeFeatureLifecycleState")
     if not bool(lifecycle.state_valid(state)):
         raise ValueError("prototype feature lifecycle state is invalid")
     save_checkpoint(
