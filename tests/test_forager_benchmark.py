@@ -29,6 +29,8 @@ from alberta_framework.benchmarks.forager import (
     ForagerRunResult,
     OracleSearchForagerAgent,
     RandomForagerAgent,
+    RTURTRLForagerAgent,
+    RTURTRLForagerConfig,
     _agent_key,
     bootstrap_mean_interval,
     foragax_install_tree_sha256,
@@ -1258,3 +1260,20 @@ def test_official_foragax_api_smoke(environment: ForagerEnvConfig) -> None:
     assert reward.shape == ()
     assert not bool(done)
     assert "biome_regret" in info
+
+
+def test_forager_agents_keep_falsy_config_subclass_instances() -> None:
+    @dataclasses.dataclass(frozen=True)
+    class FalsyAlbertaConfig(AlbertaForagerConfig):
+        def __bool__(self) -> bool:
+            return False
+
+    @dataclasses.dataclass(frozen=True)
+    class FalsyRTUConfig(RTURTRLForagerConfig):
+        def __bool__(self) -> bool:
+            return False
+
+    alberta = FalsyAlbertaConfig(gamma=0.5)
+    rtu = FalsyRTUConfig(gamma=0.5)
+    assert AlbertaForagerAgent(alberta).config is alberta
+    assert RTURTRLForagerAgent(rtu).config is rtu

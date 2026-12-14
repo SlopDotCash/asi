@@ -1188,7 +1188,7 @@ class AlbertaForagerAgent:
     ) -> None:
         if config is not None and not isinstance(config, AlbertaForagerConfig):
             raise TypeError("config must be an AlbertaForagerConfig")
-        self.config = config or AlbertaForagerConfig()
+        self.config = config if config is not None else AlbertaForagerConfig()
         self.seed = _validated_seed(seed)
         self.encoder = ForagerFeatureEncoder(self.config.features)
         self._feature_state = self.encoder.init()
@@ -1383,7 +1383,7 @@ class RTURTRLForagerAgent:
     ) -> None:
         if config is not None and not isinstance(config, RTURTRLForagerConfig):
             raise TypeError("config must be an RTURTRLForagerConfig")
-        self.config = config or RTURTRLForagerConfig()
+        self.config = config if config is not None else RTURTRLForagerConfig()
         self.seed = _validated_seed(seed)
         self.encoder = ForagerFeatureEncoder(self.config.features)
         self._feature_state = self.encoder.init()
