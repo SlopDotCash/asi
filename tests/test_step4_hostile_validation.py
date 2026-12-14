@@ -13,6 +13,7 @@ from alberta_framework.steps.step4 import (
     init_step4_state,
     make_step4_sarsa_agent,
     run_step4_scan,
+    run_step4_smoke,
 )
 
 
@@ -227,3 +228,11 @@ def test_from_dict_rejects_hostile_mapping_and_keys() -> None:
         Step4SARSAConfig.from_dict(cast(Any, bad_keys))
 
 
+
+@pytest.mark.parametrize("config", [0, False, "", [], {}, "cfg"])
+def test_step4_entry_points_reject_non_exact_config(config: object) -> None:
+    """Falsy non-None configs must not silently become the defaults."""
+    with pytest.raises(TypeError, match="exact Step4SARSAConfig"):
+        make_step4_sarsa_agent(cast(Any, config))
+    with pytest.raises(TypeError, match="exact Step4SARSAConfig"):
+        run_step4_smoke(cast(Any, config))

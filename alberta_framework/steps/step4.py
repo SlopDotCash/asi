@@ -314,13 +314,28 @@ def make_step4_bounder(config: Step4SARSAConfig) -> Bounder | None:
     raise ValueError("unknown Step 4 bounder")
 
 
+def _require_step4_config(
+    config: Step4SARSAConfig | None,
+) -> Step4SARSAConfig:
+    """Resolve ``None`` to defaults; reject every non-exact config.
+
+    A falsy non-``None`` config (``0``, ``False``, ``""``) must not
+    silently become the default configuration.
+    """
+    if config is None:
+        return Step4SARSAConfig()
+    if type(config) is not Step4SARSAConfig:
+        raise TypeError("config must be an exact Step4SARSAConfig")
+    return config
+
+
 def make_step4_sarsa_agent(
     config: Step4SARSAConfig | None = None,
     *,
     prediction_demons: tuple[GVFSpec, ...] | None = None,
 ) -> SARSAAgent:
     """Create the public Step 4 SARSA agent."""
-    cfg = config or Step4SARSAConfig()
+    cfg = _require_step4_config(config)
     return SARSAAgent(
         sarsa_config=cfg.to_sarsa_config(),
         hidden_sizes=cfg.hidden_sizes,
@@ -484,7 +499,7 @@ def run_step4_smoke(
     feature_dim = _require_positive_int("feature_dim", feature_dim)
     seed = require_jax_seed(seed, name="seed")
 
-    cfg = config or Step4SARSAConfig()
+    cfg = _require_step4_config(config)
     agent = make_step4_sarsa_agent(cfg)
     data_key, state_key = jr.split(jr.key(seed, impl="threefry2x32"))
     observations = jr.normal(data_key, (steps + 1, feature_dim), dtype=jnp.float32)

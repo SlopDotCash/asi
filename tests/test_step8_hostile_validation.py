@@ -6,7 +6,11 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
-from alberta_framework.steps.step8 import Step8WorldModelConfig, run_step8_smoke
+from alberta_framework.steps.step8 import (
+    Step8WorldModelConfig,
+    make_step8_world_model,
+    run_step8_smoke,
+)
 
 
 class _EvilStr(str):
@@ -251,3 +255,11 @@ def test_from_dict_rejects_hostile_mapping_and_keys() -> None:
     bad_keys[_EvilStr("extra")] = 1
     with pytest.raises(ValueError, match="keys must be exact strings"):
         Step8WorldModelConfig.from_dict(cast(Any, bad_keys))
+
+@pytest.mark.parametrize("config", [0, False, "", [], {}, "cfg"])
+def test_step8_entry_points_reject_non_exact_config(config: object) -> None:
+    """Falsy non-None configs must not silently become the defaults."""
+    with pytest.raises(TypeError, match="exact Step8WorldModelConfig"):
+        make_step8_world_model(cast(Any, config))
+    with pytest.raises(TypeError, match="exact Step8WorldModelConfig"):
+        run_step8_smoke(cast(Any, config))
