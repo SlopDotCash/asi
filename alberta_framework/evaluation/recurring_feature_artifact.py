@@ -432,6 +432,8 @@ def paired_bootstrap_mean_interval(
 def wilson_score_interval(successes: int, sample_size: int) -> dict[str, object]:
     """Wilson interval for a reported seed-level proportion."""
 
+    if type(successes) is not int or type(sample_size) is not int:
+        raise TypeError("successes and sample_size must be exact integers")
     if sample_size < 1 or not 0 <= successes <= sample_size:
         raise ValueError("invalid Wilson interval counts")
     proportion = successes / sample_size

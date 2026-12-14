@@ -237,6 +237,10 @@ def wilson_score_interval(
 ) -> dict[str, object]:
     """Return a Wilson score interval for one observed Bernoulli proportion."""
 
+    if type(successes) is not int or type(sample_size) is not int:
+        raise TypeError("successes and sample_size must be exact integers")
+    if type(confidence_level) is not float:
+        raise TypeError("confidence_level must be an exact float")
     if sample_size < 1:
         raise ValueError("sample_size must be positive")
     if not 0 <= successes <= sample_size:
