@@ -225,6 +225,13 @@ def _require_index_vector(values: object, *, name: str) -> NDArray[np.int64]:
         for index, item in enumerate(sequence):
             if not _is_index_int(item):
                 raise ValueError(f"{name}[{index}] must be an integer index, not a boolean")
+            if not -(2**63) <= int(item) <= 2**63 - 1:
+                # The array branch below already refuses indices outside the
+                # int64 domain; the list/tuple branch leaked OverflowError
+                # from np.asarray for the same values instead.
+                raise ValueError(
+                    f"{name}[{index}] contains an index outside the int64 domain"
+                )
         return np.asarray(values, dtype=np.int64)
     elif type(values) is np.ndarray:
         array = values
