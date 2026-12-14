@@ -43,7 +43,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.optimizers import (
     Optimizer,
     OptimizerUpdate,
@@ -57,10 +60,40 @@ from alberta_framework.core.update_safety import (
 )
 
 _INT32_MAX = 2_147_483_647
+_FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR = 1 << 150
 _ACTUAL_INT_TYPES: tuple[type, ...] = (
     int,
     *(np.dtype(code).type for code in ("b", "B", "h", "H", "i", "I", "l", "L", "q", "Q")),
 )
+
+
+def _validated_nonnegative_float32_scalar(
+    name: str,
+    value: object,
+    *,
+    upper: float | None = None,
+    upper_inclusive: bool = True,
+) -> float:
+    """Validate a nonnegative float32 sink without losing a nonzero value.
+
+    Exact zero is a supported way to disable these updates. A positive host
+    value that rounds to binary32 zero is not: accepting it would silently
+    turn an enabled decay, meta-step, or weight decay into the disabled
+    configuration once the scalar reaches its float32 state leaf.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name,
+        value,
+        lower=0.0,
+        upper=upper,
+        upper_inclusive=upper_inclusive,
+    )
+    if (
+        numerator != 0
+        and numerator * _FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR <= denominator
+    ):
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _INT32_MAX) -> int:
@@ -433,11 +466,11 @@ class AdaGain(Optimizer[Any]):
         self._initial_step_size = validated_float32_scalar(
             "initial_step_size", initial_step_size, positive=True
         )
-        self._meta_step_size = validated_float32_scalar(
-            "meta_step_size", meta_step_size, lower=0.0
+        self._meta_step_size = _validated_nonnegative_float32_scalar(
+            "meta_step_size", meta_step_size
         )
-        self._forgetting_rate = validated_float32_scalar(
-            "forgetting_rate", forgetting_rate, lower=0.0, upper=1.0
+        self._forgetting_rate = _validated_nonnegative_float32_scalar(
+            "forgetting_rate", forgetting_rate, upper=1.0
         )
 
     def to_config(self) -> dict[str, Any]:
@@ -675,15 +708,15 @@ class Adam(Optimizer[Any]):
                 nonnegative).
         """
         self._step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        self._beta1 = validated_float32_scalar(
-            "beta1", beta1, lower=0.0, upper=1.0, upper_inclusive=False
+        self._beta1 = _validated_nonnegative_float32_scalar(
+            "beta1", beta1, upper=1.0, upper_inclusive=False
         )
-        self._beta2 = validated_float32_scalar(
-            "beta2", beta2, lower=0.0, upper=1.0, upper_inclusive=False
+        self._beta2 = _validated_nonnegative_float32_scalar(
+            "beta2", beta2, upper=1.0, upper_inclusive=False
         )
         self._eps = validated_float32_scalar("eps", eps, positive=True)
-        self._weight_decay = validated_float32_scalar(
-            "weight_decay", weight_decay, lower=0.0
+        self._weight_decay = _validated_nonnegative_float32_scalar(
+            "weight_decay", weight_decay
         )
 
     def to_config(self) -> dict[str, Any]:
@@ -1019,7 +1052,7 @@ class RMSprop(Optimizer[Any]):
                 ``decay`` in ``[0, 1]``).
         """
         self._step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        self._decay = validated_float32_scalar("decay", decay, lower=0.0, upper=1.0)
+        self._decay = _validated_nonnegative_float32_scalar("decay", decay, upper=1.0)
         self._eps = validated_float32_scalar("eps", eps, positive=True)
 
     def to_config(self) -> dict[str, Any]:
@@ -1297,7 +1330,7 @@ class NADALINE(Optimizer[Any]):
                 ``decay`` in ``[0, 1]``).
         """
         self._step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        self._decay = validated_float32_scalar("decay", decay, lower=0.0, upper=1.0)
+        self._decay = _validated_nonnegative_float32_scalar("decay", decay, upper=1.0)
         self._eps = validated_float32_scalar("eps", eps, positive=True)
 
     def to_config(self) -> dict[str, Any]:
