@@ -819,13 +819,50 @@ def _scientific_payload(report: DecisionFidelityReport) -> dict[str, object]:
     }
 
 
+def _require_artifact_inputs(
+    report: DecisionFidelityReport,
+    *,
+    evaluation_wall_seconds: float,
+    generated_at: datetime | None,
+) -> None:
+    """Fail closed on hostile identities before any payload or path work."""
+    if type(report) is not DecisionFidelityReport:
+        raise ValueError("report must be an exact DecisionFidelityReport")
+    try:
+        wall_value = (
+            float(evaluation_wall_seconds)
+            if type(evaluation_wall_seconds) in (int, float)
+            else math.nan
+        )
+    except OverflowError:
+        wall_value = math.inf
+    if not (math.isfinite(wall_value) and wall_value >= 0.0):
+        raise ValueError("evaluation_wall_seconds must be finite and non-negative")
+    if generated_at is not None and (
+        type(generated_at) is not datetime
+        or generated_at.tzinfo is None
+        or generated_at.utcoffset() is None
+    ):
+        raise ValueError("generated_at must be an exact timezone-aware datetime")
+
+
 def _operational_payload(
     *,
     evaluation_wall_seconds: float,
     generated_at: datetime | None,
 ) -> dict[str, object]:
-    if not math.isfinite(evaluation_wall_seconds) or evaluation_wall_seconds < 0.0:
+    try:
+        wall_value = (
+            float(evaluation_wall_seconds)
+            if type(evaluation_wall_seconds) in (int, float)
+            else math.nan
+        )
+    except OverflowError:
+        wall_value = math.inf
+    if not (math.isfinite(wall_value) and wall_value >= 0.0):
         raise ValueError("evaluation_wall_seconds must be finite and non-negative")
+    if generated_at is not None and type(generated_at) is not datetime:
+        raise ValueError("generated_at must be an exact timezone-aware datetime")
     timestamp = datetime.now(UTC) if generated_at is None else generated_at
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError("generated_at must be timezone-aware")
@@ -851,7 +888,11 @@ def build_ftl_decision_artifact(
     generated_at: datetime | None = None,
 ) -> dict[str, object]:
     """Build an artifact from primitive seed metrics, not cached aggregates."""
-
+    _require_artifact_inputs(
+        report,
+        evaluation_wall_seconds=evaluation_wall_seconds,
+        generated_at=generated_at,
+    )
     scientific_payload = _scientific_payload(report)
     return {
         "schema_version": SCHEMA_VERSION,
@@ -1426,7 +1467,11 @@ def write_ftl_decision_artifact(
     Existing files — including the pinned canonical artifact — are immutable:
     a path that already exists is refused before any bytes are written.
     """
-
+    _require_artifact_inputs(
+        report,
+        evaluation_wall_seconds=evaluation_wall_seconds,
+        generated_at=generated_at,
+    )
     expanded = path.expanduser()
     destination = expanded.resolve()
     if os.path.lexists(expanded) or os.path.lexists(destination):
