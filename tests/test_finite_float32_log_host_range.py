@@ -22,12 +22,12 @@ def test_log_is_finite_when_host_value_narrows_to_zero(
 
 
 def test_log_of_a_value_narrowing_to_infinity_is_the_float32_log() -> None:
-    """1e300 narrows to float32 inf, and its true log (~690.8) itself
-    exceeds the float32 range (~88.7), so inf is the correct result:
-    the host-value log is returned, not a finite stand-in."""
+    """1e300 narrows to float32 inf, but its true log (~690.8) fits
+    float32 easily, so the host-value log is the finite correct result.
+    (~88.7 is log(float32_max), where exp overflows, not a log bound.)"""
     result = finite_float32_log(1e300)
     assert float(result) == float(np.float32(math.log(1e300)))
-    assert not bool(jnp.isfinite(result))
+    assert bool(jnp.isfinite(result))
 
 
 def test_state_factory_keeps_finite_log_below_float32_subnormal_range() -> None:
