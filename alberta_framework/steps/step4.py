@@ -176,6 +176,11 @@ def _require_unit_interval(name: str, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{name} must be in [0, 1]")
+    if 0 < numerator < denominator and narrowed in (0.0, 1.0):
+        # An interior value must not collapse to an endpoint at the float32
+        # sink: canonical storage would otherwise hand downstream validators
+        # an exact 0/1 they cannot distinguish from a deliberate endpoint.
+        raise ValueError(f"{name} must not narrow to a float32 endpoint in [0, 1]")
     return canonical_float32_storage(real, narrowed)
 
 
@@ -196,6 +201,8 @@ def _require_gvf_probability(name: str, value: object) -> float:
         or (narrowed != 0.0 and narrowed < _FLOAT32_MIN_NORMAL)
     ):
         raise ValueError(f"{name} must be zero or a normal float32 value in [0, 1]")
+    if numerator < denominator and narrowed == 1.0:
+        raise ValueError(f"{name} must not narrow to float32 1.0 in [0, 1]")
     return canonical_float32_storage(real, narrowed)
 
 
@@ -203,6 +210,8 @@ def _require_nonnegative_real(name: str, value: object) -> float:
     real, numerator, _, narrowed = finite_real_and_float32(name, value)
     if real < 0.0 or numerator < 0 or narrowed < 0.0:
         raise ValueError(f"{name} must be non-negative")
+    if numerator > 0 and narrowed == 0.0:
+        raise ValueError(f"{name} must not narrow to float32 zero")
     return canonical_float32_storage(real, narrowed)
 
 
