@@ -151,6 +151,10 @@ def _require_unit_interval(name: object, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{host_name} must be in [0, 1]")
+    if numerator < denominator and narrowed == 1.0:
+        raise ValueError(
+            f"{host_name} must remain below one once narrowed to float32"
+        )
     return canonical_float32_storage(real, narrowed)
 
 

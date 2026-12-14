@@ -251,3 +251,21 @@ def test_from_dict_rejects_hostile_mapping_and_keys() -> None:
     bad_keys[_EvilStr("extra")] = 1
     with pytest.raises(ValueError, match="keys must be exact strings"):
         Step8WorldModelConfig.from_dict(cast(Any, bad_keys))
+
+
+@pytest.mark.parametrize(
+    "value", [1.0 - 2.0**-30, Fraction(2**30 - 1, 2**30)]
+)
+def test_sparsity_below_one_that_narrows_to_float32_one_is_rejected(
+    value: object,
+) -> None:
+    with pytest.raises(
+        ValueError, match="must remain below one once narrowed to float32"
+    ):
+        Step8WorldModelConfig(sparsity=cast(Any, value))
+
+
+def test_sparsity_exact_one_and_largest_float32_below_one_stay_legal() -> None:
+    below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    assert Step8WorldModelConfig(sparsity=1.0).sparsity == 1.0
+    assert Step8WorldModelConfig(sparsity=below_one).sparsity == below_one
