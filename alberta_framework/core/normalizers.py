@@ -493,7 +493,22 @@ class Normalizer[
         _require_feature_shapes(state, observation)
         observation = _compute_observation(observation)
         std = jnp.sqrt(state.var)
-        normalized = (observation - state.mean) / (std + self._epsilon)
+        denominator = std + self._epsilon
+        difference = observation - state.mean
+        normalized = difference / denominator
+        # Opposite float32 extremes overflow the subtraction even when the
+        # quotient is representable, because std is bounded by
+        # sqrt(float32 max) while the difference of two opposite extremes
+        # is not. Halving is exact, so recompute only those coordinates
+        # from halved operands; a genuinely overflowing quotient still
+        # yields inf, and every finite difference keeps its rounding.
+        subtraction_overflow = (
+            ~jnp.isfinite(difference)
+            & jnp.isfinite(observation)
+            & jnp.isfinite(state.mean)
+        )
+        halved = (observation / 2.0 - state.mean / 2.0) / (denominator / 2.0)
+        normalized = jnp.where(subtraction_overflow, halved, normalized)
         # Inf observation minus an inf mean is inf-inf = NaN. Zero only
         # those coordinates. Finite-input overflow must stay visible.
         return jnp.where(
