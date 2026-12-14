@@ -1079,10 +1079,21 @@ def validate_repository_records(root: Path) -> dict[str, object]:
     }
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     result = validate_repository_records(args.root.resolve())
     print(json.dumps(result, sort_keys=True, separators=(",", ":")))
     return 0
