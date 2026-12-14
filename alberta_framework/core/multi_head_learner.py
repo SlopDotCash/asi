@@ -99,6 +99,7 @@ def _validated_nonnegative_float32_scalar(
     *,
     upper: float | None = None,
     upper_inclusive: bool = True,
+    reject_narrow_to_one: bool = False,
 ) -> float:
     """Validate a nonnegative float32 sink without erasing a nonzero."""
     stored, numerator, denominator = validated_float32_scalar_with_ratio(
@@ -113,6 +114,16 @@ def _validated_nonnegative_float32_scalar(
         and numerator * _FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR <= denominator
     ):
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    # A value strictly below one within half a float32 ulp of it narrows to
+    # exactly 1.0 at the sink; exact 1.0 and the largest float32 below one
+    # stay legal. Opt-in: sparsity deliberately keeps its live-weight
+    # handling for that case in sparse_init.
+    if (
+        reject_narrow_to_one
+        and numerator < denominator
+        and numerator * 2**25 >= denominator * (2**25 - 1)
+    ):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     return stored
 
 
@@ -772,8 +783,12 @@ class MultiHeadMLPLearner:
         leaky_relu_slope = _validated_nonnegative_float32_scalar(
             "leaky_relu_slope", leaky_relu_slope
         )
-        gamma = _validated_nonnegative_float32_scalar("gamma", gamma, upper=1.0)
-        lamda = _validated_nonnegative_float32_scalar("lamda", lamda, upper=1.0)
+        gamma = _validated_nonnegative_float32_scalar(
+            "gamma", gamma, upper=1.0, reject_narrow_to_one=True
+        )
+        lamda = _validated_nonnegative_float32_scalar(
+            "lamda", lamda, upper=1.0, reject_narrow_to_one=True
+        )
         if type(use_layer_norm) is not bool:
             raise ValueError("use_layer_norm must be an exact bool")
         if type(trace_mode) is not TraceMode:
@@ -867,6 +882,7 @@ class MultiHeadMLPLearner:
                     f"per_head_gamma_lamda[{head_index}]",
                     gl,
                     upper=1.0,
+                    reject_narrow_to_one=True,
                 )
                 for head_index, gl in enumerate(per_head_gamma_lamda)
             )

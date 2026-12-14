@@ -1995,3 +1995,22 @@ def test_float64_observation_under_x64_keeps_float32_compute_dtype(with_normaliz
     for leaf in jax.tree.leaves(result):
         if jnp.issubdtype(leaf.dtype, jnp.floating):
             assert leaf.dtype == jnp.float32
+
+
+def test_gamma_lamda_per_head_below_one_narrow_to_float32_one_rejected() -> None:
+    for kwargs in (
+        {"gamma": 1.0 - 2**-30},
+        {"lamda": 1.0 - 2**-30},
+        {"per_head_gamma_lamda": (1.0 - 2**-30,)},
+    ):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            MultiHeadMLPLearner(n_heads=1, hidden_sizes=(), **kwargs)
+    for kwargs in (
+        {"gamma": 1.0},
+        {"gamma": 1.0 - 2**-24},
+        {"lamda": 1.0},
+        {"lamda": 1.0 - 2**-24},
+        {"per_head_gamma_lamda": (1.0,)},
+        {"per_head_gamma_lamda": (1.0 - 2**-24,)},
+    ):
+        MultiHeadMLPLearner(n_heads=1, hidden_sizes=(), **kwargs)
