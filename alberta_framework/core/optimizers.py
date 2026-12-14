@@ -70,6 +70,21 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _float32_compute_input(value: Array) -> Array:
+    """Pin a caller input to the float32 compute dtype of the optimizer state.
+
+    Under ``JAX_ENABLE_X64=1`` a default-dtype caller array (``jnp.ones(n)``,
+    ``jnp.array(1.0)``, NumPy-generated observations) is float64. The optimizer
+    states built by ``init`` are float32, so mixing such an input into the
+    candidate moments promotes the candidate state to float64 while the
+    refused ``state`` stays float32, and ``select_transaction``'s bare
+    ``jax.lax.cond`` then raises instead of committing. Pinning the inputs
+    keeps the whole update graph float32 instead of silently changing the
+    persisted-state dtype.
+    """
+    return jnp.asarray(value, dtype=jnp.float32)
+
+
 _INT32_MAX = 2**31 - 1
 _ACTUAL_INT_TYPES = frozenset({int, *(np.dtype(code).type for code in "bBhHiIlLqQpP")})
 
@@ -838,6 +853,9 @@ class LMS(Optimizer[LMSState]):
         self, state: LMSState, gradient: Array, error: Array | None = None
     ) -> ParamOptimizerUpdate:
         """Compute an LMS parameter step with an explicit transaction signal."""
+        gradient = _float32_compute_input(gradient)
+        if error is not None:
+            error = _float32_compute_input(error)
 
         step = state.step_size * gradient
         error_is_finite = (
@@ -873,6 +891,8 @@ class LMS(Optimizer[LMSState]):
         Returns:
             OptimizerUpdate with weight and bias deltas
         """
+        error = _float32_compute_input(error)
+        observation = _float32_compute_input(observation)
         alpha = state.step_size
         error_scalar = jnp.squeeze(error)
 
@@ -1080,6 +1100,9 @@ class IDBD(Optimizer[IDBDState]):
         Returns:
             ``(step, new_state)`` where step has the same shape as gradient
         """
+        gradient = _float32_compute_input(gradient)
+        if error is not None:
+            error = _float32_compute_input(error)
         beta = state.meta_step_size
         z = gradient
 
@@ -1178,6 +1201,8 @@ class IDBD(Optimizer[IDBDState]):
         Returns:
             OptimizerUpdate with weight deltas and updated state
         """
+        error = _float32_compute_input(error)
+        observation = _float32_compute_input(observation)
         error_scalar = jnp.squeeze(error)
         beta = state.meta_step_size
 
@@ -1425,6 +1450,9 @@ class Autostep(Optimizer[AutostepState]):
         Returns:
             ``(step, new_state)`` where step has the same shape as gradient
         """
+        gradient = _float32_compute_input(gradient)
+        if error is not None:
+            error = _float32_compute_input(error)
         mu = state.meta_step_size
         tau = state.tau
 
@@ -1559,6 +1587,10 @@ class Autostep(Optimizer[AutostepState]):
         it supplies weight eligibilities as observations. This is not a full
         off-policy GTD update.
         """
+        error = _float32_compute_input(error)
+        observation = _float32_compute_input(observation)
+        if bias_feature is not None:
+            bias_feature = _float32_compute_input(bias_feature)
         error_scalar = jnp.squeeze(error)
         mu = state.meta_step_size
         tau = state.tau
@@ -1802,6 +1834,8 @@ class AutostepGTDLambda(Optimizer[AutostepGTDLambdaState]):
         observation: Array,
     ) -> OptimizerUpdate:
         """Compute one supervised-limit Autostep-for-GTD(lambda) update."""
+        error = _float32_compute_input(error)
+        observation = _float32_compute_input(observation)
         eligibility = _skip_zero_scale(state.trace_decay, state.eligibility_traces) + observation
         bias_eligibility = _skip_zero_scale(state.trace_decay, state.bias_eligibility_trace) + 1.0
         base_state = AutostepState(
@@ -1962,6 +1996,8 @@ class ObGD(Optimizer[ObGDState]):
         Returns:
             OptimizerUpdate with bounded weight deltas and updated state
         """
+        error = _float32_compute_input(error)
+        observation = _float32_compute_input(observation)
         error_scalar = jnp.squeeze(error)
         alpha = state.step_size
         kappa = state.kappa
@@ -2286,10 +2322,14 @@ class TDIDBD(TDOptimizer[TDIDBDState]):
         Returns:
             TDOptimizerUpdate with weight deltas and updated state
         """
+        td_error = _float32_compute_input(td_error)
+        observation = _float32_compute_input(observation)
+        next_observation = _float32_compute_input(next_observation)
         delta = jnp.squeeze(td_error)
         theta = state.meta_step_size
         lam = state.trace_decay
-        gamma_scalar = jnp.squeeze(gamma)
+        original_gamma = jnp.squeeze(gamma)
+        gamma_scalar = _float32_compute_input(original_gamma)
 
         if self._use_semi_gradient:
             gradient_correlation = delta * observation * state.h_traces
@@ -2385,7 +2425,7 @@ class TDIDBD(TDOptimizer[TDIDBDState]):
         inputs_valid = (
             jnp.isfinite(delta)
             & jnp.all(jnp.isfinite(observation))
-            & (jnp.all(jnp.isfinite(next_observation)) | (gamma_scalar == 0.0))
+            & (jnp.all(jnp.isfinite(next_observation)) | (original_gamma == 0.0))
             & jnp.isfinite(gamma_scalar)
         )
         # Leftover traces that this update discards (decay 0) must not veto it.
@@ -2513,11 +2553,15 @@ class AutoTDIDBD(TDOptimizer[AutoTDIDBDState]):
         Returns:
             TDOptimizerUpdate with weight deltas and updated state
         """
+        td_error = _float32_compute_input(td_error)
+        observation = _float32_compute_input(observation)
+        next_observation = _float32_compute_input(next_observation)
         delta = jnp.squeeze(td_error)
         theta = state.meta_step_size
         lam = state.trace_decay
         tau = state.normalizer_decay
-        gamma_scalar = jnp.squeeze(gamma)
+        original_gamma = jnp.squeeze(gamma)
+        gamma_scalar = _float32_compute_input(original_gamma)
 
         feature_diff = _skip_zero_scale(gamma_scalar, next_observation) - observation
         alphas = jnp.exp(state.log_step_sizes)
@@ -2632,7 +2676,7 @@ class AutoTDIDBD(TDOptimizer[AutoTDIDBDState]):
         inputs_valid = (
             jnp.isfinite(delta)
             & jnp.all(jnp.isfinite(observation))
-            & (jnp.all(jnp.isfinite(next_observation)) | (gamma_scalar == 0.0))
+            & (jnp.all(jnp.isfinite(next_observation)) | (original_gamma == 0.0))
             & jnp.isfinite(gamma_scalar)
         )
         # Leftover traces that this update discards (decay 0) must not veto it.
