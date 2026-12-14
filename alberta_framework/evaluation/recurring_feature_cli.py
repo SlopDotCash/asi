@@ -53,7 +53,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=("Run or verify the frozen Gaussian/L2 recurring pair-feature gate.")
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--output",
         type=Path,
         default=None,
@@ -62,7 +63,7 @@ def _parser() -> argparse.ArgumentParser:
             f"artifact {DEFAULT_OUTPUT} and existing files are never overwritten)"
         ),
     )
-    parser.add_argument(
+    mode.add_argument(
         "--verify",
         type=Path,
         help="strictly validate an existing artifact without rerunning the gate",
