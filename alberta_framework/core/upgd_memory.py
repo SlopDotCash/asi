@@ -392,7 +392,12 @@ class UPGDMemoryConfig:
             if type(hidden) not in {list, tuple}:
                 raise ValueError("hidden_sizes must be a list or tuple")
             payload["hidden_sizes"] = tuple(hidden)
-        return cls(**payload)
+        try:
+            return cls(**payload)
+        except ValueError:
+            raise
+        except Exception as error:
+            raise ValueError("serialized UPGDMemoryConfig is invalid") from error
 
 
 @chex.dataclass(frozen=True)
@@ -789,6 +794,8 @@ class UPGDMemoryLearner:
         marker = payload.get("type")
         if marker is not None and type(marker) is not str:
             raise ValueError("UPGDMemoryLearner type marker must be an actual string")
+        if not set(payload) <= {"type", "config"}:
+            raise ValueError("UPGDMemoryLearner payload has unsupported fields")
         inner = payload.get("config")
         if not issubclass(type(inner), Mapping):
             raise ValueError("UPGDMemoryLearner config must be a mapping")
