@@ -41,6 +41,7 @@ def _emit_error(error: OSError) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Validate every registered evidence claim and distinguish accepted, "
             "valid-rejection, not-run, invalid, and nonpromoting evidence."
