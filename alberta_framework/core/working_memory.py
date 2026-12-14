@@ -275,16 +275,28 @@ def _require_array(
 def _validate_decay_rates(name: str, rates: object) -> tuple[float, ...]:
     if type(rates) is not tuple:
         raise ValueError(f"{name} must be an actual tuple")
-    return tuple(
-        validated_float32_scalar(
+    validated_rates: list[float] = []
+    for index, value in enumerate(rates):
+        validated = validated_float32_scalar(
             f"{name}[{index}]",
             value,
             lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
-        for index, value in enumerate(rates)
-    )
+        narrowed = float(np.float32(validated))
+        if narrowed == 0.0:
+            # A rate below the binary32 subnormal floor executes as the
+            # disabled-decay endpoint; store that endpoint canonically.
+            validated_rates.append(0.0)
+        elif narrowed < _FLOAT32_MIN_NORMAL:
+            # The backend flushes subnormal binary32 values to zero, so a
+            # stored subnormal rate would silently lose its (potentially
+            # normal-sized) persisted trace term at execution.
+            raise ValueError(f"{name}[{index}] must be 0 or a normal float32 decay rate")
+        else:
+            validated_rates.append(validated)
+    return tuple(validated_rates)
 
 
 def _validate_config(config: WorkingMemoryConfig) -> None:
@@ -599,13 +611,22 @@ class WorkingMemoryFeaturizer:
             return traces
         decay = jnp.asarray(decay_rates, dtype=jnp.float32)[:, None]
         update_rate = (1.0 - decay) * gate
-        persist = 1.0 - update_rate
-        delta_update = traces + update_rate * (value[None, :] - traces)
-        # Opposite finite endpoints can overflow the difference even though
-        # their convex combination is representable. Weight before adding in
-        # that case; keep the delta form for its equal-input fixed points.
+        # Derive persistence without cancellation: ``1 - (1 - decay) * gate``
+        # rounds to zero for every decay below half an ulp of one, silently
+        # discarding a persisted term that can still be normal-sized (for
+        # example decay=1e-20 against a 3e38 trace). Both summands here are
+        # nonnegative, and gate == 1 recovers the decay exactly.
+        persist = (1.0 - gate) + gate * decay
+        # Anchor at the incoming value so a tiny persistence weight scales
+        # the trace difference instead of being cancelled against the full
+        # trace; equal inputs remain exact fixed points. Opposite finite
+        # endpoints can overflow the difference even though their convex
+        # combination is representable, so weight before adding in that case.
+        anchored_update = value[None, :] + persist * (traces - value[None, :])
         weighted_update = persist * traces + update_rate * value[None, :]
-        finite_update = jnp.where(jnp.isfinite(delta_update), delta_update, weighted_update)
+        finite_update = jnp.where(
+            jnp.isfinite(anchored_update), anchored_update, weighted_update
+        )
         return jnp.where(
             persist == 0.0,
             jnp.broadcast_to(value[None, :], traces.shape),
