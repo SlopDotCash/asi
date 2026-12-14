@@ -2620,3 +2620,17 @@ def test_epsilon_decay_keeps_float32_state_leaves_under_x64() -> None:
     # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
     np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
     np.testing.assert_array_equal(actual.step_count, expected.step_count)
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    bad = 1.0 - 2**-30
+    for kwargs in (
+        {"gamma": bad},
+        {"epsilon_start": bad},
+        {"epsilon_end": bad, "epsilon_start": 1.0},
+    ):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            SARSAConfig(n_actions=2, **kwargs)
+    for legal in (1.0, 1.0 - 2**-24):
+        cfg = SARSAConfig(n_actions=2, gamma=legal, epsilon_start=legal, epsilon_end=legal)
+        assert cfg.gamma == cfg.epsilon_start == cfg.epsilon_end == legal

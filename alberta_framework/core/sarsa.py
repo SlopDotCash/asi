@@ -155,6 +155,13 @@ def _validated_config_float_with_ratio(
     )
     if numerator != 0 and normalized == 0.0:
         raise ValueError(f"{name} must not narrow from an exact nonzero value to float32 zero")
+    if (
+        bounds.get("upper") == 1.0
+        and bounds.get("upper_inclusive", True)
+        and numerator < denominator
+        and numerator * 2**25 >= denominator * (2**25 - 1)
+    ):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     return normalized, numerator, denominator
 
 
