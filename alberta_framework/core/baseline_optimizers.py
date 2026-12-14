@@ -43,7 +43,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.optimizers import (
     Optimizer,
     OptimizerUpdate,
@@ -61,6 +64,16 @@ _ACTUAL_INT_TYPES: tuple[type, ...] = (
     int,
     *(np.dtype(code).type for code in ("b", "B", "h", "H", "i", "I", "l", "L", "q", "Q")),
 )
+
+
+def _validated_unit_scalar(name: str, value: object) -> float:
+    """Validate a [0, 1] scalar, refusing values below one that narrow to 1.0."""
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
+    return stored
 
 
 def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _INT32_MAX) -> int:
@@ -436,8 +449,8 @@ class AdaGain(Optimizer[Any]):
         self._meta_step_size = validated_float32_scalar(
             "meta_step_size", meta_step_size, lower=0.0
         )
-        self._forgetting_rate = validated_float32_scalar(
-            "forgetting_rate", forgetting_rate, lower=0.0, upper=1.0
+        self._forgetting_rate = _validated_unit_scalar(
+            "forgetting_rate", forgetting_rate
         )
 
     def to_config(self) -> dict[str, Any]:
@@ -1019,7 +1032,7 @@ class RMSprop(Optimizer[Any]):
                 ``decay`` in ``[0, 1]``).
         """
         self._step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        self._decay = validated_float32_scalar("decay", decay, lower=0.0, upper=1.0)
+        self._decay = _validated_unit_scalar("decay", decay)
         self._eps = validated_float32_scalar("eps", eps, positive=True)
 
     def to_config(self) -> dict[str, Any]:
@@ -1297,7 +1310,7 @@ class NADALINE(Optimizer[Any]):
                 ``decay`` in ``[0, 1]``).
         """
         self._step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        self._decay = validated_float32_scalar("decay", decay, lower=0.0, upper=1.0)
+        self._decay = _validated_unit_scalar("decay", decay)
         self._eps = validated_float32_scalar("eps", eps, positive=True)
 
     def to_config(self) -> dict[str, Any]:
