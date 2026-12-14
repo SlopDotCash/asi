@@ -45,7 +45,7 @@ def validate_interval_bounds(
 ) -> None:
     """Validate ordering and the open-unit confidence domain.
 
-    The bounds and level pass through :func:`finite_real` first:
+    The bounds and level pass through `finite_real` first:
     a NaN bound makes the ordering comparison vacuously false
     and an infinite bound pair has no interval ordering to
     validate, so non-finite or facade-typed spellings refuse
