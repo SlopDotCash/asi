@@ -189,3 +189,13 @@ def test_result_research_pins_are_deeply_immutable(lane_result) -> None:
 def test_protocol_rejects_hostile_unbounded_or_unmatched_axes(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         ActionLatentProtocol(**kwargs)  # type: ignore[arg-type]
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    from alberta_framework.benchmarks import action_conditioned_latent as _lane
+    with pytest.raises(SystemExit) as excinfo:
+        _lane.main(["--step", "1"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --step" in capsys.readouterr().err
