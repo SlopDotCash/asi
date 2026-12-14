@@ -21,6 +21,7 @@ References:
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, fields
 from numbers import Integral
 from typing import Any, Literal, cast
@@ -119,6 +120,115 @@ class Step4SARSAConfig:
         )
 
 
+# The agent-config projection is a fixed scalar frame plus one list entry
+# per configured hidden layer, so the closed-JSON walk budget grows with
+# the layer count while still stopping a shared-subtree payload from
+# expanding exponentially before the projection comparison.
+_MAX_AGENT_CONFIG_FRAME_NODES = 4_096
+
+
+def _require_closed_json_object(
+    name: str, value: object, *, max_nodes: int
+) -> dict[str, Any]:
+    """Require an acyclic tree of exact built-in JSON identities."""
+    if type(value) is not dict:
+        raise ValueError(f"{name} must be an actual dict")
+    active_containers: set[int] = set()
+    stack: list[tuple[bool, object]] = [(True, value)]
+    nodes = 0
+    while stack:
+        entering, item = stack.pop()
+        if not entering:
+            active_containers.remove(id(item))
+            continue
+        nodes += 1
+        if nodes > max_nodes:
+            raise ValueError(f"{name} exceeds the agent config node limit")
+        if type(item) is dict:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            mapping = cast(dict[object, object], item)
+            if any(type(key) is not str for key in mapping):
+                raise ValueError(f"{name} keys must be exact strings")
+            stack.append((False, item))
+            stack.extend((True, child) for child in mapping.values())
+        elif type(item) is list:
+            identity = id(item)
+            if identity in active_containers:
+                raise ValueError(f"{name} must be an acyclic JSON object")
+            active_containers.add(identity)
+            stack.append((False, item))
+            stack.extend((True, child) for child in cast(list[object], item))
+        elif item is None or type(item) in (str, bool, int):
+            continue
+        elif type(item) is float:
+            if not math.isfinite(item):
+                raise ValueError(f"{name} floats must be finite")
+        else:
+            raise ValueError(f"{name} must contain only exact JSON identities")
+    return cast(dict[str, Any], value)
+
+
+def _exact_json_matches(actual: object, expected: object) -> bool:
+    """Compare exact JSON identities without bool/int or signed-zero aliases."""
+    stack: list[tuple[object, object]] = [(actual, expected)]
+    while stack:
+        left, right = stack.pop()
+        if type(left) is not type(right):
+            return False
+        if type(left) is dict:
+            left_mapping = cast(dict[str, object], left)
+            right_mapping = cast(dict[str, object], right)
+            if set(left_mapping) != set(right_mapping):
+                return False
+            stack.extend(
+                (left_mapping[key], right_mapping[key]) for key in right_mapping
+            )
+        elif type(left) is list:
+            left_list = cast(list[object], left)
+            right_list = cast(list[object], right)
+            if len(left_list) != len(right_list):
+                return False
+            stack.extend(zip(left_list, right_list, strict=True))
+        elif type(left) is float:
+            left_float = cast(float, left)
+            right_float = cast(float, right)
+            if left_float != right_float or math.copysign(
+                1.0, left_float
+            ) != math.copysign(1.0, right_float):
+                return False
+        elif left != right:
+            return False
+    return True
+
+
+def _validated_agent_config(
+    config: Step4SARSAConfig,
+    value: object,
+) -> dict[str, Any]:
+    """Bind the recorded agent identity to the record's own config.
+
+    The closed-JSON walk runs first so hostile leaves never reach an
+    equality hook; its node budget also stops a shared-subtree payload
+    from expanding exponentially before the projection comparison.  The
+    fresh projection is stored, so later mutation of the caller's dict
+    cannot rewrite the frozen record.
+    """
+    _require_closed_json_object(
+        "agent_config",
+        value,
+        max_nodes=_MAX_AGENT_CONFIG_FRAME_NODES + len(config.hidden_sizes),
+    )
+    expected = make_step4_sarsa_agent(config).to_config()
+    if not _exact_json_matches(value, expected):
+        raise ValueError(
+            "agent_config must match the exact Step4SARSAConfig agent projection"
+        )
+    return expected
+
+
 @dataclass(frozen=True)
 class Step4SmokeResult:
     """Summary returned by :func:`run_step4_smoke`."""
@@ -133,6 +243,10 @@ class Step4SmokeResult:
     agent_config: dict[str, Any]
 
     def __post_init__(self) -> None:
+        if type(self.config) is not Step4SARSAConfig:
+            raise TypeError("config must be an exact Step4SARSAConfig")
+        if type(self.agent_config) is not dict:
+            raise TypeError("agent_config must be an exact dictionary")
         object.__setattr__(self, "steps", _require_positive_int("steps", self.steps))
         object.__setattr__(self, "seed", require_jax_seed(self.seed, name="seed"))
         for name in ("q_values_shape", "td_errors_shape", "actions_shape"):
@@ -141,16 +255,37 @@ class Step4SmokeResult:
                 name,
                 require_step_shape(name, getattr(self, name), steps=self.steps),
             )
+        # The scan emits one Q row per action and one scalar TD error and
+        # action per step, so the trailing axes are fixed by the config;
+        # any other width attests an array the producer never emits.
+        if self.q_values_shape != (self.steps, self.config.n_actions):
+            raise ValueError(
+                "q_values_shape must be exactly (steps, config.n_actions)"
+            )
+        for name in ("td_errors_shape", "actions_shape"):
+            if getattr(self, name) != (self.steps,):
+                raise ValueError(f"{name} must be exactly ({self.steps},)")
         object.__setattr__(self, "finite", _require_bool("finite", self.finite))
+        object.__setattr__(
+            self,
+            "agent_config",
+            _validated_agent_config(self.config, self.agent_config),
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation."""
-        payload = asdict(self)
-        payload["config"] = self.config.to_dict()
-        payload["q_values_shape"] = list(self.q_values_shape)
-        payload["td_errors_shape"] = list(self.td_errors_shape)
-        payload["actions_shape"] = list(self.actions_shape)
-        return payload
+        return {
+            "config": self.config.to_dict(),
+            "steps": self.steps,
+            "seed": self.seed,
+            "q_values_shape": list(self.q_values_shape),
+            "td_errors_shape": list(self.td_errors_shape),
+            "actions_shape": list(self.actions_shape),
+            "finite": self.finite,
+            # Fresh projection: mutating the returned dict must not
+            # rewrite the frozen record.
+            "agent_config": make_step4_sarsa_agent(self.config).to_config(),
+        }
 
 
 @chex.dataclass(frozen=True)

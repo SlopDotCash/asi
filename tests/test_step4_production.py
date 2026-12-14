@@ -345,7 +345,7 @@ def _legal_step4_smoke_result(**overrides: object) -> Step4SmokeResult:
         "td_errors_shape": (8,),
         "actions_shape": (8,),
         "finite": True,
-        "agent_config": {"ok": True},
+        "agent_config": make_step4_sarsa_agent(Step4SARSAConfig()).to_config(),
     }
     payload.update(overrides)
     return Step4SmokeResult(**payload)  # type: ignore[arg-type]
@@ -379,6 +379,43 @@ def test_step4_smoke_result_rejects_leftover_identities() -> None:
     assert '"seed": true' not in dumped
     assert '"finite": 1' not in dumped
 
+
+
+def test_step4_smoke_result_binds_agent_config_and_shapes_to_its_config() -> None:
+    legal = _legal_step4_smoke_result()
+    assert legal.agent_config == make_step4_sarsa_agent(legal.config).to_config()
+
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step4_smoke_result(agent_config={"ok": True})
+    other = Step4SARSAConfig(n_actions=3)
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step4_smoke_result(
+            agent_config=make_step4_sarsa_agent(other).to_config()
+        )
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step4_smoke_result(agent_config={"nested": object()})
+    bool_alias = make_step4_sarsa_agent(Step4SARSAConfig()).to_config()
+    bool_alias["sarsa_config"]["n_actions"] = True
+    with pytest.raises(ValueError, match="agent_config"):
+        _legal_step4_smoke_result(agent_config=bool_alias)
+
+    # The stored projection is fresh: mutating the caller's dict or the
+    # dict handed out by to_dict() cannot rewrite the frozen record.
+    supplied = make_step4_sarsa_agent(Step4SARSAConfig()).to_config()
+    record = _legal_step4_smoke_result(agent_config=supplied)
+    supplied["lamda"] = 0.9
+    assert record.agent_config["lamda"] != 0.9
+    handed_out = record.to_dict()["agent_config"]
+    assert isinstance(handed_out, dict)
+    handed_out["lamda"] = 0.9
+    assert record.agent_config["lamda"] != 0.9
+
+    with pytest.raises(ValueError, match="q_values_shape"):
+        _legal_step4_smoke_result(q_values_shape=(8, 999))
+    with pytest.raises(ValueError, match="td_errors_shape"):
+        _legal_step4_smoke_result(td_errors_shape=(8, 1))
+    with pytest.raises(ValueError, match="actions_shape"):
+        _legal_step4_smoke_result(actions_shape=(8, 0))
 
 def test_step4_from_dict_schema_validation() -> None:
     config = Step4SARSAConfig()
