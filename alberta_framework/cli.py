@@ -32,7 +32,9 @@ def _print_json(payload: dict[str, object]) -> None:
 
 def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``alberta-step1-smoke``."""
-    parser = argparse.ArgumentParser(description="Run a Step 1 kernel smoke test.")
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False, description="Run a Step 1 kernel smoke test."
+    )
     parser.add_argument("--steps", type=int, default=256)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument(
@@ -79,7 +81,9 @@ def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
 
 def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``alberta-step2-smoke``."""
-    parser = argparse.ArgumentParser(description="Run a Step 2 UPGD kernel smoke test.")
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False, description="Run a Step 2 UPGD kernel smoke test."
+    )
     parser.add_argument("--steps", type=int, default=128)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument(
