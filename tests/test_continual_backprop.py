@@ -319,6 +319,56 @@ class TestUtilityUpdate:
         expected = jnp.abs(activations[0] * grads[0])
         chex.assert_trees_all_close(new.utilities[0], expected)
 
+    @pytest.mark.parametrize(
+        "decay",
+        [1.0, 1.5, -0.5, float("nan"), float("inf"), 1.0 - 1e-9, 1e-50],
+    )
+    def test_update_utility_rejects_decay_outside_half_open_unit_interval(
+        self, decay: float
+    ) -> None:
+        """The documented ``[0, 1)`` decay domain must be enforced directly.
+
+        ``ContinualBackpropConfig`` already rejects these values, but the
+        public ``update_utility`` accepted them: decay 1 (or a value just
+        below 1 that narrows to float32 1.0) froze the EMA while ages kept
+        incrementing, decay above 1 amplified utilities, a negative decay
+        oscillated them, and NaN/inf poisoned every utility.
+        """
+        cbp_state = ContinualBackpropState(  # type: ignore[call-arg]
+            utilities=(jnp.full(4, 0.5, dtype=jnp.float32),),
+            ages=(jnp.zeros(4, dtype=jnp.int32),),
+            replacement_accumulators=jnp.zeros(1, dtype=jnp.float32),
+            rng_key=jr.key(0),
+        )
+        acts = (jnp.ones(4, dtype=jnp.float32),)
+        grads = (jnp.ones(4, dtype=jnp.float32),)
+        with pytest.raises(ValueError, match="decay_rate"):
+            update_utility(cbp_state, acts, grads, decay)
+
+    @pytest.mark.parametrize(
+        ("act_shape", "grad_shape"),
+        [((4, 1), (4,)), ((1,), (1,)), ((1, 4), (4,)), ((4,), (4, 1))],
+    )
+    def test_update_utility_rejects_broadcasting_layer_shapes(
+        self, act_shape: tuple[int, ...], grad_shape: tuple[int, ...]
+    ) -> None:
+        """Per-layer inputs must match the utility shape exactly.
+
+        Broadcasting silently rewrote the state shape (e.g. a ``(4, 1)``
+        activation against ``(4,)`` utilities produced ``(4, 4)``
+        utilities) or credited one unit's contribution to every unit.
+        """
+        cbp_state = ContinualBackpropState(  # type: ignore[call-arg]
+            utilities=(jnp.full(4, 0.5, dtype=jnp.float32),),
+            ages=(jnp.zeros(4, dtype=jnp.int32),),
+            replacement_accumulators=jnp.zeros(1, dtype=jnp.float32),
+            rng_key=jr.key(0),
+        )
+        acts = (jnp.ones(act_shape, dtype=jnp.float32),)
+        grads = (jnp.ones(grad_shape, dtype=jnp.float32),)
+        with pytest.raises(ValueError, match="shape"):
+            update_utility(cbp_state, acts, grads, 0.9)
+
 
 class TestWrapperUtilityGradients:
     """The CBP wrapper should track utility in every hidden layer."""
