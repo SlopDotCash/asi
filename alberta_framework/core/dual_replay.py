@@ -703,8 +703,11 @@ def reservoir_selection(
     For candidate ``n > capacity``, one integer is drawn uniformly from
     ``[0, n)`` and the candidate replaces slot ``draw`` iff ``draw < capacity``.
     The caller owns key advancement; this pure calculation does not return a key.
+    ``capacity`` is compared and reported as a signed-int32 value, so it must
+    lie in ``[1, 2**31 - 1]``; larger values fail closed instead of reaching
+    the int32 conversion below.
     """
-    if type(capacity) is not int or capacity < 1:
+    if type(capacity) is not int or not 1 <= capacity <= _INT32_MAX:
         raise ValueError("capacity must be a positive integer")
     _require_array(candidate_number, name="candidate_number", shape=(), dtype=jnp.int32)
     candidate_valid = candidate_number >= 1
