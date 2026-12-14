@@ -47,7 +47,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.horde import HordeUpdateResult
 from alberta_framework.core.initializers import sparse_init
 from alberta_framework.core.learners import (
@@ -123,6 +126,24 @@ def _require_float32(
     if type(value) not in _ACTUAL_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
     return validated_float32_scalar(name, value, lower=lower, upper=upper)
+
+
+def _require_unit_float32(name: str, value: object) -> float:
+    """Validate a ``[0, 1]`` scalar without narrowing below-one to one.
+
+    Exact ``1.0`` is legal, but a host value strictly below one within half
+    a float32 ulp of it would silently become exactly ``1.0`` at the
+    float32 sink (e.g. sparsity zeroing every weight instead of nearly
+    every weight), so refuse it at construction.
+    """
+    if type(value) not in _ACTUAL_REAL_TYPES:
+        raise ValueError(f"{name} must be a finite real number")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
+    return stored
 
 
 def _read_mapping(name: str, value: object) -> dict[str, Any]:
@@ -569,7 +590,7 @@ class IndependentDemonHorde:
             _require_int32(f"hidden_sizes[{i}]", v, minimum=1) for i, v in enumerate(hidden_sizes)
         )
         step_size = _require_float32("step_size", step_size, lower=0.0)
-        sparsity = _require_float32("sparsity", sparsity, lower=0.0, upper=1.0)
+        sparsity = _require_unit_float32("sparsity", sparsity)
         leaky_relu_slope = _require_float32(
             "leaky_relu_slope", leaky_relu_slope, lower=0.0
         )

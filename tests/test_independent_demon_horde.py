@@ -1059,3 +1059,12 @@ def test_independent_horde_finite_layer_norm_nonpow2_constant_extremes_and_grad(
             jnp.asarray(1e-5, dtype=jnp.float32)
         )
         np.testing.assert_allclose(grad, expected_grad, rtol=1e-6, atol=1e-5)
+
+
+def test_sparsity_below_one_narrows_to_float32_one_rejected() -> None:
+    spec = create_horde_spec(_make_all_gamma0_spec(1))
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        IndependentDemonHorde(horde_spec=spec, hidden_sizes=(4,), sparsity=1.0 - 2**-30)
+    for legal in (1.0, 1.0 - 2**-24):
+        horde = IndependentDemonHorde(horde_spec=spec, hidden_sizes=(4,), sparsity=legal)
+        assert horde.to_config()["sparsity"] == legal
