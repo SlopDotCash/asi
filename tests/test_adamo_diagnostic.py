@@ -181,3 +181,12 @@ def test_npz_cli_runs_the_current_runner_end_to_end(
     payload = json.loads(capsys.readouterr().out)
     assert validate_adamo_diagnostic(payload) == payload
     assert payload["negative_outcomes_retained"] is True
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--cata"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --cata" in capsys.readouterr().err
