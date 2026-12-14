@@ -491,6 +491,61 @@ def test_temperature_rejects_subnormal_float32_before_softmax_division() -> None
     assert bool(jnp.isfinite(result.loss))
 
 
+@pytest.mark.parametrize(
+    "field",
+    [
+        "step_size",
+        "temperature",
+        "l2_penalty",
+        "max_gradient_norm",
+        "min_probability",
+        "ratio_clip",
+        "diagnostic_decay",
+    ],
+)
+def test_config_rejects_subnormal_float32_scalars(field: str) -> None:
+    """Nonzero subnormals flush to zero in XLA arithmetic at the sink.
+
+    Before this guard ``min_probability=1e-40`` was accepted, yet the
+    selected-action floor came out exactly 0.0 and the log-likelihood
+    ``-inf``; the other fields likewise behaved as zero while the host
+    config reported them nonzero.
+    """
+    kwargs: dict[str, Any] = {"n_actions": 2, field: 1e-40}
+    with pytest.raises(ValueError, match=f"{field} must be at least"):
+        BehaviorModelConfig(**kwargs)
+    # A value too small to narrow to even the smallest subnormal is the
+    # same silent zero for the fields that permit an exact zero.
+    kwargs[field] = 1e-50
+    with pytest.raises(ValueError, match=field):
+        BehaviorModelConfig(**kwargs)
+
+
+def test_config_accepts_zero_and_smallest_normal_scalars() -> None:
+    smallest_normal = float(np.finfo(np.float32).tiny)
+    config = BehaviorModelConfig(
+        n_actions=2,
+        step_size=0.0,
+        l2_penalty=0.0,
+        max_gradient_norm=smallest_normal,
+        min_probability=smallest_normal,
+        ratio_clip=smallest_normal,
+        diagnostic_decay=0.0,
+    )
+    floor = selected_action_probabilities(
+        jnp.array([0.0, 1.0], dtype=jnp.float32),
+        jnp.array(0, dtype=jnp.int32),
+        min_probability=config.min_probability,
+    )
+    assert float(floor) == smallest_normal
+    log_likelihood = action_log_likelihoods(
+        jnp.array([0.0, 1.0], dtype=jnp.float32),
+        jnp.array(0, dtype=jnp.int32),
+        min_probability=config.min_probability,
+    )
+    assert bool(jnp.isfinite(log_likelihood))
+
+
 def test_config_and_init_reject_boolean_or_nonpositive_dimensions() -> None:
     with pytest.raises(ValueError, match="n_actions"):
         BehaviorModelConfig(n_actions=True)
