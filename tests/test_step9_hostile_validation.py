@@ -409,3 +409,52 @@ def test_run_step9_scan_accepts_a_small_in_bounds_sequence() -> None:
     cfg, agent, model, buffer, state, rewards, next_observations = _step9_scan_components(4)
     result = run_step9_scan(cfg, agent, model, buffer, state, rewards, next_observations)
     assert result.real_td_errors.shape == (4,)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("model_sparsity", 1e-50),
+        ("model_sparsity", Fraction(1, 2**150)),
+        ("model_sparsity", 1 - 2**-30),
+        ("model_gamma", 1e-50),
+        ("model_gamma", Fraction(2**30 - 1, 2**30)),
+        ("dreaming_max_model_error", 1e-50),
+        ("model_error_decay", 1e-50),
+        ("behavior_model_step_size", 1e-50),
+        ("dream_surprise_weight", -1e-50),
+        ("dream_utility_weight", 1e-50),
+    ],
+)
+def test_rejects_scalars_that_narrow_to_float32_endpoint(
+    field: str, value: float | Fraction
+) -> None:
+    with pytest.raises(ValueError, match="once narrowed to float32"):
+        Step9DreamingConfig(**cast(Any, {field: value}))
+
+
+def test_exact_endpoints_and_smallest_float32_subnormal_stay_legal() -> None:
+    cfg = Step9DreamingConfig(
+        model_sparsity=1.0,
+        model_gamma=0.0,
+        dreaming_max_model_error=0.0,
+        model_error_decay=0.0,
+        behavior_model_step_size=0.0,
+        dream_surprise_weight=0.0,
+        dream_utility_weight=-2.0,
+    )
+    assert cfg.model_sparsity == 1.0
+    assert cfg.model_gamma == 0.0
+    tiny = 2.0**-149
+    below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    cfg2 = Step9DreamingConfig(
+        model_sparsity=tiny,
+        model_gamma=below_one,
+        dreaming_max_model_error=tiny,
+        model_error_decay=tiny,
+        behavior_model_step_size=tiny,
+        dream_surprise_weight=-tiny,
+    )
+    assert cfg2.model_sparsity == tiny
+    assert cfg2.model_gamma == below_one
+    assert cfg2.dream_surprise_weight == -tiny
