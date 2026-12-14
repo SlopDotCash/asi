@@ -3515,11 +3515,13 @@ def _add_binding_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     amendment = subparsers.add_parser(
-        "amendment", help="print the one exact owner amendment after read-only preflight"
+        "amendment",
+        help="print the one exact owner amendment after read-only preflight",
+        allow_abbrev=False,
     )
     _add_binding_arguments(amendment)
     amendment.set_defaults(handler=_amendment_command)
@@ -3527,18 +3529,23 @@ def build_parser() -> argparse.ArgumentParser:
     authorization = subparsers.add_parser(
         "authorization",
         help="verify the owner amendment and print the one exact authorization",
+        allow_abbrev=False,
     )
     _add_binding_arguments(authorization)
     authorization.set_defaults(handler=_authorization_command)
 
     launch = subparsers.add_parser(
-        "launch", help="verify GitHub records and atomically claim the fresh namespace"
+        "launch",
+        help="verify GitHub records and atomically claim the fresh namespace",
+        allow_abbrev=False,
     )
     _add_binding_arguments(launch)
     launch.set_defaults(handler=_launch_command)
 
     cache = subparsers.add_parser(
-        "record-cache", help="hash the authorized canonical cache into an exclusive receipt"
+        "record-cache",
+        help="hash the authorized canonical cache into an exclusive receipt",
+        allow_abbrev=False,
     )
     _add_protocol_root_arguments(cache)
     cache.add_argument("--data-home", type=Path, required=True)
@@ -3547,6 +3554,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_shard = subparsers.add_parser(
         "run-shard",
         help="run and causally bind one exact authorized benchmark shard",
+        allow_abbrev=False,
     )
     _add_protocol_root_arguments(run_shard)
     run_shard.add_argument("--stage", required=True)
@@ -3557,6 +3565,7 @@ def build_parser() -> argparse.ArgumentParser:
     validate = subparsers.add_parser(
         "validate",
         help="consume the sole validation attempt and publish a strict terminal result",
+        allow_abbrev=False,
     )
     _add_protocol_root_arguments(validate)
     validate.set_defaults(handler=_validate_command)
