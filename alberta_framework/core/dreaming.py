@@ -181,22 +181,31 @@ class DreamingConfig:
         for name in (
             "max_model_error_ema",
             "max_uncertainty",
-            "min_discount",
             "confidence_threshold",
             "max_model_error",
-            "discount_floor",
         ):
             object.__setattr__(
                 self,
                 name,
                 _validated_config_float(name, getattr(self, name), lower=0.0),
             )
+        # Discounts are probabilities in [0, 1]: a clamp or floor above 1
+        # would raise synthetic discounts above 1 (amplifying the TD
+        # bootstrap) or mark every dream terminal.
+        for name in ("min_discount", "discount_floor"):
+            object.__setattr__(
+                self,
+                name,
+                _validated_config_float(
+                    name, getattr(self, name), lower=0.0, upper=1.0
+                ),
+            )
         if self.max_discount is not None:
             object.__setattr__(
                 self,
                 "max_discount",
                 _validated_config_float(
-                    "max_discount", self.max_discount, lower=0.0
+                    "max_discount", self.max_discount, lower=0.0, upper=1.0
                 ),
             )
             if self.min_discount > self.max_discount:
@@ -391,10 +400,12 @@ class GuardedDreamer:
         _validated_config_float(
             "max_uncertainty", self._config.max_uncertainty, lower=0.0
         )
-        _validated_config_float("min_discount", self._config.min_discount, lower=0.0)
+        _validated_config_float(
+            "min_discount", self._config.min_discount, lower=0.0, upper=1.0
+        )
         if self._config.max_discount is not None:
             _validated_config_float(
-                "max_discount", self._config.max_discount, lower=0.0
+                "max_discount", self._config.max_discount, lower=0.0, upper=1.0
             )
         _require_int(
             "rollout_horizon",
@@ -409,7 +420,7 @@ class GuardedDreamer:
             "max_model_error", self._config.max_model_error, lower=0.0
         )
         _validated_config_float(
-            "discount_floor", self._config.discount_floor, lower=0.0
+            "discount_floor", self._config.discount_floor, lower=0.0, upper=1.0
         )
         _require_bool(self._config.stop_on_terminal, "stop_on_terminal")
 
