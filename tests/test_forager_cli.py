@@ -155,3 +155,20 @@ def test_main_passes_explicit_final_window_to_config() -> None:
     assert "_explicit_int_or_default(" in source
     assert "args.final_window, protocol.final_window_steps" in source
     assert "args.final_window or protocol.final_window_steps" not in source
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["--step", "5"],
+        ["--protocol"],
+        ["--gamm", "0.5"],
+        ["--allow-nonstandard-foragax"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            forager_cli._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = forager_cli._parser().parse_args(["--steps", "5", "--protocol-only"])
+    assert args.steps == 5
+    assert args.protocol_only is True
