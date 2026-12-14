@@ -134,7 +134,12 @@ def _require_exact_str(name: str, value: object) -> str:
 def _require_nonnegative_real(name: object, value: object) -> float:
     host_name = _require_exact_str("name", name)
     real, numerator, _, narrowed = finite_real_and_float32(host_name, value)
-    if real < 0.0 or numerator < 0 or narrowed < 0.0:
+    if (
+        real < 0.0
+        or numerator < 0
+        or narrowed < 0.0
+        or (numerator > 0 and narrowed == 0.0)
+    ):
         raise ValueError(f"{host_name} must be non-negative")
     return canonical_float32_storage(real, narrowed)
 

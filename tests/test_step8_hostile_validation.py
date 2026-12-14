@@ -269,3 +269,23 @@ def test_sparsity_exact_one_and_largest_float32_below_one_stay_legal() -> None:
     below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
     assert Step8WorldModelConfig(sparsity=1.0).sparsity == 1.0
     assert Step8WorldModelConfig(sparsity=below_one).sparsity == below_one
+
+
+@pytest.mark.parametrize("field", ["step_size", "leaky_relu_slope"])
+@pytest.mark.parametrize("value", [2.0**-160, Fraction(1, 2**160)])
+def test_positive_value_that_narrows_to_float32_zero_is_rejected(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError, match="must be non-negative"):
+        Step8WorldModelConfig(**{field: cast(Any, value)})
+
+
+def test_exact_zero_and_smallest_float32_subnormal_stay_legal() -> None:
+    assert Step8WorldModelConfig(step_size=0.0).step_size == 0.0
+    smallest = 2.0**-149
+    assert Step8WorldModelConfig(step_size=smallest).step_size == smallest
+    assert Step8WorldModelConfig(leaky_relu_slope=0.0).leaky_relu_slope == 0.0
+    assert (
+        Step8WorldModelConfig(leaky_relu_slope=smallest).leaky_relu_slope
+        == smallest
+    )
