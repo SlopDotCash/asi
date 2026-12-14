@@ -117,7 +117,6 @@ def test_bias_leaf_is_never_regularized() -> None:
     "weight",
     [
         jnp.full((2, 2), jnp.finfo(jnp.float32).max),
-        jnp.full((2, 2), 1e14, dtype=jnp.float32),
         jnp.asarray([[jnp.nan, 0.0], [0.0, 1.0]], dtype=jnp.float32),
         jnp.asarray([[jnp.inf, 0.0], [0.0, 1.0]], dtype=jnp.float32),
     ],
@@ -340,3 +339,73 @@ def test_large_isometry_scale_checks_final_step_range(compiled, offset):
     else:
         assert bool(result.update_applied)
         np.testing.assert_allclose(result.isometry_step, expected, rtol=2e-6, atol=0)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_isometry_step_survives_raw_gradient_overflow(compiled):
+    # The unscaled Gram gradient of a 1e19 weight overflows float32, but
+    # scaled by 1e-50 the isometry step itself is about 4e7, well inside
+    # float32. The update must not be rejected for the intermediate.
+    from fractions import Fraction
+
+    optimizer = AdamO(AdamOConfig(
+        isometry_step_size=1e-30, isometry_strength=1e-20,
+    ))
+    weight = jnp.asarray([[1e19]], dtype=jnp.float32)
+    state = optimizer.init_for_shape(weight.shape)
+
+    def update(s, w):
+        return optimizer.update_from_gradient_checked(
+            s, jnp.zeros_like(w), w, regularize=True,
+        )
+
+    if compiled:
+        update = jax.jit(update)
+    with jax.disable_jit(not compiled):
+        result = update(state, weight)
+    exact_weight = Fraction(float(weight[0, 0]))
+    expected = float(
+        Fraction(optimizer.config.isometry_step_size)
+        * Fraction(optimizer.config.isometry_strength)
+        * 4
+        * exact_weight
+        * (exact_weight * exact_weight - 1)
+    )
+    assert bool(result.update_applied)
+    np.testing.assert_allclose(result.isometry_step, [[expected]], rtol=2e-6, atol=0)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_isometry_step_survives_raw_gradient_overflow_matrix(compiled):
+    # Same intermediate overflow in matrix form: every entry of the raw
+    # Gram gradient of a 1e14 all-ones weight overflows float32, while the
+    # 1e-50-scaled step is about 1.6e-7 per entry.
+    from fractions import Fraction
+
+    optimizer = AdamO(AdamOConfig(
+        isometry_step_size=1e-30, isometry_strength=1e-20,
+    ))
+    weight = jnp.full((2, 2), 1e14, dtype=jnp.float32)
+    state = optimizer.init_for_shape(weight.shape)
+
+    def update(s, w):
+        return optimizer.update_from_gradient_checked(
+            s, jnp.ones_like(w), w, regularize=True,
+        )
+
+    if compiled:
+        update = jax.jit(update)
+    with jax.disable_jit(not compiled):
+        result = update(state, weight)
+    exact_weight = Fraction(float(weight[0, 0]))
+    expected = float(
+        Fraction(optimizer.config.isometry_step_size)
+        * Fraction(optimizer.config.isometry_strength)
+        * 4
+        * exact_weight
+        * (4 * exact_weight * exact_weight - 1)
+    )
+    assert bool(result.update_applied)
+    np.testing.assert_allclose(
+        result.isometry_step, jnp.full((2, 2), expected), rtol=2e-6, atol=0
+    )

@@ -172,6 +172,36 @@ def _isometry_gradient_raw(matrix: Array) -> Array:
     return 4.0 * (matrix @ matrix.T - identity) @ matrix
 
 
+def _scaled_isometry_step(matrix: Array, scale: float) -> Array:
+    """Return ``scale`` times the Gram gradient without forming it raw.
+
+    The unscaled gradient ``4 * W @ (W.T @ W - I)`` (or its transpose form)
+    overflows the storage dtype for large weights even when the scaled step
+    is representable, and underflows for tiny ones.  Normalizing ``W`` by a
+    power of two keeps the cubic and linear terms bounded; they are combined
+    at a common exponent before the config scale is applied, so exact
+    cancellation at a stationary isometry is preserved.
+    """
+    working_dtype = jnp.promote_types(matrix.dtype, jnp.float32)
+    working = matrix.astype(working_dtype)
+    _, exponent = jnp.frexp(jnp.max(jnp.abs(working)))
+    normalized = jnp.ldexp(working, -exponent)
+    rows, columns = normalized.shape
+    if rows >= columns:
+        cubic = normalized @ (normalized.T @ normalized)
+    else:
+        cubic = (normalized @ normalized.T) @ normalized
+    # gradient = 4 * (2**(3e) * cubic - 2**e * normalized); factor out the
+    # larger exponent so neither term is formed at its raw magnitude.
+    common = jnp.maximum(3 * exponent, exponent)
+    bracket = jnp.ldexp(cubic, 3 * exponent - common) - jnp.ldexp(
+        normalized, exponent - common
+    )
+    scale_mantissa, scale_exponent = math.frexp(scale)
+    step = jnp.ldexp(4.0 * scale_mantissa * bracket, common + scale_exponent)
+    return step.astype(matrix.dtype)
+
+
 def isometry_gradient(weight: Array) -> Array:
     """Return the closed-form gradient of :func:`isometry_penalty`."""
 
@@ -291,20 +321,7 @@ class AdamO:
         task_step = task_update.step
         if regularize and config.isometry_strength != 0.0:
             scale = cast(float, config.isometry_step_size) * config.isometry_strength
-            iso_gradient = _isometry_gradient_raw(parameter)
-            limits = np.finfo(parameter.dtype)
-            if float(limits.tiny) <= scale <= float(limits.max):
-                isometry_step = scale * iso_gradient
-            else:
-                # The combined scalar can leave the storage range even when
-                # its product with the gradient is representable. Restore the
-                # exponent only after multiplying normalized components.
-                scale_mantissa, scale_exponent = math.frexp(scale)
-                gradient_mantissa, gradient_exponent = jnp.frexp(iso_gradient)
-                isometry_step = jnp.ldexp(
-                    scale_mantissa * gradient_mantissa,
-                    gradient_exponent + scale_exponent,
-                )
+            isometry_step = _scaled_isometry_step(parameter, scale)
             step = task_step + isometry_step
         else:
             isometry_step = jnp.zeros_like(parameter)
