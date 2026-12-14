@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from alberta_framework.benchmarks.ipmnist_provenance import array_identity
+from alberta_framework.benchmarks.ipmnist_provenance import (
+    array_identity,
+    repository_specification_identities,
+)
 
 
 def test_array_identity_binds_zero_dimensional_shape() -> None:
@@ -60,3 +64,27 @@ def test_array_identity_keeps_c_order_bytes_for_fortran_layout() -> None:
         "dtype": "<i4",
         "sha256": hashlib.sha256(values.tobytes(order="C")).hexdigest(),
     }
+
+
+def test_repository_specification_identities_binds_both_files(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    identities = repository_specification_identities(tmp_path)
+    assert [item["path"] for item in identities] == ["pyproject.toml", "uv.lock"]
+
+
+@pytest.mark.parametrize("present", [None, "pyproject.toml", "uv.lock"])
+def test_repository_specification_identities_refuses_missing_files(
+    tmp_path: Path, present: str | None
+) -> None:
+    if present is not None:
+        (tmp_path / present).write_text("x\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="repository specification files missing"):
+        repository_specification_identities(tmp_path)
+
+
+def test_repository_specification_identities_refuses_missing_root(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="repository specification files missing"):
+        repository_specification_identities(tmp_path / "no-such-checkout")
