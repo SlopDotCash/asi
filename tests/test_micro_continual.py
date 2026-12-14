@@ -2295,3 +2295,12 @@ def test_sgd_raw_nonzero_step_size_still_applies_to_finite_grads() -> None:
         updated["w"],
         params["w"] - 0.1 * grads["w"],
     )
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        micro_continual.main(["run", "--fam", "x"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --fam" in capsys.readouterr().err
