@@ -39,6 +39,8 @@ class _ClassSpoof:
         (lambda v: AdaGain(initial_step_size=v), "initial_step_size", float("nan")),
         (lambda v: AdaGain(initial_step_size=v), "initial_step_size", float("inf")),
         (lambda v: AdaGain(initial_step_size=v), "initial_step_size", 0.0),
+        (lambda v: AdaGain(initial_step_size=v), "initial_step_size", 2.0),
+        (lambda v: AdaGain(initial_step_size=v), "initial_step_size", 1e-12),
         (lambda v: AdaGain(initial_step_size=v), "initial_step_size", -0.1),
         (lambda v: AdaGain(initial_step_size=v), "initial_step_size", True),
         (lambda v: AdaGain(initial_step_size=v), "initial_step_size", _HostileFloat(0.05)),
@@ -106,3 +108,9 @@ def test_baseline_optimizer_ctors_canonicalize_numpy_floats(np_type: type) -> No
     )
     assert opt.to_config()["initial_step_size"] == pytest.approx(0.05)
     assert type(opt.to_config()["initial_step_size"]) is float
+
+
+def test_adagain_initial_gain_endpoints_are_accepted() -> None:
+    # The interval update() clips to is inclusive at both ends.
+    assert AdaGain(initial_step_size=1.0).init(1).step_sizes[0] == 1.0
+    assert AdaGain(initial_step_size=1e-8).init(1).step_sizes[0] > 0.0

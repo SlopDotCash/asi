@@ -426,12 +426,12 @@ class AdaGain(Optimizer[Any]):
 
         Raises:
             ValueError: If a scalar is not a finite non-bool real in the
-                declared domain (``initial_step_size`` positive;
-                ``meta_step_size`` nonnegative; ``forgetting_rate`` in
-                ``[0, 1]``).
+                declared domain (``initial_step_size`` in ``[1e-8, 1.0]``,
+                the interval ``update`` clips gains to; ``meta_step_size``
+                nonnegative; ``forgetting_rate`` in ``[0, 1]``).
         """
         self._initial_step_size = validated_float32_scalar(
-            "initial_step_size", initial_step_size, positive=True
+            "initial_step_size", initial_step_size, lower=1e-8, upper=1.0
         )
         self._meta_step_size = validated_float32_scalar(
             "meta_step_size", meta_step_size, lower=0.0
