@@ -149,3 +149,17 @@ def test_write_site_never_overwrites_a_concurrently_created_path(
             evaluation_wall_seconds=0.0,
         )
     assert path.read_bytes() == sentinel
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["--out", "x.json"],
+        ["--ver", "x.json"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            ftl_decision_cli._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = ftl_decision_cli._parser().parse_args(["--verify", "x.json"])
+    assert args.verify == Path('x.json')
