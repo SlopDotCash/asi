@@ -156,6 +156,10 @@ def forward_view_returns(
     _require_leading_length(
         "cumulants", cumulants, ndim=1, maximum=_NEXTING_MAX_STEPS
     )
+    # The host validators above accept concrete sequences (list/tuple/NumPy)
+    # via np.asarray; materialize the JAX array they validated instead of
+    # crashing on ``cumulants.dtype`` for a plain list.
+    cumulants = jnp.asarray(cumulants)
     # Promote to a floating computation dtype so an integer/boolean cumulant
     # series does not truncate gamma (``asarray(0.9, int32) == 0``) or the
     # terminal value, which would collapse the bootstrap and degenerate the
@@ -208,6 +212,8 @@ def multi_horizon_returns(
         "cumulants", cumulants, ndim=1, maximum=_NEXTING_MAX_STEPS
     )
     _require_leading_length("gammas", gammas, ndim=1, maximum=_NEXTING_MAX_HORIZONS)
+    # vmap treats a bare list as a pytree of scalars, not as one axis.
+    gammas = jnp.asarray(gammas)
 
     def per_gamma(g: Array) -> Array:
         return forward_view_returns(cumulants, g, terminal_value=terminal_value)
@@ -249,6 +255,8 @@ def multi_channel_horizon_returns(
             f"[1, {_NEXTING_MAX_CHANNELS}]"
         )
     _require_leading_length("gammas", gammas, ndim=1, maximum=_NEXTING_MAX_HORIZONS)
+    cumulants = jnp.asarray(cumulants)
+    gammas = jnp.asarray(gammas)
     # Vmap over channels: for each channel apply multi_horizon_returns
     def per_channel(c_series: Array) -> Array:
         return multi_horizon_returns(c_series, gammas, terminal_value=terminal_value)
