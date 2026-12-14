@@ -160,7 +160,10 @@ def _float(
         raise ValueError(
             f"{context} must be an exact finite float in [{minimum}, {maximum}]"
         )
-    return value
+    # Canonicalize negative zero: -0.0 compares equal to 0.0 (so it passes
+    # the registered-hyperparameter and count-equality gates) but serializes
+    # differently in JSON, so identical receipts would retain two spellings.
+    return 0.0 if value == 0.0 else value
 
 
 def _strings(value: object, *, context: str) -> tuple[str, ...]:
