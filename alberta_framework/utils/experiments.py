@@ -372,6 +372,8 @@ def run_single_experiment(
     Returns:
         SingleRunResult with metrics and final state
     """
+    if not isinstance(config, ExperimentConfig):
+        raise TypeError("config must be an ExperimentConfig")
     config_name = _require_exact_str("config.name", config.name)
     seed = require_jax_seed(seed, name="seed")
     learner = config.learner_factory()
@@ -446,8 +448,14 @@ def aggregate_metrics(results: list[SingleRunResult]) -> AggregatedResults:
             identities, drifts in metric keys, or any metric sample is
             non-finite.
     """
+    if type(results) is not list:
+        raise ValueError(
+            "results must be an exact list of SingleRunResult values"
+        )
     if not results:
         raise ValueError("Cannot aggregate empty results list")
+    if any(not isinstance(result, SingleRunResult) for result in results):
+        raise ValueError("results must contain only SingleRunResult values")
 
     config_names = sorted(
         {_require_exact_str("config_name", r.config_name) for r in results}
@@ -532,6 +540,12 @@ def run_multi_seed_experiment(
             seed count is not a positive built-in integer, or if the explicit
             seed list is empty, non-canonical, or contains duplicates
     """
+    if type(parallel) is not bool:
+        raise ValueError("parallel must be an exact bool")
+    if type(show_progress) is not bool:
+        raise ValueError("show_progress must be an exact bool")
+    if type(n_jobs) is not int or n_jobs == 0:
+        raise ValueError("n_jobs must be a nonzero exact int")
     if type(configs) not in (list, tuple):
         raise ValueError("configs must be an exact list or tuple")
     raw_configs = cast(list[ExperimentConfig] | tuple[ExperimentConfig, ...], configs)
@@ -542,6 +556,8 @@ def run_multi_seed_experiment(
     seen_names: set[str] = set()
     duplicate_names: set[str] = set()
     for config in raw_configs:
+        if not isinstance(config, ExperimentConfig):
+            raise TypeError("config must be an ExperimentConfig")
         config_name = _require_exact_str("config.name", config.name)
         if config_name in seen_names:
             duplicate_names.add(config_name)
@@ -665,6 +681,11 @@ def get_metric_timeseries(
         Tuple of ``(mean, mean - sample_std, mean + sample_std)`` arrays. A
         one-seed aggregate has zero spread and therefore a point band.
     """
+    if not isinstance(results, AggregatedResults):
+        raise TypeError("results must be an AggregatedResults")
+    _require_exact_str("metric", metric)
+    if type(results.metric_arrays) is not dict or metric not in results.metric_arrays:
+        raise ValueError(f"AggregatedResults has no metric '{metric}'")
     arr = results.metric_arrays[metric]
     _require_finite_metric_array(arr, metric)
     mean = _scaled_mean(arr, axis=0)
@@ -703,12 +724,22 @@ def get_final_performance(
         raise ValueError("window must be a positive built-in integer")
     if window <= 0:
         raise ValueError(f"window must be positive (got {window})")
+    _require_exact_str("metric", metric)
+    if type(results) is not dict:
+        raise ValueError(
+            "results must be an exact dictionary mapping config names "
+            "to AggregatedResults"
+        )
 
     metric_arrays: dict[str, NDArray[np.float64]] = {}
     common_seeds: tuple[int, ...] | None = None
     for name, agg in results.items():
         host_name = _require_exact_str("name", name)
         host_metric_inner = _require_exact_str("metric", metric)
+        if not isinstance(agg, AggregatedResults):
+            raise TypeError(
+                f"AggregatedResults '{host_name}' must be an AggregatedResults"
+            )
         seeds = require_unique_jax_seeds(
             agg.seeds,
             name=f"AggregatedResults '{host_name}' seeds",
@@ -718,6 +749,10 @@ def get_final_performance(
         elif seeds != common_seeds:
             raise ValueError(
                 "every AggregatedResults comparison must use the same ordered seed schedule"
+            )
+        if type(agg.metric_arrays) is not dict or metric not in agg.metric_arrays:
+            raise ValueError(
+                f"AggregatedResults '{host_name}' has no metric '{metric}'"
             )
         arr = agg.metric_arrays[metric]
         if arr.shape[1] == 0:
@@ -780,6 +815,8 @@ def extract_hyperparameter_results(
             configuration to the same value; a sensitivity curve built from a
             silently truncated, insertion-order-dependent subset is not a measurement.
     """
+    if param_extractor is not None:
+        _require_callable("param_extractor", param_extractor)
     performance = get_final_performance(results, metric)
 
     if param_extractor is None:
