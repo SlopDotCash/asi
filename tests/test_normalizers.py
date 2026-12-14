@@ -680,6 +680,56 @@ class TestNormalizerABC:
         assert not bool(jnp.isfinite(out[0]))
         assert float(out[0]) != 0.0
 
+    @pytest.mark.parametrize(
+        "normalizer",
+        [EMANormalizer(), WelfordNormalizer(), StreamingBatchNormalizer()],
+        ids=["EMA", "Welford", "StreamingBatch"],
+    )
+    def test_normalize_only_opposite_extremes_keep_representable_quotient(
+        self, normalizer
+    ) -> None:
+        """The subtraction overflows before the quotient does at large var.
+
+        With var at float32 max, std is about 1.84e19, so the true
+        normalized value for opposite extremes is about 3.69e19 and
+        representable; only the intermediate difference overflows.
+        """
+        max_f32 = float(jnp.finfo(jnp.float32).max)
+        state = normalizer.init(1).replace(
+            mean=jnp.array([-max_f32], dtype=jnp.float32),
+            var=jnp.array([max_f32], dtype=jnp.float32),
+        )
+        out = normalizer.normalize_only(
+            state, jnp.array([max_f32], dtype=jnp.float32)
+        )
+        expected = (2.0 * max_f32) / (max_f32**0.5 + normalizer._epsilon)
+        assert bool(jnp.isfinite(out[0]))
+        chex.assert_trees_all_close(
+            out,
+            jnp.array([expected], dtype=jnp.float32),
+            rtol=1e-6,
+        )
+
+    def test_refused_update_fallback_keeps_representable_quotient(self) -> None:
+        """The diagnostics fallback shares the halved-difference quotient."""
+        normalizer = EMANormalizer()
+        max_f32 = float(jnp.finfo(jnp.float32).max)
+        state = normalizer.init(1).replace(
+            mean=jnp.array([-max_f32], dtype=jnp.float32),
+            var=jnp.array([max_f32], dtype=jnp.float32),
+        )
+        result = normalizer.normalize_with_diagnostics(
+            state, jnp.array([max_f32], dtype=jnp.float32)
+        )
+        expected = (2.0 * max_f32) / (max_f32**0.5 + normalizer._epsilon)
+        assert not bool(result.update_applied)
+        assert bool(jnp.isfinite(result.normalized[0]))
+        chex.assert_trees_all_close(
+            result.normalized,
+            jnp.array([expected], dtype=jnp.float32),
+            rtol=1e-6,
+        )
+
 
 class _FloatSpoof:
     """Not a Real at all, but reports ``float`` through ``__class__``."""
