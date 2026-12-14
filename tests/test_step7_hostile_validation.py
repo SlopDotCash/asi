@@ -293,3 +293,47 @@ def test_smoke_preflights_all_live_arrays_before_allocation(
     monkeypatch.setattr(jr, "normal", unexpected_allocation)
     with pytest.raises(ValueError, match="smoke resources"):
         run_step7_smoke(steps=50_000_000)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("planning_priority_propagation", 1e-50),
+        ("planning_priority_propagation", Fraction(1, 2**150)),
+        ("planning_utility_step_size", 1e-50),
+        ("planning_utility_step_size", Fraction(1, 2**150)),
+        ("planning_utility_step_size", 1 - 2**-30),
+        ("planning_utility_step_size", Fraction(2**30 - 1, 2**30)),
+    ],
+)
+def test_rejects_scalars_that_narrow_to_float32_endpoint(
+    field: str, value: float | Fraction
+) -> None:
+    with pytest.raises(ValueError, match="once narrowed to float32"):
+        Step7DynaConfig(**{**_valid_config_kwargs(), field: value})
+
+
+def test_exact_endpoints_and_smallest_float32_subnormal_stay_legal() -> None:
+    cfg = Step7DynaConfig(
+        **{
+            **_valid_config_kwargs(),
+            "planning_priority_propagation": 0.0,
+            "planning_utility_step_size": 1.0,
+        }
+    )
+    assert cfg.planning_priority_propagation == 0.0
+    assert cfg.planning_utility_step_size == 1.0
+    tiny = Step7DynaConfig(
+        **{
+            **_valid_config_kwargs(),
+            "planning_priority_propagation": 2.0**-149,
+            "planning_utility_step_size": 2.0**-149,
+        }
+    )
+    assert tiny.planning_priority_propagation == 2.0**-149
+    assert tiny.planning_utility_step_size == 2.0**-149
+    below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    cfg2 = Step7DynaConfig(
+        **{**_valid_config_kwargs(), "planning_utility_step_size": below_one}
+    )
+    assert cfg2.planning_utility_step_size == below_one
