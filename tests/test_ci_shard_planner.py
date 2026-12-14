@@ -66,3 +66,11 @@ def test_matrix_expands_the_same_plan_over_each_python_version() -> None:
         ("3.13", 2),
     ]
     assert json.loads(matrix["include"][0]["files_json"]) == ["tests/test_a.py"]
+
+
+def test_matrix_refuses_a_duplicated_python_version() -> None:
+    planner = _load_planner()
+    shards = ((("tests/test_a.py",), 2),)
+
+    with pytest.raises(ValueError, match="must not repeat"):
+        planner.shard_matrix(shards, ("3.12", "3.12"))
