@@ -2127,6 +2127,21 @@ def save_world_model_ensemble_checkpoint(
     )
 
 
+
+def _require_template_key(template_key: Array | None) -> None:
+    """Reject hostile template keys before any checkpoint file is read."""
+    if template_key is None:
+        return
+    if not isinstance(template_key, jax.Array) or tuple(template_key.shape) != ():
+        raise TypeError("template_key must be None or an exact scalar JAX PRNG key")
+    try:
+        jr.key_impl(template_key)
+    except Exception as error:
+        raise TypeError(
+            "template_key must be None or an exact scalar JAX PRNG key"
+        ) from error
+
+
 def load_world_model_ensemble_checkpoint(
     path: str | Path,
     *,
@@ -2139,6 +2154,7 @@ def load_world_model_ensemble_checkpoint(
     its key is deterministically folded from the stored real key and all replay
     masks/counters start at zero.  New saves always use the v2 schema.
     """
+    _require_template_key(template_key)
     metadata = load_checkpoint_metadata(path)
     schema = metadata.get("schema")
     if type(schema) is not str or schema not in {
