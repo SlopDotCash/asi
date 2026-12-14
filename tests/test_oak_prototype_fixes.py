@@ -504,3 +504,33 @@ def test_scan_preserves_base_learner_host_clocks() -> None:
     assert clocks.birth_timestamp == birth
     assert type(clocks.uptime_s) is float
     assert clocks.uptime_s == uptime
+
+
+# ---------------------------------------------------------------------------
+# Nonnegative config scalars must not narrow to float32 zero
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["utility_ema_decay", "curation_threshold"])
+def test_oak_config_rejects_nonnegative_scalar_narrowing_to_float32_zero(
+    field: str,
+) -> None:
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        _oak_cfg(**{field: 2.0**-150})
+    # Exact zero and the smallest positive subnormal float32 stay valid.
+    assert getattr(_oak_cfg(**{field: 0.0}), field) == 0.0
+    assert getattr(_oak_cfg(**{field: 2.0**-149}), field) == 2.0**-149
+
+
+@pytest.mark.parametrize("field", ["step_size", "baseline_decay", "l2_penalty"])
+def test_keyboard_config_rejects_nonnegative_scalar_narrowing_to_float32_zero(
+    field: str,
+) -> None:
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        KeyboardChordLearnerConfig(n_options=2, **{field: 2.0**-150})  # type: ignore[arg-type]
+    zero = KeyboardChordLearnerConfig(n_options=2, **{field: 0.0})  # type: ignore[arg-type]
+    assert getattr(zero, field) == 0.0
+    subnormal = KeyboardChordLearnerConfig(  # type: ignore[arg-type]
+        n_options=2, **{field: 2.0**-149}
+    )
+    assert getattr(subnormal, field) == 2.0**-149

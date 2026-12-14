@@ -45,7 +45,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int, UInt
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.normalizers import (
     _checked_lifetime_words_increment,
     _lifetime_counter_valid,
@@ -119,6 +122,27 @@ def _require_exact_bool(name: str, value: object) -> bool:
     if type(value) is not bool:
         raise ValueError(f"{name} must be an actual bool")
     return value
+
+
+def _validated_nonnegative_float32_scalar(
+    name: str,
+    value: object,
+    *,
+    upper: float | None = None,
+    upper_inclusive: bool = True,
+) -> float:
+    """Validate a nonnegative float32 sink without erasing a nonzero value.
+
+    A positive host scalar at or below ``2**-150`` narrows to float32 zero,
+    so the stored/serialized config would disagree with every float32
+    consumer; reject it instead of silently changing its meaning.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=upper, upper_inclusive=upper_inclusive
+    )
+    if numerator > 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
 
 
 # ---------------------------------------------------------------------------
@@ -202,15 +226,15 @@ class OaKConfig:
         object.__setattr__(
             self,
             "utility_ema_decay",
-            validated_float32_scalar(
-                "utility_ema_decay", self.utility_ema_decay, lower=0.0, upper=1.0
+            _validated_nonnegative_float32_scalar(
+                "utility_ema_decay", self.utility_ema_decay, upper=1.0
             ),
         )
         object.__setattr__(
             self,
             "curation_threshold",
-            validated_float32_scalar(
-                "curation_threshold", self.curation_threshold, lower=0.0
+            _validated_nonnegative_float32_scalar(
+                "curation_threshold", self.curation_threshold
             ),
         )
         combined_scalars = _stomp_direct_array_scalars(self.stomp) + 3 * self.n_options + 3
@@ -1013,19 +1037,21 @@ class KeyboardChordLearnerConfig:
         object.__setattr__(self, "n_options", n_options)
 
         object.__setattr__(
-            self, "step_size", validated_float32_scalar("step_size", self.step_size, lower=0.0)
+            self,
+            "step_size",
+            _validated_nonnegative_float32_scalar("step_size", self.step_size),
         )
         object.__setattr__(
             self,
             "baseline_decay",
-            validated_float32_scalar(
-                "baseline_decay", self.baseline_decay, lower=0.0, upper=1.0, upper_inclusive=False
+            _validated_nonnegative_float32_scalar(
+                "baseline_decay", self.baseline_decay, upper=1.0, upper_inclusive=False
             ),
         )
         object.__setattr__(
             self,
             "l2_penalty",
-            validated_float32_scalar("l2_penalty", self.l2_penalty, lower=0.0),
+            _validated_nonnegative_float32_scalar("l2_penalty", self.l2_penalty),
         )
         object.__setattr__(
             self, "max_norm", validated_float32_scalar("max_norm", self.max_norm, positive=True)
