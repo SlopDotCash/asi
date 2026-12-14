@@ -114,6 +114,7 @@ def _strict_float32(
     upper: float | None = None,
     positive: bool = False,
     allow_zero: bool = True,
+    reject_narrow_to_one: bool = False,
 ) -> float:
     """Return a finite normal float32-compatible configuration scalar."""
 
@@ -135,6 +136,11 @@ def _strict_float32(
         raise ValueError(f"{name} must be >= {lower}")
     if upper is not None and normalized > upper:
         raise ValueError(f"{name} must be <= {upper}")
+    # A value strictly below one within half a float32 ulp of it narrows to
+    # exactly 1.0 at the sink; exact 1.0 and the largest float32 below one
+    # stay legal. Opt-in for the inclusive unit-interval fields only.
+    if reject_narrow_to_one and 1.0 - 2**-25 <= normalized < 1.0:
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     return 0.0 if normalized == 0.0 else normalized
 
 
@@ -357,7 +363,13 @@ class PartnerPolicyFusionConfig:
             object.__setattr__(
                 self,
                 name,
-                _strict_float32(getattr(self, name), name=name, lower=lower, upper=upper),
+                _strict_float32(
+                    getattr(self, name),
+                    name=name,
+                    lower=lower,
+                    upper=upper,
+                    reject_narrow_to_one=upper == 1.0,
+                ),
             )
         if self.blend_net_value_threshold >= self.accept_net_value_threshold or np.float32(
             self.blend_net_value_threshold
