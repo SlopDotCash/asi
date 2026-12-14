@@ -45,7 +45,10 @@ import numpy as np
 from jax import Array
 from numpy.typing import NDArray
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.evaluation._measurement_validation import (
     finite_real,
     nonnegative_finite_real,
@@ -109,6 +112,23 @@ def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _IN
 
 def _require_uint32(name: str, value: object) -> int:
     return _require_int32(name, value, minimum=0, maximum=_UINT32_MAX)
+
+
+def _validated_unit_float32_scalar(
+    name: str, value: object, *, positive: bool = False
+) -> float:
+    """Validate an inclusive unit scalar consumed as float32.
+
+    A value strictly below one within half a float32 ulp of it narrows to
+    exactly 1.0 at the sink; exact 1.0 and the largest float32 below one
+    stay legal.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, positive=positive, lower=None if positive else 0.0, upper=1.0
+    )
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
+    return stored
 
 
 def _require_ndarray(
@@ -231,7 +251,7 @@ class ContinualMultiAgentConfig:
         object.__setattr__(
             self,
             "learning_rate",
-            validated_float32_scalar("learning_rate", self.learning_rate, positive=True, upper=1.0),
+            _validated_unit_float32_scalar("learning_rate", self.learning_rate, positive=True),
         )
         for name in (
             "exploration_rate",
@@ -241,12 +261,7 @@ class ContinualMultiAgentConfig:
             object.__setattr__(
                 self,
                 name,
-                validated_float32_scalar(
-                    name,
-                    getattr(self, name),
-                    lower=0.0,
-                    upper=1.0,
-                ),
+                _validated_unit_float32_scalar(name, getattr(self, name)),
             )
         object.__setattr__(
             self,
