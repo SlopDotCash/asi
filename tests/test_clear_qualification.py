@@ -387,6 +387,74 @@ def test_result_validator_enforces_receipts_nonpromotion_and_negative_retention(
         validate_result(json.dumps(result).encode(), expected_plan=forged_plan)
 
 
+def test_result_replays_archive_byte_total_above_single_archive_cap() -> None:
+    # Each archive may reach the 1 << 50 per-archive cap and a receipt may
+    # hold several archives, so the replayed total can exceed that cap.
+    archives = (
+        ArchiveIdentity("first", "first.zip", 1 << 50, "a" * 64),
+        ArchiveIdentity("second", "second.zip", 1, "b" * 64),
+    )
+    archive_bytes = (1 << 50) + 1
+    identity = {
+        "dataset": "clear100",
+        "protocol": "streaming-near-future",
+        "buckets": BUCKETS,
+        "years": tuple(range(2005, 2015)),
+        "samples_per_bucket": (1,) * 10,
+        "archives": [
+            {
+                "role": archive.role,
+                "path": archive.path,
+                "size_bytes": archive.size_bytes,
+                "sha256": archive.sha256,
+            }
+            for archive in archives
+        ],
+    }
+    dataset_sha = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    ).hexdigest()
+    plan = dict(
+        qualification_plan(
+            ClearDatasetReceipt(
+                archives=archives,
+                samples_per_bucket=(1,) * 10,
+                archive_bytes=archive_bytes,
+                sample_count=10,
+                dataset_sha256=dataset_sha,
+            )
+        )
+    )
+    budget = plan["resource_budget_per_axis"]
+    assert isinstance(budget, dict)
+    result = {
+        "schema_version": SCHEMA,
+        "plan_sha256": _plan_sha256(plan),
+        "status": "negative-development",
+        "promotion_authorized": False,
+        "negative_retained": True,
+        "accuracy_matrix": [[0.5 for _ in range(10)] for _ in range(10)],
+        "metrics": {
+            "accuracy": 0.5,
+            "in_domain": 0.5,
+            "next_domain": 0.5,
+            "forward_transfer": 0.5,
+            "backward_transfer": 0.5,
+        },
+        "resource_receipts": {
+            "persistent_bytes": 1,
+            "archive_bytes": archive_bytes,
+            "training_observations": budget["training_observations"],
+            "data_samples_read": budget["data_samples_read"],
+            "optimizer_updates": budget["optimizer_updates"],
+            "model_queries": budget["model_queries"],
+            "environment_steps": 0,
+            "wall_seconds_telemetry": 6,
+        },
+    }
+    assert validate_result(json.dumps(result).encode(), expected_plan=plan) == result
+
+
 def test_result_rejects_scalar_alias_and_unbounded_payload() -> None:
     plan = _result_plan()
     result = {
