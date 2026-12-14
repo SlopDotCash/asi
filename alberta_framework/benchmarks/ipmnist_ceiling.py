@@ -524,30 +524,56 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("mode", choices=("stationary", "carried", "full", "batch"))
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--spec", default="sigma0_ndecay099")
+    parser.add_argument("--spec", default=None)
     parser.add_argument("--n-tasks", type=int)
-    parser.add_argument("--epochs", type=int, default=30)
-    parser.add_argument("--batch-size", type=int, default=128)
+    parser.add_argument("--epochs", type=int, default=None)
+    parser.add_argument("--batch-size", type=int, default=None)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one explicitly addressed, permanently nonpromoting ceiling shard."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.mode == "batch":
+        supplied = [
+            name
+            for name, value in (("--spec", args.spec), ("--n-tasks", args.n_tasks))
+            if value is not None
+        ]
+        if supplied:
+            parser.error(
+                "batch mode cannot be combined with run options: "
+                + ", ".join(supplied)
+            )
+    else:
+        supplied = [
+            name
+            for name, value in (
+                ("--epochs", args.epochs),
+                ("--batch-size", args.batch_size),
+            )
+            if value is not None
+        ]
+        if supplied:
+            parser.error(
+                f"{args.mode} mode cannot be combined with batch options: "
+                + ", ".join(supplied)
+            )
     if args.mode == "batch":
         print(
             run_batch_reference(
                 args.output_dir,
                 seed=args.seed,
-                epochs=args.epochs,
-                batch_size=args.batch_size,
+                epochs=30 if args.epochs is None else args.epochs,
+                batch_size=128 if args.batch_size is None else args.batch_size,
             )
         )
     else:
         path = run_and_publish(
             args.output_dir,
             mode=args.mode,
-            spec_name=args.spec,
+            spec_name="sigma0_ndecay099" if args.spec is None else args.spec,
             seed=args.seed,
             n_tasks=args.n_tasks,
         )
