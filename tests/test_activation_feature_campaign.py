@@ -774,3 +774,24 @@ def test_publication_rejects_zero_write_and_nonregular_reread_swap(
         monkeypatch.setattr(campaign, "_link_unnamed_file", link_then_swap)
         with pytest.raises(ValueError, match="regular file"):
             campaign._publish_reserved_json(target, cheap_plan)
+
+
+@pytest.mark.skipif(
+    not all(hasattr(os, name) for name in ("O_NOFOLLOW", "O_TMPFILE")),
+    reason="strict loader requires Linux descriptor support",
+)
+@pytest.mark.parametrize("extra", [["--plan"], ["--cheap-aggregate"]])
+def test_validate_plan_rejects_shard_only_options_instead_of_ignoring_them(
+    cheap_plan: dict[str, object],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    extra: list[str],
+) -> None:
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(cheap_plan), encoding="utf-8")
+    with pytest.raises(ValueError, match="only valid when validating a shard"):
+        campaign.main(
+            ["validate", str(plan_path), *extra, str(tmp_path / "missing.json")]
+        )
+    assert capsys.readouterr().out == ""
+    assert campaign.main(["validate", str(plan_path)]) == 0
