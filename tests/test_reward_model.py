@@ -615,3 +615,10 @@ def test_rls_update_preserves_finite_cancelling_covariance_matvec() -> None:
     chex.assert_tree_all_finite(result.state.weights)
     chex.assert_tree_all_finite(result.state.covariance)
     chex.assert_tree_all_finite(result.gain)
+
+
+def test_forgetting_below_one_narrow_to_float32_one_rejected() -> None:
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        RLSRewardModelConfig(feature_dim=2, forgetting=1.0 - 2**-30)
+    for legal in (1.0, 1.0 - 2**-24):
+        assert RLSRewardModelConfig(feature_dim=2, forgetting=legal).forgetting == legal
