@@ -3907,6 +3907,8 @@ def interaction_feature_transaction_clock_nbytes() -> int:
 def measure_interaction_feature_state_nbytes(state: InteractionFeatureState) -> int:
     """Measure persistent JAX-array bytes in one interaction-feature state."""
 
+    if type(state) is not InteractionFeatureState:
+        raise TypeError("state must be an exact InteractionFeatureState")
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)
@@ -3973,6 +3975,10 @@ def save_interaction_feature_checkpoint(
     feature_dim: int,
 ) -> None:
     """Persist state with its explicit probe semantics and resource contract."""
+    if type(learner) is not FixedBudgetInteractionLearner:
+        raise TypeError("learner must be an exact FixedBudgetInteractionLearner")
+    if type(state) is not InteractionFeatureState:
+        raise TypeError("state must be an exact InteractionFeatureState")
     feature_dim = _require_int32("feature_dim", feature_dim, minimum=1)
     learner._require_state_contract(state, feature_dim=feature_dim)
     if not bool(_lifetime_counter_valid(state.step_words, state.step_count)):
