@@ -1491,3 +1491,38 @@ def test_clipped_importance_ratios_rejects_mismatched_leading_shapes() -> None:
             jnp.array([[0.4, 0.6], [0.5, 0.5]], dtype=jnp.float32),
             jnp.array(0, dtype=jnp.int32),
         )
+
+
+def test_tiny_gradient_clip_is_not_floored_by_an_absolute_denominator() -> None:
+    # Zero weights give probabilities [0.5, 0.5]; at temperature 1e30 each
+    # weight/bias gradient entry is 5e-31, so the global norm is 1e-30 and
+    # a 1e-35 clip must scale entries to 5e-36. The old denominator floor
+    # (max(norm, 1e-12)) scaled by 1e-23 instead, erasing the update, and
+    # the direct norm itself underflowed to zero at this magnitude.
+    model = BehaviorModel(
+        BehaviorModelConfig(
+            n_actions=2,
+            step_size=1.0,
+            temperature=1e30,
+            max_gradient_norm=1e-35,
+        )
+    )
+    state = model.init(feature_dim=1, key=jax.random.key(0))
+    result = model.update(
+        state,
+        jnp.ones(1, dtype=jnp.float32),
+        jnp.asarray(0, dtype=jnp.int32),
+    )
+    assert bool(result.update_applied)
+    np.testing.assert_allclose(
+        np.asarray(result.state.weights),
+        np.asarray([[5e-36], [-5e-36]], dtype=np.float32),
+        rtol=1e-3,
+        atol=0,
+    )
+    np.testing.assert_allclose(
+        np.asarray(result.state.bias),
+        np.asarray([5e-36, -5e-36], dtype=np.float32),
+        rtol=1e-3,
+        atol=0,
+    )
