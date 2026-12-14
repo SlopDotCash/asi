@@ -405,6 +405,20 @@ class Step3SmokeResult:
             raise ValueError("per_demon_metrics_shape must match steps and config demons")
         if self.td_errors_shape != (self.steps, self.config.n_demons):
             raise ValueError("td_errors_shape must match steps and config demons")
+        if self.finite:
+            # ``finite`` is the record's claim that the smoke diagnostics were
+            # finite; it cannot hold when the retained handoff observations
+            # themselves are not. Cumulants are exempt: NaN entries there
+            # are the inactive-demon marker, not a finiteness failure.
+            # Tracer-backed handoffs carry no host values to check.
+            for name in ("observations", "next_observations"):
+                array = getattr(self.handoff, name)
+                if isinstance(array, jax.Array) and not bool(
+                    np.all(np.isfinite(np.asarray(array)))
+                ):
+                    raise ValueError(
+                        f"finite smoke result requires finite handoff {name}"
+                    )
         if type(self.horde_config) is not dict:
             raise ValueError("horde_config must be an exact dict with exact string keys")
         horde_config = _bounded_json_clone(
