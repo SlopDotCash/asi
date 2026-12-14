@@ -1002,3 +1002,38 @@ def test_fresh_trace_extension_avoids_zero_times_inf_from_large_h_old_trace() ->
     )
     assert bool(result.update_applied)
     chex.assert_tree_all_finite(result.new_state)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+def test_swift_td_recovers_update_when_true_online_delta_overflows(
+    compiled: bool,
+) -> None:
+    """delta' = td_error + v_delta can overflow while delta_w is finite.
+
+    With alpha = eta = 1 and phi = [1, 1] (bias appended), the overshoot
+    bound halves the trace increment, so a 3e38 TD error applies a finite
+    1.5e38 weight update. On the identical second transition v_delta is
+    3e38 and delta' = 6e38 overflows float32, but the exact update
+    td_error * z_ext + v_delta * (z_ext - z_delta) is again 1.5e38 and
+    the exact h trace is -1.5e38; neither may roll the update back.
+    """
+    optimizer = SwiftTD(initial_step_size=1.0, eta=1.0)
+    state = optimizer.init(1)
+    update = jax.jit(optimizer.update) if compiled else optimizer.update
+    observation = jnp.ones((1,), dtype=jnp.float32)
+    td_error = jnp.asarray(3.0e38, dtype=jnp.float32)
+    gamma = jnp.asarray(0.0, dtype=jnp.float32)
+
+    first = update(state, td_error, observation, observation, gamma)
+    assert bool(first.update_applied)
+    np.testing.assert_allclose(first.weight_delta, [1.5e38], rtol=1e-6)
+    np.testing.assert_allclose(first.bias_delta, 1.5e38, rtol=1e-6)
+
+    second = update(first.new_state, td_error, observation, observation, gamma)
+    assert bool(second.update_applied)
+    np.testing.assert_allclose(second.weight_delta, [1.5e38], rtol=1e-6)
+    np.testing.assert_allclose(second.bias_delta, 1.5e38, rtol=1e-6)
+    np.testing.assert_allclose(
+        second.new_state.h_traces, [-1.5e38, -1.5e38], rtol=1e-6
+    )
+    chex.assert_tree_all_finite(second.new_state)
