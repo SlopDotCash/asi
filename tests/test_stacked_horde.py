@@ -32,6 +32,32 @@ from alberta_framework.core.stacked_horde import (
 )
 
 
+def test_unit_scalars_reject_below_one_that_narrows_to_float32_one() -> None:
+    narrow = 1.0 - 2.0**-30
+    with pytest.raises(ValueError, match=r"gammas\[0\]"):
+        StackedHordeConfig(
+            n_demons=1, feature_dim=2, gammas=(narrow,), lamdas=(0.5,),
+            cumulant_indices=(0,),
+        )
+    with pytest.raises(ValueError, match=r"lamdas\[0\]"):
+        StackedHordeConfig(
+            n_demons=1, feature_dim=2, gammas=(0.9,), lamdas=(narrow,),
+            cumulant_indices=(0,),
+        )
+    with pytest.raises(ValueError, match=r"gammas\[0\]"):
+        nexting_spec(2, (0,), gammas=(narrow,))
+    with pytest.raises(ValueError, match="lamda"):
+        nexting_spec(2, (0,), lamda=narrow)
+
+    largest_below_one = 1.0 - 2.0**-24
+    config = StackedHordeConfig(
+        n_demons=1, feature_dim=2, gammas=(1.0,), lamdas=(largest_below_one,),
+        cumulant_indices=(0,),
+    )
+    assert config.gammas == (1.0,)
+    assert config.lamdas == (largest_below_one,)
+
+
 def _simple_config(n_demons=2, feature_dim=3, **kw) -> StackedHordeConfig:
     defaults = dict(
         n_demons=n_demons,
