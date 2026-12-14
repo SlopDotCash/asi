@@ -1782,6 +1782,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "validate":
         value = load_json_strict(args.input, max_bytes=_MAX_AGGREGATE_BYTES)
         schema = value.get("schema")
+        if schema != SHARD_SCHEMA and (
+            args.plan is not None or args.cheap_aggregate is not None
+        ):
+            raise ValueError(
+                "--plan/--cheap-aggregate only apply when validating a shard; "
+                "they would otherwise be ignored"
+            )
         if schema == PLAN_SCHEMA:
             validated: object = validate_plan(value)
         elif schema == SHARD_SCHEMA:
