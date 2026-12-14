@@ -80,6 +80,20 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     return validated_float32_scalar(name, value, **bounds)
 
 
+def _validated_unit_float(name: str, value: object) -> float:
+    """Validate a [0, 1] scalar, refusing below-one values narrowing to 1.0."""
+    if type(value) not in (_ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
+        raise ValueError(f"{name} must be a finite real scalar")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    # Midpoint between largest float32 below one and 1.0 is 1 - 2**-25;
+    # exact values at/above it (but below one) round to float32 1.0.
+    if numerator < denominator and numerator * (1 << 25) >= denominator * ((1 << 25) - 1):
+        raise ValueError(f"{name} must not narrow to float32 one from below one")
+    return stored
+
+
 def _validated_step_size(name: str, value: object) -> float:
     """Accept an exact zero freeze without silently underflowing learning to zero."""
     if type(value) not in (_ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
@@ -459,7 +473,9 @@ class ActionConditionedWorldModelConfig:
             object.__setattr__(
                 self,
                 name,
-                _validated_config_float(name, getattr(self, name), **bounds),
+                _validated_unit_float(name, getattr(self, name))
+                if name in {"gamma", "leaky_relu_slope"}
+                else _validated_config_float(name, getattr(self, name), **bounds),
             )
         if (
             observation_scale is not None
@@ -1333,7 +1349,9 @@ class WorldModelConfig:
             object.__setattr__(
                 self,
                 name,
-                _validated_config_float(name, getattr(self, name), **bounds),
+                _validated_unit_float(name, getattr(self, name))
+                if name == "leaky_relu_slope"
+                else _validated_config_float(name, getattr(self, name), **bounds),
             )
         if observation_dim == _INT32_MAX:
             raise ValueError("derived n_heads must fit in signed int32")
