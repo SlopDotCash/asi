@@ -559,7 +559,7 @@ def _legal_step8_smoke_result(**overrides: object) -> Step8SmokeResult:
         "reward_errors_shape": (8,),
         "next_observation_errors_shape": (8, 4),
         "finite": True,
-        "model_config": {"ok": True},
+        "model_config": make_step8_world_model(Step8WorldModelConfig()).to_config(),
     }
     payload.update(overrides)
     return Step8SmokeResult(**payload)  # type: ignore[arg-type]
@@ -592,6 +592,25 @@ def test_step8_smoke_result_rejects_leftover_identities() -> None:
     assert '"steps": true' not in dumped
     assert '"seed": true' not in dumped
     assert '"finite": 1' not in dumped
+
+
+def test_step8_smoke_result_binds_model_config_and_shapes_to_its_config() -> None:
+    """A smoke record cannot carry another model's identity or shapes."""
+    with pytest.raises(ValueError, match="model_config"):
+        _legal_step8_smoke_result(model_config={"ok": True})
+    other = make_step8_world_model(Step8WorldModelConfig(step_size=0.5)).to_config()
+    with pytest.raises(ValueError, match="model_config"):
+        _legal_step8_smoke_result(model_config=other)
+    with pytest.raises(ValueError, match="reward_predictions_shape"):
+        _legal_step8_smoke_result(reward_predictions_shape=(8, 1))
+    with pytest.raises(ValueError, match="next_observation_predictions_shape"):
+        _legal_step8_smoke_result(next_observation_predictions_shape=(8, 999))
+
+    supplied = make_step8_world_model(Step8WorldModelConfig()).to_config()
+    legal = _legal_step8_smoke_result(model_config=supplied)
+    supplied["type"] = "mutated"
+    assert legal.model_config["type"] == "OneStepWorldModel"
+    json.dumps(legal.to_dict(), allow_nan=False)
 
 
 def test_step8_from_dict_schema_validation() -> None:

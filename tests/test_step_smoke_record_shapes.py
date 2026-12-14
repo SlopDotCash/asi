@@ -18,7 +18,11 @@ from alberta_framework.steps.step4 import Step4SARSAConfig, Step4SmokeResult
 from alberta_framework.steps.step5 import Step5AverageRewardTDConfig, Step5SmokeResult
 from alberta_framework.steps.step6 import Step6DifferentialSARSAConfig, Step6SmokeResult
 from alberta_framework.steps.step7 import Step7DynaConfig, Step7SmokeResult
-from alberta_framework.steps.step8 import Step8SmokeResult, Step8WorldModelConfig
+from alberta_framework.steps.step8 import (
+    Step8SmokeResult,
+    Step8WorldModelConfig,
+    make_step8_world_model,
+)
 from alberta_framework.steps.step9 import Step9DreamingConfig, Step9SmokeResult
 from alberta_framework.steps.step10 import Step10SmokeResult, Step10STOMPConfig
 from alberta_framework.steps.step11 import Step11OaKConfig, Step11SmokeResult
@@ -95,7 +99,15 @@ def _records_and_shape_fields() -> tuple[tuple[object, tuple[str, ...]], ...]:
         ),
         (
             Step8SmokeResult(
-                Step8WorldModelConfig(), 8, 0, (8,), (8, 4), (8,), (8, 4), True, {}
+                Step8WorldModelConfig(),
+                8,
+                0,
+                (8,),
+                (8, 4),
+                (8,),
+                (8, 4),
+                True,
+                make_step8_world_model(Step8WorldModelConfig()).to_config(),
             ),
             (
                 "reward_predictions_shape",
