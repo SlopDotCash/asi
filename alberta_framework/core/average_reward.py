@@ -1273,10 +1273,28 @@ class AverageRewardHordeLearner:
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> AverageRewardHordeLearner:
         """Reconstruct a learner from :meth:`to_config` output."""
-        config = dict(config)
-        config.pop("type", None)
-        config["hidden_sizes"] = tuple(config["hidden_sizes"])
-        return cls(**config)
+        if type(config) is not dict:
+            raise ValueError("average-reward Horde learner config must be an actual dict")
+        payload = dict(config)
+        expected = {
+            "type",
+            "n_demons",
+            "hidden_sizes",
+            "step_size",
+            "average_reward_step_size",
+            "trace_decay",
+            "sparsity",
+            "use_layer_norm",
+            "leaky_relu_slope",
+        }
+        if set(payload) != expected:
+            raise ValueError(
+                "average-reward Horde learner config fields do not match its schema"
+            )
+        if payload.pop("type") != "AverageRewardHordeLearner":
+            raise ValueError("average-reward Horde learner config type is invalid")
+        payload["hidden_sizes"] = _decode_hidden_sizes(payload["hidden_sizes"])
+        return cls(**payload)
 
     def init(self, feature_dim: int, key: Array) -> AverageRewardHordeState:
         """Initialize shared-trunk and per-demon reward-rate state."""
