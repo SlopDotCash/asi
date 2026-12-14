@@ -1678,16 +1678,20 @@ def _print_json(value: object) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    plan_parser = subparsers.add_parser("plan", help="write one exact dataset-bound plan")
+    plan_parser = subparsers.add_parser(
+        "plan", help="write one exact dataset-bound plan", allow_abbrev=False
+    )
     plan_parser.add_argument("--stage", choices=STAGE_ROSTER, required=True)
     plan_parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
     plan_parser.add_argument("--output", type=Path)
 
     shard_parser = subparsers.add_parser(
-        "run-shard", help="execute exactly one canonical shard in this Python process"
+        "run-shard",
+        help="execute exactly one canonical shard in this Python process",
+        allow_abbrev=False,
     )
     shard_parser.add_argument("--stage", choices=STAGE_ROSTER, required=True)
     shard_parser.add_argument("--plan", type=Path)
@@ -1698,7 +1702,9 @@ def _parser() -> argparse.ArgumentParser:
     shard_parser.add_argument("--output", type=Path)
 
     summarize_parser = subparsers.add_parser(
-        "summarize", help="strictly combine the complete 55-shard matrix"
+        "summarize",
+        help="strictly combine the complete 55-shard matrix",
+        allow_abbrev=False,
     )
     summarize_parser.add_argument("--stage", choices=STAGE_ROSTER, required=True)
     summarize_parser.add_argument("--plan", type=Path)
@@ -1706,7 +1712,9 @@ def _parser() -> argparse.ArgumentParser:
     summarize_parser.add_argument("--output", type=Path)
     summarize_parser.add_argument("shards", type=Path, nargs="+")
 
-    validate_parser = subparsers.add_parser("validate", help="validate a plan/shard/aggregate")
+    validate_parser = subparsers.add_parser(
+        "validate", help="validate a plan/shard/aggregate", allow_abbrev=False
+    )
     validate_parser.add_argument("input", type=Path)
     validate_parser.add_argument("--plan", type=Path)
     validate_parser.add_argument("--cheap-aggregate", type=Path)
