@@ -37,6 +37,7 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int, UInt
 
+from alberta_framework._float32 import round_real_to_float32_with_ratio
 from alberta_framework.core._float32_scalars import (
     validated_float32_scalar,
     validated_float32_scalar_with_ratio,
@@ -187,6 +188,10 @@ def _validated_nonnegative_float32_scalar(
     Exact zero is a supported way to disable these updates. A positive host
     value that rounds to binary32 zero is not: accepting it would silently
     turn an enabled learning rate or trace into the disabled configuration.
+    Likewise, a host value below an inclusive upper bound that rounds up to
+    that bound is refused: a trace decay below 1 that narrows to float32 1.0
+    would silently become a non-decaying trace while the stored config still
+    records a decaying one. The exact bound itself stays legal.
     """
     stored, numerator, denominator = validated_float32_scalar_with_ratio(
         name,
@@ -199,6 +204,14 @@ def _validated_nonnegative_float32_scalar(
         and numerator * _FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR <= denominator
     ):
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if upper is not None:
+        _, _, narrowed = round_real_to_float32_with_ratio(value)
+        upper_numerator, upper_denominator = upper.as_integer_ratio()
+        exact_below_upper = numerator * upper_denominator < upper_numerator * denominator
+        if exact_below_upper and narrowed == upper:
+            raise ValueError(
+                f"{name} must remain below {upper:g} once narrowed to float32"
+            )
     return stored
 
 
@@ -2156,7 +2169,16 @@ class DifferentialSARSAConfig:
                 name,
                 validated_float32_scalar(name, getattr(self, name), lower=0.0),
             )
-        for name in ("trace_decay", "epsilon_start", "epsilon_end"):
+        object.__setattr__(
+            self,
+            "trace_decay",
+            _validated_nonnegative_float32_scalar(
+                "trace_decay",
+                self.trace_decay,
+                upper=1.0,
+            ),
+        )
+        for name in ("epsilon_start", "epsilon_end"):
             object.__setattr__(
                 self,
                 name,
