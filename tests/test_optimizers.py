@@ -1129,6 +1129,16 @@ class TestObGD:
             rtol=1e-6,
         )
 
+    @pytest.mark.parametrize("kappa", [1e-38, 1e-40])
+    def test_obgd_bounding_overflowing_total_respects_small_kappa(self, kappa: float) -> None:
+        bounder = ObGDBounding(kappa=kappa)
+        steps = (jnp.asarray([2e38, 2e38], dtype=jnp.float32),)
+        bounded, scale = jax.jit(bounder.bound)(steps, jnp.float32(1.0), steps)
+        values = np.asarray(steps[0], dtype=np.float64)
+        expected_scale = 1.0 / max(float(np.float32(kappa)) * values.sum(), 1.0)
+        np.testing.assert_allclose(bounded[0], values * expected_scale, rtol=1e-5)
+        assert float(scale) == pytest.approx(expected_scale, rel=1e-5)
+
     def test_obgd_bounding_zero_kappa_with_overflowing_total_step_keeps_unit_scale(
         self,
     ) -> None:

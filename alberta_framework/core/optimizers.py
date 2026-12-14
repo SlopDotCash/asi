@@ -171,6 +171,16 @@ class Bounder(ABC):
         ...
 
 
+def _subnormal_kappa_significand(kappa: Array) -> Array:
+    """Return the integer significand of a positive float32 subnormal, or zero."""
+    if kappa.dtype != jnp.float32:
+        return jnp.asarray(0, dtype=jnp.uint32)
+    # Comparisons and frexp can both flush subnormals to zero. The unsigned
+    # bit range below the first normal excludes all negative values.
+    bits = jax.lax.bitcast_convert_type(kappa, jnp.uint32)
+    return jnp.where(bits < 0x00800000, bits, jnp.uint32(0))
+
+
 def _factored_obgd_scale(
     values: tuple[Array, ...],
     delta_bar: Array,
@@ -205,7 +215,11 @@ def _factored_obgd_scale(
         scaled_total = scaled_total + jnp.sum(jnp.ldexp(jnp.abs(value), -shift))
 
     total_mant, total_exp = jnp.frexp(scaled_total)
-    kappa_mant, kappa_exp = jnp.frexp(kappa)
+    # A float32 subnormal is exactly its integer significand times 2**-149.
+    significand = _subnormal_kappa_significand(kappa)
+    subnormal = significand != 0
+    kappa_mant, kappa_exp = jnp.frexp(jnp.where(subnormal, significand.astype(dtype), kappa))
+    kappa_exp = kappa_exp - jnp.where(subnormal, 149, 0)
     delta_mant, delta_exp = jnp.frexp(delta_bar)
     denominator = kappa_mant * delta_mant * total_mant
     exponent = kappa_exp + delta_exp + total_exp + shift
@@ -246,7 +260,11 @@ def _apply_obgd_bound(
     bound = jnp.where(jnp.isfinite(direct_bound), direct_bound, rearranged_bound)
     scale = 1.0 / jnp.maximum(bound, 1.0)
     collapsed = scale == 0
-    recover = collapsed & jnp.isfinite(error_scalar) & jnp.isfinite(kappa_arr) & (kappa_arr > 0)
+    recover = (
+        ((collapsed & (kappa_arr > 0)) | (_subnormal_kappa_significand(kappa_arr) != 0))
+        & jnp.isfinite(error_scalar)
+        & jnp.isfinite(kappa_arr)
+    )
     for step in steps:
         recover = recover & jnp.all(jnp.isfinite(step))
 
