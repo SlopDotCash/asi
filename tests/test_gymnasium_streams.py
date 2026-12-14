@@ -102,6 +102,37 @@ def test_gamma_entry_points_reject_invalid_float32_probabilities(invalid: object
         env.close()
 
 
+def test_gamma_entry_points_reject_gamma_narrowing_to_float32_zero() -> None:
+    """A positive gamma at/below 2**-150 narrows to float32 zero.
+
+    Float32 consumers would then see no bootstrapping while the
+    host-side zero check still treats gamma as nonzero, so every
+    entry point must refuse it; exact zero and the smallest positive
+    subnormal float32 (2**-149) stay valid.
+    """
+    env = gymnasium.make("CartPole-v1")
+    try:
+        with pytest.raises(ValueError, match="must remain nonzero"):
+            GymnasiumStream(env, gamma=2.0**-150)
+        with pytest.raises(ValueError, match="must remain nonzero"):
+            TDStream(env, gamma=2.0**-150)
+        with pytest.raises(ValueError, match="must remain nonzero"):
+            collect_trajectory(env, None, num_steps=1, gamma=2.0**-150)
+        with pytest.raises(ValueError, match="must remain nonzero"):
+            make_gymnasium_stream("CartPole-v1", gamma=2.0**-150)
+        for gamma in (0.0, 2.0**-149):
+            assert GymnasiumStream(env, gamma=gamma)._gamma == gamma
+            assert TDStream(env, gamma=gamma)._gamma == gamma
+            observations, targets = collect_trajectory(
+                env, None, num_steps=1, gamma=gamma
+            )
+            assert observations.shape == (1, 5)
+            assert targets.shape == (1, 1)
+            assert make_gymnasium_stream("CartPole-v1", gamma=gamma)._gamma == gamma
+    finally:
+        env.close()
+
+
 def test_probability_entry_points_normalize_hostile_real_failures_without_repr() -> None:
     class HostileFloat(float):
         def as_integer_ratio(self) -> tuple[int, int]:
