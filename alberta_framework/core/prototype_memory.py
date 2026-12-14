@@ -481,18 +481,24 @@ class PrototypeMemoryLearner:
             state.means - x[None, None, :],
             self._config.feature_dim,
         )
-        active_distances_finite = jnp.all(
-            jnp.where(used, jnp.isfinite(raw_distances), True)
-        )
+        # The saturated fallback also covers distances that overflowed to
+        # +inf: every occupied prototype is then equally (infinitely) far,
+        # so the nearest-class distribution is uniform over the tied classes
+        # instead of a NaN softmax. Winners are masked by per-class
+        # occupancy: an empty class has class_dist +inf only because it has
+        # no prototype, so it must never tie for the minimum and receive
+        # saturated mass (that would contradict _class_logits_jit's
+        # "inactive classes keep -inf"). The update path keeps its own
+        # explicit rejection for unrepresentable distances (see
+        # _update_with_novelty_threshold_jit), so this only changes what
+        # predict() reports, never what the learner commits.
         all_logits_neg_inf = (
-            inputs_valid
-            & any_active
-            & active_distances_finite
-            & ~jnp.any(jnp.isfinite(logits))
+            inputs_valid & any_active & ~jnp.any(jnp.isfinite(logits))
         )
         class_dist = jnp.min(jnp.where(used, raw_distances, jnp.inf), axis=1)
         min_class_dist = jnp.min(class_dist)
-        winners = (class_dist == min_class_dist).astype(jnp.float32)
+        occupied = jnp.any(used, axis=1)
+        winners = ((class_dist == min_class_dist) & occupied).astype(jnp.float32)
         saturated = winners / jnp.maximum(
             jnp.sum(winners), jnp.asarray(1.0, dtype=jnp.float32)
         )
@@ -654,6 +660,27 @@ class PrototypeMemoryLearner:
         candidate_state, allocated = jax.lax.cond(
             valid_target, do_update, skip_update, state
         )
+        # predict() now returns a saturated distribution instead of NaN when
+        # every occupied prototype sits at an unrepresentable distance, so
+        # prediction finiteness no longer rejects that case. Preserve the
+        # pinned rejection explicitly: the old prediction was finite exactly
+        # when the bank was empty, some class logit was finite, or every
+        # active distance was finite.
+        used_slots = state.counts > 0
+        any_active_slot = jnp.any(used_slots)
+        head_distances = _mean_squared_distance(
+            state.means - safe_observation[None, None, :],
+            self._config.feature_dim,
+        )
+        active_distances_finite = jnp.all(
+            jnp.where(used_slots, jnp.isfinite(head_distances), True)
+        )
+        head_logits = self._class_logits_jit(state, safe_observation)
+        prediction_usable = (
+            (~any_active_slot)
+            | jnp.any(jnp.isfinite(head_logits))
+            | active_distances_finite
+        )
         active = jnp.sum(candidate_state.counts > 0.0).astype(jnp.float32)
         metrics = jnp.asarray(
             [
@@ -670,6 +697,7 @@ class PrototypeMemoryLearner:
             inputs_valid
             & self._state_is_valid(state)
             & self._state_is_valid(candidate_state)
+            & prediction_usable
             & jnp.all(jnp.isfinite(prediction))
             & jnp.all(jnp.isfinite(errors))
             & jnp.all(jnp.isfinite(metrics))
