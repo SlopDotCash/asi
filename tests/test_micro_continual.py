@@ -2084,6 +2084,17 @@ class TestCLI:
         with pytest.raises(ValueError, match="seeds"):
             main(argv)
 
+    def test_ladder_rejects_duplicate_arms_before_running_shards(
+        self, tmp_path: Path
+    ):
+        argv = [
+            "ladder", "--family", "input_permutation", "--seeds", "0",
+            "--arms", "sgd_raw", "sgd_raw", "--out", str(tmp_path), *self.ARGS,
+        ]
+        with pytest.raises(ValueError, match="arms must not contain duplicates"):
+            main(argv)
+        assert list(tmp_path.iterdir()) == []
+
 
 # =============================================================================
 # Provisional digits-based suite (rule-discovery track compatibility)
