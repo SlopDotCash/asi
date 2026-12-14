@@ -677,6 +677,8 @@ class QHordeActorCriticAgent:
         critic: HordeLearner,
         actor_bounder: Bounder | None = None,
     ) -> None:
+        if not isinstance(config, QHordeActorCriticConfig):
+            raise TypeError("config must be a QHordeActorCriticConfig")
         if config.n_actions <= 0:
             raise ValueError("n_actions must be positive")
         if not 0.0 <= config.gamma <= 1.0:
@@ -1062,6 +1064,8 @@ class HordeActorCriticAgent:
             actor_bounder: Optional ObGD-style or compatible bounder applied to
                 the actor's proposed policy-gradient step.
         """
+        if not isinstance(config, HordeActorCriticConfig):
+            raise TypeError("config must be a HordeActorCriticConfig")
         if config.n_actions <= 0:
             raise ValueError("n_actions must be positive")
         if config.temperature <= 0:
@@ -1923,6 +1927,8 @@ class NonlinearHordeActorCriticAgent:
         actor_optimizer: Autostep | None = None,
         actor_bounder: Bounder | None = None,
     ) -> None:
+        if not isinstance(config, NonlinearHordeActorCriticConfig):
+            raise TypeError("config must be a NonlinearHordeActorCriticConfig")
         if config.n_actions <= 0:
             raise ValueError("n_actions must be positive")
         if config.temperature <= 0:
@@ -2685,6 +2691,8 @@ class NonlinearQHordeActorCriticAgent:
         actor_optimizer: Autostep | None = None,
         actor_bounder: Bounder | None = None,
     ) -> None:
+        if not isinstance(config, NonlinearQHordeActorCriticConfig):
+            raise TypeError("config must be a NonlinearQHordeActorCriticConfig")
         if config.n_actions <= 0:
             raise ValueError("n_actions must be positive")
         if not 0.0 <= config.gamma <= 1.0:
