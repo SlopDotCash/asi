@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,9 +15,16 @@ OTHER_SHA = "b" * 40
 BASE_SHA = "c" * 40
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "claude-pr-triage.yml"
 FETCH_STEP = "Fetch PR data (as data, not code)"
-MERGE_STEP = "Merge the reviewed PR"
-RESEARCH_STEP = "Post review and parse research verdict"
+AUTHOR_STEP = "Check author write access"
 TRIAGE_STEP = "Parse verdict"
+RESEARCH_PARSE_STEP = "Parse research verdict"
+INCOMPLETE_STEP = "Flag an incomplete review for human review"
+MALICIOUS_STEP = "Close malicious PR and block author"
+DOWNGRADE_STEP = "Downgrade gated auto-merge to human review"
+POST_STEP = "Post research review and label manual review"
+MERGE_STEP = "Merge the reviewed PR"
+# Steps of the read-only `review` job; everything else runs in `act`.
+REVIEW_JOB_STEPS = (FETCH_STEP, TRIAGE_STEP, RESEARCH_PARSE_STEP)
 CHECK_PATH = (
     f"repos/fixture/repo/commits/{SHA}/check-runs"
     "?check_name=ci-ok&filter=latest&per_page=100"
@@ -62,29 +70,45 @@ gh() {
     esac
     if [ "$DIRECT_FAILURE" = 1 ]; then return 1; fi
     printf 'true\n'
+  elif [ "$1 $2 $3" = "api -X PUT" ]; then
+    printf '%s\n' "$4" >> "$WORKDIR/block-calls"
   elif [ "$1" = api ]; then
     printf '%s\n' "$2" >> "$WORKDIR/api-paths"
     case "$2 $3 $4" in
       "$CHECK_PATH  ") cat "$WORKDIR/checks-response.json" ;;
       "repos/$REPO/pulls/$PR_NUMBER --jq .base.ref") printf '%s\n' "$LIVE_BASE_REF" ;;
       "repos/$REPO/branches/main --jq .commit.sha") printf '%s\n' "$LIVE_BASE_SHA" ;;
+      "repos/$REPO/collaborators/fixture-author/permission --jq .permission")
+        if [ "$AUTHOR_PERMISSION" = error ]; then return 1; fi
+        printf '%s\n' "$AUTHOR_PERMISSION" ;;
       *) return 97 ;;
     esac
+  elif [ "$1 $2" = "pr close" ]; then
+    printf '%s\n' "$*" >> "$WORKDIR/close-calls"
   elif [ "$1 $2" = "pr edit" ]; then
     printf '%s\n' "$*" >> "$WORKDIR/edit-calls"
+  elif [ "$1 $2" = "pr comment" ]; then
+    printf '%s\n' "$*" >> "$WORKDIR/comment-calls"
   elif [ "$1 $2" = "pr review" ]; then
     printf '%s\n' "$*" >> "$WORKDIR/review-calls"
+    # GitHub rejects a blank review body (HTTP 422), as the real client does.
+    grep -q '[^[:space:]]' "${*: -1}" || return 1
   else
     return 97
   fi
 }
+# The workflow backs off between retries; the stubs fail or succeed at once.
+sleep() { :; }
 """
 
 
 def shell_step(name):
+    """The `run` script of the step called `name`, from whichever job has it."""
     section = WORKFLOW.read_text(encoding="utf-8").split(f"      - name: {name}\n", 1)[1]
-    section = section.split("\n      - name:", 1)[0]
-    return textwrap.dedent(section.split("        run: |\n", 1)[1])
+    section = section.split("\n      - name:", maxsplit=1)[0]
+    # The last step of a job is followed by the next job's two-space header.
+    section = re.split(r"\n(?=\S|  \S)", section, 1)[0]
+    return textwrap.dedent(section.split("        run: |\n", maxsplit=1)[1])
 
 
 class TriageHeadTests(unittest.TestCase):
@@ -95,7 +119,9 @@ class TriageHeadTests(unittest.TestCase):
         live_base_sha=BASE_SHA, check_runs=(CI_CHECK,), triage_outcome="success",
         triage_conclusion="success", research_outcome="success", research_conclusion="success",
         triage_verdict='{"verdict":"auto_merge"}', research_verdict='{"verdict":"merge"}',
-        review="fixture review\n",
+        review="fixture review\n", author_permission="write", author_write=True,
+        author="fixture-author", posted_verdict="merge", research_body="fixture review\n",
+        review_result="failure", reasons="", admin_token="",
     ):
         bash = os.environ.get("TRIAGE_TEST_BASH") or shutil.which("bash")
         jq = os.environ.get("TRIAGE_TEST_JQ") or shutil.which("jq")
@@ -133,8 +159,15 @@ class TriageHeadTests(unittest.TestCase):
                 "RESEARCH_OUTCOME": research_outcome,
                 "RESEARCH_CONCLUSION": research_conclusion,
                 "PROTECTED_PATHS": "true" if protected else "false",
+                "AUTHOR_PERMISSION": author_permission,
+                "AUTHOR_WRITE": "true" if author_write else "false",
                 "PR_NUMBER": "1", "REPO": "fixture/repo", "MSYS_NO_PATHCONV": "1",
+                "AUTHOR": author, "RESEARCH_VERDICT": posted_verdict,
+                "REVIEW_BODY": research_body, "REVIEW_RESULT": review_result,
+                "REASONS": reasons,
             })
+            if admin_token:
+                env["ADMIN_TOKEN"] = admin_token
             if reviewed is not None:
                 env["REVIEWED_HEAD"] = reviewed
             if reviewed_base_ref is not None:
@@ -162,6 +195,35 @@ class TriageHeadTests(unittest.TestCase):
         self.assertEqual(files["changed_files.txt"], "README.md\n")
         self.assertEqual(files["diff.patch"], "fixture diff\n")
         self.assertIn("protected=false", files["github-output"])
+        self.assertIn("author=fixture-author\n", files["github-output"])
+        # The read-only job reports the author; only the write job judges them.
+        self.assertNotIn("author_write", files["github-output"])
+        self.assertNotIn("collaborators", files.get("api-paths", ""))
+
+    def test_write_job_checks_author_write_access(self):
+        for permission, expected in (("admin", "true"), ("write", "true"), ("read", "false"),
+                                      ("none", "false"), ("error", "false")):
+            with self.subTest(permission=permission):
+                run, files = self.run_step(AUTHOR_STEP, author_permission=permission)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(files["github-output"], f"author_write={expected}\n")
+                self.assertIn("repos/fixture/repo/collaborators/fixture-author/permission",
+                              files["api-paths"])
+
+    def test_auto_merge_never_bypasses_the_merge_gates(self):
+        for opts, comments in (
+            ({"protected": True}, ["never auto-merged"]),
+            ({"author_write": False}, ["never merged without a maintainer"]),
+            ({"protected": True, "author_write": False},
+             ["never auto-merged", "never merged without a maintainer"]),
+        ):
+            with self.subTest(opts=opts):
+                run, files = self.run_step(DOWNGRADE_STEP, **opts)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("--add-label needs-human-review", files["edit-calls"])
+                self.assertEqual(len(files["comment-calls"].splitlines()), len(comments))
+                for text in comments:
+                    self.assertIn(text, files["comment-calls"])
 
     def test_fetch_flags_protected_paths(self):
         for path in (
@@ -242,30 +304,156 @@ class TriageHeadTests(unittest.TestCase):
             with self.subTest(opts=opts):
                 run, files = self.run_step(TRIAGE_STEP, **opts)
                 self.assertEqual(run.returncode, 0, run.stderr)
-                self.assertEqual(files["github-output"],
-                                 "verdict=needs_research\n" if opts else "verdict=auto_merge\n")
+                self.assertEqual(files["github-output"].splitlines()[0],
+                                 "verdict=needs_research" if opts else "verdict=auto_merge")
+
+    def test_classification_passes_only_bounded_single_line_reasons(self):
+        for verdict, expected in (
+            ('{"verdict":"malicious","reasons":"line one\\nline two"}', "line one line two"),
+            ('{"verdict":"malicious","reasons":["a", "b\\nc"]}', "a b c"),
+            ('{"verdict":"malicious","reasons":"' + "x" * 1000 + '"}', "x" * 800),
+            ('{"verdict":"malicious"}', ""),
+            ("[]", ""),
+        ):
+            with self.subTest(verdict=verdict[:40]):
+                run, files = self.run_step(TRIAGE_STEP, triage_verdict=verdict)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(files["github-output"].splitlines()[1], f"reasons={expected}")
 
     def test_research_failure_or_empty_report_disallows_merge(self):
         for opts in (
             {"research_outcome": "failure"}, {"research_conclusion": "failure"},
             {"research_conclusion": ""}, {"review": ""},
+            {"review": "fixture review\nresearch_body_eof\n"},
+            {"review": "x" * 70000}, {"review": " \n\t\n"},
         ):
             with self.subTest(opts=opts):
-                run, files = self.run_step(RESEARCH_STEP, **opts)
+                run, files = self.run_step(RESEARCH_PARSE_STEP, **opts)
                 self.assertNotEqual(run.returncode, 0)
                 self.assertNotIn("github-output", files)
-                self.assertNotIn("review-calls", files)
+
+    def test_research_parse_reports_verdict_and_bounded_body(self):
+        # The body is cut at a line boundary under 60,000 bytes and always
+        # ends in a newline, so the delimiter stands alone on the last line
+        # of the job output. A file without a final newline keeps its last
+        # line. A cut body ends with a marker whose 56 bytes (57 with its
+        # newline) come out of the same bound: (60,000 - 57) // 21 = 2,854
+        # lines fit, 2,855 do not. A line over the bound cuts the text there.
+        marker = "\n*(Automated review text cut at the 60,000-byte bound.)*" + "\n"
+        line = "x" * 20 + "\n"
+        for opts, body in (({}, "fixture review\n"),
+                           ({"research_verdict": "[]"}, "fixture review\n"),
+                           ({"research_verdict": '{"verdict":"other"}'}, "fixture review\n"),
+                           ({"review": "fixture review"}, "fixture review\n"),
+                           ({"review": line * 2854}, line * 2854),
+                           ({"review": line * 2855}, line * 2854 + marker),
+                           ({"review": line * 3000}, line * 2854 + marker),
+                           ({"review": "first line\n" + "y" * 70000},
+                            "first line\n" + marker)):
+            with self.subTest(opts=list(opts)):
+                run, files = self.run_step(RESEARCH_PARSE_STEP, **opts)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                verdict = "manual_review" if "research_verdict" in opts else "merge"
+                output = files["github-output"]
+                self.assertEqual(output, f"verdict={verdict}\nbody<<research_body_eof\n{body}"
+                                           "research_body_eof\n")
+                self.assertEqual(output.splitlines().count("research_body_eof"), 1)
+                self.assertLessEqual(len(body.encode()), 60000)
+
+    def test_research_first_line_bound_is_59942_bytes(self):
+        # The step states the bound it uses: a first line of 59,942 bytes
+        # passes (60,000 minus the 56-byte marker with its newline and the
+        # line end), 59,943 bytes yields no body and fails with that number.
+        for size, accepted in ((59942, True), (59943, False)):
+            with self.subTest(size=size):
+                run, files = self.run_step(RESEARCH_PARSE_STEP, review="x" * size)
+                if accepted:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(
+                        files["github-output"],
+                        "verdict=merge\nbody<<research_body_eof\n" + "x" * size + "\n"
+                        "research_body_eof\n",
+                    )
+                else:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn("first line exceeds 59,942 bytes", run.stdout + run.stderr)
+
+    def test_incomplete_review_is_flagged_for_a_human(self):
+        for result in ("failure", "cancelled", "skipped"):
+            with self.subTest(result=result):
+                run, files = self.run_step(INCOMPLETE_STEP, review_result=result)
+                self.assertNotEqual(run.returncode, 0)
                 self.assertIn("--add-label needs-human-review", files["edit-calls"])
+                self.assertIn(f"review job result: {result}", files["comment-calls"])
+                self.assertNotIn("review-calls", files)
+                self.assertNotIn("merge-calls", files)
+
+    def test_malicious_pr_is_closed_with_the_flagged_reasons(self):
+        default_reason = "Automated review flagged this pull request as malicious."
+        for opts, reason in (({"reasons": "injected step"}, "injected step"),
+                             ({"reasons": ""}, default_reason),
+                             ({"reasons": "x" * 900, "admin_token": "t"}, "x" * 900)):
+            with self.subTest(opts=list(opts)):
+                run, files = self.run_step(MALICIOUS_STEP, **opts)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("--add-label flagged-malicious", files["edit-calls"])
+                self.assertIn(f"Summary of concern: {reason}", files["close-calls"])
+                self.assertEqual("block-calls" in files, bool(opts.get("admin_token")))
+                self.assertNotIn("merge-calls", files)
+                self.assertNotIn("review-calls", files)
 
     def test_research_needs_valid_verdict_and_unprotected_paths(self):
-        for opts in ({}, {"protected": True}, {"research_verdict": "[]"}):
-            with self.subTest(opts=opts):
-                run, files = self.run_step(RESEARCH_STEP, **opts)
-                self.assertEqual(run.returncode, 0, run.stderr)
-                self.assertIn("--comment", files["review-calls"])
-                self.assertEqual(files["github-output"],
-                                 "verdict=manual_review\n" if opts else "verdict=merge\n")
-                self.assertEqual("edit-calls" in files, bool(opts))
+        # The protected-path and author gates are `act`'s merge conditions, so a
+        # `merge` research verdict is posted as a review and nothing else.
+        run, files = self.run_step(POST_STEP, posted_verdict="merge")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("--comment --body-file", files["review-calls"])
+        self.assertEqual(files["review.md"], "fixture review\n")
+        self.assertNotIn("edit-calls", files)
+        self.assertNotIn("comment-calls", files)
+
+    def test_research_manual_review_posts_the_review_and_labels(self):
+        run, files = self.run_step(POST_STEP, posted_verdict="manual_review")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("--comment --body-file", files["review-calls"])
+        self.assertIn("--add-label needs-human-review", files["edit-calls"])
+        self.assertNotIn("merge-calls", files)
+
+    def test_blank_posted_body_fails_before_labeling_so_review_fails_closed(self):
+        # GitHub rejects a blank review body, so `act` cannot post or label it.
+        # This is why `review` fails closed on a blank or oversized text above
+        # and the PR takes the incomplete-review path instead.
+        for verdict in ("merge", "manual_review"):
+            with self.subTest(verdict=verdict):
+                run, files = self.run_step(POST_STEP, posted_verdict=verdict, research_body="")
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("--comment --body-file", files["review-calls"])
+                self.assertNotIn("edit-calls", files)
+                self.assertNotIn("comment-calls", files)
+                self.assertNotIn("merge-calls", files)
+
+    def test_model_runs_only_in_the_read_only_job(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        review, act = text.split("\n  act:\n", maxsplit=1)
+        self.assertEqual(text.count("claude-code-action@"), review.count("claude-code-action@"))
+        permissions = review.split("    permissions:\n", maxsplit=1)[1]
+        permissions = permissions.split("    outputs:", maxsplit=1)[0]
+        self.assertEqual({line.strip() for line in permissions.strip().splitlines()},
+                         {"contents: read", "pull-requests: read", "issues: read",
+                          "checks: read"})
+        for name in REVIEW_JOB_STEPS:
+            self.assertEqual(review.count(f"      - name: {name}\n"), 1, name)
+            self.assertNotIn(f"      - name: {name}\n", act)
+        for name in (AUTHOR_STEP, INCOMPLETE_STEP, MALICIOUS_STEP, DOWNGRADE_STEP,
+                     POST_STEP, MERGE_STEP):
+            self.assertIn(f"      - name: {name}\n", act)
+            self.assertNotIn(f"      - name: {name}\n", review)
+        # The write job acts on job outputs only; it never reads the model's files.
+        for model_file in ("verdict.json", "research_verdict.json", "metadata.json"):
+            self.assertNotIn(model_file, act)
+        self.assertIn("needs: review\n", act)
+        self.assertIn("steps.author_access.outputs.author_write == 'true'", act)
+        self.assertNotIn("steps.review_data.outputs.author_write", text)
 
 
 if __name__ == "__main__":
