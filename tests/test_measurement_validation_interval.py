@@ -41,6 +41,10 @@ def test_facade_bound_types_refuse(bad):
         )
     with pytest.raises(ValueError, match="finite real number"):
         validate_interval_bounds(
+            lower=0.0, upper=bad, confidence_level=0.95
+        )
+    with pytest.raises(ValueError, match="finite real number"):
+        validate_interval_bounds(
             lower=0.0, upper=1.0, confidence_level=bad
         )
 
