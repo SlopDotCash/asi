@@ -1472,3 +1472,10 @@ def test_differential_uniform_q_offset_changes_no_actions() -> None:
     shifted_actions, shifted_rates = trajectory(8.0)
     assert shifted_actions == base_actions
     np.testing.assert_allclose(shifted_rates, base_rates, rtol=0, atol=1e-5)
+
+
+def test_differential_initial_average_reward_may_be_negative() -> None:
+    """The reward rate is signed: negative-reward environments need a negative R-bar seed."""
+    adapter = _river_differential(initial_average_reward=-0.25)
+    assert adapter.config.initial_average_reward == -0.25
+    assert adapter.manifest.config["initial_average_reward"] == -0.25
