@@ -281,3 +281,12 @@ def test_cli_executes_and_round_trips() -> None:
     payload = json.loads(process.stdout)
     validate_result(payload)
     assert len(payload["records"]) == 12
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        telapa.main(["--cata"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --cata" in capsys.readouterr().err

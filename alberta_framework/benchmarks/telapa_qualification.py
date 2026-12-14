@@ -807,7 +807,7 @@ def validate_result(value: object) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--catalog", action="store_true", help="emit provenance only")
     parser.add_argument("--steps", type=int, default=32)
     parser.add_argument("--phase-length", type=int, default=4)
