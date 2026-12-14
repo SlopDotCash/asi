@@ -59,6 +59,20 @@ def _resolved_new_output(path: Path) -> Path:
             f"refusing to overwrite existing output path: {resolved}; "
             "pass --output with a new path"
         )
+    # The atomic writer creates missing parent directories only after the
+    # frozen protocol runs, so an output nested under an existing
+    # non-directory (regular file, broken symlink, FIFO, ...) must be
+    # refused here, before the protocol executes, like the pinned/existing
+    # path refusals above.
+    for candidate in (Path(os.path.normpath(expanded.absolute())), resolved):
+        for ancestor in candidate.parents:
+            if os.path.lexists(ancestor):
+                if not ancestor.is_dir():
+                    raise NotADirectoryError(
+                        "refusing output path under non-directory ancestor: "
+                        f"{ancestor}; pass --output with a new path"
+                    )
+                break
     return resolved
 
 
