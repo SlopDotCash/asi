@@ -135,3 +135,28 @@ def test_temporal_valid_config_passes() -> None:
     featurizer = TemporalContextFeaturizer(cfg)
     state = featurizer.init()
     assert state.observation_ema.shape == (4,)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [2.0**-160, 2.0**-150],
+)
+def test_temporal_rejects_ema_decay_narrowing_to_float32_zero(value: float) -> None:
+    with pytest.raises(ValueError, match="ema_decay"):
+        TemporalContextConfig(input_dim=4, ema_decay=value, periods=())
+
+
+def test_temporal_rejects_fraction_ema_decay_narrowing_to_float32_zero() -> None:
+    from fractions import Fraction
+
+    with pytest.raises(ValueError, match="ema_decay"):
+        TemporalContextConfig(
+            input_dim=4, ema_decay=Fraction(1, 2**160), periods=()  # type: ignore[arg-type]
+        )
+
+
+def test_temporal_ema_decay_exact_zero_and_smallest_subnormal_stay_legal() -> None:
+    assert TemporalContextConfig(input_dim=4, ema_decay=0.0, periods=()).ema_decay == 0.0
+    smallest = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+    cfg = TemporalContextConfig(input_dim=4, ema_decay=smallest, periods=())
+    assert cfg.ema_decay == smallest
