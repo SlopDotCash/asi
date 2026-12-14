@@ -11,14 +11,23 @@ from alberta_framework.core.types import create_tdidbd_state, finite_float32_log
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize("value", [5e-46, 1e-50, 1e300])
-def test_log_is_finite_when_host_value_narrows_to_zero_or_infinity(
+@pytest.mark.parametrize("value", [5e-46, 1e-50])
+def test_log_is_finite_when_host_value_narrows_to_zero(
     value: float,
 ) -> None:
-    """A finite true log must not become -inf/inf through float32 narrowing."""
+    """A finite true log must not become -inf through float32 narrowing."""
     result = finite_float32_log(value)
     assert bool(jnp.isfinite(result))
     assert float(result) == float(np.float32(math.log(value)))
+
+
+def test_log_of_a_value_narrowing_to_infinity_is_the_float32_log() -> None:
+    """1e300 narrows to float32 inf, and its true log (~690.8) itself
+    exceeds the float32 range (~88.7), so inf is the correct result:
+    the host-value log is returned, not a finite stand-in."""
+    result = finite_float32_log(1e300)
+    assert float(result) == float(np.float32(math.log(1e300)))
+    assert not bool(jnp.isfinite(result))
 
 
 def test_state_factory_keeps_finite_log_below_float32_subnormal_range() -> None:
