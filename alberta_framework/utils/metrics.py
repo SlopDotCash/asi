@@ -908,8 +908,21 @@ def compare_learners(
         )
         if values.size == 0:
             raise ValueError(f"learner {name} must contain at least one metric record")
-        scale = float(np.max(np.abs(values)))
-        normalized = values if scale == 0.0 else values / scale
+        # Same-sign values within a factor of two subtract exactly (Sterbenz).
+        # Removing that common offset first keeps a one-ulp spread at large
+        # magnitude from being rounded away by max-abs normalization, which
+        # reported it roughly 25% too small; wider or sign-spanning traces
+        # keep the scaled path, where spread and magnitude are comparable.
+        lower = float(np.min(values))
+        upper = float(np.max(values))
+        if 0.0 < lower and lower >= 0.5 * upper:
+            shifted = values - lower
+        elif upper < 0.0 and upper <= 0.5 * lower:
+            shifted = values - upper
+        else:
+            shifted = values
+        scale = float(np.max(np.abs(shifted)))
+        normalized = shifted if scale == 0.0 else shifted / scale
         mean = _scale_safe_mean(values, name=f"learner {name}")
         std = float(np.std(normalized) * (1.0 if scale == 0.0 else scale))
         try:
