@@ -971,6 +971,49 @@ def test_subtasks_from_feature_scores_works_with_jax_array() -> None:
     assert specs[1].feature_index == 2
 
 
+@pytest.mark.parametrize("top_k", [-1, -3, True, 1.5])
+def test_subtasks_from_feature_scores_rejects_illegal_top_k(top_k: object) -> None:
+    with pytest.raises(ValueError, match="top_k"):
+        subtasks_from_feature_scores([0.9, 0.1, 0.5, 0.3], top_k=top_k)  # type: ignore[arg-type]
+
+
+def test_subtasks_from_feature_scores_top_k_zero_selects_none() -> None:
+    assert subtasks_from_feature_scores([0.9, 0.1], top_k=0) == []
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"min_score": float("nan")},
+        {"min_score": float("inf")},
+        {"threshold": float("nan")},
+        {"pseudo_reward_scale": -1.0},
+        {"max_option_steps": 0},
+    ],
+)
+def test_subtasks_from_feature_scores_rejects_illegal_scalars(
+    kwargs: dict[str, object],
+) -> None:
+    # Illegal scalars must fail even when no feature would be selected.
+    with pytest.raises(ValueError):
+        subtasks_from_feature_scores([0.9, 0.1], top_k=0, **kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "scores",
+    [
+        [0.9, float("nan"), 0.5],
+        [0.9, float("inf"), 0.5],
+        [1e300, 0.5],
+        [[0.9, 0.1], [0.5, 0.3]],
+        [True, False],
+    ],
+)
+def test_subtasks_from_feature_scores_rejects_illegal_scores(scores: object) -> None:
+    with pytest.raises(ValueError, match="feature_scores"):
+        subtasks_from_feature_scores(scores, top_k=2)  # type: ignore[arg-type]
+
+
 def test_subtasks_from_feature_scores_integrates_with_stomp() -> None:
     scores = jnp.array([0.1, 0.9, 0.4, 0.7])
     specs = subtasks_from_feature_scores(scores, top_k=2, threshold=0.5, max_option_steps=4)
