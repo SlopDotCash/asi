@@ -541,6 +541,19 @@ class TestConfig:
         tiny("input_permutation", component_scale=0.0)
         tiny("input_permutation", mean_separation=0.4, noise_scale=1)
 
+    @pytest.mark.parametrize(
+        "field", ["spectrum_decades", "component_scale", "offset_scale"]
+    )
+    def test_nonnegative_generator_scalars_reject_float32_underflow(self, field):
+        # 2**-150 is the largest positive host value that narrows to float32
+        # zero; accepting it would silently select the exact-zero geometry.
+        with pytest.raises(ValueError, match=f"{field} must remain nonzero"):
+            tiny("input_permutation", **{field: 2.0**-150})
+        # Exact zero and the smallest float32 subnormal remain valid.
+        tiny("input_permutation", **{field: 0.0})
+        config = tiny("input_permutation", **{field: 2.0**-149})
+        assert float(np.float32(getattr(config, field))) == 2.0**-149
+
 
 # =============================================================================
 # Canonical suite: per-dimension scale spectrum
