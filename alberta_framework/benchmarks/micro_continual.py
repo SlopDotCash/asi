@@ -1956,6 +1956,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # ladder
     seeds = require_unique_jax_seeds(args.seeds, name="seeds")
+    if len(set(args.arms)) != len(args.arms):
+        raise ValueError(
+            f"arms must not contain duplicates: {args.arms}; "
+            "each arm runs once per seed and duplicate shards cannot merge"
+        )
     paths: list[Path] = []
     for arm_name in args.arms:
         for seed in seeds:
