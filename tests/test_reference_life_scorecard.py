@@ -1461,3 +1461,17 @@ def test_validate_cli_accepts_the_canonical_plan(
     result = json.loads(capsys.readouterr().out)
     assert result["valid"] is True
     assert result["evidence_policy"]["permanently_nonpromoting"] is True
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["plan", "--out", "x"],
+        ["summarize", "--out", "x", "s1"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            scorecard._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = scorecard._parser().parse_args(["plan", "--output", "x"])
+    assert args.command == 'plan'
