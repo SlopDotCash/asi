@@ -704,3 +704,20 @@ def test_world_model_update_preflights_working_set_without_init() -> None:
     obs = jnp.zeros((11_582,), dtype=jnp.float32)
     with pytest.raises(ValueError, match="update working set byte count"):
         wm.update(small_state, obs, jnp.int32(0), jnp.float32(0.0), obs)
+
+
+def test_world_model_unit_scalars_reject_narrow_to_float32_one() -> None:
+    narrow = 1.0 - 2**-30
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        ActionConditionedWorldModelConfig(observation_dim=2, n_actions=2, gamma=narrow)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        ActionConditionedWorldModelConfig(
+            observation_dim=2, n_actions=2, leaky_relu_slope=narrow
+        )
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        WorldModelConfig(observation_dim=2, leaky_relu_slope=narrow)
+    largest_below = 1.0 - 2**-24
+    assert ActionConditionedWorldModelConfig(
+        observation_dim=2, n_actions=2, gamma=1.0, leaky_relu_slope=largest_below
+    ).gamma == 1.0
+    assert WorldModelConfig(observation_dim=2, leaky_relu_slope=1.0).leaky_relu_slope == 1.0
