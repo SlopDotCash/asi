@@ -1299,6 +1299,20 @@ def test_average_reward_horde_rejects_nonzero_float32_underflow() -> None:
         AverageRewardHordeLearner(n_demons=2, trace_decay=5e-324)
 
 
+def test_average_reward_horde_sparsity_rejects_sparse_init_subnormal() -> None:
+    # sparse_init rejects positive sparsity up to and including the smallest
+    # float32 subnormal, so accepting it here would serialize a config whose
+    # init() crashes. Reject at construction instead.
+    for sparsity in (2.0**-149, 1e-50):
+        with pytest.raises(ValueError, match="sparsity must remain nonzero"):
+            AverageRewardHordeLearner(n_demons=2, hidden_sizes=(4,), sparsity=sparsity)
+    # Exact zero (dense) and the next subnormal up stay supported end to end.
+    for sparsity in (0.0, 2.0**-148):
+        horde = AverageRewardHordeLearner(n_demons=2, hidden_sizes=(4,), sparsity=sparsity)
+        assert horde.to_config()["sparsity"] == sparsity
+        horde.init(3, jr.key(0))
+
+
 def test_average_reward_configs_canonicalize_float32_sink_values() -> None:
     actor = AverageRewardHordeActorCriticConfig(
         n_actions=2,
