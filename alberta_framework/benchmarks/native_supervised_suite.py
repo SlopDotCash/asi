@@ -580,7 +580,7 @@ def catalog_payload() -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Inspect the nonpromoting native CL catalog")
+    parser = argparse.ArgumentParser(allow_abbrev=False, description="Inspect the nonpromoting native CL catalog")
     parser.add_argument("--catalog", action="store_true", help="print the frozen catalog JSON")
     args = parser.parse_args(argv)
     if not args.catalog:
