@@ -271,3 +271,21 @@ def test_cbp_decay_rate_upper_exclusive() -> None:
     _cbp_cfg(decay_rate=0.999)
 
 
+def test_unit_scalars_reject_below_one_that_narrows_to_float32_one() -> None:
+    below_one = 1.0 - 2.0**-30
+    with pytest.raises(ValueError, match="replacement_rate"):
+        ContinualBackpropConfig(replacement_rate=below_one)
+    with pytest.raises(ValueError, match="sparsity"):
+        ContinualBackpropTracker(config=ContinualBackpropConfig(), sparsity=below_one)
+    for field in ("sparsity", "gamma", "lamda"):
+        with pytest.raises(ValueError, match=field):
+            CBPMultiHeadMLPLearner(n_heads=2, hidden_sizes=(4,), **{field: below_one})  # type: ignore[arg-type]
+
+    assert ContinualBackpropConfig(replacement_rate=1.0).replacement_rate == 1.0
+    largest_below_one = 1.0 - 2.0**-24
+    cfg = ContinualBackpropConfig(replacement_rate=largest_below_one)
+    assert cfg.replacement_rate == largest_below_one
+    tracker = ContinualBackpropTracker(
+        config=ContinualBackpropConfig(), sparsity=largest_below_one
+    )
+    assert tracker.sparsity == largest_below_one
