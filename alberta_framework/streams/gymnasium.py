@@ -35,7 +35,10 @@ import numpy as np
 from jax import Array
 
 from alberta_framework._seed_validation import require_jax_seed
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.learners import LinearLearner
 from alberta_framework.core.types import LearnerState, TimeStep
 
@@ -49,6 +52,22 @@ _ACTUAL_INT_TYPES = frozenset({int, *(np.dtype(code).type for code in "bBhHiIlLq
 # that root is the next experiment seed, so paired runs shared one stream,
 # and the uint32 maximum used a different derivation from every smaller seed.
 _EPSILON_GREEDY_RANDOM_STREAM = 0x45504752
+
+
+def _require_unit_interval(name: str, value: object) -> float:
+    """Validate an inclusive [0, 1] scalar consumed as float32.
+
+    A value strictly below one within half a float32 ulp of it would narrow
+    to exactly 1.0 at the sink (near-total exploration becomes always-random,
+    a sub-one discount becomes undiscounted), so refuse it; exact 1.0 and the
+    largest float32 below one stay legal.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
+    return stored
 
 
 def _require_positive_int32(name: str, value: object) -> int:
@@ -467,7 +486,7 @@ def make_epsilon_greedy_policy(
     """
     if not callable(base_policy):
         raise ValueError("base_policy must be callable")
-    epsilon = validated_float32_scalar("epsilon", epsilon, lower=0.0, upper=1.0)
+    epsilon = _require_unit_interval("epsilon", epsilon)
     seed = require_jax_seed(seed)
     rng = jr.key(seed, impl="threefry2x32")
     random_rng = jr.fold_in(rng, _EPSILON_GREEDY_RANDOM_STREAM)
@@ -526,7 +545,7 @@ def collect_trajectory(
         "include_action_in_features", include_action_in_features
     )
     seed = require_jax_seed(seed)
-    gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+    gamma = _require_unit_interval("gamma", gamma)
     if policy is not None and not callable(policy):
         raise ValueError("policy must be callable or None")
     if value_estimator is not None and not callable(value_estimator):
@@ -767,7 +786,7 @@ class GymnasiumStream:
         seed = require_jax_seed(seed)
         if policy is not None and not callable(policy):
             raise ValueError("policy must be callable or None")
-        gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+        gamma = _require_unit_interval("gamma", gamma)
         observation_dim = _flatten_space(env.observation_space)
         action_dim = _flatten_space(env.action_space)
         feature_dim = (
@@ -943,7 +962,7 @@ class TDStream:
         seed = require_jax_seed(seed)
         if policy is not None and not callable(policy):
             raise ValueError("policy must be callable or None")
-        gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+        gamma = _require_unit_interval("gamma", gamma)
         observation_dim = _flatten_space(env.observation_space)
         action_dim = _flatten_space(env.action_space)
         feature_dim = (
@@ -1083,7 +1102,7 @@ def make_gymnasium_stream(
         "include_action_in_features", include_action_in_features
     )
     seed = require_jax_seed(seed)
-    gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+    gamma = _require_unit_interval("gamma", gamma)
     if policy is not None and not callable(policy):
         raise ValueError("policy must be callable or None")
 
