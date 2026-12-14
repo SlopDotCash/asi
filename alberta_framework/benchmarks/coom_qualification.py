@@ -644,15 +644,23 @@ def validate_coom_smoke_payload(payload: object) -> COOMSmokeResult:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sequence", choices=("CD8", "CO8"), default="CO8")
-    parser.add_argument("--steps-per-task", type=int, default=4)
+    parser.add_argument("--sequence", choices=("CD8", "CO8"))
+    parser.add_argument("--steps-per-task", type=int)
     parser.add_argument("--catalog-only", action="store_true")
     args = parser.parse_args(argv)
     if args.catalog_only:
+        if args.sequence is not None or args.steps_per_task is not None:
+            parser.error(
+                "--catalog-only cannot be combined with --sequence or "
+                "--steps-per-task"
+            )
         print(json.dumps(dataclasses.asdict(COOMCatalogEntry()), sort_keys=True))
         return 0
     result = run_coom_qualification_smoke(
-        COOMSmokeProtocol(sequence=args.sequence, steps_per_task=args.steps_per_task)
+        COOMSmokeProtocol(
+            sequence="CO8" if args.sequence is None else args.sequence,
+            steps_per_task=4 if args.steps_per_task is None else args.steps_per_task,
+        )
     )
     payload = result.to_payload()
     validate_coom_smoke_payload(payload)
