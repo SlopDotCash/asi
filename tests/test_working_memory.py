@@ -625,12 +625,12 @@ def test_config_canonicalizes_float32_scalars_and_round_trips() -> None:
         observation_decay_rates=(
             Fraction(1, 10),
             np.float64(0.25),
-            Fraction(1, 10**400),
+            Fraction(1, 2**149),
         ),
         gate_threshold=Fraction(1, 10),
         gate_temperature=np.float64(0.5),
     )
-    assert config.observation_decay_rates == (float(np.float32(0.1)), 0.25, 0.0)
+    assert config.observation_decay_rates == (float(np.float32(0.1)), 0.25, 2.0**-149)
     assert type(config.gate_threshold) is float
     assert config.gate_threshold == float(np.float32(0.1))
     assert type(config.gate_temperature) is float
