@@ -155,7 +155,15 @@ def _exact_int(value: object, label: str, *, minimum: int = 0, maximum: int) -> 
 
 
 def _exact_str(value: object, label: str, *, maximum: int = 512) -> str:
-    if type(value) is not str or not value or len(value.encode("utf-8")) > maximum:
+    if type(value) is not str or not value:
+        raise ClearQualificationError(f"{label} must be a bounded non-empty exact string")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ClearQualificationError(
+            f"{label} must be a bounded non-empty exact string"
+        ) from None
+    if len(encoded) > maximum:
         raise ClearQualificationError(f"{label} must be a bounded non-empty exact string")
     return value
 
