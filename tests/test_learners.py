@@ -1177,3 +1177,11 @@ def test_linear_update_preserves_finite_normalizer_variance_means() -> None:
     assert bool(result.update_applied)
     assert np.all(np.isfinite(variances))
     assert float(result.metrics[3]) == pytest.approx(float(np.mean(variances)), rel=2e-6)
+
+
+def test_mlp_learner_gamma_lamda_below_one_narrow_to_float32_one_rejected() -> None:
+    for name in ("gamma", "lamda"):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            MLPLearner(hidden_sizes=(4,), **{name: 1.0 - 2**-30})
+        for legal in (1.0, 1.0 - 2**-24):
+            MLPLearner(hidden_sizes=(4,), **{name: legal})
