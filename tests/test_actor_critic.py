@@ -891,3 +891,21 @@ def test_terminal_reward_credits_episode_actor_trace() -> None:
         np.zeros((2, 2)),
         atol=1e-7,
     )
+
+
+@pytest.mark.parametrize("field", ["gamma", "actor_lamda", "critic_lamda"])
+@pytest.mark.parametrize(
+    "config", [ActorCriticConfig(n_actions=2), ContinuousActorCriticConfig(action_dim=2)]
+)
+def test_unit_scalar_below_one_that_narrows_to_float32_one_is_rejected(  # type: ignore[no-untyped-def]
+    config, field
+) -> None:
+    """A unit scalar below one must not execute as exact one in float32."""
+    import dataclasses
+
+    with pytest.raises(ValueError, match="must remain below one"):
+        dataclasses.replace(config, **{field: 1.0 - 2.0**-30})
+    assert getattr(dataclasses.replace(config, **{field: 1.0}), field) == 1.0
+    largest_below_one = 1.0 - 2.0**-24
+    below = dataclasses.replace(config, **{field: largest_below_one})
+    assert getattr(below, field) == largest_below_one

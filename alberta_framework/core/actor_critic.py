@@ -110,6 +110,7 @@ def _require_float32(
     lower: float | None = None,
     upper: float | None = None,
     preserve_nonzero: bool = False,
+    preserve_below_one: bool = False,
 ) -> float:
     if type(value) not in _ACTUAL_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
@@ -118,6 +119,12 @@ def _require_float32(
     )
     if preserve_nonzero and numerator != 0 and np.float32(numerator / denominator) == 0.0:
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        preserve_below_one
+        and numerator < denominator
+        and (denominator - numerator) * (1 << 25) <= denominator
+    ):
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
     return stored
 
 
@@ -436,7 +443,11 @@ class ActorCriticConfig:
             self,
             "gamma",
             _require_float32(
-                "gamma", self.gamma, lower=0.0, upper=1.0, preserve_nonzero=True
+                "gamma", self.gamma,
+                lower=0.0,
+                upper=1.0,
+                preserve_nonzero=True,
+                preserve_below_one=True,
             ),
         )
         object.__setattr__(
@@ -457,14 +468,22 @@ class ActorCriticConfig:
             self,
             "actor_lamda",
             _require_float32(
-                "actor_lamda", self.actor_lamda, lower=0.0, upper=1.0, preserve_nonzero=True
+                "actor_lamda", self.actor_lamda,
+                lower=0.0,
+                upper=1.0,
+                preserve_nonzero=True,
+                preserve_below_one=True,
             ),
         )
         object.__setattr__(
             self,
             "critic_lamda",
             _require_float32(
-                "critic_lamda", self.critic_lamda, lower=0.0, upper=1.0, preserve_nonzero=True
+                "critic_lamda", self.critic_lamda,
+                lower=0.0,
+                upper=1.0,
+                preserve_nonzero=True,
+                preserve_below_one=True,
             ),
         )
         object.__setattr__(
@@ -1280,7 +1299,11 @@ class ContinuousActorCriticConfig:
             self,
             "gamma",
             _require_float32(
-                "gamma", self.gamma, lower=0.0, upper=1.0, preserve_nonzero=True
+                "gamma", self.gamma,
+                lower=0.0,
+                upper=1.0,
+                preserve_nonzero=True,
+                preserve_below_one=True,
             ),
         )
         object.__setattr__(
@@ -1301,14 +1324,22 @@ class ContinuousActorCriticConfig:
             self,
             "actor_lamda",
             _require_float32(
-                "actor_lamda", self.actor_lamda, lower=0.0, upper=1.0, preserve_nonzero=True
+                "actor_lamda", self.actor_lamda,
+                lower=0.0,
+                upper=1.0,
+                preserve_nonzero=True,
+                preserve_below_one=True,
             ),
         )
         object.__setattr__(
             self,
             "critic_lamda",
             _require_float32(
-                "critic_lamda", self.critic_lamda, lower=0.0, upper=1.0, preserve_nonzero=True
+                "critic_lamda", self.critic_lamda,
+                lower=0.0,
+                upper=1.0,
+                preserve_nonzero=True,
+                preserve_below_one=True,
             ),
         )
         object.__setattr__(
