@@ -842,7 +842,7 @@ def _publish_report(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute once and publish only to the explicit append-only development path."""
-    parser = argparse.ArgumentParser(description="Run the frozen L2-ER development screen")
+    parser = argparse.ArgumentParser(allow_abbrev=False, description="Run the frozen L2-ER development screen")
     parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
     args = parser.parse_args(argv)
     # Parsing never executes anything; every execution path is gated below it.
