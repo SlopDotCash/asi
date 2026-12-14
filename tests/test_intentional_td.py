@@ -60,6 +60,17 @@ def test_config_accepts_ema_decay_that_rounds_to_one_in_float32(field):
         IntentionalTDConfig(**{field: 1.0})
 
 
+@pytest.mark.parametrize(
+    "field", ["eta", "gamma", "lamda", "beta2", "beta_clip", "clip_mult"]
+)
+@pytest.mark.parametrize("value", [10**400, -(10**400)])
+def test_config_rejects_huge_int_as_value_error(field, value):
+    # math.isfinite(huge int) raises OverflowError on float conversion; the
+    # config contract is ValueError for every non-finite/out-of-domain field.
+    with pytest.raises(ValueError, match="finite number"):
+        IntentionalTDConfig(**{field: value})
+
+
 @pytest.mark.parametrize("field", ["eta", "clip_mult"])
 @pytest.mark.parametrize("value", [1.0e-50, 1.0e40])
 def test_config_rejects_positive_scale_outside_float32(field, value):
