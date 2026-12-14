@@ -215,6 +215,26 @@ def _scale_safe_mean(values: NDArray[np.float64], *, name: str) -> float:
     return result
 
 
+def _population_std(values: NDArray[np.float64]) -> float:
+    """Population spread without letting a common offset round it away.
+
+    Scaling the raw values by their largest magnitude first (the previous
+    reduction) quantizes a small representable spread beside a large offset:
+    ``[1e16, 1e16 + 2]`` reported a std of ``1.1102230246251568`` instead of
+    the exact ``1.0``.  Population std is shift-invariant, so remove one
+    sample as the offset before scaling; opposite-sign extremes whose
+    differences overflow keep the original scaling, where the spread is not
+    small relative to the data.
+    """
+    with np.errstate(over="ignore", invalid="ignore"):
+        shifted = values - values[0]
+    centered = shifted if bool(np.all(np.isfinite(shifted))) else values
+    scale = float(np.max(np.abs(centered)))
+    if scale == 0.0:
+        return 0.0
+    return float(np.std(centered / scale) * scale)
+
+
 def _require_index_vector(values: object, *, name: str) -> NDArray[np.int64]:
     if _is_bool(values):
         raise ValueError(f"{name} must be integer indices, not a boolean")
@@ -908,10 +928,8 @@ def compare_learners(
         )
         if values.size == 0:
             raise ValueError(f"learner {name} must contain at least one metric record")
-        scale = float(np.max(np.abs(values)))
-        normalized = values if scale == 0.0 else values / scale
         mean = _scale_safe_mean(values, name=f"learner {name}")
-        std = float(np.std(normalized) * (1.0 if scale == 0.0 else scale))
+        std = _population_std(values)
         try:
             cumulative = float(_compensated_total(values))
         except OverflowError:
