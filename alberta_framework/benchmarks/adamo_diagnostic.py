@@ -524,12 +524,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", action="store_true")
     parser.add_argument("--dataset", type=Path)
-    parser.add_argument("--profile", choices=tuple(PROFILES), default="contract-smoke")
-    parser.add_argument("--seed", type=int, default=FROZEN_DEVELOPMENT_SEEDS[0])
+    parser.add_argument("--profile", choices=tuple(PROFILES))
+    parser.add_argument("--seed", type=int)
     args = parser.parse_args(argv)
     if args.catalog:
-        if args.dataset is not None:
-            parser.error("--catalog and --dataset are mutually exclusive")
+        if args.dataset is not None or args.profile is not None or args.seed is not None:
+            parser.error(
+                "--catalog cannot be combined with --dataset, --profile, or --seed"
+            )
         print(json.dumps({
             "schema": SCHEMA, "paper_revision": ADAMO_PAPER_REVISION,
             "official_code": None, "profiles": {name: asdict(value.config)
@@ -542,7 +544,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.dataset is None:
         parser.error("--dataset is required unless --catalog is used")
     inputs, labels = _load_dataset(args.dataset)
-    print(json.dumps(run_adamo_diagnostic(inputs, labels, profile=args.profile, seed=args.seed),
+    print(json.dumps(run_adamo_diagnostic(
+        inputs,
+        labels,
+        profile="contract-smoke" if args.profile is None else args.profile,
+        seed=FROZEN_DEVELOPMENT_SEEDS[0] if args.seed is None else args.seed,
+    ),
                      sort_keys=True, separators=(",", ":")))
     return 0
 
