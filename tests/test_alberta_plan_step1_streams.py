@@ -653,3 +653,27 @@ def test_xdist_shift_enforces_exclusive_scale_max_at_adjacent_float32_bounds() -
     _, next_state = step(next_state, jnp.int32(1))
     assert bool(jnp.all(next_state.current_scales >= np.float32(scale_min)))
     assert bool(jnp.all(next_state.current_scales < np.float32(scale_max)))
+
+
+@pytest.mark.parametrize("field", ["drift_rate_w", "drift_rate_b", "noise_std"])
+def test_step1_stream_nonnegative_rejects_values_that_narrow_to_float32_zero(field) -> None:
+    """A positive drift/noise below float32 subnormals must not silently vanish."""
+    for tiny in (2**-160, 2**-150, Fraction(1, 2**160)):
+        with pytest.raises(ValueError, match="float32 zero"):
+            AlbertaPlanStep1Stream(**{field: tiny})
+    smallest_subnormal = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+    stream = AlbertaPlanStep1Stream(**{field: smallest_subnormal})
+    assert getattr(stream, field) == smallest_subnormal
+    zero = AlbertaPlanStep1Stream(**{field: 0.0})
+    assert getattr(zero, field) == 0.0
+
+
+def test_xdist_noise_std_rejects_values_that_narrow_to_float32_zero() -> None:
+    for tiny in (2**-160, Fraction(1, 2**160)):
+        with pytest.raises(ValueError, match="float32 zero"):
+            XDistShiftStream(feature_dim=4, num_relevant=2, noise_std=tiny)
+    smallest_subnormal = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+    stream = XDistShiftStream(feature_dim=4, num_relevant=2, noise_std=smallest_subnormal)
+    assert stream.noise_std == smallest_subnormal
+    zero = XDistShiftStream(feature_dim=4, num_relevant=2, noise_std=0.0)
+    assert zero.noise_std == 0.0
