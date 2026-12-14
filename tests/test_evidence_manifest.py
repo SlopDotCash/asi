@@ -429,3 +429,17 @@ def test_evidence_status_entrypoint_is_packaged() -> None:
         scripts["alberta-evidence-status"]
         == "alberta_framework.evaluation.evidence_manifest_cli:main"
     )
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["--ro", "."],
+        ["--out", "x.json"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            evidence_manifest_cli._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = evidence_manifest_cli._parser().parse_args(["--root", ".", "--output", "x.json"])
+    assert args.root == Path('.') and args.output == Path('x.json')
