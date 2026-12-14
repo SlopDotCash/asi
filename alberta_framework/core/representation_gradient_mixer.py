@@ -424,6 +424,25 @@ class RepresentationGradientMixResult:
 def _gradient_array(value: object, *, dimension: int, label: str) -> Array:
     """Return one fixed-width float32 gradient or reject its static contract."""
 
+    # A nonzero wide coordinate can narrow to exact float32 zero and slip
+    # past the subnormal rejection in ``_normal_or_zero_mask``, reporting a
+    # valid applied zero update for a nonzero source.  Host float64 inputs
+    # must be inspected before ``jnp.asarray`` narrows them (x64 is off by
+    # default), so record collapsed coordinates up front.
+    host_collapsed: np.ndarray | None = None
+    if isinstance(value, (np.ndarray, list, tuple)):
+        try:
+            host = np.asarray(value)
+        except (TypeError, ValueError):
+            host = None
+        if (
+            host is not None
+            and host.shape == (dimension,)
+            and np.issubdtype(host.dtype, np.floating)
+            and host.dtype.itemsize > np.dtype(np.float32).itemsize
+        ):
+            with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                host_collapsed = (host != 0.0) & (host.astype(np.float32) == 0.0)
     try:
         array = jnp.asarray(value)
     except (TypeError, ValueError) as exc:
@@ -432,7 +451,24 @@ def _gradient_array(value: object, *, dimension: int, label: str) -> Array:
         raise ValueError(f"{label} shape must be ({dimension},)")
     if not jnp.issubdtype(array.dtype, jnp.floating):
         raise TypeError(f"{label} must be a floating array")
-    return jnp.asarray(array, dtype=jnp.float32)
+    narrowed = jnp.asarray(array, dtype=jnp.float32)
+    collapsed: Array | None = None
+    if host_collapsed is not None:
+        collapsed = jnp.asarray(host_collapsed)
+    elif array.dtype.itemsize > narrowed.dtype.itemsize:
+        collapsed = jnp.logical_and(array != 0.0, narrowed == 0.0)
+    if collapsed is not None:
+        # Mark collapsed coordinates with the smallest subnormal (keeping
+        # their sign) so the existing mask rejects the source instead.
+        smallest_subnormal = jnp.asarray(
+            np.nextafter(np.float32(0.0), np.float32(1.0), dtype=np.float32)
+        )
+        narrowed = jnp.where(
+            collapsed,
+            jnp.copysign(smallest_subnormal, narrowed),
+            narrowed,
+        )
+    return narrowed
 
 
 def _scalar_boolean(value: object, *, label: str) -> Array:
