@@ -36,7 +36,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int, UInt
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.multi_head_learner import (
     MultiHeadMLPLearner,
     MultiHeadMLPState,
@@ -98,6 +101,25 @@ def _validate_hidden_sizes(sizes: object) -> tuple[int, ...]:
     if type(sizes) is not tuple:
         raise ValueError("base_hidden_sizes must be an actual tuple")
     return tuple(_require_int32("base_hidden_sizes element", s, minimum=1) for s in sizes)
+
+
+def _require_nonnegative_config_scalar(
+    name: str, value: object, *, upper: float | None = None
+) -> float:
+    """Validate a nonnegative STOMP scalar without losing it to float32 zero.
+
+    The plain ``lower=0.0`` domain includes float32 zero, so a positive host
+    value at or below ``2**-150`` would be stored and serialized exactly yet
+    consumed as ``0.0`` by the float32 agent, silently disabling the
+    configured step size, decay, discount, or exploration rate.  Exact zero
+    and the smallest float32 subnormal stay valid.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=upper
+    )
+    if numerator > 0 and numerator * 2**150 <= denominator:
+        raise ValueError(f"{name} must be 0 or remain positive once narrowed to float32")
+    return stored
 
 
 def _stomp_direct_array_scalars(config: STOMPConfig) -> int:
@@ -1699,8 +1721,8 @@ class STOMPConfig:
             object.__setattr__(
                 self,
                 step_size_name,
-                validated_float32_scalar(
-                    step_size_name, getattr(self, step_size_name), lower=0.0
+                _require_nonnegative_config_scalar(
+                    step_size_name, getattr(self, step_size_name)
                 ),
             )
         for unit_interval_name in (
@@ -1713,26 +1735,24 @@ class STOMPConfig:
             object.__setattr__(
                 self,
                 unit_interval_name,
-                validated_float32_scalar(
+                _require_nonnegative_config_scalar(
                     unit_interval_name,
                     getattr(self, unit_interval_name),
-                    lower=0.0,
                     upper=1.0,
                 ),
             )
         object.__setattr__(
             self,
             "option_gamma",
-            validated_float32_scalar("option_gamma", self.option_gamma, lower=0.0, upper=1.0),
+            _require_nonnegative_config_scalar("option_gamma", self.option_gamma, upper=1.0),
         )
         if self.option_target_epsilon is not None:
             object.__setattr__(
                 self,
                 "option_target_epsilon",
-                validated_float32_scalar(
+                _require_nonnegative_config_scalar(
                     "option_target_epsilon",
                     self.option_target_epsilon,
-                    lower=0.0,
                     upper=1.0,
                 ),
             )
