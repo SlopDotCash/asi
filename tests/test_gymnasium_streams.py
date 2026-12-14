@@ -1112,3 +1112,25 @@ def test_collect_trajectory_next_state_preserves_terminal_target_across_reset() 
     np.testing.assert_array_equal(
         np.asarray(observations[2, :2]), np.asarray((100.0, -100.0))
     )
+
+
+def test_epsilon_gamma_below_one_narrow_to_float32_one_rejected() -> None:
+    env = gymnasium.make("CartPole-v1")
+    try:
+        narrow = 1.0 - 2**-30
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            make_epsilon_greedy_policy(lambda _obs: 0, env, epsilon=narrow)
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            GymnasiumStream(env, gamma=narrow)
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            TDStream(env, gamma=narrow)
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            collect_trajectory(env, None, num_steps=1, gamma=narrow)
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            make_gymnasium_stream("CartPole-v1", gamma=narrow)
+        for legal in (1.0, 1.0 - 2**-24):
+            make_epsilon_greedy_policy(lambda _obs: 0, env, epsilon=legal)
+            GymnasiumStream(env, gamma=legal)
+            TDStream(env, gamma=legal)
+    finally:
+        env.close()
