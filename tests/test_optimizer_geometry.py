@@ -575,6 +575,42 @@ def test_flad_rejects_a_gradient_the_backend_flushed() -> None:
         np.testing.assert_array_equal(safe, perturbation)
 
 
+def test_flad_rejects_a_perturbation_the_backend_flushed() -> None:
+    # An all-subnormal perturbation flushes to the zero vector in the dot
+    # product and in the final subtraction, so without a magnitude witness on
+    # delta itself the transaction certified its noise component as exactly
+    # zero -- including under the zero-gradient reduction, which must return
+    # delta bit-identically, and for a gradient orthogonal to delta, whose
+    # true noise component is delta itself.
+    perturbation = jnp.asarray(np.array([2.938736e-39, 0.0], dtype=np.float32))
+    assert bool(_nonzero_magnitude_bits(perturbation))
+    assert float(jnp.max(jnp.abs(perturbation))) == 0.0
+
+    for gradient in (jnp.zeros(2), jnp.array([0.0, 1.0]), jnp.array([1.0, 0.0])):
+        for evaluate in (
+            flad_noise_component_transaction,
+            jax.jit(flad_noise_component_transaction),
+        ):
+            safe, valid = evaluate(perturbation, gradient)
+            assert not bool(valid)
+            np.testing.assert_array_equal(safe, jnp.zeros_like(perturbation))
+    with pytest.raises(ValueError, match="FLAD decomposition must be finite"):
+        flad_noise_component(perturbation, jnp.zeros(2))
+
+    # The exact zero perturbation keeps its valid zero answer for both signs,
+    # and a smallest-normal perturbation is untouched by the guard.
+    for zero in (jnp.zeros(2), jnp.full(2, -0.0)):
+        safe, valid = flad_noise_component_transaction(zero, jnp.array([0.0, 1.0]))
+        assert bool(valid)
+        np.testing.assert_array_equal(safe, zero)
+    smallest_normal = jnp.asarray(
+        np.array([np.finfo(np.float32).smallest_normal, 0.0], dtype=np.float32)
+    )
+    safe, valid = flad_noise_component_transaction(smallest_normal, jnp.zeros(2))
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, smallest_normal)
+
+
 def test_flad_noise_component_scale_freedom() -> None:
     delta = np.array([1.0, -2.0, 0.5, 3.0], dtype=np.float32)
     grad = np.array([2.0, 1.0, -1.0, 0.5], dtype=np.float32)
