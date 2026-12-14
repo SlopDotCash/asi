@@ -97,3 +97,17 @@ def test_existing_output_refusal_names_the_remedy(
     assert "existing output path" in message
     assert "pass --output with a new path" in message
     assert path.read_bytes() == sentinel
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["--out", "x.json"],
+        ["--ver", "x.json"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            scale_robust_feature_cli._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = scale_robust_feature_cli._parser().parse_args(["--verify", "x.json"])
+    assert args.verify == Path('x.json')
