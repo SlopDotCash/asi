@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import sys
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from typing import Any, Literal, cast
 
@@ -806,12 +807,23 @@ def validate_result(value: object) -> None:
                 raise ValueError("mechanism-off exact parity failed")
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", action="store_true", help="emit provenance only")
     parser.add_argument("--steps", type=int, default=32)
     parser.add_argument("--phase-length", type=int, default=4)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     payload: object
     if args.catalog:
         catalog = TeLAPACatalogEntry()

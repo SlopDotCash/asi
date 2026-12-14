@@ -14,6 +14,7 @@ import json
 import math
 import operator
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import SupportsIndex, cast
 
@@ -464,10 +465,21 @@ def catalog_payload() -> dict[str, object]:
     }
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inspect the blocked CORA qualification catalog")
     parser.add_argument("--catalog", action="store_true")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     if not args.catalog:
         parser.error("only --catalog is available; external execution is blocked")
     print(json.dumps(catalog_payload(), sort_keys=True, separators=(",", ":")))

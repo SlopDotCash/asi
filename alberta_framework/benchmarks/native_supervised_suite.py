@@ -15,6 +15,7 @@ import math
 import operator
 import platform
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import SupportsIndex, cast
 
@@ -579,10 +580,21 @@ def catalog_payload() -> dict[str, object]:
     }
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inspect the nonpromoting native CL catalog")
     parser.add_argument("--catalog", action="store_true", help="print the frozen catalog JSON")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     if not args.catalog:
         parser.error("only --catalog is available; dataset execution requires supplied arrays")
     print(json.dumps(catalog_payload(), sort_keys=True, separators=(",", ":")))
