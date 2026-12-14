@@ -2951,6 +2951,8 @@ def differential_sarsa_lifetime_counter_nbytes() -> int:
 def measure_differential_sarsa_state_nbytes(state: DifferentialSARSAState) -> int:
     """Measure persistent JAX-array bytes in one differential SARSA state."""
 
+    if type(state) is not DifferentialSARSAState:
+        raise ValueError("state must be an exact DifferentialSARSAState")
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)
