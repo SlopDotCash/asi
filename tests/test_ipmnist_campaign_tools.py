@@ -1320,3 +1320,18 @@ def test_current_rule_discovery_legacy_payload_reconstructs_exactly() -> None:
     )
 
     assert actual == expected
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    from alberta_framework.benchmarks import rule_discovery_summary
+    for argv in (
+        ["--screen", "a", "--confirm", "b"],
+        ["--screen-dir", "a", "--confirm-dir", "b", "--seed", "1"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            rule_discovery_summary._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = rule_discovery_summary._parser().parse_args(["--screen-dir", "a", "--confirm-dir", "b", "--seeds", "1", "2"])
+    assert args.seeds == [1, 2] and args.screen_dir == Path('a')
