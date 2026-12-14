@@ -121,6 +121,7 @@ from alberta_framework.benchmarks.upgd_ipmnist import (
     _LEARNER_FACTORIES,
     IPMNISTConfig,
     LearnerInitFn,
+    _preflight_new_output,
     atomic_write_new_json,
     init_mlp_params,
     task_index_for_step,
@@ -1533,6 +1534,7 @@ def _cmd_shard(args: argparse.Namespace) -> None:
         raise SystemExit(f"learner '{host_lid}' is not planned")
     if args.seed_id not in body["seed_ids"]:
         raise SystemExit(f"seed {args.seed_id} is not planned")
+    _preflight_new_output(args.partial_out)
     data_home = args.data_home if args.data_home is not None else default_openml_data_home()
     data_x, data_y, meta = load_emnist_balanced_train(data_home)
     for field in ("x_sha256", "y_sha256"):
