@@ -399,6 +399,21 @@ def _run_arm(
                         means = sums / np.maximum(counts[:, None], 1)
                         distances = np.sum((means - x) ** 2, axis=1)
                     if not np.all(np.isfinite(distances[active])):
+                        # Opposite float32 extremes overflow the squared
+                        # distance even though the nearest centroid is
+                        # unambiguous. Float32 means and inputs are exact
+                        # in float64, and every squared distance fits
+                        # there (input_dim <= 4096), so only the ordering
+                        # needs the wider accumulator. Ordinary distances
+                        # keep the float32 result bit-exact, and the
+                        # retained sums still fail closed on overflow.
+                        means64 = sums.astype(np.float64) / np.maximum(
+                            counts[:, None], 1
+                        )
+                        distances = np.sum(
+                            (means64 - x.astype(np.float64)) ** 2, axis=1
+                        )
+                    if not np.all(np.isfinite(distances[active])):
                         raise ValueError("centroid prediction produced non-finite numeric values")
                     prediction = int(np.argmin(np.where(active, distances, np.inf)))
                 else:
