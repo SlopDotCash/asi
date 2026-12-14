@@ -42,3 +42,17 @@ def test_different_seed_still_starts_ceiling_training(
     monkeypatch.setattr(ceiling, "run_arm_per_step", started)
     with pytest.raises(RuntimeError, match="training started for new seed"):
         ceiling.main([mode, "--output-dir", str(tmp_path), "--seed", "1"])
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["full", "--output", "x", "--seed", "1"],
+        ["full", "--output-dir", "x", "--see", "1"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            ceiling._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = ceiling._parser().parse_args(["full", "--output-dir", "x", "--seed", "1"])
+    assert args.mode == 'full' and args.seed == 1
