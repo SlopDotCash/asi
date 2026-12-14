@@ -990,6 +990,14 @@ def init_dream_rollout_state(
     active: bool = True,
 ) -> DreamRolloutState:
     """Create an initial rollout state from a real observation."""
+    if type(active) is not bool:
+        raise TypeError("active must be an exact bool")
+    if not isinstance(key, jax.Array) or tuple(key.shape) != ():
+        raise TypeError("key must be an exact scalar PRNG key")
+    try:
+        jr.key_impl(key)
+    except Exception as error:
+        raise TypeError("key must be an exact scalar PRNG key") from error
     return DreamRolloutState(
         observation=jnp.asarray(observation),
         rng_key=key,
