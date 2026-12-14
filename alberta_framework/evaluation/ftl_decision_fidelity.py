@@ -566,6 +566,14 @@ class DecisionFidelityReport:
         raise KeyError(name)
 
 
+def _require_config(config: object) -> DecisionFidelityConfig:
+    """Reject non-config identities before attribute access can leak bare errors."""
+
+    if type(config) is not DecisionFidelityConfig:
+        raise ValueError("config must be a DecisionFidelityConfig")
+    return config
+
+
 class _LinearRidgeState(NamedTuple):
     """Fixed-memory raw-feature online ridge baseline."""
 
@@ -624,6 +632,7 @@ def _known_reward_jax(
 def fixed_action_sequence_menu(config: DecisionFidelityConfig) -> NDArray[np.float32]:
     """Create fixed open-loop choices with an identical first action."""
 
+    config = _require_config(config)
     time = np.linspace(0.0, 1.0, config.horizon, dtype=np.float64)
     profile = np.sin(np.pi * time)
     sequences = np.stack(
@@ -671,6 +680,7 @@ def precompute_decision_probes(
 ) -> DecisionProbeSet:
     """Precompute true outcomes without consulting a learned model."""
 
+    config = _require_config(config)
     seed = _require_int32("seed", seed, minimum=0)
     initial, goals, domains, action_sequences = _probe_inputs(config, seed)
     probe_count = initial.shape[0]
@@ -800,6 +810,13 @@ def predict_sparse_probe_rollouts(
 ) -> PredictedRollouts:
     """Branch every menu choice from one read-only sparse-model snapshot."""
 
+    config = _require_config(config)
+    if type(probes) is not DecisionProbeSet:
+        raise ValueError("probes must be a DecisionProbeSet")
+    if type(model) is not SparseFTLWorldModel:
+        raise ValueError("model must be a SparseFTLWorldModel")
+    if type(state) is not SparseFTLWorldModelState:
+        raise ValueError("state must be a SparseFTLWorldModelState")
     next_observations, rewards, returns = _sparse_rollout_arrays(
         model,
         state,
@@ -957,6 +974,8 @@ def evaluate_sparse_snapshot(
 ) -> DecisionMetrics:
     """Score a sparse model without mutating its persistent state."""
 
+    if type(condition) is not str or not condition:
+        raise ValueError("condition must be a non-empty string")
     return _decision_metrics(
         condition,
         probes,
@@ -1112,7 +1131,7 @@ def run_ftl_decision_fidelity_evaluation(
     promoted held-out evidence without separately recording their role.
     """
 
-    resolved = DecisionFidelityConfig() if config is None else config
+    resolved = DecisionFidelityConfig() if config is None else _require_config(config)
     if type(seeds) is not tuple and type(seeds) is not list:
         raise ValueError("seeds must be an actual tuple or list of exact integers")
     seed_count = len(seeds)
