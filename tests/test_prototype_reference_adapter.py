@@ -870,6 +870,21 @@ def test_apply_outcome_rejects_discount_saturating_to_unit_in_float32() -> None:
     assert "unit/non-unit" in rejected.rejection_reason
 
 
+def test_apply_outcome_rejects_reward_underflowing_to_zero_in_float32() -> None:
+    adapter = PrototypeReferenceAdapter.from_config(_config())
+    agent_state, decision = _start(adapter)
+    _, _, transaction = _record_outcome(
+        adapter,
+        decision,
+        reward=1.0e-50,
+    )
+    rejected = adapter.apply_outcome(agent_state, transaction)
+    assert not rejected.accepted
+    assert rejected.state is agent_state
+    assert rejected.rejection_reason is not None
+    assert "zero/nonzero" in rejected.rejection_reason
+
+
 def test_apply_outcome_rejects_boolean_scalar_and_stagnant_observation_id() -> None:
     adapter = PrototypeReferenceAdapter.from_config(_config())
     agent_state, decision = _start(adapter)
