@@ -336,8 +336,16 @@ def run_and_publish(
         tasks, permutation_mode, tag = 200, "protocol", f"full_{spec_name}"
     else:
         raise ValueError("mode must be stationary, carried, or full")
-    if tasks <= 0:
-        raise ValueError("n_tasks must be positive")
+    # Refuse an invalid run identity before training starts: these are the
+    # same checks _publish_run applies after the run, so without this
+    # preflight a carried run below the ten-task minimum trains every task
+    # and only then fails at publication.
+    seed = require_jax_seed(seed)
+    _safe_output_tag(tag)
+    _safe_output_tag(spec_name)
+    if type(tasks) is not int or tasks <= 0:
+        raise ValueError("n_tasks must be a positive built-in integer")
+    _validate_run_identity(tag, spec_name, permutation_mode, tasks)
     artifact_path = output_dir / f"{tag}_seed{seed}.npz"
     if artifact_path.exists():
         raise FileExistsError(f"refusing to replace {tag} seed {seed} in {output_dir}")
