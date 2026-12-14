@@ -58,7 +58,10 @@ def _require_exact_bool(name: str, value: object) -> bool:
 def _require_result_probability(name: str, value: object, *, strict: bool) -> float:
     if type(value) is not int and type(value) is not float:
         raise ValueError(f"{name} must be a builtin probability")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be a builtin probability") from None
     if not math.isfinite(result) or not 0.0 <= result <= 1.0:
         raise ValueError(f"{name} must be a builtin probability")
     if strict and not 0.0 < result < 1.0:
@@ -69,7 +72,10 @@ def _require_result_probability(name: str, value: object, *, strict: bool) -> fl
 def _require_extended_statistic(name: str, value: object) -> float:
     if type(value) is not int and type(value) is not float:
         raise ValueError(f"{name} must be a builtin extended-real number")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be a builtin extended-real number") from None
     if math.isnan(result):
         raise ValueError(f"{name} must not be NaN")
     return result
