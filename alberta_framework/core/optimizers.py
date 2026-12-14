@@ -2734,6 +2734,8 @@ def optimizer_from_config(config: dict[str, Any]) -> Optimizer[Any]:
     Raises:
         ValueError: If the optimizer type is unknown
     """
+    if type(config) is not dict:
+        raise ValueError("optimizer config must be an exact dict")
     _ensure_registry_extras()
     config = dict(config)
     if any(type(key) is not str for key in config):
