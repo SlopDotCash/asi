@@ -1983,3 +1983,20 @@ def test_differential_sarsa_epsilon_decay_keeps_float32_state_under_x64() -> Non
     # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
     np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
     np.testing.assert_array_equal(actual.step_count, expected.step_count)
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    bad = 1.0 - 2**-30
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        AverageRewardHordeActorCriticConfig(n_actions=2, epsilon=bad)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        DifferentialSARSAConfig(n_actions=2, epsilon_start=bad)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        DifferentialSARSAConfig(n_actions=2, epsilon_end=bad)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        AverageRewardHordeLearner(2, sparsity=bad)
+    for legal in (1.0, 1.0 - 2**-24):
+        assert AverageRewardHordeActorCriticConfig(n_actions=2, epsilon=legal).epsilon == legal
+        cfg = DifferentialSARSAConfig(n_actions=2, epsilon_start=legal, epsilon_end=legal)
+        assert cfg.epsilon_start == cfg.epsilon_end == legal
+        assert AverageRewardHordeLearner(2, sparsity=legal).to_config()["sparsity"] == legal
