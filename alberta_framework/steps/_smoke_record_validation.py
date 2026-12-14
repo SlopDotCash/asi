@@ -8,6 +8,10 @@ _INT32_MAX = 2**31 - 1
 def require_step_shape(name: str, value: object, *, steps: int) -> tuple[int, ...]:
     """Require one exact, bounded array shape whose leading axis is ``steps``."""
 
+    if type(name) is not str or not name:
+        raise ValueError("name must be a non-empty exact string")
+    if type(steps) is not int or not 0 <= steps <= _INT32_MAX:
+        raise ValueError(f"steps must be an exact integer in [0, {_INT32_MAX}]")
     if type(value) is not tuple or not value:
         raise ValueError(f"{name} must be a non-empty exact tuple")
     dimensions: list[int] = []
