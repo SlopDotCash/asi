@@ -414,3 +414,17 @@ def test_fourier_off_accepts_odd_widths_with_exact_control_parity(
     for arm in ("deep_fourier", "deep_fourier_first_layer", "deep_fourier_sine_only"):
         with pytest.raises(ValueError, match="even hidden widths"):
             run_activation_feature_arm(x, y, arm=arm, seed=3, config=config)
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["--ar", "deep_fourier", "--seed", "3", "--output", "x"],
+        ["--arm", "deep_fourier", "--see", "3", "--output", "x"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            activation_lane._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = activation_lane._parser().parse_args(["--arm", "deep_fourier", "--seed", "3", "--output", "x"])
+    assert args.arm == 'deep_fourier' and args.seed == 3
