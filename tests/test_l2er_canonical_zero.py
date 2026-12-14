@@ -178,6 +178,23 @@ def test_matched_report_negative_zero_spellings_canonicalize(
     genuine_encoded = (
         json.dumps(report, allow_nan=False, indent=1, sort_keys=True) + "\n"
     ).encode("utf-8")
-    assert b"-0.0" not in encoded
+    # Walk the validated values rather than substring-matching the encoding:
+    # legitimate negative deltas such as -0.02 contain the bytes b"-0.0".
+    def assert_no_negative_zero(value: object) -> None:
+        if type(value) is float:
+            assert math.copysign(1.0, value) == 1.0 or value != 0.0
+        elif type(value) is dict:
+            for item in cast(dict[str, object], value).values():
+                assert_no_negative_zero(item)
+        elif type(value) is list:
+            for item in cast(list[object], value):
+                assert_no_negative_zero(item)
+
+    assert_no_negative_zero(validated)
+    record_hp = cast(
+        dict[str, float],
+        cast(list[dict[str, object]], validated["records"])[0]["hyperparameters"],
+    )
+    assert math.copysign(1.0, record_hp["weight_decay"]) == 1.0
     assert encoded == genuine_encoded
     assert matched.validate_report(report, require_current_source=False) == report

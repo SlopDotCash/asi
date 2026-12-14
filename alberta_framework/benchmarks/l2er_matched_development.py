@@ -285,7 +285,7 @@ def _bounded_json_visit(
     if type(value) is bool or value is None:
         return value
     if type(value) is float and math.isfinite(value):
-        return value
+        return 0.0 if value == 0.0 else value
     raise ValueError(f"{context} must contain only finite exact JSON values")
 
 
@@ -403,6 +403,8 @@ def _validated_plan(value: object) -> dict[str, object]:
     if any(type(item) is not int for item in config.values()):
         raise ValueError("plan.config must contain exact integers")
     canonical_plan = dict(plan)
+    canonical_plan["invalid_execution_history"] = invalid_history
+    canonical_plan["retained_execution_history"] = retained_history
     canonical_plan["null_delta"] = _finite_float(
         plan["null_delta"], context="plan.null_delta"
     )
@@ -426,7 +428,12 @@ def _outcome(deltas: tuple[float, ...]) -> tuple[float, float, float, str]:
     lower = mean - _T95_DF2 * stderr
     upper = mean + _T95_DF2 * stderr
     outcome = "supported" if lower > 0.0 else "rejected" if upper <= 0.0 else "inconclusive"
-    return mean, lower, upper, outcome
+    return (
+        0.0 if mean == 0.0 else mean,
+        0.0 if lower == 0.0 else lower,
+        0.0 if upper == 0.0 else upper,
+        outcome,
+    )
 
 
 def build_report(
@@ -563,6 +570,8 @@ def validate_report(
     raw_records = report["records"]
     if type(raw_records) is not list or not 1 <= len(raw_records) <= _MAX_REPORT_RECORDS:
         raise ValueError("records must be one bounded exact list")
+    # Each record is replaced by its validated copy, whose hyperparameters,
+    # metrics, and timing already carry canonical zero from `_float`.
     records = [validate_l2er_development_result(item) for item in raw_records]
     if len(records) != len(ARMS) * len(SEEDS):
         raise ValueError("records must contain the complete frozen matrix")
