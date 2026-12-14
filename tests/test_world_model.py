@@ -512,6 +512,12 @@ def test_world_model_config_validates_all_public_fields_and_resources() -> None:
     assert WorldModelConfig(observation_dim=2, step_size=0.0).step_size == 0.0
     with pytest.raises(ValueError, match="remain positive once narrowed.*or be exact zero"):
         WorldModelConfig(observation_dim=2, step_size=1e-100)
+    for field in ("sparsity", "leaky_relu_slope", "utility_decay"):
+        assert getattr(WorldModelConfig(observation_dim=2, **{field: 0.0}), field) == 0.0
+        with pytest.raises(
+            ValueError, match="remain positive once narrowed.*or be exact zero"
+        ):
+            WorldModelConfig(observation_dim=2, **{field: 1e-100})
 
     with pytest.raises(ValueError, match="combined_direct_state_bytes"):
         WorldModelConfig(observation_dim=20_000, n_actions=2, hidden_sizes=())

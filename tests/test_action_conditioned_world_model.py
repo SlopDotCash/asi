@@ -629,6 +629,24 @@ class _FloatSpoof:
         ),
         ({"error_decay": 1.0 - 1e-10}, r"error_decay must remain in \[0.0, 1.0\) once narrowed"),
         ({"gamma": Fraction(1, 1) + Fraction(1, 2**60)}, r"gamma must be in \[0.0, 1.0\]"),
+        ({"gamma": 1e-100}, "gamma must remain positive once narrowed.*or be exact zero"),
+        ({"sparsity": 1e-100}, "sparsity must remain positive once narrowed.*or be exact zero"),
+        (
+            {"leaky_relu_slope": 1e-100},
+            "leaky_relu_slope must remain positive once narrowed.*or be exact zero",
+        ),
+        (
+            {"utility_decay": 1e-100},
+            "utility_decay must remain positive once narrowed.*or be exact zero",
+        ),
+        (
+            {"error_decay": 1e-100},
+            "error_decay must remain positive once narrowed.*or be exact zero",
+        ),
+        (
+            {"observation_clip_margin": 1e-100},
+            "observation_clip_margin must remain positive once narrowed.*or be exact zero",
+        ),
     ],
 )
 def test_config_rejects_scalars_that_leave_the_float32_domain(
@@ -738,6 +756,17 @@ def test_config_accepts_exact_zero_step_size_but_rejects_float32_underflow() -> 
     ).step_size == 0.0
     with pytest.raises(ValueError, match="remain positive once narrowed.*or be exact zero"):
         ActionConditionedWorldModelConfig(observation_dim=2, n_actions=2, step_size=1e-100)
+    zeroed = ActionConditionedWorldModelConfig(
+        observation_dim=2,
+        n_actions=2,
+        gamma=0.0,
+        sparsity=0.0,
+        leaky_relu_slope=0.0,
+        utility_decay=0.0,
+        error_decay=0.0,
+        observation_clip_margin=0.0,
+    )
+    assert zeroed.gamma == zeroed.utility_decay == zeroed.error_decay == 0.0
 
 
 @pytest.mark.parametrize(
