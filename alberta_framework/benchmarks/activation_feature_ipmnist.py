@@ -42,6 +42,7 @@ from alberta_framework.benchmarks.plasticity_comparators import (
 from alberta_framework.benchmarks.upgd_ipmnist import (
     _PLASTICITY_LOSS_FLOOR,
     IPMNISTConfig,
+    _preflight_new_output,
     atomic_write_new_json,
     build_schedule,
     default_openml_data_home,
@@ -1036,6 +1037,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     config = IPMNISTConfig(n_tasks=args.tasks, task_length=args.task_length)
     _preflight_activation_feature_resources(config)
+    _preflight_new_output(args.output)
     x, y = load_mnist_train(args.data_home)
     result = run_activation_feature_arm(x, y, arm=args.arm, seed=args.seed, config=config)
     payload = activation_feature_result_payload(result, outcome="inconclusive")
