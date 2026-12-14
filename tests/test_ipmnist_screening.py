@@ -159,7 +159,7 @@ def test_zero_lion_beta_does_not_multiply_inf_momentum() -> None:
     )
     raw = jnp.asarray(0.0, dtype=jnp.float32) * jnp.asarray(jnp.inf, dtype=jnp.float32)
     assert not bool(jnp.isfinite(raw))
-    x = jr.normal(jr.key(1), (SMALL.input_dim,))
+    x = jr.normal(jr.key(1), (SMALL.input_dim,), jnp.float32)
     y = jnp.asarray(0, dtype=jnp.int32)
     new_params, new_state, _ = step_fn(params, state, x, y, jr.key(2))
     for name in params:
@@ -186,7 +186,7 @@ def test_zero_rms_rho_does_not_multiply_inf_second_moment() -> None:
     )
     raw = jnp.asarray(0.0, dtype=jnp.float32) * jnp.asarray(jnp.inf, dtype=jnp.float32)
     assert not bool(jnp.isfinite(raw))
-    x = jr.normal(jr.key(1), (SMALL.input_dim,))
+    x = jr.normal(jr.key(1), (SMALL.input_dim,), jnp.float32)
     y = jnp.asarray(0, dtype=jnp.int32)
     new_params, new_state, _ = step_fn(params, state, x, y, jr.key(2))
     for name in params:
@@ -292,7 +292,7 @@ def small_data():
     key = jr.key(1234)
     kx, ky = jr.split(key)
     x = jr.uniform(kx, (64, SMALL.input_dim), jnp.float32, -1.0, 1.0)
-    y = jr.randint(ky, (64,), 0, SMALL.n_classes)
+    y = jr.randint(ky, (64,), 0, SMALL.n_classes, jnp.int32)
     return np.asarray(x), np.asarray(y)
 
 
@@ -631,9 +631,9 @@ class TestIDBDCombo:
         state = init_fn(params)
         lean_state = LeanUPGDState(utility=state.utility, step=state.step)
         kg, kn = jr.split(jr.key(9))
-        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape) * 0.1
+        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape, jnp.float32) * 0.1
                  for i, (n, v) in enumerate(sorted(params.items()))}
-        noise = {n: jr.normal(jr.fold_in(kn, i), v.shape) * hp["noise_std"]
+        noise = {n: jr.normal(jr.fold_in(kn, i), v.shape, jnp.float32) * hp["noise_std"]
                  for i, (n, v) in enumerate(sorted(params.items()))}
         for _ in range(3):
             p_idbd, state = upgd_idbd_update(params, state, grads, noise, hp)
@@ -747,9 +747,9 @@ class TestFadeHead:
 
     def _random_inputs(self, params, hp, seed):
         kg, kn = jr.split(jr.key(seed))
-        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape) * 0.1
+        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape, jnp.float32) * 0.1
                  for i, (n, v) in enumerate(sorted(params.items()))}
-        noise = {n: jr.normal(jr.fold_in(kn, i), v.shape) * hp["noise_std"]
+        noise = {n: jr.normal(jr.fold_in(kn, i), v.shape, jnp.float32) * hp["noise_std"]
                  for i, (n, v) in enumerate(sorted(params.items()))}
         return grads, noise
 
@@ -830,7 +830,7 @@ class TestFadeHead:
         state = init_fn(params)
         for step in range(200):
             grads, noise = self._random_inputs(params, hp, seed=1000 + step)
-            head_x = jnp.abs(jr.normal(jr.fold_in(jr.key(3), step), (SMALL.hidden2,)))
+            head_x = jnp.abs(jr.normal(jr.fold_in(jr.key(3), step), (SMALL.hidden2,), jnp.float32))
             params, state = upgd_w_fade_head_update(
                 params, state, grads, noise, head_x, hp
             )
@@ -861,7 +861,7 @@ class TestFadeHead:
             # Persistent error: descent wants the stale positive w3 to shrink
             # (positive gradient); small random grads elsewhere keep the
             # utility gate's global max well-defined.
-            grads = {n: jr.normal(jr.fold_in(kg, i * 1000 + step), v.shape) * 0.1
+            grads = {n: jr.normal(jr.fold_in(kg, i * 1000 + step), v.shape, jnp.float32) * 0.1
                      for i, (n, v) in enumerate(sorted(params.items()))}
             grads["w3"] = jnp.full_like(params["w3"], 0.5)
             grads["b3"] = jnp.zeros_like(params["b3"])
@@ -891,9 +891,9 @@ class TestIDBDSwift:
         state_swift = init_fn(params)
         state_plain = init_fn(params)
         kg, kn = jr.split(jr.key(9))
-        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape) * 0.1
+        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape, jnp.float32) * 0.1
                  for i, (n, v) in enumerate(sorted(params.items()))}
-        noise = {n: jr.normal(jr.fold_in(kn, i), v.shape) * hp["noise_std"]
+        noise = {n: jr.normal(jr.fold_in(kn, i), v.shape, jnp.float32) * hp["noise_std"]
                  for i, (n, v) in enumerate(sorted(params.items()))}
         for _ in range(3):
             p_swift, state_swift = upgd_idbd_swift_update(
@@ -938,7 +938,7 @@ class TestIDBDSwift:
         state_swift = init_fn(params)
         state_plain = init_fn(params)
         kg = jr.key(7)
-        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape)
+        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape, jnp.float32)
                  for i, (n, v) in enumerate(sorted(params.items()))}
         zeros = {n: jnp.zeros_like(v) for n, v in params.items()}
         p_swift, s_swift = upgd_idbd_swift_update(params, state_swift, grads, zeros, hp)
@@ -1004,9 +1004,9 @@ class TestEMANorm:
     def test_decay_one_preserves_initial_moment_pseudo_sample(self):
         """The scan restatement includes the initialized moments as one sample."""
         state = EMANormState(
-            mean=jnp.zeros(1),
-            var=jnp.ones(1),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(1, jnp.float32),
+            var=jnp.ones(1, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
 
         _, state = ema_normalize(
@@ -1031,11 +1031,13 @@ class TestEMANorm:
         normalizer = EMANormalizer(epsilon=1e-8, decay=0.999)
         core_state = normalizer.init(6)
         mine = EMANormState(
-            mean=jnp.zeros(6), var=jnp.ones(6), count=jnp.array(0.0)
+            mean=jnp.zeros(6, jnp.float32),
+            var=jnp.ones(6, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         key = jr.key(11)
         for i in range(20):
-            obs = jr.normal(jr.fold_in(key, i), (6,)) * 3.0 + 1.0
+            obs = jr.normal(jr.fold_in(key, i), (6,), jnp.float32) * 3.0 + 1.0
             ref, core_state = normalizer.normalize(core_state, obs)
             got, mine = ema_normalize(mine, obs, 0.999, 1e-8)
             np.testing.assert_allclose(got, ref, atol=1e-6)
@@ -1049,13 +1051,13 @@ class TestPerElementAdam:
         shape = (5, 4)
         ref_state = optimizer.init_for_shape(shape)
         key = jr.key(2)
-        param = jr.normal(jr.fold_in(key, 99), shape)
+        param = jr.normal(jr.fold_in(key, 99), shape, jnp.float32)
         ref_param = param
-        m = jnp.zeros(shape)
-        v = jnp.zeros(shape)
-        count = jnp.zeros(shape)
+        m = jnp.zeros(shape, jnp.float32)
+        v = jnp.zeros(shape, jnp.float32)
+        count = jnp.zeros(shape, jnp.float32)
         for i in range(6):
-            grad = jr.normal(jr.fold_in(key, i), shape)
+            grad = jr.normal(jr.fold_in(key, i), shape, jnp.float32)
             step, ref_state = optimizer.update_from_gradient(
                 ref_state, grad, error=None, param=ref_param
             )
@@ -1073,7 +1075,7 @@ class TestCBPReplacement:
         age = jnp.full((h1,), 200, dtype=jnp.int32)
         opt = {n: jnp.ones((2,) + v.shape, dtype=jnp.float32) for n, v in params.items()}
         new_params, new_opt, new_util, new_age, new_acc = cbp_maybe_replace_layer(
-            params, opt, utility, age, jnp.array(0.5), _CBP_LAYERS[0], jr.key(6),
+            params, opt, utility, age, jnp.array(0.5, jnp.float32), _CBP_LAYERS[0], jr.key(6),
             replacement_rate=1.0 / h1, maturity_threshold=100,
         )
         # accumulator 0.5 + 1.0 -> fired and decremented
@@ -1104,7 +1106,7 @@ class TestCBPReplacement:
         utility = jnp.arange(1, h1 + 1, dtype=jnp.float32)
         age = jnp.full((h1,), 200, dtype=jnp.int32)
         new_params, _, new_util, new_age, new_acc = cbp_maybe_replace_layer(
-            params, None, utility, age, jnp.array(0.0), _CBP_LAYERS[0], jr.key(6),
+            params, None, utility, age, jnp.array(0.0, jnp.float32), _CBP_LAYERS[0], jr.key(6),
             replacement_rate=0.01 / h1, maturity_threshold=100,
         )
         assert float(new_acc) == pytest.approx(0.01)
@@ -1118,7 +1120,7 @@ class TestCBPReplacement:
         utility = jnp.arange(1, h1 + 1, dtype=jnp.float32)
         age = jnp.zeros((h1,), dtype=jnp.int32)
         new_params, _, _, _, new_acc = cbp_maybe_replace_layer(
-            params, None, utility, age, jnp.array(2.0), _CBP_LAYERS[0], jr.key(6),
+            params, None, utility, age, jnp.array(2.0, jnp.float32), _CBP_LAYERS[0], jr.key(6),
             replacement_rate=1.0 / h1, maturity_threshold=100,
         )
         # budget accumulates but nothing fires
@@ -1185,9 +1187,9 @@ class TestLocalGateNorm:
 
     def _random_inputs(self, params, hp, seed=9):
         kg, kn = jr.split(jr.key(seed))
-        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape) * 0.1
+        grads = {n: jr.normal(jr.fold_in(kg, i), v.shape, jnp.float32) * 0.1
                  for i, (n, v) in enumerate(sorted(params.items()))}
-        noise = {n: jr.normal(jr.fold_in(kn, i), v.shape) * hp["noise_std"]
+        noise = {n: jr.normal(jr.fold_in(kn, i), v.shape, jnp.float32) * hp["noise_std"]
                  for i, (n, v) in enumerate(sorted(params.items()))}
         return grads, noise
 
@@ -3113,11 +3115,19 @@ class TestAdamCBPEMANorm:
         at every step."""
         ours_hp = screening_spec("adamw_cbp_ema_norm").hyperparameters
         ref_hp = screening_spec("upgd_ema_norm").hyperparameters
-        s_ours = EMANormState(mean=jnp.zeros(6), var=jnp.ones(6), count=jnp.array(0.0))
-        s_ref = EMANormState(mean=jnp.zeros(6), var=jnp.ones(6), count=jnp.array(0.0))
+        s_ours = EMANormState(
+            mean=jnp.zeros(6, jnp.float32),
+            var=jnp.ones(6, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
+        )
+        s_ref = EMANormState(
+            mean=jnp.zeros(6, jnp.float32),
+            var=jnp.ones(6, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
+        )
         key = jr.key(29)
         for i in range(25):
-            obs = jr.normal(jr.fold_in(key, i), (6,)) * 4.0 - 2.0
+            obs = jr.normal(jr.fold_in(key, i), (6,), jnp.float32) * 4.0 - 2.0
             got, s_ours = ema_normalize(
                 s_ours, obs, ours_hp["norm_decay"], ours_hp["norm_epsilon"]
             )
@@ -3241,14 +3251,14 @@ class TestSGDEMANorm:
         state = init_fn(params)
         ref_params = params
         norm_state = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim),
-            var=jnp.ones(SMALL.input_dim),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         decay = 1.0 - hp["step_size"] * hp["weight_decay"]
         key = jr.key(21)
         for i in range(4):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) * 2.0 + 0.5
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) * 2.0 + 0.5
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(1000 + i))
             x_norm, norm_state = ema_normalize(
@@ -3272,7 +3282,7 @@ class TestSGDEMANorm:
         init_fn, step_fn = _make_sgd_ema_norm_learner(hp)
         params = init_mlp_params(jr.key(7), SMALL)
         state = init_fn(params)
-        x = jr.normal(jr.key(40), (SMALL.input_dim,))
+        x = jr.normal(jr.key(40), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(2, jnp.int32)
         p_a, s_a, _ = step_fn(params, state, x, y, jr.key(0))
         p_b, s_b, _ = step_fn(params, state, x, y, jr.key(123456))
@@ -3346,9 +3356,9 @@ class TestAlphaUtility:
         decay = 1.0 - hp["step_size"] * hp["weight_decay"]
         for step in range(3):
             kg, kn = jr.split(jr.key(70 + step))
-            grads = {n: jr.normal(jr.fold_in(kg, i), v.shape) * 0.1
+            grads = {n: jr.normal(jr.fold_in(kg, i), v.shape, jnp.float32) * 0.1
                      for i, (n, v) in enumerate(sorted(params.items()))}
-            noise = {n: jr.normal(jr.fold_in(kn, i), v.shape) * hp["noise_std"]
+            noise = {n: jr.normal(jr.fold_in(kn, i), v.shape, jnp.float32) * hp["noise_std"]
                      for i, (n, v) in enumerate(sorted(params.items()))}
             new_params, state = upgd_alpha_utility_update(
                 params, state, grads, noise, hp
@@ -3408,7 +3418,7 @@ class TestAlphaUtility:
         zeros = {n: jnp.zeros_like(v) for n, v in params.items()}
         for step in range(50):
             kg = jr.fold_in(jr.key(8), step)
-            grads = {n: jr.normal(jr.fold_in(kg, i), v.shape)
+            grads = {n: jr.normal(jr.fold_in(kg, i), v.shape, jnp.float32)
                      for i, (n, v) in enumerate(sorted(params.items()))}
             params, state = upgd_alpha_utility_update(params, state, grads, zeros, hp)
         for n in params:
@@ -3498,7 +3508,7 @@ class TestSigma0Frontier:
         does not guarantee this (issue #46)."""
         base = screening_spec("upgd_ema_norm_sigma0")
         params = init_mlp_params(jr.key(11), SMALL)
-        x = jr.normal(jr.key(12), (SMALL.input_dim,))
+        x = jr.normal(jr.key(12), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(1, jnp.int32)
         key = jr.key(13)
 
@@ -3517,7 +3527,7 @@ class TestSigma0Frontier:
     def test_key_is_unused_on_every_arm(self):
         """sigma0 arms consume no randomness: different RNG keys, same step."""
         params = init_mlp_params(jr.key(4), SMALL)
-        x = jr.normal(jr.key(41), (SMALL.input_dim,))
+        x = jr.normal(jr.key(41), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(1, jnp.int32)
         for name in self.AXES:
             spec = screening_spec(name)
@@ -3544,14 +3554,14 @@ class TestSigma0Frontier:
         ref_params = params
         ref_utility = {n: jnp.zeros_like(v) for n, v in params.items()}
         norm_state = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim),
-            var=jnp.ones(SMALL.input_dim),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         beta = hp["utility_decay"]
         decay = 1.0 - hp["step_size"] * hp["weight_decay"]
         for i in range(3):
-            x = jr.normal(jr.fold_in(jr.key(50), i), (SMALL.input_dim,)) * 1.5
+            x = jr.normal(jr.fold_in(jr.key(50), i), (SMALL.input_dim,), jnp.float32) * 1.5
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(1000 + i))
             x_norm, norm_state = ema_normalize(
@@ -3597,13 +3607,13 @@ class TestSigma0Frontier:
             step=jnp.array(0, jnp.int32),
         )
         norm_state = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim),
-            var=jnp.ones(SMALL.input_dim),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         zeros = {n: jnp.zeros_like(v) for n, v in params.items()}
         for i in range(3):
-            x = jr.normal(jr.fold_in(jr.key(60), i), (SMALL.input_dim,)) * 2.0
+            x = jr.normal(jr.fold_in(jr.key(60), i), (SMALL.input_dim,), jnp.float32) * 2.0
             y = jnp.array((2 * i) % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(2000 + i))
             x_norm, norm_state = ema_normalize(
@@ -3657,14 +3667,14 @@ class TestSigma0Frontier:
         ref_params = params
         ref_utility = {n: jnp.zeros_like(v) for n, v in params.items()}
         norm_state = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim),
-            var=jnp.ones(SMALL.input_dim),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         beta = hp["utility_decay"]
         decay = 1.0 - hp["step_size"] * hp["weight_decay"]
         for i in range(3):
-            x = jr.normal(jr.fold_in(jr.key(70), i), (SMALL.input_dim,)) + 0.25
+            x = jr.normal(jr.fold_in(jr.key(70), i), (SMALL.input_dim,), jnp.float32) + 0.25
             y = jnp.array((i + 1) % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(3000 + i))
             x_norm, norm_state = ema_normalize(
@@ -3726,7 +3736,7 @@ class TestSigma0Frontier:
         key = jr.key(4321)
         kx, ky = jr.split(key)
         x = np.asarray(jr.uniform(kx, (700, SMALL.input_dim), jnp.float32, -1.0, 1.0))
-        y = np.asarray(jr.randint(ky, (700,), 0, SMALL.n_classes))
+        y = np.asarray(jr.randint(ky, (700,), 0, SMALL.n_classes, jnp.int32))
         config = IPMNISTConfig(
             n_tasks=3, task_length=600, input_dim=12, hidden1=8, hidden2=6, n_classes=5
         )
@@ -3810,7 +3820,7 @@ class TestUpdateRuleFamily:
         assert state.vcol["b1"].shape == params["b1"].shape
         assert state.vcol["b2"].shape == params["b2"].shape
         assert state.vcol["b3"].shape == params["b3"].shape
-        x = jr.normal(jr.key(51), (SMALL.input_dim,))
+        x = jr.normal(jr.key(51), (SMALL.input_dim,), jnp.float32)
         _, new_state, _ = step_fn(params, state, x, jnp.array(2, jnp.int32), jr.key(0))
         for name in state.vcol:
             assert new_state.vcol[name].shape == state.vcol[name].shape, name
@@ -3819,7 +3829,7 @@ class TestUpdateRuleFamily:
     def test_key_is_unused_on_every_arm(self):
         """No perturbation: different RNG keys give the identical step."""
         params = init_mlp_params(jr.key(14), SMALL)
-        x = jr.normal(jr.key(42), (SMALL.input_dim,))
+        x = jr.normal(jr.key(42), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(1, jnp.int32)
         for name in self.NAMES:
             spec = screening_spec(name)
@@ -3848,7 +3858,7 @@ class TestUpdateRuleFamily:
             atol=1e-5,
         )
         # a tall matrix is handled through the transposed branch
-        tall = _newton_schulz_orthogonalize(jr.normal(jr.key(7), (6, 3)), 5)
+        tall = _newton_schulz_orthogonalize(jr.normal(jr.key(7), (6, 3), jnp.float32), 5)
         assert tall.shape == (6, 3)
         assert bool(jnp.all(jnp.isfinite(tall)))
 
@@ -3875,10 +3885,10 @@ class TestAdamElemStep:
         hp = {"step_size": 1e-4, "beta1": 0.0, "beta2": 0.99, "eps": 1e-8,
               "weight_decay": 0.01}
         key = jr.key(12)
-        param = jr.normal(jr.fold_in(key, 0), (4, 3))
-        grad = jr.normal(jr.fold_in(key, 1), (4, 3))
-        m = v = jnp.zeros((4, 3))
-        count = jnp.zeros((4, 3))
+        param = jr.normal(jr.fold_in(key, 0), (4, 3), jnp.float32)
+        grad = jr.normal(jr.fold_in(key, 1), (4, 3), jnp.float32)
+        m = v = jnp.zeros((4, 3), jnp.float32)
+        count = jnp.zeros((4, 3), jnp.float32)
         delta, m1, v1, c1 = adam_elem_step(param, m, v, count, grad, hp)
         p2, m2, v2, c2 = adam_elem_update(param, m, v, count, grad, hp)
         np.testing.assert_array_equal(np.asarray(param - delta), np.asarray(p2))
@@ -3973,9 +3983,17 @@ class TestShiftNorm:
         d = 5
         key = jr.key(11)
         xs = jr.uniform(key, (40, d), jnp.float32, -1.0, 1.0)
-        plain = EMANormState(mean=jnp.zeros(d), var=jnp.ones(d), count=jnp.array(0.0))
-        shift = EMANormState(mean=jnp.zeros(d), var=jnp.ones(d), count=jnp.zeros(d))
-        fast = jnp.zeros(d)
+        plain = EMANormState(
+            mean=jnp.zeros(d, jnp.float32),
+            var=jnp.ones(d, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
+        )
+        shift = EMANormState(
+            mean=jnp.zeros(d, jnp.float32),
+            var=jnp.ones(d, jnp.float32),
+            count=jnp.zeros(d, jnp.float32),
+        )
+        fast = jnp.zeros(d, jnp.float32)
         for t in range(40):
             n_plain, plain = ema_normalize(plain, xs[t], 0.999, 1e-8)
             n_shift, shift, fast, mask = shift_adaptive_normalize(
@@ -3996,8 +4014,12 @@ class TestShiftNorm:
         **kwargs: float,
     ):
         d = v_pre.shape[0]
-        state = EMANormState(mean=jnp.zeros(d), var=jnp.ones(d), count=jnp.zeros(d))
-        fast = jnp.zeros(d)
+        state = EMANormState(
+            mean=jnp.zeros(d, jnp.float32),
+            var=jnp.ones(d, jnp.float32),
+            count=jnp.zeros(d, jnp.float32),
+        )
+        fast = jnp.zeros(d, jnp.float32)
         masks = []
         for _ in range(n_pre):
             _, state, fast, _ = shift_adaptive_normalize(
@@ -4033,7 +4055,9 @@ class TestShiftNorm:
             decay=0.999, fast_decay=0.9, epsilon=1e-8, shift_k=1.0, shift_delta=0.02,
         )
         plain = EMANormState(
-            mean=jnp.zeros(4), var=jnp.ones(4), count=jnp.array(0.0)
+            mean=jnp.zeros(4, jnp.float32),
+            var=jnp.ones(4, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         for _ in range(200):
             _, plain = ema_normalize(plain, jnp.asarray(v_pre, jnp.float32), 0.999, 1e-8)
@@ -4083,10 +4107,22 @@ class TestShiftNorm:
                 mean=new_mean, var=new_var, count=new_count
             ), new_fast, shifted
 
-        ref = EMANormState(mean=jnp.zeros(d), var=jnp.ones(d), count=jnp.zeros(d))
-        r0 = EMANormState(mean=jnp.zeros(d), var=jnp.ones(d), count=jnp.zeros(d))
-        omit = EMANormState(mean=jnp.zeros(d), var=jnp.ones(d), count=jnp.zeros(d))
-        f_ref = f_r0 = f_omit = jnp.zeros(d)
+        ref = EMANormState(
+            mean=jnp.zeros(d, jnp.float32),
+            var=jnp.ones(d, jnp.float32),
+            count=jnp.zeros(d, jnp.float32),
+        )
+        r0 = EMANormState(
+            mean=jnp.zeros(d, jnp.float32),
+            var=jnp.ones(d, jnp.float32),
+            count=jnp.zeros(d, jnp.float32),
+        )
+        omit = EMANormState(
+            mean=jnp.zeros(d, jnp.float32),
+            var=jnp.ones(d, jnp.float32),
+            count=jnp.zeros(d, jnp.float32),
+        )
+        f_ref = f_r0 = f_omit = jnp.zeros(d, jnp.float32)
         any_trigger = False
         for t in range(120):
             x = jnp.asarray(xs[t])
@@ -4114,13 +4150,13 @@ class TestShiftNorm:
         """A diverged feature triggers only once its anneal count has matured
         past ``shift_refractory``; mature features are unaffected."""
         state = EMANormState(
-            mean=jnp.zeros(2),
-            var=jnp.full((2,), 1e-6),
-            count=jnp.array([5.0, 500.0]),
+            mean=jnp.zeros(2, jnp.float32),
+            var=jnp.full((2,), 1e-6, dtype=jnp.float32),
+            count=jnp.array([5.0, 500.0], dtype=jnp.float32),
         )
-        fast = jnp.full((2,), 3.0)  # both features far from the slow mean
+        fast = jnp.full((2,), 3.0, dtype=jnp.float32)  # both features far from the slow mean
         _, new_state, _, mask = shift_adaptive_normalize(
-            state, fast, jnp.full((2,), 3.0),
+            state, fast, jnp.full((2,), 3.0, dtype=jnp.float32),
             decay=0.99, fast_decay=0.9, epsilon=1e-8,
             shift_k=1.0, shift_delta=0.02, shift_refractory=100.0,
         )
@@ -4162,7 +4198,7 @@ class TestShiftNorm:
         assert isinstance(state.norm, EMANormState)
         assert state.norm.count.shape == (SMALL.input_dim,)
         assert state.fast_mean.shape == (SMALL.input_dim,)
-        x = jr.normal(jr.key(41), (SMALL.input_dim,))
+        x = jr.normal(jr.key(41), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(1, jnp.int32)
         p_a, s_a, _ = step_fn(params, state, x, y, jr.key(0))
         p_b, s_b, _ = step_fn(params, state, x, y, jr.key(987654))
@@ -4204,9 +4240,17 @@ class TestWarmNorm:
     def test_threshold_inf_reduces_to_ema_normalize_bitwise(self):
         d = 5
         xs = jr.uniform(jr.key(13), (40, d), jnp.float32, -1.0, 1.0)
-        plain = EMANormState(mean=jnp.zeros(d), var=jnp.ones(d), count=jnp.array(0.0))
-        warm = EMANormState(mean=jnp.zeros(d), var=jnp.ones(d), count=jnp.array(0.0))
-        fast = jnp.zeros(d)
+        plain = EMANormState(
+            mean=jnp.zeros(d, jnp.float32),
+            var=jnp.ones(d, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
+        )
+        warm = EMANormState(
+            mean=jnp.zeros(d, jnp.float32),
+            var=jnp.ones(d, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
+        )
+        fast = jnp.zeros(d, jnp.float32)
         kw = dict(self.KW, warm_threshold=float("inf"))
         for t in range(40):
             n_plain, plain = ema_normalize(plain, xs[t], 0.999, 1e-8)
@@ -4221,8 +4265,12 @@ class TestWarmNorm:
         d = 6
         v_a = jnp.asarray(np.linspace(-1.0, 1.0, d), jnp.float32)
         v_b = v_a + 3.0
-        state = EMANormState(mean=jnp.zeros(d), var=jnp.ones(d), count=jnp.array(0.0))
-        fast = jnp.zeros(d)
+        state = EMANormState(
+            mean=jnp.zeros(d, jnp.float32),
+            var=jnp.ones(d, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
+        )
+        fast = jnp.zeros(d, jnp.float32)
         for _ in range(300):
             _, state, fast, trig = warm_restart_normalize(state, fast, v_a, **self.KW)
             assert not bool(trig), "steady within-task stream must never trigger"
@@ -4246,7 +4294,7 @@ class TestWarmNorm:
         assert isinstance(state, UPGDAdaptiveNormState)
         assert state.norm.count.shape == ()
         assert state.fast_mean.shape == (SMALL.input_dim,)
-        x = jr.normal(jr.key(42), (SMALL.input_dim,))
+        x = jr.normal(jr.key(42), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(3, jnp.int32)
         p_a, s_a, _ = step_fn(params, state, x, y, jr.key(0))
         p_b, s_b, _ = step_fn(params, state, x, y, jr.key(5))
@@ -4283,8 +4331,9 @@ class TestGatePlus:
         new_params, new_state, _ = step_fn(params, state, x, y, jr.key(0))
 
         norm0 = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim), var=jnp.ones(SMALL.input_dim),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         x_n, _ = ema_normalize(norm0, x, hp["norm_decay"], hp["norm_epsilon"])
         (_, _), grads = jax.value_and_grad(cross_entropy_loss, has_aux=True)(
@@ -4388,7 +4437,7 @@ class TestRFFRLS:
             np.asarray(state.p), np.eye(m, dtype=np.float32)
         )
         assert not np.any(np.asarray(state.wout))
-        x = jr.normal(jr.key(3), (SMALL.input_dim,))
+        x = jr.normal(jr.key(3), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(2, jnp.int32)
         _, new_state, _ = step_fn(params, state, x, y, jr.key(0))
         np.testing.assert_array_equal(
@@ -4405,7 +4454,7 @@ class TestRFFRLS:
         init_fn, step_fn = spec.factory(spec.hyperparameters)
         params = init_mlp_params(jr.key(11), SMALL)
         state = init_fn(params)
-        x = jr.normal(jr.key(42), (SMALL.input_dim,))
+        x = jr.normal(jr.key(42), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(1, jnp.int32)
         new_params, new_state, _ = step_fn(params, state, x, y, jr.key(0))
         for name in params:
@@ -4595,16 +4644,16 @@ class TestOptimizerFloorHybrids:
             "v": {n: jnp.zeros_like(v) for n, v in params.items()},
             "count": {n: jnp.zeros_like(v) for n, v in params.items()},
             "norm": EMANormState(
-                mean=jnp.zeros(SMALL.input_dim),
-                var=jnp.ones(SMALL.input_dim),
-                count=jnp.zeros(SMALL.input_dim),
+                mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+                var=jnp.ones(SMALL.input_dim, jnp.float32),
+                count=jnp.zeros(SMALL.input_dim, jnp.float32),
             ),
-            "fast": jnp.zeros(SMALL.input_dim),
+            "fast": jnp.zeros(SMALL.input_dim, jnp.float32),
         }
         param_decay = 1.0 - hp["step_size"] * hp["weight_decay"]
         key = jr.key(31)
         for i in range(4):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) * 1.5 + 0.25
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) * 1.5 + 0.25
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(900 + i))
             clock = jnp.array(i + 1, jnp.int32)
@@ -4688,15 +4737,15 @@ class TestOptimizerFloorHybrids:
         ref_utility = {n: jnp.zeros_like(v) for n, v in params.items()}
         ref_v = {n: jnp.zeros_like(v) for n, v in params.items()}
         norm_state = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim),
-            var=jnp.ones(SMALL.input_dim),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         rho = hp["rms_rho"]
         param_decay = 1.0 - hp["step_size"] * hp["weight_decay"]
         key = jr.key(37)
         for i in range(4):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) * 2.0 - 0.5
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) * 2.0 - 0.5
             y = jnp.array((i + 1) % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(300 + i))
             x_norm, norm_state = ema_normalize(
@@ -4742,15 +4791,15 @@ class TestOptimizerFloorHybrids:
             for n, v in params.items()
         }
         norm_state = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim),
-            var=jnp.ones(SMALL.input_dim),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         rho = hp["apollo_decay"]
         param_decay = 1.0 - hp["step_size"] * hp["weight_decay"]
         key = jr.key(41)
         for i in range(3):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,))
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32)
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(500 + i))
             x_norm, norm_state = ema_normalize(
@@ -4794,7 +4843,7 @@ class TestOptimizerFloorHybrids:
         init_r, step_r = _make_norm_rmsprop_gate_learner(base)
         init_a, step_a = _make_norm_apollo_gate_learner(apollo_hp)
         params = init_mlp_params(jr.key(23), SMALL)
-        x = jr.normal(jr.key(70), (SMALL.input_dim,))
+        x = jr.normal(jr.key(70), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(1, jnp.int32)
         p_r, _, _ = step_r(params, init_r(params), x, y, jr.key(0))
         p_a, _, _ = step_a(params, init_a(params), x, y, jr.key(0))
@@ -4818,7 +4867,7 @@ class TestOptimizerFloorHybrids:
         p_ours = p_ref = params
         key = jr.key(43)
         for i in range(5):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) + 0.1
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) + 0.1
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             p_ours, s_ours, _ = step_fn(p_ours, s_ours, x, y, jr.key(600 + i))
             p_ref, s_ref, _ = step_ref(p_ref, s_ref, x, y, jr.key(600 + i))
@@ -4831,7 +4880,7 @@ class TestOptimizerFloorHybrids:
         """No perturbation anywhere in the wave: different RNG keys produce
         bit-identical steps."""
         params = init_mlp_params(jr.key(3), SMALL)
-        x = jr.normal(jr.key(90), (SMALL.input_dim,))
+        x = jr.normal(jr.key(90), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(2, jnp.int32)
         for name in self.NEW_ARMS:
             spec = screening_spec(name)
@@ -4888,7 +4937,7 @@ class TestGatedL2Init:
         p_ours = p_ref = params
         key = jr.key(43)
         for i in range(5):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) + 0.1
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) + 0.1
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             p_ours, s_ours, _ = step_fn(p_ours, s_ours, x, y, jr.key(600 + i))
             p_ref, s_ref, _ = step_ref(p_ref, s_ref, x, y, jr.key(600 + i))
@@ -4910,13 +4959,13 @@ class TestGatedL2Init:
         ref_params = params
         ref_utility = {n: jnp.zeros_like(v) for n, v in params.items()}
         norm_state = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim),
-            var=jnp.ones(SMALL.input_dim),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         key = jr.key(15)
         for i in range(4):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) * 2.0 + 0.5
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) * 2.0 + 0.5
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(500 + i))
             x_norm, norm_state = ema_normalize(
@@ -4980,7 +5029,7 @@ class TestGatedL2Init:
         identical result via the shared per-step noise draw's sigma=0
         short-circuit."""
         params = init_mlp_params(jr.key(3), SMALL)
-        x = jr.normal(jr.key(90), (SMALL.input_dim,))
+        x = jr.normal(jr.key(90), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(2, jnp.int32)
         spec = screening_spec("sigma0_ndecay099_gated_l2init")
         init_fn, step_fn = spec.factory(spec.hyperparameters)
@@ -5016,7 +5065,7 @@ class TestShiftnormGatedL2Init:
         p_ours = p_ref = params
         key = jr.key(43)
         for i in range(5):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) + 0.1
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) + 0.1
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             p_ours, s_ours, _ = step_fn(p_ours, s_ours, x, y, jr.key(600 + i))
             p_ref, s_ref, _ = step_ref(p_ref, s_ref, x, y, jr.key(600 + i))
@@ -5038,14 +5087,14 @@ class TestShiftnormGatedL2Init:
         ref_params = params
         ref_utility = {n: jnp.zeros_like(v) for n, v in params.items()}
         norm_state = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim),
-            var=jnp.ones(SMALL.input_dim),
-            count=jnp.zeros(SMALL.input_dim),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.zeros(SMALL.input_dim, jnp.float32),
         )
-        fast_mean = jnp.zeros(SMALL.input_dim)
+        fast_mean = jnp.zeros(SMALL.input_dim, jnp.float32)
         key = jr.key(15)
         for i in range(4):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) * 2.0 + 0.5
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) * 2.0 + 0.5
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(500 + i))
             x_norm, norm_state, fast_mean, _ = shift_adaptive_normalize(
@@ -5113,7 +5162,7 @@ class TestShiftnormGatedL2Init:
         from ``_sigma0_ext_hp``): different RNG keys must still reach an
         identical result."""
         params = init_mlp_params(jr.key(3), SMALL)
-        x = jr.normal(jr.key(90), (SMALL.input_dim,))
+        x = jr.normal(jr.key(90), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(2, jnp.int32)
         spec = screening_spec("sigma0_shiftnorm_d099_gated_l2init")
         init_fn, step_fn = spec.factory(spec.hyperparameters)
@@ -5222,7 +5271,7 @@ class TestComparisonArms:
         params = init_mlp_params(jr.key(4), SMALL)
         big = {n: v + 100.0 for n, v in params.items()}  # far outside every bound
         state = init_fn(big)
-        x = jr.normal(jr.key(41), (SMALL.input_dim,))
+        x = jr.normal(jr.key(41), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(1, jnp.int32)
         new_params, _, _ = step_fn(big, state, x, y, jr.key(0))
         fan_in = {"1": SMALL.input_dim, "2": SMALL.hidden1, "3": SMALL.hidden2}
@@ -5267,7 +5316,7 @@ class TestComparisonArms:
         state = init_fn(params)
         key = jr.key(77)
         for i in range(25):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) * 2.0
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) * 2.0
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(300 + i))
             for n in ("w3", "b3"):
@@ -5368,13 +5417,13 @@ class TestComparisonArms:
         state = init_fn(params)
         ref_params = params
         norm_state = EMANormState(
-            mean=jnp.zeros(SMALL.input_dim),
-            var=jnp.ones(SMALL.input_dim),
-            count=jnp.array(0.0),
+            mean=jnp.zeros(SMALL.input_dim, jnp.float32),
+            var=jnp.ones(SMALL.input_dim, jnp.float32),
+            count=jnp.array(0.0, jnp.float32),
         )
         key = jr.key(15)
         for i in range(4):
-            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,)) * 2.0 + 0.5
+            x = jr.normal(jr.fold_in(key, i), (SMALL.input_dim,), jnp.float32) * 2.0 + 0.5
             y = jnp.array(i % SMALL.n_classes, jnp.int32)
             params, state, _ = step_fn(params, state, x, y, jr.key(500 + i))
             x_norm, norm_state = ema_normalize(
@@ -5398,7 +5447,7 @@ class TestComparisonArms:
         """wclip/fade/l2init consume no randomness; snr consumes the key only
         for redraw material, which cannot reach params when nothing resets."""
         params = init_mlp_params(jr.key(3), SMALL)
-        x = jr.normal(jr.key(91), (SMALL.input_dim,))
+        x = jr.normal(jr.key(91), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(2, jnp.int32)
         for name in ("sgd_ema_norm_d099", "wclip_ema_norm", "fade_head_ema_norm",
                      "l2init_ema_norm"):
@@ -5955,7 +6004,7 @@ class TestDiscoveredRuleFactoryWave2:
         n_classes = config.n_classes
         x_mean_gap = 100.0
         obs_value = 5.0e3
-        nb_var = jnp.full((n_classes, n_features), _DISCOVERED_NB_VAR_FLOOR)
+        nb_var = jnp.full((n_classes, n_features), _DISCOVERED_NB_VAR_FLOOR, dtype=jnp.float32)
         nb_mean = jnp.asarray(
             np.tile(
                 np.arange(n_classes, dtype=np.float64) * x_mean_gap,
@@ -6643,7 +6692,7 @@ class TestRLSHead:
             np.asarray(state.p), np.eye(m, dtype=np.float32) / ridge
         )
         assert not np.any(np.asarray(state.wout))
-        x = jr.normal(jr.key(30), (SMALL.input_dim,))
+        x = jr.normal(jr.key(30), (SMALL.input_dim,), jnp.float32)
         _, new_state, _ = step_fn(params, state, x, jnp.array(1, jnp.int32), jr.key(0))
         np.testing.assert_array_equal(
             np.asarray(new_state.p), np.asarray(new_state.p).T
@@ -6728,7 +6777,7 @@ class TestRLSHead:
         blown = _dc.replace(
             state, p=jnp.eye(m, dtype=jnp.float32) * 1e6
         )
-        x = jr.normal(jr.key(41), (SMALL.input_dim,))
+        x = jr.normal(jr.key(41), (SMALL.input_dim,), jnp.float32)
         y = jnp.array(1, jnp.int32)
         _, capped_state, metrics = step_fn(params, blown, x, y, jr.key(0))
         trace = float(jnp.trace(capped_state.p))
@@ -7741,12 +7790,12 @@ class TestRLSHeadIdentMap:
         """
         key = jr.key(4321)
         kx, ky = jr.split(key)
-        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim)
+        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim, dtype=jnp.float32)
         x = np.asarray(
             jr.uniform(kx, (64, SMALL.input_dim), jnp.float32, -0.3, 0.3)
             + offsets[None, :]
         )
-        y = np.asarray(jr.randint(ky, (64,), 0, SMALL.n_classes))
+        y = np.asarray(jr.randint(ky, (64,), 0, SMALL.n_classes, jnp.int32))
         incumbent = run_screening_config(
             x, y, screening_spec("rls_head_resid_l1_preset005"),
             seed=7, config=SMALL,
@@ -8327,12 +8376,12 @@ class TestRLSHeadIdentMapStepAnneal:
     def _offset_data():
         key = jr.key(4321)
         kx, ky = jr.split(key)
-        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim)
+        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim, dtype=jnp.float32)
         x = np.asarray(
             jr.uniform(kx, (64, SMALL.input_dim), jnp.float32, -0.3, 0.3)
             + offsets[None, :]
         )
-        y = np.asarray(jr.randint(ky, (64,), 0, SMALL.n_classes))
+        y = np.asarray(jr.randint(ky, (64,), 0, SMALL.n_classes, jnp.int32))
         return x, y
 
     @classmethod
@@ -8606,12 +8655,12 @@ class TestRLSHeadIdentMapShrinkPerturb:
     def _offset_data():
         key = jr.key(4321)
         kx, ky = jr.split(key)
-        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim)
+        offsets = jnp.linspace(-2.0, 2.0, SMALL.input_dim, dtype=jnp.float32)
         x = np.asarray(
             jr.uniform(kx, (64, SMALL.input_dim), jnp.float32, -0.3, 0.3)
             + offsets[None, :]
         )
-        y = np.asarray(jr.randint(ky, (64,), 0, SMALL.n_classes))
+        y = np.asarray(jr.randint(ky, (64,), 0, SMALL.n_classes, jnp.int32))
         return x, y
 
     @classmethod
@@ -9489,7 +9538,9 @@ class TestRLSHeadIdentMapAnnealClockArithmetic:
             decay_clock=clock if decay_clock is None else jnp.array(decay_clock, jnp.int32),
             since_shift=clock if since_shift is None else jnp.array(since_shift, jnp.int32),
         )
-        _, new, _ = step_fn(params, state, jnp.zeros((d,), jnp.float32), jnp.array(0), jr.key(1))
+        _, new, _ = step_fn(
+            params, state, jnp.zeros((d,), jnp.float32), jnp.array(0, jnp.int32), jr.key(1)
+        )
         return new, seen
 
     @staticmethod
