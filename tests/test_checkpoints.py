@@ -319,6 +319,29 @@ class TestMetadata:
             save_checkpoint(state, path, metadata={"metrics": {"loss": float("inf")}})
         assert not path.exists()
 
+    def test_rejects_nested_non_string_metadata_keys_without_writing(self, tmp_path):
+        """JSON coercion would collapse distinct nested keys onto one name.
+
+        ``1`` and ``"1"`` both serialize as the JSON object key ``"1"``
+        (likewise ``True``/``"true"`` and ``None``/``"null"``), so
+        accepting them silently drops entries on reload even though
+        top-level metadata keys must already be exact strings.
+        """
+        learner = LinearLearner()
+        state = learner.init(feature_dim=5)
+        cases = (
+            {"config": {1: "int", "1": "str"}},
+            {"config": {True: "bool", "true": "str"}},
+            {"config": {None: "null", "null": "str"}},
+            {"history": [{"epoch": 1}, {2: "int"}]},
+            {"history": ({3: "int"},)},
+        )
+        for index, metadata in enumerate(cases):
+            path = tmp_path / f"nested_keys_{index}"
+            with pytest.raises(ValueError, match="exact strings"):
+                save_checkpoint(state, path, metadata=metadata)
+            assert not path.exists()
+
     def test_keeps_legal_bool_and_finite_metadata(self, tmp_path):
         learner = LinearLearner()
         state = learner.init(feature_dim=5)
