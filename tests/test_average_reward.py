@@ -1983,3 +1983,12 @@ def test_differential_sarsa_epsilon_decay_keeps_float32_state_under_x64() -> Non
     # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
     np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
     np.testing.assert_array_equal(actual.step_count, expected.step_count)
+
+
+def test_differential_sarsa_agent_rejects_wrong_type_config() -> None:
+    """A wrong-type config must fail at construction, not later in to_config."""
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(TypeError, match="config must be a DifferentialSARSAConfig"):
+            DifferentialSARSAAgent(bad)  # type: ignore[arg-type]
+    config = DifferentialSARSAConfig(n_actions=2)
+    assert DifferentialSARSAAgent(config).config is config
