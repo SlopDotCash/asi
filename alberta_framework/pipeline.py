@@ -1052,8 +1052,13 @@ def observation_channel_cumulant_fn(
     def cumulant_fn(
         observation: Array, _reward: Array, _terminated: Array
     ) -> Array:
-        obs_1d = jnp.atleast_1d(observation)
-        return obs_1d[indices].astype(jnp.float32)
+        obs = jnp.asarray(observation)
+        if obs.shape != (observation_dim,):
+            raise ValueError(
+                f"observation must have shape ({observation_dim},), "
+                f"got {obs.shape}"
+            )
+        return obs[indices].astype(jnp.float32)
 
     return cumulant_fn
 
