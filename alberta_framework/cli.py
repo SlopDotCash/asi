@@ -30,16 +30,43 @@ def _print_json(payload: dict[str, object]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False))
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``alberta-step1-smoke``."""
     parser = argparse.ArgumentParser(description="Run a Step 1 kernel smoke test.")
-    parser.add_argument("--steps", type=int, default=256)
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--steps", type=int, default=256, action=_SingleValueAction)
+    parser.add_argument("--seed", type=int, default=0, action=_SingleValueAction)
     parser.add_argument(
         "--final-window",
         type=int,
         default=None,
         help="final averaging window (default: min(64, steps))",
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--optimizer",
@@ -54,11 +81,13 @@ def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
             "nadaline",
         ),
         default="autostep",
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--normalizer",
         choices=("none", "ema", "welford", "streaming_batch"),
         default="ema",
+        action=_SingleValueAction,
     )
     args = parser.parse_args(argv)
     result = run_step1_smoke(
@@ -80,21 +109,23 @@ def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
 def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``alberta-step2-smoke``."""
     parser = argparse.ArgumentParser(description="Run a Step 2 UPGD kernel smoke test.")
-    parser.add_argument("--steps", type=int, default=128)
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--steps", type=int, default=128, action=_SingleValueAction)
+    parser.add_argument("--seed", type=int, default=0, action=_SingleValueAction)
     parser.add_argument(
         "--final-window",
         type=int,
         default=None,
         help="final averaging window (default: min(32, steps))",
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--stream",
         choices=("polynomial", "frequency", "compositional"),
         default="polynomial",
+        action=_SingleValueAction,
     )
-    parser.add_argument("--n-heads", type=int, default=3)
-    parser.add_argument("--feature-dim", type=int, default=8)
+    parser.add_argument("--n-heads", type=int, default=3, action=_SingleValueAction)
+    parser.add_argument("--feature-dim", type=int, default=8, action=_SingleValueAction)
     args = parser.parse_args(argv)
     result = run_step2_smoke(
         Step2KernelConfig(
