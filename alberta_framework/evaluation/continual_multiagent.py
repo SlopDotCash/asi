@@ -1001,8 +1001,13 @@ def paired_bootstrap_mean_interval(
         raise ValueError("paired_differences must be a non-empty vector")
     if not np.all(np.isfinite(values)):
         raise ValueError("paired_differences must contain only finite values")
-    if not 0.0 < confidence_level < 1.0:
-        raise ValueError("confidence_level must lie in (0, 1)")
+    confidence_level = validated_float32_scalar(
+        "confidence_level",
+        confidence_level,
+        positive=True,
+        upper=1.0,
+        upper_inclusive=False,
+    )
     resamples = _require_int32(
         "resamples",
         resamples,
