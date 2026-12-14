@@ -421,6 +421,8 @@ class SecurityRolloutStep:
 
         if type(self.state) is not tuple or type(self.next_state) is not tuple:
             raise ValueError("state and next_state must be exact tuples")
+        if not self.state or len(self.state) != len(self.next_state):
+            raise ValueError("state and next_state must be non-empty and equally sized")
         state = tuple(
             _require_finite_real(f"state[{index}]", value)
             for index, value in enumerate(self.state)
