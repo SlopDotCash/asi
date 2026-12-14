@@ -43,8 +43,18 @@ def nonnegative_finite_real(name: str, value: object) -> float:
 def validate_interval_bounds(
     *, lower: float, upper: float, confidence_level: float
 ) -> None:
-    """Validate ordering and the open-unit confidence domain."""
+    """Validate ordering and the open-unit confidence domain.
 
+    The bounds and level pass through :func:`finite_real` first:
+    a NaN bound makes the ordering comparison vacuously false
+    and an infinite bound pair has no interval ordering to
+    validate, so non-finite or facade-typed spellings refuse
+    here instead of silently passing as an ordered interval.
+    """
+
+    lower = finite_real("lower", lower)
+    upper = finite_real("upper", upper)
+    confidence_level = finite_real("confidence_level", confidence_level)
     if lower > upper:
         raise ValueError("lower must not exceed upper")
     if not 0.0 < confidence_level < 1.0:
