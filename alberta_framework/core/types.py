@@ -600,8 +600,10 @@ def finite_float32_log(value: float) -> Array:
 
     ``jnp.log`` on a float32 subnormal flushes the input to zero and returns
     ``-inf`` even though the true log (about -87 to -103) fits in float32.
-    A positive host value can also narrow to float32 zero or infinity
-    (for example ``1e-50`` or ``1e300``) while its true log still fits.
+    A positive host value can also narrow to float32 zero (for example
+    ``1e-50``) while its true log still fits; narrowing to infinity is
+    likewise computed from the host value, which is ``inf`` exactly when
+    the true log itself exceeds the float32 range.
     Ordinary values take the direct ``jnp.log`` path bit for bit; only a
     non-finite direct result with a finite true log is replaced.
     """
