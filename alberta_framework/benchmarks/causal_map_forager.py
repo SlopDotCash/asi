@@ -471,8 +471,15 @@ class CausalMapForagerConfig:
             or not math.isfinite(self.exploration_probability)
             or not 0.0 <= self.exploration_probability <= 1.0
             or not _finite_float32(self.exploration_probability)
+            or (
+                self.exploration_probability < 1.0
+                and float(np.float32(self.exploration_probability)) == 1.0
+            )
         ):
-            raise ValueError("exploration_probability must lie in [0, 1]")
+            raise ValueError(
+                "exploration_probability must lie in [0, 1]; "
+                "below one must not narrow to float32 one"
+            )
         object.__setattr__(
             self,
             "exploration_probability",
