@@ -46,7 +46,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.horde import HordeLearner, HordeUpdateResult
 from alberta_framework.core.initializers import sparse_init
 from alberta_framework.core.learners import (
@@ -140,6 +143,25 @@ def _validated_actor_float(name: str, value: object, **bounds: Any) -> float:
     if type(value) not in (_ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
         raise ValueError(f"{name} must be a finite real scalar")
     return validated_float32_scalar(name, value, **bounds)
+
+
+def _validated_actor_sparsity(value: object) -> float:
+    """Validate actor sparsity against its stricter ``sparse_init`` sink.
+
+    ``sparse_init`` rejects every positive value up to and including the
+    smallest float32 subnormal (``2**-149``). Accepting such a value here
+    would serialize a configuration whose actor initialization then crashes
+    inside ``sparse_init``. Exact zero (dense init) and ``2**-148`` remain
+    supported.
+    """
+    if type(value) not in (_ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
+        raise ValueError("actor_sparsity must be a finite real scalar")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "actor_sparsity", value, lower=0.0, upper=1.0
+    )
+    if numerator != 0 and numerator * (1 << 149) <= denominator:
+        raise ValueError("actor_sparsity must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _validated_actor_temperature(value: object) -> float:
@@ -1747,9 +1769,7 @@ class NonlinearHordeActorCriticConfig:
             "actor_lamda", self.actor_lamda, lower=0.0, upper=1.0
         )
         temperature = _validated_actor_temperature(self.temperature)
-        actor_sparsity = _validated_actor_float(
-            "actor_sparsity", self.actor_sparsity, lower=0.0, upper=1.0
-        )
+        actor_sparsity = _validated_actor_sparsity(self.actor_sparsity)
         leaky_relu_slope = _validated_actor_float(
             "leaky_relu_slope", self.leaky_relu_slope, lower=0.0
         )
@@ -2593,9 +2613,7 @@ class NonlinearQHordeActorCriticConfig:
             "actor_lamda", self.actor_lamda, lower=0.0, upper=1.0
         )
         temperature = _validated_actor_temperature(self.temperature)
-        actor_sparsity = _validated_actor_float(
-            "actor_sparsity", self.actor_sparsity, lower=0.0, upper=1.0
-        )
+        actor_sparsity = _validated_actor_sparsity(self.actor_sparsity)
         leaky_relu_slope = _validated_actor_float(
             "leaky_relu_slope", self.leaky_relu_slope, lower=0.0
         )
