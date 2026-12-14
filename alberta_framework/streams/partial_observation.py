@@ -31,7 +31,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, PRNGKeyArray
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.types import TimeStep
 from alberta_framework.streams.base import ScanStream
 
@@ -76,8 +79,19 @@ def _trusted_boolean_mask(name: str, value: object, feature_dim: int) -> Array:
 
 
 def _require_unit_interval_probability(name: str, value: object) -> float:
-    """Return a canonical probability valid at the float32 execution sink."""
-    return validated_float32_scalar(name, value, lower=0.0, upper=1.0)
+    """Return a canonical probability valid at the float32 execution sink.
+
+    A value strictly below one within half a float32 ulp of it would narrow
+    to exactly 1.0 at the ``jr.uniform(...) < mask_prob`` sink (a sub-one
+    keep probability becomes keep-always), so refuse it; exact 1.0 and the
+    largest float32 below one stay legal.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
+    return stored
 
 
 def _require_mode(mode: object) -> MaskMode:

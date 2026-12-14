@@ -374,3 +374,13 @@ class TestStepContracts:
         state = wrapper.init(jr.key(0))
         with pytest.raises(ValueError, match="observation"):
             wrapper.step(state, jnp.array(0, dtype=jnp.int32))
+
+
+def test_mask_prob_below_one_narrow_to_float32_one_rejected() -> None:
+    inner = RandomWalkStream(feature_dim=4, drift_rate=0.0)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        PartialObservationWrapper(
+            inner, mode=MaskMode.RANDOM, mask_prob=1.0 - 2**-30
+        )
+    for legal in (1.0, 1.0 - 2**-24):
+        PartialObservationWrapper(inner, mode=MaskMode.RANDOM, mask_prob=legal)
