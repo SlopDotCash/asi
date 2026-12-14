@@ -1243,6 +1243,7 @@ class UPGDMemoryLearner:
             observation_valid
             & target_valid
             & any_active_head
+            & upgd_result.update_applied
             & memory_result.update_applied
             & self._state_is_valid(checked_state)
             & floating_tree_is_finite(candidate_state)
