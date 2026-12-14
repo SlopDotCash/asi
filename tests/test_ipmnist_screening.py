@@ -6240,6 +6240,18 @@ class TestRLSHead:
         with pytest.raises(ValueError, match="residual"):
             self._factory(gate_scale=0.0)
 
+    def test_unit_knobs_reject_narrow_to_float32_one(self):
+        narrow = 1.0 - 2**-30
+        with pytest.raises(ValueError, match="resid_whiten.*narrow to float32 one"):
+            self._factory(head_resid=1.0, resid_whiten=narrow)
+        with pytest.raises(ValueError, match="body_as_meta.*narrow to float32 one"):
+            self._factory(head_resid=1.0, body_as_meta=narrow)
+        largest_below = 1.0 - 2**-24
+        self._factory(head_resid=1.0, resid_whiten=largest_below)
+        self._factory(head_resid=1.0, resid_whiten=1.0)
+        self._factory(head_resid=1.0, body_as_meta=largest_below)
+        self._factory(head_resid=1.0, body_as_meta=1.0)
+
     def test_resid_newton_without_whiten_is_rejected(self):
         """``resid_newton=1`` is read only inside the ``resid_whiten > 0``
         branch, so without whitening it is a dead knob: a 12-step run with
