@@ -555,6 +555,8 @@ class AssociativeMemoryLearner:
     """
 
     def __init__(self, config: AssociativeMemoryConfig):
+        if not isinstance(config, AssociativeMemoryConfig):
+            raise TypeError("config must be an AssociativeMemoryConfig")
         _validate_config(config)
         self._config = config
         self._pair_left, self._pair_right = self._build_pair_indices(
