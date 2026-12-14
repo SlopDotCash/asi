@@ -496,8 +496,17 @@ class Normalizer[
         normalized = (observation - state.mean) / (std + self._epsilon)
         # Inf observation minus an inf mean is inf-inf = NaN. Zero only
         # those coordinates. Finite-input overflow must stay visible.
+        # The same fail-closed rule applies to the persisted moments: a
+        # non-finite mean/variance or a negative variance (sqrt -> NaN) is
+        # impossible state, and the diagnostics path already refuses it
+        # with zeros, so normalize_only must not leak NaN/inf for it either.
+        usable_moments = (
+            jnp.isfinite(state.mean)
+            & jnp.isfinite(state.var)
+            & (state.var >= jnp.asarray(0.0, dtype=jnp.float32))
+        )
         return jnp.where(
-            jnp.isfinite(observation),
+            jnp.isfinite(observation) & usable_moments,
             normalized,
             jnp.zeros_like(normalized),
         )
