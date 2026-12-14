@@ -297,3 +297,19 @@ def test_generator_mix_zero_mass_stays_impossible_during_sampling(
     )
 
     assert np.array_equal(recorded_logits[0], np.asarray([-np.inf, -np.inf, 0.0]))
+
+
+@pytest.mark.parametrize("field", ["promotion_blend", "future_utility_mix"])
+def test_interaction_rejects_unit_scalar_that_narrows_to_float32_one(
+    field: str,
+) -> None:
+    """A unit scalar below one must not execute as exact one in float32."""
+    with pytest.raises(ValueError, match="must remain below one"):
+        _construct(**{field: 1.0 - 2.0**-30})
+
+    exact_one = _construct(**{field: 1.0})
+    assert getattr(exact_one, f"_{field}") == 1.0
+
+    largest_below_one = 1.0 - 2.0**-24
+    below = _construct(**{field: largest_below_one})
+    assert getattr(below, f"_{field}") == largest_below_one

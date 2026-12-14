@@ -35,7 +35,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int, PRNGKeyArray, UInt
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
     load_checkpoint_metadata,
@@ -94,6 +97,21 @@ _ACTUAL_INT_TYPES = frozenset(
         np.ulonglong,
     }
 )
+
+
+def _validated_unit_float32_scalar(name: str, value: object) -> float:
+    """Validate a ``[0, 1]`` float32 sink without collapsing below-one to one.
+
+    A value strictly below one within half a float32 ulp of it narrows to
+    exactly ``1.0``, silently turning a partial blend/mix into a full one;
+    reject it instead. Exact ``1.0`` stays legal.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator < denominator and (denominator - numerator) * (1 << 25) <= denominator:
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
+    return stored
 
 
 def _require_int32(
@@ -739,8 +757,8 @@ class FixedBudgetInteractionLearner:
         promotion_margin = validated_float32_scalar(
             "promotion_margin", promotion_margin, positive=True
         )
-        promotion_blend = validated_float32_scalar(
-            "promotion_blend", promotion_blend, lower=0.0, upper=1.0
+        promotion_blend = _validated_unit_float32_scalar(
+            "promotion_blend", promotion_blend
         )
         task_activity_decay = validated_float32_scalar(
             "task_activity_decay",
@@ -749,8 +767,8 @@ class FixedBudgetInteractionLearner:
             upper=1.0,
             upper_inclusive=False,
         )
-        future_utility_mix = validated_float32_scalar(
-            "future_utility_mix", future_utility_mix, lower=0.0, upper=1.0
+        future_utility_mix = _validated_unit_float32_scalar(
+            "future_utility_mix", future_utility_mix
         )
         if utility_retention_decay is not None:
             utility_retention_decay = validated_float32_scalar(
