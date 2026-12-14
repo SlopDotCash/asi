@@ -643,7 +643,7 @@ def validate_coom_smoke_payload(payload: object) -> COOMSmokeResult:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--sequence", choices=("CD8", "CO8"), default="CO8")
     parser.add_argument("--steps-per-task", type=int, default=4)
     parser.add_argument("--catalog-only", action="store_true")
