@@ -14,6 +14,7 @@ from alberta_framework.utils.metrics import (
     StabilityGap,
     compare_learners,
     compute_backward_transfer,
+    compute_cumulative_error,
     compute_forward_transfer,
     compute_per_task_forgetting,
     compute_prequential_performance,
@@ -99,6 +100,16 @@ def test_compare_learners_rejects_unrepresentable_cumulative_value() -> None:
             {"learner": [{"signal": 1e308}, {"signal": 1e308}]},
             metric="signal",
         )
+
+
+@pytest.mark.parametrize("bad_value", [np.inf, -np.inf, np.nan])
+def test_cumulative_error_rejects_non_finite_elements(bad_value: float) -> None:
+    with pytest.raises(ValueError, match="cumulative error must remain finite"):
+        metrics_module._exact_cumulative_sums(np.array([0.5, bad_value], dtype=np.float64))
+
+    history = [{"squared_error": 0.5}, {"squared_error": float(bad_value)}]
+    with pytest.raises(ValueError, match="must be a finite real number"):
+        compute_cumulative_error(history)
 
 
 def test_accuracy_matrix_forgetting_and_backward_transfer() -> None:
