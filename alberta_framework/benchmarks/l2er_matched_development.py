@@ -220,7 +220,7 @@ def _finite_float(value: object, *, context: str, nonnegative: bool = False) -> 
         raise ValueError(f"{context} must be an exact finite float")
     if nonnegative and value < 0.0:
         raise ValueError(f"{context} must be nonnegative")
-    return value
+    return 0.0 if value == 0.0 else value
 
 
 def _bounded_json(value: object, *, context: str) -> object:
@@ -285,7 +285,7 @@ def _bounded_json_visit(
     if type(value) is bool or value is None:
         return value
     if type(value) is float and math.isfinite(value):
-        return value
+        return 0.0 if value == 0.0 else value
     raise ValueError(f"{context} must contain only finite exact JSON values")
 
 
@@ -402,16 +402,23 @@ def _validated_plan(value: object) -> dict[str, object]:
     config = _object(plan["config"], frozenset(CONFIG.to_config()), context="plan.config")
     if any(type(item) is not int for item in config.values()):
         raise ValueError("plan.config must contain exact integers")
-    _finite_float(plan["null_delta"], context="plan.null_delta")
-    _finite_float(plan["confidence_level"], context="plan.confidence_level")
+    canonical_plan = dict(plan)
+    canonical_plan["invalid_execution_history"] = invalid_history
+    canonical_plan["retained_execution_history"] = retained_history
+    canonical_plan["null_delta"] = _finite_float(
+        plan["null_delta"], context="plan.null_delta"
+    )
+    canonical_plan["confidence_level"] = _finite_float(
+        plan["confidence_level"], context="plan.confidence_level"
+    )
     if type(plan["confidence_degrees_of_freedom"]) is not int:
         raise ValueError("plan.confidence_degrees_of_freedom must be an exact integer")
-    _finite_float(
+    canonical_plan["confidence_critical"] = _finite_float(
         plan["confidence_critical"], context="plan.confidence_critical", nonnegative=True
     )
-    if plan != frozen_plan():
+    if canonical_plan != frozen_plan():
         raise ValueError("report plan does not match the literal frozen plan")
-    return cast(dict[str, object], plan)
+    return cast(dict[str, object], canonical_plan)
 
 
 def _outcome(deltas: tuple[float, ...]) -> tuple[float, float, float, str]:
@@ -421,7 +428,12 @@ def _outcome(deltas: tuple[float, ...]) -> tuple[float, float, float, str]:
     lower = mean - _T95_DF2 * stderr
     upper = mean + _T95_DF2 * stderr
     outcome = "supported" if lower > 0.0 else "rejected" if upper <= 0.0 else "inconclusive"
-    return mean, lower, upper, outcome
+    return (
+        0.0 if mean == 0.0 else mean,
+        0.0 if lower == 0.0 else lower,
+        0.0 if upper == 0.0 else upper,
+        outcome,
+    )
 
 
 def build_report(
@@ -558,6 +570,8 @@ def validate_report(
     raw_records = report["records"]
     if type(raw_records) is not list or not 1 <= len(raw_records) <= _MAX_REPORT_RECORDS:
         raise ValueError("records must be one bounded exact list")
+    # Each record is replaced by its validated copy, whose hyperparameters,
+    # metrics, and timing already carry canonical zero from `_float`.
     records = [validate_l2er_development_result(item) for item in raw_records]
     if len(records) != len(ARMS) * len(SEEDS):
         raise ValueError("records must contain the complete frozen matrix")
@@ -631,21 +645,26 @@ def validate_report(
             ]
             for seed in SEEDS
         )
-        if tuple(deltas) != expected_deltas:
+        canonical_deltas = [0.0 if value == 0.0 else value for value in deltas]
+        if tuple(canonical_deltas) != expected_deltas:
             raise ValueError(f"paired_comparisons.{arm}.deltas do not match records")
         mean, lower, upper, outcome = _outcome(expected_deltas)
+        canonical_comparison: dict[str, object] = {"deltas": canonical_deltas}
         for name, expected_value in (
             ("mean_delta", mean),
             ("ci95_lower", lower),
             ("ci95_upper", upper),
         ):
-            if _finite_float(comparison[name], context=f"{arm}.{name}") != expected_value:
+            canonical_value = _finite_float(comparison[name], context=f"{arm}.{name}")
+            if canonical_value != expected_value:
                 raise ValueError(f"paired_comparisons.{arm}.{name} is inconsistent")
+            canonical_comparison[name] = canonical_value
         if type(comparison["outcome"]) is not str or comparison["outcome"] != outcome:
             raise ValueError(f"paired_comparisons.{arm}.outcome is inconsistent")
         if any(by_identity[(seed, arm)]["outcome"] != outcome for seed in SEEDS):
             raise ValueError(f"record outcomes for {arm} do not match the paired result")
-        normalized_paired[arm] = dict(comparison)
+        canonical_comparison["outcome"] = outcome
+        normalized_paired[arm] = canonical_comparison
     return {
         **dict(report),
         "plan": plan,
