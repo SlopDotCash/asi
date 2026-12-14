@@ -1341,3 +1341,12 @@ def test_run_stream_reports_per_task_accuracy() -> None:
     )
     assert per_task.shape == (2,)
     assert float(mean_accuracy) == pytest.approx(float(per_task.mean()), abs=1e-6)
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        rule_discovery.main(["search", "--n-rand", "1", "--out", "x.json"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --n-rand" in capsys.readouterr().err

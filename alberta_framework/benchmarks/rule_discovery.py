@@ -1586,9 +1586,9 @@ def run_search(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI: ``search`` runs the discovery loop and writes one result JSON."""
-    parser = argparse.ArgumentParser(description="update-rule discovery search")
+    parser = argparse.ArgumentParser(allow_abbrev=False, description="update-rule discovery search")
     sub = parser.add_subparsers(dest="command", required=True)
-    search_p = sub.add_parser("search", help="run random + evolutionary search")
+    search_p = sub.add_parser("search", allow_abbrev=False, help="run random + evolutionary search")
     search_p.add_argument("--out", type=Path, required=True)
     search_p.add_argument("--n-random", type=int, default=3072)
     search_p.add_argument("--population", type=int, default=256)
