@@ -174,6 +174,8 @@ def _probability(name: str, value: object, *, include_one: bool = True) -> float
     if scalar > 1.0 or (not include_one and scalar == 1.0):
         boundary = "[0, 1]" if include_one else "[0, 1)"
         raise ValueError(f"{name} must lie in {boundary}")
+    if scalar < 1.0 and float(np.float32(scalar)) == 1.0:
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     return scalar
 
 
