@@ -65,6 +65,7 @@ def _resolved_new_output(path: Path) -> Path:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Run or verify the frozen deterministic one-dimensional sparse-FTL "
             "known-reward open-loop decision-fidelity gate."
