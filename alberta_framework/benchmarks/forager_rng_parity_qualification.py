@@ -188,7 +188,7 @@ def materialize_collector_commands(
     if rebuilt != plan:
         raise ForagerRngParityQualificationError("probe source differs from the frozen plan")
     source = probe_source.as_posix()
-    if any(character in source for character in (",", "\n", "\r", "\x00")):
+    if any(character in source for character in (",", '"', "\n", "\r", "\x00")):
         raise ForagerRngParityQualificationError(
             "probe source path cannot be represented by the OCI bind contract"
         )
