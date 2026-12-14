@@ -591,12 +591,16 @@ def phase_window_records(
     """Reduce one per-step trace to the exact windows used by the v2 gate."""
 
     errors = np.asarray(squared_errors)
+    if errors.dtype.kind not in {"i", "u", "f"}:
+        raise ValueError("squared_errors must have a real numeric dtype")
     if config.segment_length < ASYMPTOTIC_WINDOW_STEPS:
         raise ValueError("segment_length must cover the frozen 1,500-step asymptotic window")
     if errors.shape != (config.num_steps,):
         raise ValueError(
             f"squared_errors must have shape {(config.num_steps,)}, got {errors.shape}"
         )
+    if bool(np.any(np.isfinite(errors) & (errors < 0))):
+        raise ValueError("squared_errors must be non-negative")
     records: list[PhaseWindowRecord] = []
     for phase_index, phase_name in enumerate(SEGMENT_NAMES):
         start = phase_index * config.segment_length
@@ -879,11 +883,37 @@ def frozen_configuration_payload() -> dict[str, object]:
 def validate_runtime_memory(
     memory_by_condition: Mapping[str, Mapping[str, int | bool]],
 ) -> bool:
-    """Return whether runtime accounting matches the frozen counted budget."""
+    """Return whether runtime accounting matches the frozen counted budget.
 
-    return {
-        condition: dict(memory_by_condition.get(condition, {})) for condition in CONDITION_NAMES
-    } == EXPECTED_MEMORY
+    The comparison is exact in type as well as value: plain dict
+    equality would let a float spelling (``24.0``), an int standing
+    in for a bool flag (``1`` for ``True``), or a bool standing in
+    for a zero count (``False`` for ``0``) pass as the frozen
+    accounting, and conditions outside the frozen set were ignored.
+    """
+
+    if not isinstance(memory_by_condition, Mapping):
+        return False
+    try:
+        normalized = _resource_accounting_map(
+            {
+                condition: dict(accounting) if isinstance(accounting, Mapping) else accounting
+                for condition, accounting in memory_by_condition.items()
+            }
+        )
+    except (TypeError, ValueError):
+        return False
+    if set(normalized) != set(EXPECTED_MEMORY):
+        return False
+    for condition, expected in EXPECTED_MEMORY.items():
+        actual = normalized[condition]
+        if set(actual) != set(expected):
+            return False
+        for name, expected_value in expected.items():
+            actual_value = actual[name]
+            if type(actual_value) is not type(expected_value) or actual_value != expected_value:
+                return False
+    return True
 
 
 __all__ = [
