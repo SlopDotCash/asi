@@ -207,12 +207,24 @@ def _relative(value: str) -> PurePosixPath:
     return path
 
 
+def _validate_seeds(seeds: list[int]) -> list[int]:
+    """Seeds identify independent runs; a repeat would double-count one run."""
+    if type(seeds) is not list or not seeds:
+        raise ValueError("seeds must be a non-empty list of seed integers")
+    if any(type(seed) is not int or seed < 0 for seed in seeds):
+        raise ValueError("seeds must be non-negative integers")
+    if len(set(seeds)) != len(seeds):
+        raise ValueError("seeds must be unique; a repeated seed double-counts one run")
+    return seeds
+
+
 def score_archives(
     payload_root: Path,
     result_root: str,
     seeds: list[int],
     horizon: int,
 ) -> dict[str, Any]:
+    seeds = _validate_seeds(seeds)
     root = payload_root.resolve(strict=True)
     relative_root = _relative(result_root)
     records: list[dict[str, Any]] = []
