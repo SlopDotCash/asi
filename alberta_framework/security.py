@@ -341,9 +341,13 @@ class SecurityFeatureSchema:
             raise ValueError("feature schema must contain at least one feature")
         for idx, name in enumerate(self.names):
             _require_exact_str(f"names[{idx}]", name)
+            if not name.strip():
+                raise ValueError("feature names must be non-empty")
         if len(set(self.names)) != len(self.names):
             raise ValueError("feature names must be unique")
         _require_exact_str("version", self.version)
+        if not self.version.strip():
+            raise ValueError("feature schema version must be non-empty")
         _require_exact_str("dtype", self.dtype)
 
     @property
