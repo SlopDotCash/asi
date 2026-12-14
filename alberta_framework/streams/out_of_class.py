@@ -508,8 +508,14 @@ class OutOfClassPolynomialStream:
         stable = _finite_frequency_component_sum(
             jnp.concatenate([triple_terms, linear_terms], axis=-1)
         )
+        # A triple term whose direct product underflowed to 0.0 leaves
+        # ``direct`` finite but missing that term; prefer the stable sum
+        # for those task rows as well as for non-finite direct values.
+        lost_triple = jnp.any(
+            (task_weights * triples == 0.0) & (triple_terms != 0.0), axis=-1
+        )
         target = jnp.where(
-            jnp.isfinite(stable) & ~jnp.isfinite(direct),
+            jnp.isfinite(stable) & (~jnp.isfinite(direct) | lost_triple),
             stable,
             direct,
         )
@@ -541,7 +547,13 @@ def _weighted_triple_product(
         w_m * l_m * m_m * r_m,
         w_e + l_e + m_e + r_e,
     )
-    use_stable = jnp.isfinite(stable) & ~jnp.isfinite(direct)
+    # The stable path must also win when the direct product underflows to
+    # exactly 0.0 (finite, so the non-finite check misses it) while the
+    # true product is representable.  A genuinely zero factor makes the
+    # stable value 0.0 too, so exact zeros are preserved.
+    use_stable = jnp.isfinite(stable) & (
+        ~jnp.isfinite(direct) | ((direct == 0.0) & (stable != 0.0))
+    )
     return jnp.where(use_stable, stable, direct)
 
 
