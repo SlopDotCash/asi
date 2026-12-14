@@ -688,7 +688,16 @@ def agent_age_s(state: object) -> float:
     Returns:
         Seconds elapsed since the agent was initialized
     """
-    return time.time() - getattr(state, "birth_timestamp", 0.0)
+    birth_timestamp = getattr(state, "birth_timestamp", 0.0)
+    try:
+        birth = float(birth_timestamp)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(birth) or birth <= 0.0:
+        # Learner states default birth_timestamp to 0.0 before they are
+        # stamped; that sentinel is "unset", not the Unix epoch.
+        return 0.0
+    return max(0.0, time.time() - birth)
 
 
 def agent_uptime_s(state: object) -> float:
