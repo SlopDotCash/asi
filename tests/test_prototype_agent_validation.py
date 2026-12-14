@@ -303,3 +303,14 @@ def test_prototype_valid_construction() -> None:
     assert restored == cfg
     gru = GRUPerceptionConfig(observation_dim=4, hidden_dim=4)
     assert gru.augmented_dim() == 8
+
+
+def test_prototype_config_from_config_missing_oak_is_value_error() -> None:
+    """A payload without the required oak section must not leak a bare KeyError."""
+    payload = PrototypeAgentConfig().to_config()
+    del payload["oak"]
+    with pytest.raises(ValueError, match="oak"):
+        PrototypeAgentConfig.from_config(payload)
+    assert PrototypeAgentConfig.from_config(
+        PrototypeAgentConfig().to_config()
+    ) == PrototypeAgentConfig()
