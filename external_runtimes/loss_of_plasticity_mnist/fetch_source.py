@@ -76,7 +76,7 @@ def _extract() -> None:
 
 
 def main() -> int:
-    if SOURCE_DIRECTORY.exists() or _ARCHIVE_PATH.exists():
+    if os.path.lexists(SOURCE_DIRECTORY) or os.path.lexists(_ARCHIVE_PATH):
         raise ValueError("source destination must start absent")
     try:
         _download()
