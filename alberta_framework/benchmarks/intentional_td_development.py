@@ -192,7 +192,7 @@ def _source_identity() -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--plan", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
