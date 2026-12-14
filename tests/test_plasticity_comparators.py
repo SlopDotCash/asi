@@ -296,6 +296,17 @@ def test_ntk_threshold_rank_never_exceeds_singular_dimension() -> None:
     assert int(ntk_threshold_rank(jnp.zeros((10, 10), dtype=jnp.float32), threshold=1.0)) == 0
 
 
+@pytest.mark.parametrize("magnitude", [1.0e-25, 1.0e20])
+def test_ntk_threshold_rank_is_scale_invariant(magnitude: float) -> None:
+    # Equal singular values need both directions to carry 99% of the energy
+    # at any magnitude; the unscaled Gram underflows to zero at 1e-25 and
+    # overflows to inf at 1e20 in float32.
+    jacobian = jnp.eye(2, dtype=jnp.float32) * jnp.float32(magnitude)
+    assert int(ntk_threshold_rank(jacobian, threshold=0.99)) == 2
+    compiled = jax.jit(lambda value: ntk_threshold_rank(value, threshold=0.99))
+    assert int(compiled(jacobian)) == 2
+
+
 def test_low_cost_activation_and_feature_controls() -> None:
     value = jnp.asarray([-2.0, 0.0, 2.0])
     assert jnp.allclose(smooth_leaky(value, alpha=1, power=3, curvature=5), value)
