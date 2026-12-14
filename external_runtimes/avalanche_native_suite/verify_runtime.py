@@ -425,10 +425,13 @@ def _validate_source() -> None:
     for relative, expected in REQUIRED_SOURCE_SHA256.items():
         if _sha256(SOURCE_ROOT / relative) != expected:
             raise ValueError(f"official source file differs: {relative}")
+    home = os.environ.get("HOME")
+    if home != "/tmp/asi-runtime-home":
+        raise ValueError("host runtime differs from the prospective image")
     for candidate in (
         Path("/data"),
         Path("/opt/data"),
-        Path(os.environ["HOME"]) / ".avalanche",
+        Path(cast(str, home)) / ".avalanche",
     ):
         if candidate.exists():
             raise ValueError("prospective runtime must not contain benchmark data")
