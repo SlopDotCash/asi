@@ -765,6 +765,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--catalog", action="store_true")
     args = parser.parse_args(argv)
     if args.catalog:
+        if args.dataset is not None:
+            parser.error("--catalog and --dataset are mutually exclusive")
         catalog = NaPCatalogEntry()
         catalog.validate()
         print(
