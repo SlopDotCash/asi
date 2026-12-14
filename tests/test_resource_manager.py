@@ -709,6 +709,7 @@ def _minimal_generator_manager(**overrides: object) -> GeneratorMetaResourceMana
         ("learning_rate", _FloatSubclass(0.5)),
         ("discount", 1e100),
         ("discount", np.float64(1e-100)),
+        ("discount", np.float64(1.0 - 1e-10)),
         ("exploration", np.float64(1e-100)),
         ("exploration", np.float64(1.0 - 1e-10)),
         ("loss_decay", np.float64(1.0 - 1e-10)),
@@ -721,6 +722,21 @@ def test_learned_resource_manager_rejects_invalid_float32_config(
 ) -> None:
     with pytest.raises(ValueError, match=field):
         LearnedResourceManager(n_actions=2, **{field: value})  # type: ignore[arg-type]
+
+
+def test_resource_manager_discount_below_one_must_not_narrow_to_one() -> None:
+    # discount == 1 is the legal no-forgetting endpoint, but a host value
+    # below one that narrows to float32 1.0 would silently switch to that
+    # endpoint while to_config() still reports the sub-one value.  The zero
+    # endpoint is already protected the same way (preserve_nonzero).
+    with pytest.raises(ValueError, match="discount"):
+        _minimal_generator_manager(discount=1.0 - 1e-10)
+    # Exact endpoints and the largest float32 below one stay legal.
+    LearnedResourceManager(n_actions=2, discount=1.0)
+    LearnedResourceManager(n_actions=2, discount=0.0)
+    just_below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    LearnedResourceManager(n_actions=2, discount=just_below_one)
+    _minimal_generator_manager(discount=1.0)
 
 
 def test_resource_manager_float32_config_is_canonical_and_json_safe() -> None:
