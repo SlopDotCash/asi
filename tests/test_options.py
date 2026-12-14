@@ -57,6 +57,28 @@ class TestSubtaskSpecValidation:
             SubtaskSpec(feature_index=0, pseudo_reward_scale=scale)
 
 
+@pytest.mark.parametrize(
+    "field",
+    [
+        "base_trace_decay",
+        "option_trace_decay",
+        "option_model_decay",
+        "epsilon_base",
+        "epsilon_option",
+        "option_gamma",
+        "option_target_epsilon",
+    ],
+)
+def test_stomp_config_rejects_unit_scalars_that_narrow_to_float32_one(field: str) -> None:
+    with pytest.raises(ValueError, match=field):
+        STOMPConfig(**{field: 1.0 - 2.0**-30})  # type: ignore[arg-type]
+
+    assert getattr(STOMPConfig(**{field: 1.0}), field) == 1.0  # type: ignore[arg-type]
+    largest_below_one = 1.0 - 2.0**-24
+    cfg = STOMPConfig(**{field: largest_below_one})  # type: ignore[arg-type]
+    assert getattr(cfg, field) == largest_below_one
+
+
 def _agent() -> STOMPAgent:
     return STOMPAgent(
         STOMPConfig(
