@@ -149,7 +149,7 @@ class ArtifactValidation:
             raise ValueError("valid must be a boolean")
         if type(self.accepted) is not bool:
             raise ValueError("accepted must be a boolean")
-        if type(self.errors) is not tuple or not all(isinstance(e, str) for e in self.errors):
+        if type(self.errors) is not tuple or not all(type(e) is str for e in self.errors):
             raise ValueError("errors must be a tuple of strings")
 
 
