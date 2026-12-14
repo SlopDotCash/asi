@@ -275,7 +275,7 @@ def _require_array(
 def _validate_decay_rates(name: str, rates: object) -> tuple[float, ...]:
     if type(rates) is not tuple:
         raise ValueError(f"{name} must be an actual tuple")
-    return tuple(
+    validated = tuple(
         validated_float32_scalar(
             f"{name}[{index}]",
             value,
@@ -285,6 +285,14 @@ def _validate_decay_rates(name: str, rates: object) -> tuple[float, ...]:
         )
         for index, value in enumerate(rates)
     )
+    # Two rates that narrow to the same float32 value drive identical trace
+    # rows, so the bank would emit duplicate features while feature_dim
+    # charges for distinct timescales.  Compare the execution-domain values,
+    # not the host spellings (0.1 and float32(0.1) are the same trace).
+    narrowed = [float(np.float32(rate)) for rate in validated]
+    if len(set(narrowed)) != len(narrowed):
+        raise ValueError(f"{name} must not contain duplicate decay rates")
+    return validated
 
 
 def _validate_config(config: WorkingMemoryConfig) -> None:
