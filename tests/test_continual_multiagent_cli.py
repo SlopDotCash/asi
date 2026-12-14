@@ -217,3 +217,32 @@ def test_verify_treats_missing_validator_dependency_as_invalid(
     assert emitted["valid"] is False
     assert emitted["accepted"] is False
     assert emitted["errors"] == ["registered source dependency is missing"]
+
+
+@pytest.mark.parametrize(
+    "extra_args",
+    (
+        ("--bootstrap-resamples", "0"),
+        ("--bootstrap-seed", "-1"),
+        ("--seed-start", "-1", "--seed-count", "1"),
+        ("--seed-count", "50000000"),
+        ("--minimum-coadaptation-uplift", "nan"),
+    ),
+)
+def test_generation_rejects_invalid_numeric_flags_without_traceback(
+    extra_args: tuple[str, ...],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Invalid flag values fail closed with JSON + status 2, like --seed-count 0."""
+
+    path = tmp_path / "evidence.json"
+
+    status = continual_multiagent_cli.main(["--output", str(path), *extra_args])
+    emitted = json.loads(capsys.readouterr().out)
+
+    assert status == 2
+    assert emitted["valid"] is False
+    assert emitted["accepted"] is False
+    assert emitted["errors"]
+    assert not path.exists()
