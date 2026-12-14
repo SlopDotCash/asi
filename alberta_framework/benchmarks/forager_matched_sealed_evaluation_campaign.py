@@ -1418,6 +1418,32 @@ _EXIT_FAILED_CLOSED: Final = 2
 _EXIT_PUBLISHED_UNCERTAIN: Final = 3
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _add_mutation_arguments(command: argparse.ArgumentParser) -> None:
     """Declare the fresh-authentication material every mutating operation must pin.
 
@@ -1425,12 +1451,29 @@ def _add_mutation_arguments(command: argparse.ArgumentParser) -> None:
     resolver and all three expected pins are required, and every fail-closed refusal
     from the underlying entry points surfaces unchanged.
     """
-    command.add_argument("--trust-anchor", type=Path, required=True)
-    command.add_argument("--trust-key", type=Path, required=True)
-    command.add_argument("--trust-receipt-directory", type=Path, required=True)
-    command.add_argument("--expected-trust-anchor-identity", required=True)
-    command.add_argument("--expected-seal-manifest-payload-sha256", required=True)
-    command.add_argument("--expected-open-verification-subject-sha256", required=True)
+    command.add_argument("--trust-anchor", type=Path, required=True, action=_SingleValueAction)
+    command.add_argument("--trust-key", type=Path, required=True, action=_SingleValueAction)
+    command.add_argument(
+        "--trust-receipt-directory",
+        type=Path,
+        required=True,
+        action=_SingleValueAction,
+    )
+    command.add_argument(
+        "--expected-trust-anchor-identity",
+        required=True,
+        action=_SingleValueAction,
+    )
+    command.add_argument(
+        "--expected-seal-manifest-payload-sha256",
+        required=True,
+        action=_SingleValueAction,
+    )
+    command.add_argument(
+        "--expected-open-verification-subject-sha256",
+        required=True,
+        action=_SingleValueAction,
+    )
 
 
 def _cli_resolver(arguments: argparse.Namespace) -> trust.SignedReceiptTrustResolver:
@@ -1495,14 +1538,19 @@ def _cli(argv: Sequence[str]) -> int:
     subparsers = parser.add_subparsers(dest="operation", required=True)
     for operation in ("prepare", "run", "verify", "status", "load"):
         command = subparsers.add_parser(operation, allow_abbrev=False)
-        command.add_argument("--qualification-root", type=Path, required=True)
-        command.add_argument("--seal-root", type=Path, required=True)
-        command.add_argument("--output-root", type=Path, required=True)
-        command.add_argument("--runtime", default="docker")
+        command.add_argument(
+            "--qualification-root",
+            type=Path,
+            required=True,
+            action=_SingleValueAction,
+        )
+        command.add_argument("--seal-root", type=Path, required=True, action=_SingleValueAction)
+        command.add_argument("--output-root", type=Path, required=True, action=_SingleValueAction)
+        command.add_argument("--runtime", default="docker", action=_SingleValueAction)
         if operation in {"prepare", "run"}:
             _add_mutation_arguments(command)
         if operation == "run":
-            command.add_argument("--max-cells", type=int)
+            command.add_argument("--max-cells", type=int, action=_SingleValueAction)
     arguments = parser.parse_args(argv)
     if arguments.operation == "load":
         bundle = load_completed_sealed_evaluation_campaign_content(
