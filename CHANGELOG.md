@@ -92,6 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `behavior_model.clipped_importance_ratios` now validates the target
+  distribution's total at the float32 compute dtype used for the ratio.
+  Nonfinite and negative inputs are rejected before narrowing, and float64
+  entries that overflow at float32 receive the nonfinite-input error.
 - `asi-l2er-matched-development --help` now prints the usage and exits 0 like
   the other console scripts. The CLI parsed its arguments after the v3
   execution gate, so the seed-consumption block was raised before argparse
