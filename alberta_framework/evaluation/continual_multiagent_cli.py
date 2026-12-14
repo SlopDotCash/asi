@@ -41,6 +41,33 @@ from alberta_framework.evaluation.continual_multiagent_artifact import (
 
 # The pinned immutable promoted artifact.  Generation refuses this path (and
 # any existing file) before running; pass --output with a new path.
+
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 DEFAULT_OUTPUT = Path("outputs/continual_multiagent/evidence.json")
 
 
@@ -77,20 +104,29 @@ def _parser() -> argparse.ArgumentParser:
             "required for generation; must be a new path (the pinned canonical "
             f"artifact {DEFAULT_OUTPUT} and existing files are never overwritten)"
         ),
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--verify",
         type=Path,
         help="validate an existing artifact instead of running the benchmark",
+        action=_SingleValueAction,
     )
-    parser.add_argument("--seed-start", type=int, default=30)
-    parser.add_argument("--seed-count", type=int, default=30)
-    parser.add_argument("--bootstrap-resamples", type=int, default=10_000)
-    parser.add_argument("--bootstrap-seed", type=int, default=2_026_073_000)
+    parser.add_argument("--seed-start", type=int, default=30, action=_SingleValueAction)
+    parser.add_argument("--seed-count", type=int, default=30, action=_SingleValueAction)
+    parser.add_argument(
+        "--bootstrap-resamples", type=int, default=10_000,
+        action=_SingleValueAction,
+    )
+    parser.add_argument(
+        "--bootstrap-seed", type=int, default=2_026_073_000,
+        action=_SingleValueAction,
+    )
     parser.add_argument(
         "--minimum-reward-uplift-over-frozen",
         type=float,
         default=defaults.minimum_reward_uplift_over_frozen,
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--minimum-coadaptation-uplift",
@@ -100,41 +136,49 @@ def _parser() -> argparse.ArgumentParser:
             "minimum paired joint-adaptive minus learner-only reward; this "
             "does not measure IA"
         ),
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--minimum-recurrent-a-probe-reward",
         type=float,
         default=defaults.minimum_recurrent_a_probe_reward,
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--maximum-mean-forgetting",
         type=float,
         default=defaults.maximum_mean_forgetting,
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--maximum-interference-forgetting",
         type=float,
         default=defaults.maximum_interference_forgetting,
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--minimum-recurrence-recovery-fraction",
         type=float,
         default=defaults.minimum_recurrence_recovery_fraction,
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--maximum-mean-recurrence-recovery-steps",
         type=float,
         default=defaults.maximum_mean_recurrence_recovery_steps,
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--maximum-mean-stability-gap",
         type=float,
         default=defaults.maximum_mean_stability_gap,
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--maximum-update-latency-ms",
         type=float,
         default=defaults.maximum_update_latency_ms,
+        action=_SingleValueAction,
     )
     return parser
 
