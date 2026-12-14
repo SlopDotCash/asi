@@ -123,6 +123,33 @@ def test_save_figure_writes_every_requested_format(tmp_path: Path) -> None:
     assert all(path.stat().st_size > 0 for path in saved)
 
 
+def test_save_figure_render_failure_leaves_no_partial_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fig = plt.figure()
+    existing = tmp_path / "curve.png"
+    existing.write_bytes(b"previous complete set")
+    real_savefig = fig.savefig
+
+    def flaky_savefig(path: Path, *args: Any, **kwargs: Any) -> None:
+        if kwargs.get("format") == "pdf":
+            raise RuntimeError("render failed")
+        real_savefig(path, *args, **kwargs)
+
+    monkeypatch.setattr(fig, "savefig", flaky_savefig)
+    try:
+        with pytest.raises(RuntimeError, match="render failed"):
+            visualization.save_figure(
+                fig, tmp_path / "curve", formats=["png", "pdf"]
+            )
+    finally:
+        plt.close(fig)
+    # The png rendered first, but nothing was published: the previous file
+    # is untouched, no pdf appeared, and no staging directory remains.
+    assert existing.read_bytes() == b"previous complete set"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["curve.png"]
+
+
 def _make_aggregated(
     name: str,
     squared_error: np.ndarray,

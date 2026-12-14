@@ -5,6 +5,9 @@ including learning curves, bar plots, heatmaps, and multi-panel figures.
 """
 
 import math
+import os
+import shutil
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -719,19 +722,32 @@ def save_figure(
         raise ValueError(f"formats contains unsupported format names: {unsupported}")
     filename.parent.mkdir(parents=True, exist_ok=True)
 
-    saved_paths = []
-    for fmt in formats:
-        path = filename.with_suffix(f".{fmt}")
-        fig.savefig(
-            path,
-            format=fmt,
-            dpi=dpi,
-            bbox_inches="tight",
-            transparent=transparent,
-        )
-        saved_paths.append(path)
-
-    return saved_paths
+    # Render every format into a staging directory beside the targets and
+    # publish only once all of them succeeded: a render failure partway
+    # (missing LaTeX, disk full) must not leave a partial artifact set
+    # behind or clobber the previous complete set.
+    staging = Path(
+        tempfile.mkdtemp(prefix=f".{filename.name}.", dir=filename.parent)
+    )
+    try:
+        staged: list[tuple[Path, Path]] = []
+        for fmt in formats:
+            staged_path = staging / f"{filename.name}.{fmt}"
+            fig.savefig(
+                staged_path,
+                format=fmt,
+                dpi=dpi,
+                bbox_inches="tight",
+                transparent=transparent,
+            )
+            staged.append((staged_path, filename.with_suffix(f".{fmt}")))
+        saved_paths = []
+        for staged_path, path in staged:
+            os.replace(staged_path, path)
+            saved_paths.append(path)
+        return saved_paths
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _metric_to_label(metric: str) -> str:
