@@ -19,6 +19,7 @@ _MAX_PAPER_REVISIONS = 16
 _MAX_CODE_REVISIONS = 16
 _MAX_GATES = 32
 _MAX_PLAN_UTF8_BYTES = 8192
+_MAX_ISSUE = 2**31 - 1
 
 
 def _bounded_exact_string(value: object, *, name: str, maximum_bytes: int) -> str:
@@ -66,8 +67,10 @@ class ExternalQualificationPlan:
     completed_gates: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if type(self.issue) is not int or self.issue <= 0:
-            raise ValueError("issue must be a positive exact integer")
+        if type(self.issue) is not int or not 1 <= self.issue <= _MAX_ISSUE:
+            raise ValueError(
+                "issue must be a positive exact integer within signed int32"
+            )
         lane_id = _bounded_exact_string(
             self.lane_id, name="lane_id", maximum_bytes=_MAX_LANE_ID_BYTES
         )
@@ -309,8 +312,8 @@ EXTERNAL_QUALIFICATION_PLANS: tuple[ExternalQualificationPlan, ...] = (
 
 
 def qualification_plan(issue: object) -> ExternalQualificationPlan:
-    if type(issue) is not int:
-        raise ValueError("issue must be an exact integer")
+    if type(issue) is not int or not 1 <= issue <= _MAX_ISSUE:
+        raise ValueError("issue must be a positive exact integer within signed int32")
     for plan in EXTERNAL_QUALIFICATION_PLANS:
         if plan.issue == issue:
             return plan
