@@ -286,3 +286,40 @@ def test_runtime_entry_points_require_exact_config_without_truthiness_hooks() ->
 def test_smoke_preflights_output_resources_before_allocation() -> None:
     with pytest.raises(ValueError, match="observation row count"):
         run_step10_smoke(steps=2**31 - 1)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "base_trace_decay",
+        "option_trace_decay",
+        "option_gamma",
+        "option_model_decay",
+        "epsilon_base",
+        "epsilon_option",
+        "option_target_epsilon",
+    ],
+)
+def test_rejects_unit_interval_scalars_below_one_that_narrow_to_float32_one(
+    field: str,
+) -> None:
+    with pytest.raises(ValueError, match="remain below one once narrowed to float32"):
+        Step10STOMPConfig(**cast(Any, {field: 1 - 2**-30}))
+    with pytest.raises(ValueError, match="remain below one once narrowed to float32"):
+        Step10STOMPConfig(**cast(Any, {field: Fraction(2**30 - 1, 2**30)}))
+
+
+def test_exact_one_and_largest_float32_below_one_stay_legal() -> None:
+    below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    cfg = Step10STOMPConfig(
+        base_trace_decay=1.0,
+        option_gamma=below_one,
+        epsilon_base=1.0,
+        epsilon_option=below_one,
+        option_target_epsilon=below_one,
+    )
+    assert cfg.base_trace_decay == 1.0
+    assert cfg.option_gamma == below_one
+    assert cfg.epsilon_base == 1.0
+    assert cfg.epsilon_option == below_one
+    assert cfg.option_target_epsilon == below_one
