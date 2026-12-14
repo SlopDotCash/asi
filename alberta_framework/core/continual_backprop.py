@@ -201,6 +201,29 @@ def _validated_config_float(
     return stored
 
 
+def _validated_unit_config_float(name: str, value: object) -> float:
+    """Validate a [0, 1] scalar without losing below-one to float32 one.
+
+    The inclusive upper bound lets a host value strictly below one within
+    half a float32 ulp of it pass, yet the float32 sink consumes it as
+    exactly 1.0 (every unit replaced, all weights zeroed, or a complete
+    discount/trace).  Exact 1.0 and the largest float32 below one stay
+    legal; the narrow-to-zero guard is preserved.
+    """
+    if type(value) not in _ALLOWED_REAL_TYPES:
+        raise ValueError(f"{name} must be a finite real number")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator != 0 and abs(numerator) * (1 << 149) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    # Reject exact values in [1 - 2**-25, 1): they round to float32 1.0
+    # (ties-to-even at the midpoint, whose even neighbour is 1.0).
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} must be 1 or remain below 1 once narrowed to float32")
+    return stored
+
+
 def _copy_mapping(payload: object, *, name: str) -> dict[str, object]:
     if not isinstance(payload, Mapping):
         raise ValueError(f"{name} payload must be a mapping")
@@ -259,12 +282,7 @@ class ContinualBackpropConfig:
         object.__setattr__(
             self,
             "replacement_rate",
-            _validated_config_float(
-                "replacement_rate",
-                self.replacement_rate,
-                lower=0.0,
-                upper=1.0,
-            ),
+            _validated_unit_config_float("replacement_rate", self.replacement_rate),
         )
         object.__setattr__(
             self,
@@ -960,12 +978,7 @@ class ContinualBackpropTracker:
         object.__setattr__(
             self,
             "sparsity",
-            _validated_config_float(
-                "sparsity",
-                self.sparsity,
-                lower=0.0,
-                upper=1.0,
-            ),
+            _validated_unit_config_float("sparsity", self.sparsity),
         )
 
 
@@ -1046,20 +1059,15 @@ class CBPMultiHeadMLPLearner:
         self._cbp_config = cbp_config
         if type(use_layer_norm) is not bool:
             raise ValueError("use_layer_norm must be an actual bool")
-        sparsity = _validated_config_float(
-            "sparsity",
-            sparsity,
-            lower=0.0,
-            upper=1.0,
-        )
+        sparsity = _validated_unit_config_float("sparsity", sparsity)
         leaky_relu_slope = _validated_config_float(
             "leaky_relu_slope",
             leaky_relu_slope,
             lower=0.0,
         )
         step_size = _validated_config_float("step_size", step_size, positive=True)
-        gamma = _validated_config_float("gamma", gamma, lower=0.0, upper=1.0)
-        lamda = _validated_config_float("lamda", lamda, lower=0.0, upper=1.0)
+        gamma = _validated_unit_config_float("gamma", gamma)
+        lamda = _validated_unit_config_float("lamda", lamda)
         utility_decay = _validated_config_float(
             "utility_decay",
             utility_decay,
