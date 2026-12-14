@@ -18,7 +18,6 @@ from alberta_framework._scan_resources import (
     require_parallel_count,
     require_step_units,
 )
-from alberta_framework.core._float32_scalars import validated_float32_scalar
 
 if TYPE_CHECKING:
     from alberta_framework.utils.experiments import AggregatedResults
@@ -180,23 +179,11 @@ class SignificanceResult(_SignificanceResultTuple):
 
 
 def _validate_confidence_level(confidence_level: object) -> float:
-    if type(confidence_level) not in _ALLOWED_REAL_TYPES:
-        raise ValueError("confidence_level must be strictly between 0 and 1")
-    try:
-        validated = validated_float32_scalar(
-            "confidence_level",
-            confidence_level,
-            positive=True,
-            upper=1.0,
-            upper_inclusive=False,
-        )
-    except ValueError:
-        raise ValueError("confidence_level must be strictly between 0 and 1") from None
-    # Keep the original host-double value after preserving the existing domain
-    # gate. The downstream NumPy/SciPy calls cannot consume Fraction objects,
-    # and arithmetic on NumPy float32 scalars would narrow the quantile level.
-    _ = validated
-    return float(cast(Any, confidence_level))
+    # A confidence level is a host-double probability consumed by NumPy/SciPy
+    # quantile calls, not a float32 JAX scalar. Gating it through float32
+    # narrowing rejected levels strictly inside (0, 1) that round to a
+    # float32 endpoint, such as 1e-50 or 0.9999999999.
+    return _require_probability(confidence_level, name="confidence_level", strict=True)
 
 
 def _require_finite_values(values: NDArray[np.floating], *, name: str) -> None:
