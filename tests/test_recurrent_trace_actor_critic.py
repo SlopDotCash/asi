@@ -2391,6 +2391,30 @@ def test_initialized_radii_respect_small_configured_interval() -> None:
     assert jnp.all(recovered_radii <= config.r_max * (1.0 + 2e-5))
 
 
+def test_initialized_radii_stay_finite_for_narrow_interval_below_one() -> None:
+    """A float32 draw rounding up to exactly 1.0 must not yield -inf nu_log."""
+    config = RecurrentTraceActorCriticConfig(
+        n_actions=2,
+        hidden_size=512,
+        encoder_width=2,
+        output_width=2,
+        sparsity=0.0,
+        r_min=0.9999999,
+        r_max=1.0,
+    )
+    for seed in range(4):
+        params = initialize_rtu_network_parameters(
+            jr.key(seed),
+            input_dim=2,
+            output_dim=2,
+            config=config,
+        )
+        assert jnp.all(jnp.isfinite(params.rtu.nu_log))
+        recovered_radii = jnp.exp(-jnp.exp(params.rtu.nu_log))
+        assert jnp.all(recovered_radii >= config.r_min * (1.0 - 2e-5))
+        assert jnp.all(recovered_radii <= config.r_max * (1.0 + 2e-5))
+
+
 def test_phase_initialization_matches_upstream_and_ignores_rtu_epsilon() -> None:
     """Numerical recurrence epsilon must not truncate the phase distribution."""
     config = RecurrentTraceActorCriticConfig(

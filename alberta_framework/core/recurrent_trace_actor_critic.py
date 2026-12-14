@@ -1689,6 +1689,17 @@ def _initialize_rtu_parameters(
         radius_squared,
         jnp.asarray(_FLOAT32_TINY, dtype=jnp.float32),
     )
+    # Float32 uniform rounding can land exactly on maxval == 1.0 when
+    # r_max == 1 and r_min > 0 (the scaled draw rounds up to one), and
+    # log(-0.5 * log(1)) is -inf. Keep the draw strictly below one so
+    # nu_log stays finite; the radius then differs from one by < 3e-8.
+    radius_squared = jnp.minimum(
+        radius_squared,
+        jnp.nextafter(
+            jnp.asarray(1.0, dtype=jnp.float32),
+            jnp.asarray(0.0, dtype=jnp.float32),
+        ),
+    )
     nu_log = jnp.log(-0.5 * jnp.log(radius_squared))
     phase = config.max_phase * jr.uniform(
         theta_key,
