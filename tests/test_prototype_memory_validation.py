@@ -539,3 +539,10 @@ def test_prototype_array_runner_rejects_non_float32_inputs(dtype: object) -> Non
             np.zeros((2, 2), dtype=np.float32),
             np.zeros((2, 2), dtype=dtype),
         )
+
+
+def test_update_rate_below_one_narrow_to_float32_one_rejected() -> None:
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        PrototypeMemoryConfig(feature_dim=2, n_classes=2, update_rate=1.0 - 2**-30)
+    for legal in (1.0, 1.0 - 2**-24):
+        PrototypeMemoryConfig(feature_dim=2, n_classes=2, update_rate=legal)
