@@ -323,3 +323,44 @@ def test_invalid_record_boundaries_fail_closed(
     record[field] = value
     with pytest.raises(ValueError):
         _checker().check_record(record)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("step_size", 1e-50), ("gamma", 1.0 - 1e-9), ("lamda", 1e-50)],
+)
+def test_config_scalar_narrowing_to_float32_endpoint_is_rejected(
+    record: dict[str, Any], field: str, value: float
+) -> None:
+    # A zero-step record whose snapshots match the collapsed float32 regime:
+    # without the gate the checker replays it as step_size/gamma/lamda at the
+    # endpoint the float64 config explicitly did not declare.
+    record["config"].update(step_size=0.0, gamma=1.0, lamda=0.0)
+    record["config"][field] = value
+    record.update(
+        accepted_events=1,
+        actions=[0],
+        positions=[0],
+        rewards=[record["environment"]["reward_left"]],
+    )
+    zero = [[0.0, 0.0] for _ in range(record["environment"]["n_states"])]
+    if record["config"]["initial_q_value"] is not None:
+        record["config"]["initial_q_value"] = 0.0
+    record["snapshots"] = [
+        {
+            "accepted_events": 0,
+            "q_by_state_action": zero,
+            "eligibility_l2": 0.0,
+            "eligibility_max_abs": 0.0,
+            "parameter_l2": 0.0,
+        },
+        {
+            "accepted_events": 1,
+            "q_by_state_action": zero,
+            "eligibility_l2": 2**0.5,
+            "eligibility_max_abs": 1.0,
+            "parameter_l2": 0.0,
+        },
+    ]
+    with pytest.raises(ValueError, match="float32 endpoint"):
+        _checker().check_record(record)
