@@ -941,7 +941,14 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
             )
             # Apply the variance weight before squaring so a finite weighted
             # variance does not overflow in the unweighted intermediate.
-            weighted_centered = jnp.sqrt(one_minus_m) * centered
+            # A static (momentum == 1) update consumes no centered term, so
+            # sqrt(0) * inf must not NaN-poison the variance of a moment
+            # no-op between opposite float32 extremes.
+            weighted_centered = jnp.where(
+                one_minus_m == 0.0,
+                jnp.zeros_like(centered),
+                jnp.sqrt(one_minus_m) * centered,
+            )
             candidate_var = state.momentum * var_for_update + weighted_centered * weighted_centered
             new_var = jnp.where(
                 is_first,
@@ -949,7 +956,21 @@ class StreamingBatchNormalizer(Normalizer[StreamingBatchNormalizerState]):
                 candidate_var,
             )
             new_var = jnp.maximum(new_var, self._epsilon)
-            normalized = (observation - new_mean) / (jnp.sqrt(new_var) + self._epsilon)
+            denominator = jnp.sqrt(new_var) + self._epsilon
+            difference = observation - new_mean
+            normalized = difference / denominator
+            # At momentum == 1 the variance stays finite while the
+            # subtraction overflows between opposite extremes; halving is
+            # exact, so recompute only those coordinates from halved
+            # operands. Below momentum 1 the same overflow already makes
+            # the candidate variance non-finite and the update is refused.
+            subtraction_overflow = (
+                ~jnp.isfinite(difference)
+                & jnp.isfinite(observation)
+                & jnp.isfinite(new_mean)
+            )
+            halved = (observation / 2.0 - new_mean / 2.0) / (denominator / 2.0)
+            normalized = jnp.where(subtraction_overflow, halved, normalized)
             return normalized, StreamingBatchNormalizerState(
                 mean=new_mean,
                 var=new_var,

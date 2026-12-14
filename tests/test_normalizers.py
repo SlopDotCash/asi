@@ -506,6 +506,40 @@ class TestStreamingBatchNormalizer:
         chex.assert_trees_all_equal(result.normalized, jnp.zeros(1, dtype=jnp.float32))
         chex.assert_trees_all_equal(result.state.sample_count_words, state.sample_count_words)
 
+    def test_unit_momentum_static_update_applies_between_opposite_extremes(
+        self,
+    ) -> None:
+        """Momentum 1 consumes no centered term, so its overflow is inert.
+
+        The static comparator keeps its first-sample moments; a later
+        opposite-extreme observation is a moment no-op whose counters
+        still advance. Before the fix, sqrt(0) * inf made the candidate
+        variance NaN and the no-op update was refused.
+        """
+        normalizer = StreamingBatchNormalizer(momentum=1.0)
+        max_f32 = float(jnp.finfo(jnp.float32).max)
+        state = normalizer.normalize(
+            normalizer.init(1),
+            jnp.array([3.0e38], dtype=jnp.float32),
+        )[1]
+        state = state.replace(var=jnp.array([max_f32], dtype=jnp.float32))
+        obs = jnp.array([-3.0e38], dtype=jnp.float32)
+
+        result = normalizer.normalize_with_diagnostics(state, obs)
+
+        assert isinstance(result.state, StreamingBatchNormalizerState)
+        assert bool(result.update_applied)
+        chex.assert_trees_all_equal(result.state.mean, state.mean)
+        chex.assert_trees_all_equal(result.state.var, state.var)
+        assert int(result.state.sample_count) == int(state.sample_count) + 1
+        expected = (-6.0e38) / (max_f32**0.5 + normalizer._epsilon)
+        assert bool(jnp.isfinite(result.normalized[0]))
+        chex.assert_trees_all_close(
+            result.normalized,
+            jnp.array([expected], dtype=jnp.float32),
+            rtol=1e-6,
+        )
+
 
 class TestNormalizerABC:
     """Tests that both normalizers satisfy the ABC contract."""
