@@ -395,3 +395,23 @@ def test_host_boundaries_reject_bool_subclasses_and_oversized_payloads() -> None
                 n_classes=2,
             ),
         )
+
+
+def test_noise_curvature_unit_fields_below_one_narrow_to_float32_one_rejected() -> None:
+    half_open = ("beta1", "beta2", "ema_decay")
+    closed = (
+        "volatility_inflation",
+        "safety_factor",
+        "cool_rate",
+        "timid_fraction",
+    )
+    for name in half_open + closed:
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            NoiseCurvatureConfig(
+                mode="fixed", total_steps=40, **{name: 1.0 - 2**-30}
+            )
+        NoiseCurvatureConfig(
+            mode="fixed", total_steps=40, **{name: 1.0 - 2**-24}
+        )
+    for name in closed:
+        NoiseCurvatureConfig(mode="fixed", total_steps=40, **{name: 1.0})
