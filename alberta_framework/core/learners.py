@@ -181,8 +181,14 @@ def _validated_nonnegative_float32_scalar(
     *,
     upper: float | None = None,
     upper_inclusive: bool = True,
+    preserve_below_one: bool = False,
 ) -> float:
-    """Validate a nonnegative float32 sink without erasing a nonzero."""
+    """Validate a nonnegative float32 sink without erasing a nonzero.
+
+    With ``preserve_below_one``, a host value below 1 that narrows to
+    float32 1.0 is also refused: at a trace-decay sink that rounding
+    silently turns a decaying trace into one that never decays.
+    """
     stored, numerator, denominator = validated_float32_scalar_with_ratio(
         name,
         value,
@@ -195,6 +201,12 @@ def _validated_nonnegative_float32_scalar(
         and numerator * _FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR <= denominator
     ):
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        preserve_below_one
+        and numerator < denominator
+        and numerator * (1 << 25) >= denominator * ((1 << 25) - 1)
+    ):
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
     return stored
 
 
@@ -1179,8 +1191,12 @@ class MLPLearner:
         leaky_relu_slope = _validated_nonnegative_float32_scalar(
             "leaky_relu_slope", leaky_relu_slope
         )
-        gamma = _validated_nonnegative_float32_scalar("gamma", gamma, upper=1.0)
-        lamda = _validated_nonnegative_float32_scalar("lamda", lamda, upper=1.0)
+        gamma = _validated_nonnegative_float32_scalar(
+            "gamma", gamma, upper=1.0, preserve_below_one=True
+        )
+        lamda = _validated_nonnegative_float32_scalar(
+            "lamda", lamda, upper=1.0, preserve_below_one=True
+        )
         if gamma != 0.0 and lamda != 0.0:
             _validated_nonnegative_float32_scalar(
                 "gamma * lamda",
@@ -2328,8 +2344,8 @@ class TrueOnlineTDLearner:
     def __init__(self, step_size: float = 0.05, trace_decay: float = 0.9):
         """Initialize the learner."""
         self._step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        self._trace_decay = validated_float32_scalar(
-            "trace_decay", trace_decay, lower=0.0, upper=1.0
+        self._trace_decay = _validated_nonnegative_float32_scalar(
+            "trace_decay", trace_decay, upper=1.0, preserve_below_one=True
         )
 
     def init(self, feature_dim: int) -> TrueOnlineTDState:
