@@ -451,3 +451,12 @@ def test_decode_still_rejects_invalid_json() -> None:
     with pytest.raises(ClearQualificationError, match="not valid JSON|JSON"):
         _decode(b"{", limit=1 << 20, label="dataset manifest")
 
+
+
+def test_result_rejects_surrogate_plan_identity_as_qualification_error() -> None:
+    plan = json.loads(json.dumps(_result_plan()))
+    plan["dataset_receipt"]["archives"][0]["role"] = "\ud800"
+    with pytest.raises(
+        ClearQualificationError, match="expected archive role must be a bounded"
+    ):
+        validate_result(b"{}", expected_plan=plan)
