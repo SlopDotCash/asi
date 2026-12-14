@@ -76,6 +76,8 @@ def _scan_json_nesting(text: str) -> None:
             if depth > _MAX_JSON_DEPTH:
                 raise ValueError("JSON payload exceeds the nesting-depth limit")
         elif character in "]}":
+            if depth == 0:
+                raise ValueError("JSON payload exceeds the nesting-depth limit")
             depth -= 1
 
 
