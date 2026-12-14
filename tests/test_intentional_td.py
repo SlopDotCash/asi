@@ -390,3 +390,49 @@ def test_extreme_finite_trace_keeps_the_factored_update(compiled):
 
     changed, _ = (jax.jit(update) if compiled else update)(weights, state)
     np.testing.assert_allclose(changed, [0.1 / 3.0, 0.0], rtol=2.0e-6, atol=0.0)
+
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("trace", jnp.zeros((2, 1), dtype=jnp.float32)),
+        ("squared_gradient", jnp.zeros((3,), dtype=jnp.float32)),
+        ("sigma", jnp.zeros((2,), dtype=jnp.float32)),
+        ("clip_squared_error", jnp.zeros((2,), dtype=jnp.float32)),
+        ("step", jnp.zeros((2,), dtype=jnp.int32)),
+    ],
+)
+def test_update_rejects_wrong_shaped_state_fields(field, value):
+    weights = jnp.zeros(2, dtype=jnp.float32)
+    state = init_intentional_td(weights).replace(**{field: value})
+    with pytest.raises(ValueError, match=rf"state\.{field} must have shape"):
+        intentional_td_update(
+            weights,
+            state,
+            jnp.zeros(2, dtype=jnp.float32),
+            jnp.asarray(1.0, dtype=jnp.float32),
+            IntentionalTDConfig(),
+        )
+
+
+@pytest.mark.parametrize("bad", ["td_error", "terminated"])
+def test_update_rejects_non_scalar_td_error_and_terminated(bad):
+    weights = jnp.zeros(2, dtype=jnp.float32)
+    kwargs = {}
+    if bad == "terminated":
+        kwargs["terminated"] = jnp.array([True, False])
+    td_error = (
+        jnp.ones(2, dtype=jnp.float32)
+        if bad == "td_error"
+        else jnp.asarray(1.0, dtype=jnp.float32)
+    )
+    with pytest.raises(ValueError, match=rf"{bad} must be a scalar"):
+        intentional_td_update(
+            weights,
+            init_intentional_td(weights),
+            jnp.zeros(2, dtype=jnp.float32),
+            td_error,
+            IntentionalTDConfig(),
+            **kwargs,
+        )
