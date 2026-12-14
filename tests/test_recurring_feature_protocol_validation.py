@@ -202,3 +202,57 @@ def test_all_pairs_feature_dim_bound_matches_representable_evidence() -> None:
     replace(RecurringFeatureProtocol(), feature_dim=91).validate()
     with pytest.raises(ValueError, match=r"feature_dim must be in \[6, 91\]"):
         replace(RecurringFeatureProtocol(), feature_dim=92).validate()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"step_size_output": 2.0**-150},
+        {"utility_decay": 2.0**-150},
+        {"utility_decay": 0.0, "retained_utility_decay": 2.0**-150},
+        {"promotion_blend": 2.0**-150},
+        {"future_utility_mix": 2.0**-150},
+        {"utility_decay": 0.0, "candidate_utility_retention_decay": 2.0**-150},
+    ],
+)
+def test_protocol_rejects_nonnegative_scalars_that_narrow_to_float32_zero(
+    overrides: dict[str, float],
+) -> None:
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        replace(RecurringFeatureProtocol(), **overrides).validate()
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "minimum_retained_all_critical_rate",
+        "minimum_obsolete_eviction_rate",
+        "maximum_median_critical_nmse",
+        "minimum_median_obsolete_nmse",
+    ],
+)
+def test_criteria_reject_nonnegative_scalars_that_narrow_to_float32_zero(
+    field: str,
+) -> None:
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        RecurringFeatureGateCriteria(**{field: 2.0**-150})
+
+
+def test_protocol_and_criteria_accept_exact_zero_and_smallest_float32_subnormal() -> None:
+    protocol = replace(
+        RecurringFeatureProtocol(),
+        step_size_output=2.0**-149,
+        utility_decay=0.0,
+        retained_utility_decay=0.0,
+        promotion_blend=0.0,
+        future_utility_mix=2.0**-149,
+        candidate_utility_retention_decay=2.0**-149,
+    )
+    protocol.validate()
+    criteria = RecurringFeatureGateCriteria(
+        minimum_retained_all_critical_rate=0.0,
+        minimum_obsolete_eviction_rate=2.0**-149,
+        maximum_median_critical_nmse=0.0,
+        minimum_median_obsolete_nmse=2.0**-149,
+    )
+    criteria.validate()
