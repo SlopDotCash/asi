@@ -317,6 +317,12 @@ class TestNormalizerConfig:
         with pytest.raises(ValueError, match="Unknown normalizer"):
             normalizer_from_config({"type": "UnknownNorm"})
 
+    def test_missing_normalizer_type_raises(self):
+        with pytest.raises(ValueError, match="must include a type"):
+            normalizer_from_config({})
+        with pytest.raises(ValueError, match="must include a type"):
+            normalizer_from_config({"epsilon": 1e-8})
+
 
 # =============================================================================
 # MLPLearner round-trip
