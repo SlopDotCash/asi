@@ -1797,7 +1797,7 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
     One-seed shard writing and historical v2 shard merging remain available.
     The unverifiable direct aggregate mode is intentionally disabled.
     """
-    parser = argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(allow_abbrev=False, 
         description="LEGACY DEVELOPMENT ONLY: UPGD IPMNIST v2 compatibility"
     )
     parser.add_argument("--learners", default="upgd_w,adamw",

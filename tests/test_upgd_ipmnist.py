@@ -1559,3 +1559,12 @@ def test_zero_decay_recovers_utility_overflow_from_finite_updates() -> None:
     params, state = lean_upgd_w_update(params, state, {"w": jnp.ones(2)}, noise, hp)
     assert bool(jnp.all(jnp.isfinite(params["w"])))
     assert bool(jnp.all(jnp.isfinite(state.utility["w"])))
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        upgd_ipmnist.main(["--learne", "upgd_w"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --learne" in capsys.readouterr().err
