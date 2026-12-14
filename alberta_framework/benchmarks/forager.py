@@ -3816,24 +3816,41 @@ def bootstrap_mean_interval(
     seed: int = 0,
 ) -> tuple[float, float, float]:
     """Return ``(mean, low, high)`` from a percentile bootstrap."""
-    array = np.asarray(values, dtype=np.float64)
-    if array.ndim != 1 or array.size == 0:
+    if type(values) is np.ndarray:
+        if values.ndim != 1 or values.dtype.kind not in "fiu":
+            raise ValueError("values must be a non-empty one-dimensional sequence")
+        raw_values = values.tolist()
+    elif type(values) in (list, tuple):
+        raw_values = list(values)
+    else:
         raise ValueError("values must be a non-empty one-dimensional sequence")
-    if not math.isfinite(confidence) or not 0.0 < confidence < 1.0:
+    if not raw_values:
+        raise ValueError("values must be a non-empty one-dimensional sequence")
+    checked = [
+        _require_real(value, name="values") for value in raw_values
+    ]
+    array = np.asarray(checked, dtype=np.float64)
+    confidence = _require_real(confidence, name="confidence")
+    if not 0.0 < confidence < 1.0:
         raise ValueError("confidence must lie in (0, 1)")
     _require_builtin_int(resamples, name="resamples", minimum=1)
+    if resamples > 10_000_000 // array.size:
+        raise ValueError("resamples times values size exceeds the bootstrap limit")
     bootstrap_seed = _validated_seed(seed, name="bootstrap seed")
-    if not np.all(np.isfinite(array)):
-        raise ValueError("values must all be finite")
-    mean = float(np.mean(array))
+    # Scale by an exact power of two so same-sign float64 extremes keep a
+    # finite mean instead of overflowing the sum.
+    peak = float(np.max(np.abs(array)))
+    exponent = math.frexp(peak)[1] if peak > 0.0 else 0
+    scaled = np.ldexp(array, -exponent)
+    mean = math.ldexp(float(np.mean(scaled)), exponent)
     if array.size == 1:
         return mean, mean, mean
     rng = np.random.default_rng(bootstrap_seed)
     indices = rng.integers(0, array.size, size=(resamples, array.size))
-    means = np.mean(array[indices], axis=1)
+    means = np.mean(scaled[indices], axis=1)
     tail = (1.0 - confidence) / 2.0
     low, high = np.quantile(means, [tail, 1.0 - tail])
-    return mean, float(low), float(high)
+    return mean, math.ldexp(float(low), exponent), math.ldexp(float(high), exponent)
 
 
 @dataclass(frozen=True)
