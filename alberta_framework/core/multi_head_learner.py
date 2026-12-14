@@ -1749,6 +1749,16 @@ def multi_head_metrics_to_dicts(
     Returns:
         List of ``n_heads`` entries, one per head
     """
+    if type(result) is not MultiHeadMLPUpdateResult:
+        raise ValueError("result must be an exact MultiHeadMLPUpdateResult")
+    per_head_metrics = result.per_head_metrics
+    if (
+        not isinstance(per_head_metrics, Array)
+        or per_head_metrics.ndim != 2
+        or per_head_metrics.shape[1] != 3
+        or not jnp.issubdtype(per_head_metrics.dtype, jnp.floating)
+    ):
+        raise ValueError("per_head_metrics must be a 2D floating array with 3 columns")
     output: list[dict[str, float] | None] = []
     for i in range(result.per_head_metrics.shape[0]):
         se = float(result.per_head_metrics[i, 0])
@@ -1768,12 +1778,16 @@ def multi_head_metrics_to_dicts(
 def multi_head_lifetime_counter_nbytes(*, has_normalizer: bool) -> int:
     """Return exact bytes occupied by aligned learner lifetime counters."""
 
+    if type(has_normalizer) is not bool:
+        raise ValueError("has_normalizer must be an actual bool")
     return MULTI_HEAD_LIFETIME_COUNTER_NBYTES * (2 if has_normalizer else 1)
 
 
 def measure_multi_head_mlp_state_nbytes(state: MultiHeadMLPState) -> int:
     """Measure persistent JAX-array bytes in one concrete learner state."""
 
+    if type(state) is not MultiHeadMLPState:
+        raise ValueError("state must be an exact MultiHeadMLPState")
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)
