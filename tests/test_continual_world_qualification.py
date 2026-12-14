@@ -182,3 +182,34 @@ def test_runtime_and_plan_fail_closed(runtime) -> None:
     with pytest.raises(ValueError, match="development seed"):
         ContinualWorldSmokePlan(runtime=runtime, seed=0)
     assert len(protocol_gap_record()) >= 8
+
+
+def test_trace_builder_rejects_negative_zero_fixed_action_and_task_tail(runtime) -> None:
+    plan = ContinualWorldSmokePlan(runtime=runtime)
+    horizon = 40
+    task_indices = np.repeat(np.arange(len(CW20_TASKS), dtype=np.int32), 2)
+    common = {
+        "rewards": np.zeros(horizon, dtype=np.float32),
+        "successes": np.zeros(horizon, dtype=np.bool_),
+        "task_indices": task_indices,
+        "persistent_environment_numeric_bytes": 1,
+        "timing_ns": 0,
+        "outcome": "rejected",
+    }
+    with pytest.raises(ValueError, match="fixed-action"):
+        build_smoke_receipt(
+            plan,
+            actions=np.full((horizon, 4), -0.0, dtype=np.float32),
+            observations=_official_observations(plan),
+            **common,
+        )
+    observations = _official_observations(plan)
+    tail = observations[:, METAWORLD_OBSERVATION_DIM:]
+    tail[tail == 0.0] = -0.0
+    with pytest.raises(ValueError, match="one-hot task tail"):
+        build_smoke_receipt(
+            plan,
+            actions=np.zeros((horizon, 4), dtype=np.float32),
+            observations=observations,
+            **common,
+        )
