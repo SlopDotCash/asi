@@ -235,10 +235,16 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Emit a nonpromoting summary to stdout without modifying artifacts."""
-    args = _parser().parse_args(argv)
-    result = build_rule_discovery_summary(
-        args.screen_dir, args.confirm_dir, seeds=args.seeds
-    )
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        result = build_rule_discovery_summary(
+            args.screen_dir, args.confirm_dir, seeds=args.seeds
+        )
+    except (OSError, ValueError) as error:
+        # Invalid seeds and missing/mismatched campaign inputs are usage
+        # errors at this console boundary, not uncaught tracebacks.
+        parser.error(str(error))
     print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
     return 0
 
