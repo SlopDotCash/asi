@@ -118,6 +118,12 @@ def _temperature_scaled_logits(logits: Array, temperature: float) -> Array:
     return jnp.maximum(shifted, _FLOAT32_MIN)
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
+
 def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _INT32_MAX) -> int:
     if type(value) not in _ACTUAL_INT_TYPES:
         raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
@@ -1428,6 +1434,8 @@ def run_horde_actor_critic_from_arrays(
             scan-length ceiling (``_HORDE_AC_SEQUENCE_MAX_STEPS``), or the
             other step arrays do not share its leading length.
     """
+    _require_exact_identity("agent", agent, HordeActorCriticAgent)
+    _require_exact_identity("state", state, HordeActorCriticState)
     num_steps = _require_horde_ac_sequence_length("rewards", rewards)
     _require_horde_ac_matching_length("observations", observations, expected=num_steps)
     _require_horde_ac_matching_length("next_observations", next_observations, expected=num_steps)
@@ -2484,6 +2492,8 @@ def run_nonlinear_horde_actor_critic_from_arrays(
             scan-length ceiling (``_HORDE_AC_SEQUENCE_MAX_STEPS``), or the
             other step arrays do not share its leading length.
     """
+    _require_exact_identity("agent", agent, NonlinearHordeActorCriticAgent)
+    _require_exact_identity("state", state, NonlinearHordeActorCriticState)
     num_steps = _require_horde_ac_sequence_length("rewards", rewards)
     _require_horde_ac_matching_length("observations", observations, expected=num_steps)
     _require_horde_ac_matching_length("next_observations", next_observations, expected=num_steps)
