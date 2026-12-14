@@ -107,3 +107,20 @@ def test_provenance_validator_bounds_work_before_serialization() -> None:
     payload["agents"] = {str(index): index for index in range(4097)}
     with pytest.raises(HistoricalForagerProvenanceError, match="too large"):
         validate_historical_forager_provenance(payload)
+
+
+@pytest.mark.parametrize("surrogate", ["\ud800", "nested\udfff"])
+def test_provenance_validator_rejects_surrogate_value_as_provenance_error(
+    surrogate: str,
+) -> None:
+    payload = historical_forager_provenance()
+    payload["family_id"] = surrogate
+    with pytest.raises(HistoricalForagerProvenanceError, match="valid UTF-8"):
+        validate_historical_forager_provenance(payload)
+
+
+def test_provenance_validator_rejects_surrogate_key_as_provenance_error() -> None:
+    payload = historical_forager_provenance()
+    payload["\ud800"] = 1
+    with pytest.raises(HistoricalForagerProvenanceError, match="valid UTF-8"):
+        validate_historical_forager_provenance(payload)
