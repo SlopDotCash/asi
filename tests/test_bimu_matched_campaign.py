@@ -1054,6 +1054,28 @@ def test_cli_has_only_plan_run_shard_summarize_and_validate() -> None:
         )
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="campaign publication is Linux-only")
+def test_cli_validate_rejects_data_home_when_no_shards_present(
+    tmp_path: Path, tiny_campaign: Any
+) -> None:
+    campaign.publish_json(
+        campaign.campaign_path(tmp_path, "plan"),
+        campaign.build_plan_document(),
+        root=tmp_path,
+    )
+    assert campaign.main(["validate", "--root", str(tmp_path)]) == 0
+    with pytest.raises(ValueError, match="--data-home is only used"):
+        campaign.main(
+            [
+                "validate",
+                "--root",
+                str(tmp_path),
+                "--data-home",
+                str(tmp_path / "absent-data-home"),
+            ]
+        )
+
+
 def test_aggregate_validator_rejects_resigned_outcome_reclassification(
     tiny_campaign: Any,
 ) -> None:
