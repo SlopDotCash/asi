@@ -1055,10 +1055,30 @@ def dream_one_step(
         & jnp.all(jnp.isfinite(world_prediction.discount))
         & jnp.all(jnp.isfinite(world_prediction.confidence))
         & jnp.all(jnp.isfinite(world_prediction.model_error))
+        & jnp.all(jnp.isfinite(behavior_prediction.action_probability))
+    )
+    # A discount above 1 is not a discount: it amplifies the bootstrap in
+    # every converter downstream. The guarded one-step path clamps its
+    # discount into [min_discount, max_discount] with max <= 1; the rollout
+    # path must fail closed on the same out-of-range prediction instead of
+    # shipping it as a valid transition. Likewise the behavior probability
+    # copied into the transition must actually be a probability.
+    discount_ok = jnp.all(
+        jnp.asarray(world_prediction.discount, dtype=jnp.float32) <= 1.0
+    )
+    probability_ok = jnp.all(
+        (jnp.asarray(behavior_prediction.action_probability, dtype=jnp.float32) >= 0.0)
+        & (jnp.asarray(behavior_prediction.action_probability, dtype=jnp.float32) <= 1.0)
     )
     valid = jnp.logical_and(
         rollout_state.active,
-        jnp.logical_and(finite, jnp.logical_and(confidence_ok, error_ok)),
+        jnp.logical_and(
+            finite,
+            jnp.logical_and(
+                confidence_ok,
+                jnp.logical_and(error_ok, jnp.logical_and(discount_ok, probability_ok)),
+            ),
+        ),
     )
     next_active = jnp.logical_and(valid, jnp.logical_not(terminated))
     if not cfg.stop_on_terminal:
