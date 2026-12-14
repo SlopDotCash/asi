@@ -185,3 +185,52 @@ def test_paired_cohens_d_is_scale_invariant_across_extreme_magnitudes() -> None:
             warnings.simplefilter("error")
             assert _paired_cohens_d(a * scale, b * scale) == pytest.approx(expected)
 
+
+
+def test_paired_ttest_mixed_integer_float_retains_small_differences() -> None:
+    offset = 2**60
+    integers = np.array([offset + 1, offset + 2, offset + 3], dtype=np.int64)
+    floats = np.full(3, float(offset), dtype=np.float64)
+    expected = stats.ttest_rel([1.0, 2.0, 3.0], [0.0, 0.0, 0.0])
+    for a, b, sign in [(integers, floats, 1.0), (floats, integers, -1.0)]:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            actual = ttest_comparison(a, b)
+        assert actual.statistic == pytest.approx(sign * float(expected.statistic))
+        assert actual.p_value == pytest.approx(float(expected.pvalue))
+        assert actual.effect_size == pytest.approx(sign * 2.0)
+
+
+def test_paired_ttest_mixed_integer_float_true_ties_stay_identical() -> None:
+    integers = np.full(3, 2**53, dtype=np.int64)
+    floats = np.full(3, float(2**53), dtype=np.float64)
+    with pytest.raises(ValueError, match="identical samples"):
+        ttest_comparison(integers, floats)
+
+
+def test_independent_ttest_mixed_integer_float_retains_small_differences() -> None:
+    offset = 2**60
+    integers = np.array([offset + 10, offset + 11, offset + 12, offset + 13], dtype=np.int64)
+    # float(offset + k) rounds to float(offset) for every k here, so the
+    # floating group is exactly constant at the offset.
+    floats = np.full(4, float(offset), dtype=np.float64)
+    expected = stats.ttest_ind([10.0, 11.0, 12.0, 13.0], [0.0, 0.0, 0.0, 0.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        actual = ttest_comparison(integers, floats, paired=False)
+    assert actual.statistic == pytest.approx(float(expected.statistic))
+    assert actual.p_value == pytest.approx(float(expected.pvalue))
+    assert actual.effect_size == pytest.approx(cohens_d(integers, floats))
+    assert actual.significant
+
+
+def test_cohens_d_mixed_integer_float_keeps_exact_separation() -> None:
+    offset = 2**60
+    integers = np.array([offset + 1, offset + 3], dtype=np.int64)
+    floats = np.full(2, float(offset), dtype=np.float64)
+    assert cohens_d(integers, floats) == pytest.approx(2.0)
+    assert cohens_d(floats, integers) == pytest.approx(-2.0)
+    separated = np.full(4, offset + 1, dtype=np.int64)
+    assert cohens_d(separated, np.full(4, float(offset))) == np.inf
+    tied_int = np.full(4, 2**53, dtype=np.int64)
+    assert cohens_d(tied_int, np.full(4, float(2**53))) == 0.0
