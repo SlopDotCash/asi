@@ -5099,8 +5099,10 @@ def _make_rls_head_learner(
     cap_enabled = trace_cap > 0.0
     resid = hp["head_resid"] != 0.0
     resid_whiten = hp.get("resid_whiten", 0.0)
-    if not 0.0 <= resid_whiten <= 1.0:
-        raise ValueError("resid_whiten must lie in [0, 1]")
+    if not 0.0 <= resid_whiten <= 1.0 or 1.0 - 2**-25 <= resid_whiten < 1.0:
+        raise ValueError(
+            "resid_whiten must lie in [0, 1] and not narrow to float32 one from below one"
+        )
     whiten_enabled = resid_whiten > 0.0
     # Opt-in per-layer weight clipping of the residual body (w1/b1/w2/b2)
     # after each body update, to [-kappa * s_l, +kappa * s_l] with
@@ -5172,8 +5174,10 @@ def _make_rls_head_learner(
     if "body_as_tau" in hp and not as_enabled:
         raise ValueError("body_as_tau requires body_as_meta")
     if as_enabled:
-        if not 0.0 <= as_meta <= 1.0:
-            raise ValueError("body_as_meta must lie in [0, 1]")
+        if not 0.0 <= as_meta <= 1.0 or 1.0 - 2**-25 <= as_meta < 1.0:
+            raise ValueError(
+                "body_as_meta must lie in [0, 1] and not narrow to float32 one from below one"
+            )
         if not 1.0 <= as_tau <= float(np.finfo(np.float32).max):
             raise ValueError("body_as_tau must be float32 and >= 1")
         if not (resid and gate_enabled) or any((
