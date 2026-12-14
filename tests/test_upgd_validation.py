@@ -277,3 +277,18 @@ def test_upgd_valid_construction_and_roundtrip() -> None:
     learner2 = _learner(n_heads=np.int32(3), hidden_sizes=(np.int64(5),))
     assert type(learner2._n_heads) is int
     assert learner2._hidden_sizes == (5,)
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    for name in (
+        "sparsity",
+        "unit_replacement_rate",
+        "readout_robust_q",
+        "readout_adaptive_gate_start",
+        "readout_simplex_bias_decay",
+        "readout_simplex_bias_centering_rate",
+    ):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            UPGDLearner(n_heads=2, hidden_sizes=(4,), **{name: 1.0 - 2**-30})
+        for legal in (1.0, 1.0 - 2**-24):
+            UPGDLearner(n_heads=2, hidden_sizes=(4,), **{name: legal})
