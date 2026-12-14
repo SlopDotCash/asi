@@ -325,3 +325,44 @@ def test_float_subclass_with_lying_ratio_is_rejected() -> None:
     with pytest.raises(ValueError, match="must be finite"):
         Step3HordeConfig(step_size=RatioFloat(0.05))
     assert RatioFloat.calls == 0
+
+
+@pytest.mark.parametrize("value", [1e-50, Fraction(1, 2**200)])
+def test_rejects_positive_step_size_that_narrows_to_float32_zero(value: object) -> None:
+    with pytest.raises(ValueError, match="must not narrow to float32 zero"):
+        Step3HordeConfig(step_size=value)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "value", [1e-50, Fraction(1, 2**200), 1 - 2**-30, Fraction(10**9 - 1, 10**9)]
+)
+def test_rejects_interior_sparsity_that_narrows_to_float32_endpoint(
+    value: object,
+) -> None:
+    with pytest.raises(ValueError, match="must not narrow to a float32 endpoint"):
+        Step3HordeConfig(sparsity=value)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("field", ["gammas", "lamdas"])
+@pytest.mark.parametrize("value", [1 - 2**-30, Fraction(10**9 - 1, 10**9)])
+def test_rejects_interior_gvf_probability_that_narrows_to_float32_one(
+    field: str, value: object
+) -> None:
+    kwargs: dict[str, object] = {"gammas": (0.5,), "lamdas": (0.5,)}
+    kwargs[field] = (value,)
+    with pytest.raises(ValueError, match="must not narrow to a float32 endpoint"):
+        Step3HordeConfig(**kwargs)  # type: ignore[arg-type]
+
+
+def test_exact_endpoints_and_smallest_subnormal_still_pass() -> None:
+    cfg = Step3HordeConfig(
+        gammas=(0.0, 1.0),
+        lamdas=(1.0, 0.0),
+        step_size=2**-149,
+        sparsity=1.0,
+    )
+    assert cfg.gammas == (0.0, 1.0)
+    assert cfg.lamdas == (1.0, 0.0)
+    assert cfg.step_size == 2**-149
+    assert cfg.sparsity == 1.0
+    assert Step3HordeConfig(step_size=0.0, sparsity=0.0).sparsity == 0.0

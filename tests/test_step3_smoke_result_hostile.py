@@ -102,3 +102,8 @@ def test_step3_smoke_result_owns_bounded_horde_config_snapshot() -> None:
         _legal(horde_config={"type": object()})
     with pytest.raises(ValueError, match="node limit"):
         _legal(horde_config={f"key-{index}": None for index in range(4096)})
+
+
+def test_step3_smoke_result_tiny_positive_mse_still_passes() -> None:
+    # Host float64 summary, not a float32 config sink.
+    assert _legal(final_window_mse=1e-50).final_window_mse == 1e-50
