@@ -2007,3 +2007,30 @@ def test_compositional_runners_finish_device_work_before_stopping_uptime_clock(
     stream = CompositionalStream(feature_dim=2, n_tasks=1)
     res_loop = run_compositional_loop(learner, stream, 16, jr.key(1), learner_state=state)
     assert int(res_loop.state.step_count) == 16
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "promotion_blend",
+        "future_utility_mix",
+        "candidate_novelty_weight",
+        "candidate_novelty_floor",
+        "generator_resource_discount",
+    ],
+)
+def test_compositional_rejects_unit_scalar_that_narrows_to_float32_one(
+    field: str,
+) -> None:
+    """A unit scalar below one must not execute as exact one in float32."""
+    with pytest.raises(ValueError, match="must remain below one"):
+        CompositionalFeatureLearner(4, 2, **{field: 1.0 - 2.0**-30})  # type: ignore[arg-type]
+
+    exact_one = CompositionalFeatureLearner(4, 2, **{field: 1.0})  # type: ignore[arg-type]
+    assert getattr(exact_one, f"_{field}") == 1.0
+
+    largest_below_one = 1.0 - 2.0**-24
+    below = CompositionalFeatureLearner(
+        4, 2, **{field: largest_below_one}  # type: ignore[arg-type]
+    )
+    assert getattr(below, f"_{field}") == largest_below_one
