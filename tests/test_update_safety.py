@@ -292,3 +292,26 @@ def test_actor_critic_narrow_actions_match_int32_scan(dtype) -> None:
             if jax.dtypes.issubdtype(actual.dtype, jax.dtypes.prng_key):
                 actual, reference = jax.random.key_data(actual), jax.random.key_data(reference)
             np.testing.assert_array_equal(actual, reference)
+
+
+@pytest.mark.parametrize("action", [999, -2, float("nan"), float("inf")])
+def test_zero_actions_rejects_out_of_domain_actions(action: object) -> None:
+    safe, valid = safe_discrete_action(action, 0, allow_unset=True)  # type: ignore[arg-type]
+    assert int(safe) == 0
+    assert not bool(valid)
+
+
+def test_zero_actions_keeps_dummy_and_unset_codes_valid() -> None:
+    safe, valid = safe_discrete_action(0, 0, allow_unset=False)
+    assert int(safe) == 0
+    assert bool(valid)
+    safe, valid = safe_discrete_action(-1, 0, allow_unset=True)
+    assert int(safe) == 0
+    assert bool(valid)
+    _, valid = safe_discrete_action(-1, 0, allow_unset=False)
+    assert not bool(valid)
+
+
+def test_zero_actions_rejects_nonscalar_actions() -> None:
+    with pytest.raises(ValueError, match="action must be a scalar"):
+        safe_discrete_action(jnp.zeros((2,), dtype=jnp.int32), 0, allow_unset=True)

@@ -134,14 +134,15 @@ def safe_discrete_action(
 
     n_actions = _require_non_negative_int("n_actions", n_actions)
     allow_unset = _require_exact_bool("allow_unset", allow_unset)
-    if n_actions == 0:
-        return (
-            jnp.asarray(0, dtype=jnp.int32),
-            jnp.asarray(True, dtype=jnp.bool_),
-        )
     action_shape = tuple(jnp.shape(action))
     if action_shape != ():
         raise ValueError(f"action must be a scalar, got shape {action_shape}")
+    if n_actions == 0:
+        # An empty action domain still only admits the dummy code 0 (and the
+        # -1 unset sentinel when allowed); anything else is out of domain,
+        # not a valid action. Reuse the one-action domain to verdict it.
+        _, valid = safe_discrete_action(action, 1, allow_unset=allow_unset)
+        return jnp.asarray(0, dtype=jnp.int32), valid
     integer_code = _integer_action_code(action, n_actions, allow_unset=allow_unset)
     if integer_code is not None:
         return integer_code
