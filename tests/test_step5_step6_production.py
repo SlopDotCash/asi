@@ -412,6 +412,23 @@ def test_step6_smoke_result_rejects_leftover_identities() -> None:
     assert '"finite": 1' not in dumped
 
 
+@pytest.mark.parametrize(
+    ("field", "shape"),
+    [
+        ("q_values_shape", (8, 999)),
+        ("q_values_shape", (8,)),
+        ("td_errors_shape", (8, 7)),
+        ("average_rewards_shape", (8, 7, 7)),
+        ("actions_shape", (8, 0)),
+    ],
+)
+def test_step6_smoke_result_rejects_inconsistent_trailing_shapes(
+    field: str, shape: tuple[int, ...]
+) -> None:
+    with pytest.raises(ValueError, match=field):
+        _legal_step6_smoke_result(**{field: shape})
+
+
 @pytest.mark.parametrize("feature_dim", [0, 2**31, True, np.int64(2**31)])
 def test_init_step6_state_rejects_invalid_feature_dim(feature_dim: Any) -> None:
     agent = make_step6_differential_sarsa_agent()
