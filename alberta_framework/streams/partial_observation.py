@@ -197,6 +197,14 @@ class PartialObservationWrapper[InnerStateT]:
         sentinel: float = 0.0,
     ):
         mode = _require_mode(mode)
+        # An argument belonging to another mode must not be silently
+        # dropped: the caller configured masking that will never run.
+        if mode is not MaskMode.FIXED and fixed_mask is not None:
+            raise ValueError("fixed_mask is only used by MaskMode.FIXED")
+        if mode is not MaskMode.RANDOM and mask_prob != 0.5:
+            raise ValueError("mask_prob is only used by MaskMode.RANDOM")
+        if mode is not MaskMode.PERIODIC and schedule is not None:
+            raise ValueError("schedule is only used by MaskMode.PERIODIC")
         self._inner = inner
         self._mode = mode
         self._sentinel = validated_float32_scalar("sentinel", sentinel)
