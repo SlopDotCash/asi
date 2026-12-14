@@ -1219,6 +1219,30 @@ def test_compiled_sample_action_follows_learned_policy_after_large_scale_update(
     assert np.isfinite(float(sample.action_probability))
 
 
+def test_sample_action_rejects_a_nonfinite_distribution_instead_of_sampling_uniform() -> None:
+    # floor_and_renormalize_probabilities falls back to uniform on invalid
+    # mass, so sampling a non-finite observation used to return a plausible
+    # uniform action, probability and log-likelihood — indistinguishable
+    # from a real sample — while predict_probabilities honestly returned
+    # NaNs and update fail-closed. Sampling must fail visibly instead,
+    # like ActorCriticAgent.select_action.
+    model = BehaviorModel(BehaviorModelConfig(n_actions=3))
+    state = model.init(feature_dim=2, key=jax.random.key(0))
+    for observation in (
+        jnp.array([jnp.inf, 0.0], dtype=jnp.float32),
+        jnp.array([jnp.nan, 0.0], dtype=jnp.float32),
+    ):
+        with pytest.raises(ValueError, match="finite"):
+            model.sample_action(state, observation)
+    # A finite observation still samples, eager and compiled.
+    observation = jnp.array([1.0, -0.5], dtype=jnp.float32)
+    sample = model.sample_action(state, observation)
+    assert np.all(np.isfinite(np.asarray(sample.probabilities)))
+    compiled = jax.jit(model.sample_action)(state, observation)
+    assert int(compiled.action) == int(sample.action)
+    chex.assert_trees_all_close(compiled.probabilities, sample.probabilities)
+
+
 def test_compiled_helpers_match_eager_at_issue_onset_scale() -> None:
     """Helpers must equal eager at the #2886 onset scale, compiled, per row.
 

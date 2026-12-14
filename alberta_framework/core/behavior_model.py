@@ -1134,13 +1134,36 @@ class BehaviorModel:
             update_applied=update_applied,
         )
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def sample_action(
         self,
         state: BehaviorModelState,
         observation: Array,
     ) -> BehaviorModelSampleResult:
-        """Sample one action from the learned behavior distribution."""
+        """Sample one action from the learned behavior distribution.
+
+        A concrete non-finite distribution is rejected: the probability
+        floor would otherwise turn it into a plausible uniform sample,
+        indistinguishable from a real one, while ``predict_probabilities``
+        honestly returns NaNs and ``update`` fail-closed. Traced values
+        pass through to the runtime gates, as in
+        ``ActorCriticAgent.select_action``.
+        """
+        probabilities = self.predict_probabilities(state, observation)
+        if not isinstance(probabilities, jax.core.Tracer) and not bool(
+            jnp.all(jnp.isfinite(probabilities))
+        ):
+            raise ValueError(
+                "behavior-model action sampling must contain only finite values"
+            )
+        return self._sample_action(state, observation)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _sample_action(
+        self,
+        state: BehaviorModelState,
+        observation: Array,
+    ) -> BehaviorModelSampleResult:
+        """Jitted implementation of one behavior-model action draw."""
         key, sample_key = jr.split(state.rng_key)
         probabilities = floor_and_renormalize_probabilities(
             self.predict_probabilities(state, observation),
