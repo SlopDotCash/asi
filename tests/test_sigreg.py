@@ -529,3 +529,40 @@ def test_sigreg_finite_large_kernel_matches_float64_reference(samples, width, co
         )
     np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=2e-7)
     np.testing.assert_allclose(sliced, expected, rtol=2e-6, atol=2e-7)
+
+
+def test_sigreg_rejects_falsy_non_none_configs() -> None:
+    """Falsy non-None configs must not silently become the defaults."""
+    import dataclasses
+
+    @dataclasses.dataclass(frozen=True)
+    class FalsyConfig(SIGRegConfig):
+        def __bool__(self) -> bool:
+            return False
+
+    key = jr.key(0)
+    # A falsy subclass is kept: its n_projections shapes the output instead
+    # of the default 32.
+    directions = sample_sigreg_directions(
+        key, latent_dim=4, config=FalsyConfig(n_projections=3)
+    )
+    chex.assert_shape(directions, (3, 4))
+    for bad in (False, 0, "", {}):
+        with pytest.raises(TypeError, match="config must be a SIGRegConfig"):
+            sample_sigreg_directions(key, latent_dim=4, config=bad)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="config must be a SIGRegConfig"):
+            sigreg_diagnostics(
+                jnp.ones((4, 3)), jnp.eye(3), config=bad  # type: ignore[arg-type]
+            )
+    # A falsy subclass is kept in diagnostics too: its kernel width changes
+    # the loss versus the defaults.
+    embeddings = jnp.asarray([[0.0], [1.0], [2.0], [3.0]], dtype=jnp.float32)
+    directions_1d = jnp.ones((1, 1), dtype=jnp.float32)
+    strict = sigreg_diagnostics(
+        embeddings, directions_1d, config=FalsyConfig(kernel_width=0.25)
+    )
+    default = sigreg_diagnostics(embeddings, directions_1d)
+    assert float(strict.loss) != float(default.loss)
+    omitted = sample_sigreg_directions(key, latent_dim=4)
+    explicit_none = sample_sigreg_directions(key, latent_dim=4, config=None)
+    chex.assert_trees_all_close(omitted, explicit_none)
