@@ -1546,15 +1546,16 @@ def _print_json(value: object) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="permanently nonpromoting bounded BiMU matched campaign"
+        description="permanently nonpromoting bounded BiMU matched campaign",
+        allow_abbrev=False,
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     for name in ("plan", "summarize", "validate"):
-        command = subparsers.add_parser(name)
+        command = subparsers.add_parser(name, allow_abbrev=False)
         command.add_argument("--root", type=Path, required=True)
         if name in {"summarize", "validate"}:
             command.add_argument("--data-home", type=Path)
-    shard = subparsers.add_parser("run-shard")
+    shard = subparsers.add_parser("run-shard", allow_abbrev=False)
     shard.add_argument("--root", type=Path, required=True)
     shard.add_argument("--arm", choices=_ARMS, required=True)
     shard.add_argument("--seed", choices=FROZEN_BIMU_MATCHED_PLAN.seeds, required=True, type=int)
