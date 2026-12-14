@@ -1251,3 +1251,10 @@ def test_checkpoint_rejects_lossy_float32_numeric_payload() -> None:
 
     with pytest.raises(ValueError, match="exact float32"):
         DualReplayMemory.from_checkpoint_payload(payload)
+
+
+def test_priority_threshold_below_one_narrow_to_float32_one_rejected() -> None:
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        _config(calibrated_priority_threshold=1.0 - 2**-30)
+    for legal in (1.0, 1.0 - 2**-24):
+        _config(calibrated_priority_threshold=legal)
