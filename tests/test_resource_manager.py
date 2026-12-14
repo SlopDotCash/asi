@@ -331,6 +331,26 @@ class TestLearnedResourceManager:
         )
         assert math.isinf(bound)
 
+    def test_theorem_helpers_reject_unrepresentable_integer_preconditions(self) -> None:
+        # A finite exact int above the float64 range is admitted by the type
+        # gate (int is a real type) but float() cannot represent it; the
+        # helpers must fail closed with ValueError, not leak OverflowError.
+        huge_int = 10**400
+        with pytest.raises(ValueError):
+            optimal_hedge_learning_rate(2, 10, loss_bound=huge_int)
+        with pytest.raises(ValueError):
+            finite_candidate_hedge_regret_bound(2, 10, 0.1, loss_bound=huge_int)
+        with pytest.raises(ValueError):
+            finite_candidate_hedge_regret_bound(2, 10, learning_rate=huge_int)
+        manager = LearnedResourceManager(
+            n_actions=3,
+            learning_rate=0.1,
+            discount=1.0,
+            exploration=0.0,
+        )
+        with pytest.raises(ValueError):
+            manager.fixed_candidate_regret_bound(8, loss_bound=huge_int)
+
 
 class TestGeneratorMetaResourceManager:
     """Behavioral checks for generator-internal meta-resource policies."""
