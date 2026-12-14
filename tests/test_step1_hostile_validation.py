@@ -221,3 +221,53 @@ def test_float_subclass_with_lying_ratio_is_rejected() -> None:
     with pytest.raises(ValueError, match="must be a real number"):
         Step1KernelConfig(step_size=RatioFloat(0.01))
     assert RatioFloat.calls == 0
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["step_size", "meta_step_size", "drift_rate_w", "drift_rate_b", "noise_std"],
+)
+@pytest.mark.parametrize("value", [1e-50, Fraction(1, 2**200)])
+def test_rejects_positive_config_scalar_that_narrows_to_float32_zero(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError, match="must not narrow to float32 zero"):
+        Step1KernelConfig(**{field: value})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("field", ["ema_decay", "streaming_batch_momentum"])
+@pytest.mark.parametrize(
+    "value", [1e-50, Fraction(1, 2**200), 1 - 2**-30, Fraction(10**9 - 1, 10**9)]
+)
+def test_rejects_interior_unit_interval_that_narrows_to_float32_endpoint(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError, match="must not narrow to a float32 endpoint"):
+        Step1KernelConfig(**{field: value})  # type: ignore[arg-type]
+
+
+def test_exact_endpoints_zero_and_smallest_subnormal_still_pass() -> None:
+    cfg = Step1KernelConfig(
+        step_size=0.0,
+        meta_step_size=2**-149,
+        drift_rate_w=0.0,
+        drift_rate_b=0.0,
+        noise_std=0.0,
+        ema_decay=1.0,
+        streaming_batch_momentum=0.0,
+    )
+    assert cfg.ema_decay == 1.0
+    assert cfg.streaming_batch_momentum == 0.0
+    assert cfg.meta_step_size == 2**-149
+
+
+def test_smoke_result_tiny_positive_mse_still_passes() -> None:
+    result = Step1SmokeResult(
+        config=Step1KernelConfig(),
+        steps=2,
+        seed=0,
+        final_window_mse=1e-50,
+        metrics_shape=(2, 4),
+        finite=True,
+    )
+    assert result.final_window_mse == 1e-50

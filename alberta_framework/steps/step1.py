@@ -127,13 +127,22 @@ def _require_unit_interval(name: str, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{name} must be in [0, 1]")
+    if 0 < numerator < denominator and narrowed in (0.0, 1.0):
+        # An interior decay/momentum must not collapse to an endpoint at the
+        # float32 sink: downstream normalizers would run with exact 0/1
+        # instead of the configured value.
+        raise ValueError(f"{name} must not narrow to a float32 endpoint in [0, 1]")
     return canonical_float32_storage(real, narrowed)
 
 
-def _require_nonnegative_real(name: str, value: object) -> float:
+def _require_nonnegative_real(
+    name: str, value: object, *, reject_positive_float32_zero: bool = True
+) -> float:
     real, numerator, _, narrowed = finite_real_and_float32(name, value)
     if real < 0.0 or numerator < 0 or narrowed < 0.0:
         raise ValueError(f"{name} must be non-negative")
+    if reject_positive_float32_zero and numerator > 0 and narrowed == 0.0:
+        raise ValueError(f"{name} must not narrow to float32 zero")
     return canonical_float32_storage(real, narrowed)
 
 
@@ -301,7 +310,11 @@ class Step1SmokeResult:
         object.__setattr__(
             self,
             "final_window_mse",
-            _require_nonnegative_real("final_window_mse", self.final_window_mse),
+            # A host float64 summary, not a float32 config sink: a positive
+            # MSE below the float32 subnormal range stays representable here.
+            _require_nonnegative_real(
+                "final_window_mse", self.final_window_mse, reject_positive_float32_zero=False
+            ),
         )
         object.__setattr__(self, "finite", _require_bool("finite", self.finite))
         expected_columns = 3 if self.config.normalizer == "none" else 4
