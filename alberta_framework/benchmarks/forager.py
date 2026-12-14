@@ -978,8 +978,12 @@ class AlbertaForagerConfig:
                 or not math.isfinite(value)
                 or not _finite_jax_float32(value)
                 or not 0.0 <= value <= 1.0
+                or (value < 1.0 and not _below_one_jax_float32(value))
             ):
-                raise ValueError(f"{name} must be finite and lie in [0, 1]")
+                raise ValueError(
+                    f"{name} must be finite and lie in [0, 1]; "
+                    "below one must not narrow to float32 one"
+                )
         if (
             type(self.actor_epsilon) not in (int, float)
             or not math.isfinite(self.actor_epsilon)
@@ -1009,8 +1013,12 @@ class AlbertaForagerConfig:
             or not math.isfinite(self.sparsity)
             or not _finite_jax_float32(self.sparsity)
             or not 0.0 <= self.sparsity <= 1.0
+            or (self.sparsity < 1.0 and not _below_one_jax_float32(self.sparsity))
         ):
-            raise ValueError("sparsity must be finite and lie in [0, 1]")
+            raise ValueError(
+                "sparsity must be finite and lie in [0, 1]; "
+                "below one must not narrow to float32 one"
+            )
         if (
             self.td_error_normalizer_decay is not None
             and (
