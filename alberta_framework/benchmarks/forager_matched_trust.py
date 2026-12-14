@@ -338,7 +338,10 @@ def _parse_receipt_document(raw: bytes) -> dict[str, Any]:
         raise ForagerMatchedTrustError("verification receipt schema_version is unsupported")
     _identifier(payload["trust_anchor_identity"], "verification receipt trust_anchor_identity")
     _identifier(payload["key_id"], "verification receipt key_id")
-    if payload["stage"] not in {"open_tuning", "sealed_evaluation"}:
+    if type(payload["stage"]) is not str or payload["stage"] not in {
+        "open_tuning",
+        "sealed_evaluation",
+    }:
         raise ForagerMatchedTrustError("verification receipt stage is unsupported")
     for name in _RECEIPT_DIGEST_FIELDS:
         _sha256(payload[name], f"verification receipt {name}")
