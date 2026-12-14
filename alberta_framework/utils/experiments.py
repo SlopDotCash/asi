@@ -119,7 +119,15 @@ def _require_metrics_history(value: object) -> list[dict[str, float]]:
                 raise ValueError("metric names must be non-empty exact strings")
             if type(raw_metric) is not int and type(raw_metric) is not float:
                 raise ValueError(f"metric '{key}' must be a finite builtin number")
-            metric = float(raw_metric)
+            try:
+                metric = float(raw_metric)
+            except OverflowError:
+                # A builtin int beyond the float64 range (e.g. 10**400) is
+                # the same validation failure as a non-finite float metric,
+                # not an arithmetic error escaping the constructor.
+                raise ValueError(
+                    f"metric '{key}' must be a finite builtin number"
+                ) from None
             if not math.isfinite(metric):
                 raise ValueError(f"metric '{key}' contains non-finite samples")
             metrics[key] = metric
