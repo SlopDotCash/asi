@@ -539,3 +539,22 @@ def test_prototype_array_runner_rejects_non_float32_inputs(dtype: object) -> Non
             np.zeros((2, 2), dtype=np.float32),
             np.zeros((2, 2), dtype=dtype),
         )
+
+
+def test_update_rate_below_one_that_narrows_to_float32_one_is_rejected() -> None:
+    """An EMA rate below one must not execute as exact one in float32."""
+    with pytest.raises(ValueError, match="must remain below one"):
+        PrototypeMemoryConfig(
+            feature_dim=2, n_classes=2, slots_per_class=2, update_rate=1.0 - 2.0**-30
+        )
+
+    exact_one = PrototypeMemoryConfig(
+        feature_dim=2, n_classes=2, slots_per_class=2, update_rate=1.0
+    )
+    assert exact_one.update_rate == 1.0
+
+    largest_below_one = 1.0 - 2.0**-24
+    below = PrototypeMemoryConfig(
+        feature_dim=2, n_classes=2, slots_per_class=2, update_rate=largest_below_one
+    )
+    assert below.update_rate == largest_below_one
