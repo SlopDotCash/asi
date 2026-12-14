@@ -116,8 +116,13 @@ def _require_float32(
     stored, numerator, denominator = validated_float32_scalar_with_ratio(
         name, value, positive=positive, lower=lower, upper=upper
     )
-    if preserve_nonzero and numerator != 0 and np.float32(numerator / denominator) == 0.0:
-        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (preserve_nonzero or positive) and numerator != 0:
+        narrowed = round_real_to_float32(value)
+        if abs(narrowed) < float(np.finfo(np.float32).tiny):
+            raise ValueError(
+                f"{name} must remain a normal float32 once narrowed; "
+                "subnormal values flush to zero in compiled kernels"
+            )
     return stored
 
 
