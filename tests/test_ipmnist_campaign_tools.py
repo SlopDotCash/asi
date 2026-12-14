@@ -235,6 +235,8 @@ def test_batch_reference_preflights_exact_bounded_work_before_io(
         ("base", (_StringSubclass("candidate"),), 0.0, 0.0),
         ("base", ("../candidate",), 0.0, 0.0),
         ("base", ("candidate",), True, 0.0),
+        ("base", ("candidate",), 10**400, 0.0),
+        ("base", ("candidate",), 0.0, 10**400),
         ("base", ("candidate",), float("nan"), 0.0),
         ("base", ("candidate",), 0.0, -1.0),
         ("base", ("candidate",), 0.0, float("inf")),
@@ -392,6 +394,11 @@ def test_across_seed_spread_rejects_non_finite_observations(values: Any) -> None
 def test_across_seed_spread_rejects_an_unrepresentable_spread() -> None:
     with pytest.raises(ValueError, match="spread must be finite"):
         across_seed_spread([1e308, -1e308])
+
+
+def test_across_seed_spread_rejects_huge_int_observations() -> None:
+    with pytest.raises(ValueError, match="values must be finite"):
+        across_seed_spread([10**400, 0.5])
 
 
 def test_frontier_rejects_duplicate_json_object_keys(tmp_path: Path) -> None:
