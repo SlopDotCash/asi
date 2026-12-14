@@ -135,6 +135,41 @@ class TraceFutureUtilityEstimate(NamedTuple):
     update_applied: Bool[Array, ""]
 
 
+def _delta_weight(
+    step_size: Array,
+    active_errors: Array,
+    feature_values: Array,
+    count: Array,
+) -> Array:
+    """``step_size * error * feature / max(count, 1)`` without intermediate overflow.
+
+    The direct product forms ``step_size * error`` first, which can overflow
+    float32 even when the full quotient is representable (a huge step size and
+    residual paired with a tiny feature). The overflow then clipped the loss
+    reduction to a finite zero, so the estimator reported a zero utility with
+    ``update_applied=True`` instead of the representable reduction. Keep the
+    direct product bit-for-bit when it is finite and recover the rest in a
+    mantissa/exponent domain, mirroring ``normalize_future_utility_signal``.
+    """
+    divisor = jnp.maximum(count, 1.0)
+    direct = (
+        _skip_zero_scale(step_size, active_errors[:, None])
+        * feature_values[None, :]
+        / divisor
+    )
+    step_mantissa, step_exponent = jnp.frexp(step_size)
+    error_mantissa, error_exponent = jnp.frexp(active_errors[:, None])
+    feature_mantissa, feature_exponent = jnp.frexp(feature_values[None, :])
+    divisor_mantissa, divisor_exponent = jnp.frexp(divisor)
+    recovered = jnp.ldexp(
+        step_mantissa * error_mantissa * feature_mantissa / divisor_mantissa,
+        step_exponent + error_exponent + feature_exponent - divisor_exponent,
+    )
+    return jnp.where(
+        jnp.isfinite(direct) | ~jnp.isfinite(recovered), direct, recovered
+    )
+
+
 def trace_decay_from_half_life(half_life: float | Array) -> Float[Array, ""]:
     """Convert an eligibility half-life in steps to a trace decay.
 
@@ -201,11 +236,7 @@ def one_step_output_loss_reduction_with_diagnostics(
     step_size = jnp.asarray(step_size_output, dtype=jnp.float32)
     count = jnp.asarray(active_count, dtype=jnp.float32)
     active_errors = jnp.where(active_mask, errors, 0.0)
-    delta_weight = (
-        _skip_zero_scale(step_size, active_errors[:, None])
-        * feature_values[None, :]
-        / jnp.maximum(count, 1.0)
-    )
+    delta_weight = _delta_weight(step_size, active_errors, feature_values, count)
     delta_prediction = _skip_zero_scale(delta_weight, feature_values[None, :])
     # Subtract before multiplying: both expanded products can overflow even
     # when their difference is a representable loss reduction.
@@ -305,12 +336,7 @@ def contribution_trace_output_loss_reduction_with_diagnostics(
         _skip_zero_scale(decay, feature_energy_trace) + feature_values**2
     )
 
-    delta_weight = (
-        step_size
-        * active_errors[:, None]
-        * feature_values[None, :]
-        / jnp.maximum(count, 1.0)
-    )
+    delta_weight = _delta_weight(step_size, active_errors, feature_values, count)
     reduction = delta_weight * (
         new_contribution_trace
         - (0.5 * delta_weight) * new_feature_energy_trace[None, :]
@@ -448,12 +474,7 @@ def trace_output_loss_reduction_with_diagnostics(
         _skip_zero_scale(decay, feature_energy_trace) + feature_values**2
     )
 
-    delta_weight = (
-        step_size
-        * active_errors[:, None]
-        * feature_values[None, :]
-        / jnp.maximum(count, 1.0)
-    )
+    delta_weight = _delta_weight(step_size, active_errors, feature_values, count)
     recurring_error_feature = new_error_trace[:, None] * new_feature_trace[None, :]
     recurring_feature_energy = new_feature_energy_trace[None, :]
     reduction = delta_weight * (
