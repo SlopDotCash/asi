@@ -323,6 +323,26 @@ class AcceptanceThresholds:
             )
 
 
+def _require_optional_config(
+    config: ContinualMultiAgentConfig | None,
+) -> ContinualMultiAgentConfig:
+    if config is None:
+        return ContinualMultiAgentConfig()
+    if not isinstance(config, ContinualMultiAgentConfig):
+        raise TypeError("config must be a ContinualMultiAgentConfig or None")
+    return config
+
+
+def _require_optional_thresholds(
+    thresholds: AcceptanceThresholds | None,
+) -> AcceptanceThresholds:
+    if thresholds is None:
+        return AcceptanceThresholds()
+    if not isinstance(thresholds, AcceptanceThresholds):
+        raise TypeError("thresholds must be an AcceptanceThresholds or None")
+    return thresholds
+
+
 @dataclass(frozen=True)
 class ControllerBudget:
     """Persistent dynamic state and action accounting for one condition."""
@@ -1281,7 +1301,7 @@ def evaluate_acceptance(
     skipped or "not evaluated" acceptance state.
     """
 
-    limits = AcceptanceThresholds() if thresholds is None else thresholds
+    limits = _require_optional_thresholds(thresholds)
     seed_schedule_matches = len(aggregate.seeds) == limits.minimum_seed_count and all(
         seed == limits.evidence_seed_start + offset for offset, seed in enumerate(aggregate.seeds)
     )
@@ -1381,8 +1401,8 @@ def run_continual_multiagent_benchmark(
 ) -> ContinualMultiAgentReport:
     """Run paired seeded conditions and return a fail-closed report."""
 
-    benchmark_config = ContinualMultiAgentConfig() if config is None else config
-    acceptance_thresholds = AcceptanceThresholds() if thresholds is None else thresholds
+    benchmark_config = _require_optional_config(config)
+    acceptance_thresholds = _require_optional_thresholds(thresholds)
     if type(seeds) not in (list, tuple, range):
         raise ValueError("seeds must be an actual list, tuple, or range")
     seed_count = len(seeds)
