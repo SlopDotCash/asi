@@ -660,6 +660,18 @@ class EMANormalizer(Normalizer[EMANormalizerState]):
                 + (1.0 - effective_decay) * delta * delta2
             )
             new_var = jnp.maximum(new_var, self._epsilon)
+            # A zero-decay update consumes neither previous moment, so an
+            # intermediate overflow (e.g. delta between opposite float32
+            # extremes) must not refuse an update whose exact result --
+            # mean=observation, var=epsilon, normalized=0 -- is finite.
+            # Finite updates keep the established rounding path above.
+            zero_decay_overflow = zero_decay & (
+                ~jnp.isfinite(delta)
+                | ~jnp.isfinite(new_mean)
+                | ~jnp.isfinite(new_var)
+            )
+            new_mean = jnp.where(zero_decay_overflow, observation, new_mean)
+            new_var = jnp.where(zero_decay_overflow, self._epsilon, new_var)
             normalized = (observation - new_mean) / (jnp.sqrt(new_var) + self._epsilon)
             return normalized, EMANormalizerState(
                 mean=new_mean,
