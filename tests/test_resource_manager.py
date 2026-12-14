@@ -127,6 +127,19 @@ class TestLearnedResourceManager:
         assert result.state.action_counts[0, 0] == pytest.approx(1.0)
         assert result.state.action_counts[0, 1] == pytest.approx(0.0)
 
+    def test_all_nan_losses_leave_state_unchanged(self) -> None:
+        manager = LearnedResourceManager(n_actions=2, learning_rate=1.0)
+        state = manager.init().replace(
+            log_weights=jnp.asarray([[2.0, -2.0]], dtype=jnp.float32)
+        )
+
+        result = manager.update(
+            state, jnp.asarray([jnp.nan, jnp.nan], dtype=jnp.float32)
+        )
+
+        assert not bool(result.update_applied)
+        chex.assert_trees_all_equal(result.state, state)
+
     def test_action_counts_increment_past_float32_exact_integer_limit(self) -> None:
         manager = LearnedResourceManager(n_actions=2)
         state = manager.init().replace(
@@ -354,6 +367,19 @@ class TestGeneratorMetaResourceManager:
             exploration=0.0,
             reward_decay=reward_decay,
         )
+
+    def test_all_nan_rewards_leave_state_unchanged(self) -> None:
+        manager = self._manager()
+        state = manager.init().replace(
+            log_weights=jnp.asarray([[2.0, -2.0]], dtype=jnp.float32)
+        )
+
+        result = manager.update(
+            state, jnp.asarray([jnp.nan, jnp.nan], dtype=jnp.float32)
+        )
+
+        assert not bool(result.update_applied)
+        chex.assert_trees_all_equal(result.state, state)
 
     def test_action_counts_increment_past_float32_exact_integer_limit(self) -> None:
         manager = self._manager()
