@@ -64,8 +64,15 @@ def array_identity(array: np.ndarray[Any, Any]) -> dict[str, Any]:
 
 def dependency_versions(distributions: Sequence[str]) -> dict[str, str | None]:
     """Record installed versions, explicitly naming absent optional dependencies."""
+    if isinstance(distributions, (str, bytes)):
+        # A bare name is a sequence of characters: iterating it recorded
+        # one-letter distributions ('n', 'u', 'm', ...) as absent instead
+        # of the dependency the caller meant to bind.
+        raise ValueError("distributions must be a sequence of names, not one name")
     result: dict[str, str | None] = {}
     for distribution in distributions:
+        if not isinstance(distribution, str) or not distribution:
+            raise ValueError("distribution names must be nonempty strings")
         try:
             result[distribution] = importlib.metadata.version(distribution)
         except importlib.metadata.PackageNotFoundError:
