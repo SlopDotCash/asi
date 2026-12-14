@@ -322,3 +322,21 @@ def test_gradual_ipmnist_accepts_all_numpy_integer_families() -> None:
         dtype_type = np.dtype(code).type
         cfg = GradualTransitionConfig(mode="input_interpolation", transition_steps=dtype_type(10))
         assert cfg.transition_steps == 10
+
+
+def test_alpha_rejects_narrow_to_float32_one() -> None:
+    from alberta_framework.benchmarks.ipmnist_gradual import (
+        input_interpolation,
+        output_interpolation,
+    )
+
+    narrow = 1.0 - 2**-30
+    old = np.zeros(2, dtype=np.float32)
+    new = np.ones(2, dtype=np.float32)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        input_interpolation(old, new, narrow)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        output_interpolation(0, 1, narrow, n_classes=2)
+    largest_below = 1.0 - 2**-24
+    assert np.all(np.isfinite(np.asarray(input_interpolation(old, new, largest_below))))
+    assert np.all(np.isfinite(np.asarray(input_interpolation(old, new, 1.0))))
