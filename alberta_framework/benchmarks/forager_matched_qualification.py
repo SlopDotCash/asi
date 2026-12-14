@@ -2715,6 +2715,32 @@ def _probe_result_root(
     return relative.as_posix()
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _container_probe(argv: Sequence[str]) -> int:
     """In-container half of one structural probe (the ``container-probe`` CLI operation).
 
@@ -2727,27 +2753,28 @@ def _container_probe(argv: Sequence[str]) -> int:
     stdout is the only channel back to the host.
     """
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--candidate-id", required=True)
+    parser.add_argument("--candidate-id", required=True, action=_SingleValueAction)
     parser.add_argument(
         "--source-key",
         choices=("alberta", "upstream", "upstream_rng_isolated"),
         required=True,
+        action=_SingleValueAction,
     )
-    parser.add_argument("--source-root", type=Path, required=True)
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--configuration-sha256", required=True)
-    parser.add_argument("--entrypoint-path", required=True)
-    parser.add_argument("--entrypoint-sha256", required=True)
-    parser.add_argument("--entrypoint-family", required=True)
-    parser.add_argument("--implementation-kind", required=True)
-    parser.add_argument("--invocation-style", required=True)
-    parser.add_argument("--expected-result-root", required=True)
-    parser.add_argument("--seed-transport", required=True)
-    parser.add_argument("--expected-agent", required=True)
-    parser.add_argument("--horizon", type=int, required=True)
-    parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--image-sha256", required=True)
-    parser.add_argument("--probe-sha256", required=True)
+    parser.add_argument("--source-root", type=Path, required=True, action=_SingleValueAction)
+    parser.add_argument("--config", type=Path, required=True, action=_SingleValueAction)
+    parser.add_argument("--configuration-sha256", required=True, action=_SingleValueAction)
+    parser.add_argument("--entrypoint-path", required=True, action=_SingleValueAction)
+    parser.add_argument("--entrypoint-sha256", required=True, action=_SingleValueAction)
+    parser.add_argument("--entrypoint-family", required=True, action=_SingleValueAction)
+    parser.add_argument("--implementation-kind", required=True, action=_SingleValueAction)
+    parser.add_argument("--invocation-style", required=True, action=_SingleValueAction)
+    parser.add_argument("--expected-result-root", required=True, action=_SingleValueAction)
+    parser.add_argument("--seed-transport", required=True, action=_SingleValueAction)
+    parser.add_argument("--expected-agent", required=True, action=_SingleValueAction)
+    parser.add_argument("--horizon", type=int, required=True, action=_SingleValueAction)
+    parser.add_argument("--seed", type=int, required=True, action=_SingleValueAction)
+    parser.add_argument("--image-sha256", required=True, action=_SingleValueAction)
+    parser.add_argument("--probe-sha256", required=True, action=_SingleValueAction)
     arguments = parser.parse_args(argv)
     if arguments.seed != PUBLIC_QUALIFICATION_SEED:
         raise ForagerMatchedQualificationError("only public qualification seed zero is allowed")
@@ -5407,12 +5434,13 @@ def _cli(argv: Sequence[str]) -> int:
         "--project-root",
         type=Path,
         default=Path(__file__).resolve().parents[2],
+        action=_SingleValueAction,
     )
-    qualify.add_argument("--upstream-checkout", type=Path, required=True)
-    qualify.add_argument("--output-root", type=Path, required=True)
-    qualify.add_argument("--runtime", default="docker")
+    qualify.add_argument("--upstream-checkout", type=Path, required=True, action=_SingleValueAction)
+    qualify.add_argument("--output-root", type=Path, required=True, action=_SingleValueAction)
+    qualify.add_argument("--runtime", default="docker", action=_SingleValueAction)
     verify = subparsers.add_parser("verify", allow_abbrev=False)
-    verify.add_argument("--output-root", type=Path, required=True)
+    verify.add_argument("--output-root", type=Path, required=True, action=_SingleValueAction)
     arguments = parser.parse_args(argv)
     if arguments.operation == "qualify":
         bundle = qualify_matched_current_candidates(
