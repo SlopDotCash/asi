@@ -233,7 +233,14 @@ class DecisionFidelityConfig:
             "prediction_clip", self.prediction_clip, positive=True
         )
         state_bound = validated_float32_scalar("state_bound", self.state_bound, positive=True)
-        action_cost = validated_float32_scalar("action_cost", self.action_cost, lower=0.0)
+        action_cost, action_cost_numerator, action_cost_denominator = (
+            validated_float32_scalar_with_ratio("action_cost", self.action_cost, lower=0.0)
+        )
+        if (
+            action_cost_numerator != 0
+            and action_cost_numerator * (1 << 150) <= action_cost_denominator
+        ):
+            raise ValueError("action_cost must remain nonzero once narrowed to float32")
         confidence_level = validated_float32_scalar(
             "confidence_level",
             self.confidence_level,
