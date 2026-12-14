@@ -263,7 +263,11 @@ class GradientJoyConfig:
                 name,
                 _validated_config_float(name, getattr(self, name), lower=-1.0, upper=1.0),
             )
-        if self.max_update_norm <= self.diagnostics_epsilon:
+        # Both bounds are consumed as float32: an exact-host excess that
+        # narrows to the same float32 as the floor still leaves no room.
+        if float(np.float32(self.max_update_norm)) <= float(
+            np.float32(self.diagnostics_epsilon)
+        ):
             raise ValueError(
                 "max_update_norm must be greater than diagnostics_epsilon "
                 "so a nonzero trusted update can exist"
