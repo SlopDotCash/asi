@@ -462,21 +462,17 @@ def plot_hyperparameter_heatmap(
     cbar = fig.colorbar(im, ax=ax)
     cbar.set_label(_metric_to_label(metric))
 
-    # Add value annotations
-    finite_values = data[~np.isnan(data)]
-    if finite_values.size > 0:
-        heatmap_scale = float(np.max(np.abs(finite_values)))
-        heatmap_mean = (
-            0.0
-            if heatmap_scale == 0.0
-            else float(np.mean(finite_values / heatmap_scale) * heatmap_scale)
-        )
-    else:
-        heatmap_mean = float("nan")
+    # Add value annotations. Pick the text color from the rendered cell
+    # luminance, not the value's rank: reversing the colormap for
+    # higher-is-better metrics (or a caller-supplied cmap) inverts which
+    # values sit on dark cells, so a value-based rule puts black text on
+    # dark cells and white text on bright ones.
     for i in range(len(param1_values)):
         for j in range(len(param2_values)):
             if not np.isnan(data[i, j]):
-                text_color = "white" if data[i, j] > heatmap_mean else "black"
+                red, green, blue, _ = im.cmap(im.norm(data[i, j]))
+                luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+                text_color = "black" if luminance > 0.5 else "white"
                 ax.annotate(
                     f"{data[i, j]:.3f}",
                     (j, i),
