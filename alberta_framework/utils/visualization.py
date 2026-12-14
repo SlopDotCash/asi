@@ -420,10 +420,27 @@ def plot_hyperparameter_heatmap(
     # but a resolved cell is evidence and must not use the same sentinel for a
     # poisoned summary. Validate the complete grid before creating a figure so
     # callers cannot mistake a partially rendered plot for an accepted one.
+    # Distinct grid coordinates can resolve to the same config name (for
+    # example p1/p2 = 1/"2_3" and "1_2"/3 both give "1_2_3" under the
+    # default pattern). Reusing that one result for both cells would draw
+    # a sensitivity surface the caller never measured, so fail closed
+    # before any figure is created.
+    resolved_names = [
+        name_pattern.format(p1=p1, p2=p2)
+        for p1 in param1_values
+        for p2 in param2_values
+    ]
+    if len(set(resolved_names)) != len(resolved_names):
+        raise ValueError(
+            "hyperparameter heatmap coordinates resolve to duplicate "
+            "configuration names; use distinct parameter values or a "
+            "name_pattern that keeps every cell distinct"
+        )
+
     data = np.full((n1, n2), np.nan, dtype=np.float64)
     for i, p1 in enumerate(param1_values):
         for j, p2 in enumerate(param2_values):
-            name = name_pattern.format(p1=p1, p2=p2)
+            name = resolved_names[i * n2 + j]
             if name in results and metric in results[name].summary:
                 try:
                     data[i, j] = float(

@@ -241,3 +241,30 @@ def test_hyperparameter_heatmap_scales_mean_for_large_finite_cells() -> None:
         assert colors == ["black", "black", "black", "white"]
     finally:
         plt.close(fig)
+
+
+def test_hyperparameter_heatmap_rejects_colliding_configuration_names() -> None:
+    # (p1, p2) = (1, "2_3") and ("1_2", 3) both resolve to "1_2_3" under
+    # the default "{p1}_{p2}" pattern; one measured result must not be
+    # drawn as two different hyperparameter cells.
+    results = {"1_2_3": _make_aggregated("1_2_3", np.ones((2, 4), dtype=np.float64))}
+    with pytest.raises(ValueError, match="duplicate configuration names"):
+        visualization.plot_hyperparameter_heatmap(
+            results,
+            param1_name="p1",
+            param1_values=[1, "1_2"],
+            param2_name="p2",
+            param2_values=["2_3", 3],
+        )
+
+
+def test_hyperparameter_heatmap_rejects_duplicate_parameter_values() -> None:
+    results = {"a_0": _make_aggregated("a_0", np.ones((2, 4), dtype=np.float64))}
+    with pytest.raises(ValueError, match="duplicate configuration names"):
+        visualization.plot_hyperparameter_heatmap(
+            results,
+            param1_name="p1",
+            param1_values=["a", "a"],
+            param2_name="p2",
+            param2_values=[0],
+        )
