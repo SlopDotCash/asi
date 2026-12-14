@@ -306,3 +306,43 @@ def test_smoke_record_requires_exact_config_and_agent_config_identities() -> Non
         Step12SmokeResult(**{**legal, "config": object()})  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="agent_config must be an exact"):
         Step12SmokeResult(**{**legal, "agent_config": {"x": 1}.keys()})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "field", ["option_gamma", "epsilon_base", "utility_ema_decay"]
+)
+@pytest.mark.parametrize(
+    "value", [1.0 - 2.0**-30, Fraction(2**30 - 1, 2**30), 2.0**-160, Fraction(1, 2**160)]
+)
+def test_unit_interval_rejects_values_that_narrow_to_an_endpoint(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError, match="must be in \\[0, 1\\]"):
+        Step12IAConfig(**{field: value})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["base_step_size", "base_avg_reward_step_size", "option_step_size"],
+)
+@pytest.mark.parametrize("value", [2.0**-160, Fraction(1, 2**160)])
+def test_nonnegative_rejects_positive_values_that_narrow_to_zero(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError, match="must be non-negative"):
+        Step12IAConfig(**{field: value})  # type: ignore[arg-type]
+
+
+def test_exact_endpoints_and_nearest_float32_values_still_pass() -> None:
+    cfg = Step12IAConfig(
+        option_gamma=1.0,
+        epsilon_base=0.0,
+        utility_ema_decay=1.0 - 2.0**-24,
+        base_step_size=0.0,
+        base_avg_reward_step_size=2.0**-149,
+        option_step_size=2.0**-149,
+    )
+    assert cfg.option_gamma == 1.0
+    assert cfg.epsilon_base == 0.0
+    assert cfg.utility_ema_decay == 1.0 - 2.0**-24
+    assert cfg.base_avg_reward_step_size == 2.0**-149
