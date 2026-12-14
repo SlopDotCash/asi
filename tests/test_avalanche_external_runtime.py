@@ -212,3 +212,19 @@ def test_lock_and_fetcher_are_bounded_and_parse_as_python310() -> None:
     assert "_MAX_EXPANDED_BYTES = 64 * 1024 * 1024" in fetch
     assert "member.isdir() or member.isreg()" in fetch
     assert "SOURCE_ARCHIVE_SHA256" in fetch
+
+
+def test_validate_source_rejects_unset_home_as_value_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    verifier = _module()
+    monkeypatch.setattr(verifier, "SOURCE_ROOT", tmp_path)
+    monkeypatch.setattr(
+        verifier,
+        "_source_tree",
+        lambda directory: bytes.fromhex(verifier.SOURCE_TREE),
+    )
+    monkeypatch.setattr(verifier, "REQUIRED_SOURCE_SHA256", {})
+    monkeypatch.delenv("HOME", raising=False)
+    with pytest.raises(ValueError, match="host runtime differs"):
+        verifier._validate_source()
