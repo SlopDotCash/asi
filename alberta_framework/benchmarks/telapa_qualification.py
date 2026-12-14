@@ -809,16 +809,25 @@ def validate_result(value: object) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", action="store_true", help="emit provenance only")
-    parser.add_argument("--steps", type=int, default=32)
-    parser.add_argument("--phase-length", type=int, default=4)
+    parser.add_argument("--steps", type=int)
+    parser.add_argument("--phase-length", type=int)
     args = parser.parse_args(argv)
     payload: object
     if args.catalog:
+        if args.steps is not None or args.phase_length is not None:
+            parser.error(
+                "--catalog cannot be combined with --steps or --phase-length"
+            )
         catalog = TeLAPACatalogEntry()
         catalog.validate()
         payload = _catalog_payload(catalog)
     else:
-        payload = run_smoke(TeLAPASmokeConfig(steps=args.steps, phase_length=args.phase_length))
+        payload = run_smoke(
+            TeLAPASmokeConfig(
+                steps=32 if args.steps is None else args.steps,
+                phase_length=4 if args.phase_length is None else args.phase_length,
+            )
+        )
     sys.stdout.write(_bounded_json_bytes(payload).decode() + "\n")
     return 0
 
