@@ -555,12 +555,38 @@ def validate_preflight_report(value: object) -> PreflightReport:
     return value
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _cli(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument(
         "--project-root", type=Path, default=Path(__file__).resolve().parents[2]
-    )
-    parser.add_argument("--runtime", default="docker")
+    , action=_SingleValueAction)
+    parser.add_argument("--runtime", default="docker", action=_SingleValueAction)
     arguments = parser.parse_args(argv)
     report = build_preflight_report(arguments.project_root, runtime=arguments.runtime)
     sys.stdout.write(
