@@ -1928,6 +1928,20 @@ class UPGDLearner:
         return exp / jnp.sum(exp)
 
     @staticmethod
+    def _masked_softmax_predictions(logits: Array, active_mask: Array) -> Array:
+        """Softmax over active heads only; inactive heads get exactly 0.
+
+        Masking with -inf (not a finite sentinel) keeps an inactive head
+        from winning when every active logit sits below the sentinel.
+        With no active head the result is uniform, so the all-inactive
+        transaction stays finite before it is selected back to the
+        previous state.
+        """
+        masked = jnp.where(active_mask, logits, -jnp.inf)
+        masked = jnp.where(jnp.any(active_mask), masked, jnp.zeros_like(masked))
+        return UPGDLearner._softmax_predictions(masked)
+
+    @staticmethod
     def _normalize_label_adapter(adapter: Array, floor: Array) -> Array:
         """Project the label-map adapter to non-negative row-stochastic form."""
         clipped = jnp.maximum(adapter, floor)
@@ -2314,8 +2328,9 @@ class UPGDLearner:
                 self._readout_input_mode,
             )
             if not use_direct_mse_loss:
-                active_logits = jnp.where(active_mask, logits_for_loss, -1e30)
-                base_probs = self._softmax_predictions(active_logits)
+                base_probs = self._masked_softmax_predictions(
+                    logits_for_loss, active_mask
+                )
                 if self._readout_prediction_mode in {
                     "factorized_simplex",
                     "adaptive_factorized_simplex",
@@ -2509,8 +2524,7 @@ class UPGDLearner:
                 axis=0,
             )
             fast_logits = fast_head_matrix @ hidden_for_readout + fast_head_bias_vector
-            active_fast_logits = jnp.where(active_mask, fast_logits, -1e30)
-            fast_probs = self._softmax_predictions(active_fast_logits)
+            fast_probs = self._masked_softmax_predictions(fast_logits, active_mask)
             active_target_mass = jnp.sum(
                 jnp.where(active_mask, jnp.maximum(safe_targets, 0.0), 0.0)
             )
