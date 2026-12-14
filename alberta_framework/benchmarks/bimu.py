@@ -285,6 +285,26 @@ def _floating_array(value: object, *, name: str, ndim: int | None = None) -> Arr
     return array
 
 
+def _nonzero_magnitude_bits(value: Array) -> Array:
+    """Report whether any entry has a magnitude bit set, subnormal entries included.
+
+    Mirrors the witness in ``evaluation.optimizer_geometry``: on a backend that
+    flushes subnormal operands no float comparison can tell an all-subnormal
+    input from an exact zero, but the magnitude bit pattern still can. Masking
+    the sign bit keeps both signed zeros reading as zero.
+    """
+    width = value.dtype.itemsize
+    unsigned = np.dtype(f"uint{8 * width}")
+    bits = jax.lax.bitcast_convert_type(value, unsigned)
+    magnitude_mask = jnp.asarray((1 << (8 * width - 1)) - 1, dtype=unsigned)
+    return jnp.max(jnp.bitwise_and(bits, magnitude_mask)) != 0
+
+
+def _flushed_to_zero(value: Array) -> Array:
+    """Report an operand whose nonzero entries the backend flushed entirely."""
+    return _nonzero_magnitude_bits(value) & (jnp.max(jnp.abs(value)) == 0.0)
+
+
 def posterior_probability_transaction(natural_parameter: object) -> tuple[Array, Array]:
     """Return a finite posterior and a caller-visible transaction validity bit."""
     state = _floating_array(natural_parameter, name="natural_parameter")
@@ -402,7 +422,21 @@ def bimu_update_transaction(
         & jnp.all(jnp.isfinite(forgetting))
         & jnp.all(jnp.isfinite(numerator))
     )
-    valid = source_valid & intermediate_valid & jnp.all(jnp.isfinite(candidate))
+    # An operand the backend flushed entirely is indistinguishable from an exact
+    # zero downstream, so a contributing all-subnormal state, gradient, or prior
+    # would be laundered into a certified update that silently drops it -- the
+    # state identity, the gradient step, or the forgetting pull toward the
+    # prior. The prior contributes only through controlled forgetting, so the
+    # mechanism-off reduction (memory_window=None) does not gate it.
+    destroyed = _flushed_to_zero(state) | _flushed_to_zero(gradient)
+    if memory_window is not None:
+        destroyed = destroyed | _flushed_to_zero(prior)
+    valid = (
+        source_valid
+        & intermediate_valid
+        & jnp.all(jnp.isfinite(candidate))
+        & jnp.logical_not(destroyed)
+    )
     fallback = jnp.where(source_valid, state, jnp.zeros_like(state))
     return jnp.where(valid, candidate, fallback), valid
 

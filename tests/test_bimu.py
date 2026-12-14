@@ -501,3 +501,58 @@ def test_float32_overflow_is_invalid_not_laundered() -> None:
     )
     np.testing.assert_array_equal(finite_posterior, [0.5])
     assert not bool(finite_valid)
+
+
+def test_update_rejects_contributing_inputs_the_backend_flushed() -> None:
+    # An all-subnormal float32 operand flushes to the zero vector in the update
+    # arithmetic, so without a magnitude witness the transaction certified
+    # dropping it entirely -- the state identity, the gradient step, or the
+    # forgetting pull toward the prior.
+    flushed = jnp.asarray(np.array([2.938736e-39, 0.0], dtype=np.float32))
+    assert float(jnp.max(jnp.abs(flushed))) == 0.0
+    zeros = jnp.zeros(2, dtype=jnp.float32)
+    half = jnp.full(2, 0.5, dtype=jnp.float32)
+    cases = (
+        (flushed, zeros, zeros, None),
+        (half, flushed, zeros, None),
+        (half, zeros, flushed, 5),
+    )
+    for state, gradient, prior, memory_window in cases:
+        for evaluate in (
+            lambda s, g, p, mw=memory_window: bimu_update_transaction(
+                s, g, p, memory_window=mw, alpha_max=0.5
+            ),
+            jax.jit(
+                lambda s, g, p, mw=memory_window: bimu_update_transaction(
+                    s, g, p, memory_window=mw, alpha_max=0.5
+                )
+            ),
+        ):
+            safe, valid = evaluate(state, gradient, prior)
+            assert not bool(valid)
+            assert bool(jnp.all(jnp.isfinite(safe)))
+    with pytest.raises(ValueError, match="finite"):
+        bimu_update(half, flushed, zeros, memory_window=None, alpha_max=0.5)
+
+    # The prior behind the mechanism-off reduction contributes nothing and is
+    # not gated, exact zeros (both signs) keep their valid answer, and the
+    # smallest-normal state still reduces bit-identically at zero gradient.
+    safe, valid = bimu_update_transaction(
+        half, zeros, flushed, memory_window=None, alpha_max=0.5
+    )
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, half)
+    for zero in (zeros, jnp.full(2, -0.0, dtype=jnp.float32)):
+        safe, valid = bimu_update_transaction(
+            zero, zeros, zeros, memory_window=5, alpha_max=0.5
+        )
+        assert bool(valid)
+        np.testing.assert_array_equal(safe, zero)
+    smallest_normal = jnp.asarray(
+        np.array([np.finfo(np.float32).smallest_normal, 0.0], dtype=np.float32)
+    )
+    safe, valid = bimu_update_transaction(
+        smallest_normal, zeros, zeros, memory_window=None, alpha_max=0.5
+    )
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, smallest_normal)
