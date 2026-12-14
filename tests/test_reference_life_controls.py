@@ -1472,3 +1472,23 @@ def test_differential_uniform_q_offset_changes_no_actions() -> None:
     shifted_actions, shifted_rates = trajectory(8.0)
     assert shifted_actions == base_actions
     np.testing.assert_allclose(shifted_rates, base_rates, rtol=0, atol=1e-5)
+
+
+def test_reference_controls_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    narrow = 1.0 - 2**-30
+    legal = (1.0, 1.0 - 2**-24)
+    base = {"environment_kind": "switching_two_state", "observation_dim": 2}
+    for name in ("trace_decay", "epsilon_start"):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            DifferentialSARSAReferenceConfig(**base, **{name: narrow})
+        for value in legal:
+            DifferentialSARSAReferenceConfig(**base, **{name: value, "epsilon_end": 0.0})
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        DifferentialSARSAReferenceConfig(**base, epsilon_start=1.0, epsilon_end=narrow)
+    for name in ("epsilon_start", "lamda"):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            DiscountedSARSAReferenceConfig(**base, **{name: narrow})
+        for value in legal:
+            DiscountedSARSAReferenceConfig(**base, **{name: value, "epsilon_end": 0.0})
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        DiscountedSARSAReferenceConfig(**base, epsilon_start=1.0, epsilon_end=narrow)

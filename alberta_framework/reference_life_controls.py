@@ -135,6 +135,7 @@ def _canonical_float32(
     maximum: float = _FLOAT32_MAX,
     minimum_inclusive: bool = True,
     maximum_inclusive: bool = True,
+    reject_narrow_to_maximum: bool = False,
 ) -> float:
     """Return the actual executed float32 value after checking both domains."""
 
@@ -174,6 +175,10 @@ def _canonical_float32(
         raise ValueError(f"{name} must not collapse to its strict float32 lower bound")
     if not maximum_inclusive and upper_comparison < 0 and converted == maximum:
         raise ValueError(f"{name} must not round to its strict float32 upper bound")
+    # Opt-in for unit-interval fields: exact maximum stays legal, but a value
+    # strictly below it must not silently canonicalize to it in float32.
+    if reject_narrow_to_maximum and upper_comparison < 0 and converted == maximum:
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     if not converted_in_bounds(converted):
         left = "[" if minimum_inclusive else "("
         right = "]" if maximum_inclusive else ")"
@@ -318,6 +323,7 @@ def _canonical_riverswim_environment(
         minimum=0.0,
         maximum=1.0,
         minimum_inclusive=False,
+        reject_narrow_to_maximum=True,
     )
     p_right_down = _canonical_float32(
         config.p_right_down,
@@ -325,6 +331,7 @@ def _canonical_riverswim_environment(
         minimum=0.0,
         maximum=1.0,
         minimum_inclusive=False,
+        reject_narrow_to_maximum=True,
     )
     reward_left = _canonical_float32(config.reward_left, name="reward_left")
     reward_right = _canonical_float32(config.reward_right, name="reward_right")
@@ -526,6 +533,7 @@ class DifferentialSARSAReferenceConfig:
                     name=name,
                     minimum=0.0,
                     maximum=1.0,
+                    reject_narrow_to_maximum=True,
                 ),
             )
         object.__setattr__(
@@ -651,6 +659,7 @@ class DiscountedSARSAReferenceConfig:
                     name=name,
                     minimum=0.0,
                     maximum=1.0,
+                    reject_narrow_to_maximum=True,
                 ),
             )
         object.__setattr__(
