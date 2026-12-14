@@ -94,6 +94,38 @@ def _require_host_discount[T](name: str, value: T, *, ndim: int) -> T:
     return value
 
 
+def _require_discount_endpoint_preserved(
+    name: str,
+    value: object,
+    *,
+    ndim: int,
+    compute_dtype: np.dtype,
+) -> None:
+    """Reject a host discount that narrows onto the wrong endpoint.
+
+    Host validation above checks the exact supplied value, but execution
+    narrows it to the compute dtype: ``gamma=1-1e-10`` would otherwise run
+    as the undiscounted ``gamma=1`` identity and ``gamma=1e-50`` as the
+    myopic ``gamma=0`` identity, silently changing the horizon.  Exact
+    endpoints and discounts representable strictly inside ``(0, 1)`` at the
+    compute dtype remain legal, as does a wider compute dtype (x64) that
+    preserves the interior value.  Traced discounts carry no host value to
+    check and keep the device formula.
+    """
+    array = _concrete_numeric_array(name, value, ndim=ndim)
+    if array is None or array.dtype.kind not in "f":
+        return
+    with np.errstate(under="ignore", over="ignore"):
+        narrowed = array.astype(compute_dtype)
+    interior = (array > 0.0) & (array < 1.0)
+    collapsed = (narrowed == 0.0) | (narrowed == 1.0)
+    if bool(np.any(interior & collapsed)):
+        raise ValueError(
+            f"{name} must remain strictly inside (0, 1) once narrowed to "
+            f"{compute_dtype.name}, not collapse to an endpoint"
+        )
+
+
 def _require_leading_length(
     name: str,
     value: object,
@@ -169,6 +201,9 @@ def forward_view_returns(
     )
     if not jnp.issubdtype(compute_dtype, jnp.floating):
         compute_dtype = jnp.float32
+    _require_discount_endpoint_preserved(
+        "gamma", gamma, ndim=0, compute_dtype=np.dtype(compute_dtype)
+    )
     cumulants = cumulants.astype(compute_dtype)
     gamma_s = jnp.asarray(gamma, dtype=compute_dtype)
     init = jnp.asarray(terminal_value, dtype=compute_dtype)
@@ -208,6 +243,18 @@ def multi_horizon_returns(
         "cumulants", cumulants, ndim=1, maximum=_NEXTING_MAX_STEPS
     )
     _require_leading_length("gammas", gammas, ndim=1, maximum=_NEXTING_MAX_HORIZONS)
+    # Each horizon is traced inside the vmap below, so the host endpoint
+    # check must run on the concrete vector before mapping.
+    compute_dtype = jnp.result_type(
+        jnp.asarray(cumulants).dtype,
+        jnp.asarray(gammas).dtype,
+        jnp.asarray(terminal_value).dtype,
+    )
+    if not jnp.issubdtype(compute_dtype, jnp.floating):
+        compute_dtype = jnp.float32
+    _require_discount_endpoint_preserved(
+        "gammas", gammas, ndim=1, compute_dtype=np.dtype(compute_dtype)
+    )
 
     def per_gamma(g: Array) -> Array:
         return forward_view_returns(cumulants, g, terminal_value=terminal_value)
