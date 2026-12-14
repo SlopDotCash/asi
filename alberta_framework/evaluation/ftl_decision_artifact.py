@@ -455,11 +455,25 @@ def _bootstrap_mean(
         values.size,
         size=(config.bootstrap_resamples, values.size),
     )
-    resampled_means = values[indices].mean(axis=1)
+    # Rescale each resample by its own exact power of two before averaging:
+    # finite values near the float64 ceiling (e.g. [1e308, 1e308]) overflow
+    # the mean to inf even though every resampled mean is representable,
+    # while one global scale would flush tiny-only resamples of a
+    # mixed-magnitude vector (e.g. [-1e308, 1e-16, 2e-16, 1e308]) to zero.
+    sampled = values[indices]
+    exponents = np.frexp(np.max(np.abs(sampled), axis=1))[1]
+    resampled_means = np.ldexp(
+        np.ldexp(sampled, -exponents[:, None]).mean(axis=1), exponents
+    )
     tail = (1.0 - config.confidence_level) / 2.0
     lower, upper = np.quantile(resampled_means, (tail, 1.0 - tail))
+    # Exact summation for the estimate, pre-scaled only when the peak could
+    # overflow the sum, so cancellation cannot flush small values either.
+    peak = float(np.max(np.abs(values)))
+    shift = (values.size - 1).bit_length() if peak > 2.0**512 else 0
+    estimate = math.ldexp(math.fsum(np.ldexp(values, -shift)) / values.size, shift)
     return {
-        "estimate": float(values.mean()),
+        "estimate": float(estimate),
         "lower": float(lower),
         "upper": float(upper),
         "confidence_level": config.confidence_level,
