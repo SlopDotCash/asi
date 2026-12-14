@@ -205,15 +205,40 @@ def _oci_digest(value: Any, *, label: str) -> str:
     return result
 
 
+def _is_canonical_absolute_path(value: str) -> bool:
+    """Return whether ``value`` is the canonical spelling of an absolute path.
+
+    ``PurePosixPath.as_posix`` preserves a leading ``//`` (POSIX
+    implementation-defined double-slash), so ``//tmp`` round-trips yet
+    evades every ``/tmp`` prefix check; reject it explicitly.  The
+    round-trip equality rejects ``.`` components and trailing slashes,
+    and ``..`` components are rejected even though they round-trip.
+    """
+    path = PurePosixPath(value)
+    return (
+        path.is_absolute()
+        and not value.startswith("//")
+        and path.as_posix() == value
+        and ".." not in path.parts
+    )
+
+
+def _is_canonical_non_scratch_path(value: str) -> bool:
+    """Canonical absolute path outside the writable ``/tmp``/``/run`` roots."""
+    return (
+        _is_canonical_absolute_path(value)
+        and value not in {"/tmp", "/run"}
+        and not value.startswith(("/tmp/", "/run/"))
+    )
+
+
 def _absolute_paths(value: Any, *, label: str) -> list[str]:
     paths = _array(value, label=label)
     if (
         not paths
         or not all(
             type(item) is str
-            and PurePosixPath(item).is_absolute()
-            and PurePosixPath(item).as_posix() == item
-            and ".." not in PurePosixPath(item).parts
+            and _is_canonical_absolute_path(item)
             and ":" not in item
             and "\x00" not in item
             for item in paths
@@ -638,14 +663,7 @@ def validate_environment_runtime_profile(
         dependency["native_runtime_inventory_root"],
         label="runtime profile native inventory root",
     )
-    native_runtime_root = PurePosixPath(native_runtime_inventory_root)
-    if (
-        not native_runtime_root.is_absolute()
-        or native_runtime_root.as_posix() != native_runtime_inventory_root
-        or ".." in native_runtime_root.parts
-        or native_runtime_inventory_root in {"/tmp", "/run"}
-        or native_runtime_inventory_root.startswith(("/tmp/", "/run/"))
-    ):
+    if not _is_canonical_non_scratch_path(native_runtime_inventory_root):
         raise ValueError("runtime profile native inventory root is invalid")
     determinism = _object(
         dependency["determinism_qualification"],
@@ -849,10 +867,8 @@ def validate_environment_runtime_profile(
             type(entry["exists"]) is not bool
             or type(entry["is_dir"]) is not bool
             or entry["writable"] is not False
-            or not PurePosixPath(path_value).is_absolute()
-            or not PurePosixPath(resolved_path).is_absolute()
-            or resolved_path in {"/tmp", "/run"}
-            or resolved_path.startswith(("/tmp/", "/run/"))
+            or not _is_canonical_absolute_path(path_value)
+            or not _is_canonical_non_scratch_path(resolved_path)
         ):
             raise ValueError("runtime profile base sys.path isolation is invalid")
         if entry["exists"]:
@@ -945,8 +961,8 @@ def validate_environment_runtime_profile(
         },
     }
     if (
-        not cwd.startswith("/")
-        or cwd.startswith(("/tmp/", "/run/"))
+        not _is_canonical_non_scratch_path(cwd)
+        or not _is_canonical_non_scratch_path(trusted_source_path)
         or trusted_source_path != cwd + "/src"
         or shadow["cwd_matches_source_root"] is not True
         or shadow["cwd_writable"] is not False
