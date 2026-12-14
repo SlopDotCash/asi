@@ -1672,6 +1672,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             for arm in _ARMS
         ]
         any_shards = any(path.exists() for path in shard_paths)
+        if args.data_home is not None and not any_shards:
+            _fail(
+                "--data-home is only used when validating retained shards; "
+                "no shard files are present under --root"
+            )
         if any_shards or aggregate_path.exists():
             _require_registered_root(root)
         _validate_namespace(
