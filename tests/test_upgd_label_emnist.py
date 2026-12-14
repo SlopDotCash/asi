@@ -326,6 +326,42 @@ class TestSeedBoundary:
             )
 
 
+    def test_shard_cli_refuses_occupied_partial_out_before_loading_emnist(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from alberta_framework.benchmarks.upgd_ipmnist import atomic_write_new_json
+
+        plan_path = tmp_path / "plan.json"
+        atomic_write_new_json(
+            plan_path, build_plan_payload(TINY, [0, 1], DATASET_META)
+        )
+        partial_out = tmp_path / "partial.json"
+        partial_out.write_text("occupied", encoding="utf-8")
+
+        def unexpected_load(*args: object, **kwargs: object) -> None:
+            del args, kwargs
+            raise AssertionError("occupied partial output reached dataset loading")
+
+        monkeypatch.setattr(
+            upgd_label_emnist, "load_emnist_balanced_train", unexpected_load
+        )
+        with pytest.raises(FileExistsError, match="refusing to overwrite"):
+            upgd_label_emnist.main(
+                [
+                    "shard",
+                    "--plan",
+                    str(plan_path),
+                    "--learner-id",
+                    "upgd_w",
+                    "--seed-id",
+                    "0",
+                    "--partial-out",
+                    str(partial_out),
+                ]
+            )
+        assert partial_out.read_text(encoding="utf-8") == "occupied"
+
+
 class TestEMNISTArrayCache:
     @staticmethod
     def _write_cache(tmp_path, x: np.ndarray, y: np.ndarray, meta_text: str) -> None:
