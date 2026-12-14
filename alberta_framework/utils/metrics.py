@@ -908,6 +908,11 @@ def compare_learners(
         )
         if values.size == 0:
             raise ValueError(f"learner {name} must contain at least one metric record")
+        if metric == "squared_error" and np.any(values < 0.0):
+            # A squared error cannot be negative; scoring one would report
+            # mean/cumulative summaries as if the learner had negative loss.
+            # Signed custom metrics keep their signed semantics.
+            raise ValueError("squared_error values must be non-negative")
         scale = float(np.max(np.abs(values)))
         normalized = values if scale == 0.0 else values / scale
         mean = _scale_safe_mean(values, name=f"learner {name}")

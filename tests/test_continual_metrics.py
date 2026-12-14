@@ -38,6 +38,23 @@ def test_compare_learners_uses_population_spread_over_recorded_steps() -> None:
     assert summary["learner"]["std"] == pytest.approx(1.0)
 
 
+def test_compare_learners_rejects_negative_squared_error() -> None:
+    """A negative squared_error record must not be scored as negative loss."""
+    with pytest.raises(ValueError, match="squared_error values must be non-negative"):
+        compare_learners(
+            {"learner": [{"squared_error": 1.0}, {"squared_error": -0.5}]}
+        )
+
+    # -0.0 is a legitimate zero, and a signed custom metric stays signed.
+    summary = compare_learners({"learner": [{"squared_error": -0.0}]})
+    assert summary["learner"]["cumulative"] == 0.0
+    signed = compare_learners(
+        {"learner": [{"error": 1.0}, {"error": -0.5}]}, metric="error"
+    )
+    assert signed["learner"]["mean"] == pytest.approx(0.25)
+    assert signed["learner"]["cumulative"] == pytest.approx(0.5)
+
+
 def test_compare_learners_preserves_finite_cumulative_cancellation() -> None:
     summary = compare_learners(
         {
