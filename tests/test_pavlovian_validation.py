@@ -16,6 +16,7 @@ from alberta_framework.streams.pavlovian import (
     PavlovianPhase,
     PavlovianState,
     _require_pavlovian_resources,
+    partial_reinforcement_scenario,
 )
 
 _INT32_MAX = 2**31 - 1
@@ -256,3 +257,56 @@ def test_pavlovian_requires_typed_threefry_keys_at_every_boundary() -> None:
     invalid_state = stream.init(jr.key(0)).replace(key=rbg_key)
     with pytest.raises(TypeError, match="typed scalar threefry2x32 key"):
         stream.step(invalid_state, jnp.asarray(0, dtype=jnp.int32))
+
+
+class TestPavlovianProbabilityFloat32Endpoints:
+    """Interior probabilities must not narrow to a float32 endpoint.
+
+    The step kernel compares a float32 uniform draw against the stored
+    float32 probability, so a contingency of ``1 - 1e-9`` stored as ``1.0``
+    reinforces every trial (acquisition, not partial reinforcement) and
+    ``1e-50`` stored as ``0.0`` never reinforces (extinction). The same
+    collapse turns a positive ``distractor_prob`` into "never fires".
+    """
+
+    @pytest.mark.parametrize("value", [1.0 - 1e-9, 1e-50])
+    def test_contingency_narrowing_to_endpoint_is_rejected(
+        self, value: float
+    ) -> None:
+        with pytest.raises(ValueError, match="cs_us_contingency"):
+            _phase(cs_us_contingency=value)
+
+    @pytest.mark.parametrize("value", [1.0 - 1e-9, 1e-50])
+    def test_distractor_prob_narrowing_to_endpoint_is_rejected(
+        self, value: float
+    ) -> None:
+        with pytest.raises(ValueError, match="distractor_prob"):
+            ClassicalConditioningStream(
+                phases=(_phase(),), distractor_prob=value
+            )
+
+    @pytest.mark.parametrize("value", [1.0 - 1e-9, 1e-50])
+    def test_partial_reinforcement_p_narrowing_to_endpoint_is_rejected(
+        self, value: float
+    ) -> None:
+        with pytest.raises(ValueError, match=r"p must be in \[0, 1\]"):
+            partial_reinforcement_scenario(p=value)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            0.0,
+            1.0,
+            float(np.nextafter(np.float32(0.0), np.float32(1.0))),
+            float(np.nextafter(np.float32(1.0), np.float32(0.0))),
+        ],
+    )
+    def test_exact_endpoints_and_representable_neighbours_stay_legal(
+        self, value: float
+    ) -> None:
+        phase = _phase(cs_us_contingency=value)
+        assert phase.cs_us_contingency == value
+        stream = ClassicalConditioningStream(
+            phases=(phase,), distractor_prob=value
+        )
+        assert stream.phases[0].cs_us_contingency == value

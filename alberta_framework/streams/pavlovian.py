@@ -184,7 +184,15 @@ def _require_nonnegative_float32(value: object, *, name: str) -> float:
 
 
 def _require_unit_interval(value: object, *, name: str) -> float:
-    """Return a probability valid in both exact-host and float32 domains."""
+    """Return a probability valid in both exact-host and float32 domains.
+
+    An interior probability (``0 < p < 1``) that narrows to a float32
+    endpoint is rejected: the step kernel compares a float32 uniform draw
+    against the stored value, so ``1 - 1e-9`` stored as ``1.0`` would
+    reinforce every trial and ``1e-50`` stored as ``0.0`` would never
+    reinforce, silently turning partial reinforcement into acquisition or
+    extinction. Exact endpoints and representable neighbours stay legal.
+    """
     if type(value) is bool or not _has_exact_type(value, _ALLOWED_REAL_TYPES):
         raise ValueError(f"{name} must be in [0, 1]")
     try:
@@ -195,6 +203,11 @@ def _require_unit_interval(value: object, *, name: str) -> float:
         raise ValueError(f"{name} must be in [0, 1]") from error
     if not 0 <= numerator <= denominator or not 0.0 <= narrowed <= 1.0:
         raise ValueError(f"{name} must be in [0, 1]")
+    if 0 < numerator < denominator and narrowed in (0.0, 1.0):
+        raise ValueError(
+            f"{name} must not be an interior probability that narrows "
+            "to a float32 endpoint"
+        )
     return narrowed
 
 
