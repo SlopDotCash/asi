@@ -434,6 +434,8 @@ def build_ia_consumed_seed_replay(
 ) -> dict[str, object]:
     """Build a permanently nonpromoting replay of the consumed v1 seed schedule."""
 
+    if type(report) is not ContinualIAReport:
+        raise TypeError("report must be an exact ContinualIAReport")
     if tuple(sorted(report.aggregate.seeds)) != report.aggregate.seeds:
         raise ValueError("artifact seeds must be strictly increasing")
     content: dict[str, object] = {
