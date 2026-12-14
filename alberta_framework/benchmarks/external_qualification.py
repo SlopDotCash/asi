@@ -114,6 +114,8 @@ class ExternalQualificationPlan:
         for name, values in validated_groups:
             if len(values) != len(set(values)):
                 raise ValueError(f"{name} must not contain duplicates")
+        if len(set(self.code_revisions)) != len(self.code_revisions):
+            raise ValueError("code_revisions must not contain duplicates")
         if not set(self.completed_gates).issubset(self.required_gates):
             raise ValueError("completed_gates must be a subset of required_gates")
 

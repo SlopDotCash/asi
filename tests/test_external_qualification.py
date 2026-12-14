@@ -171,6 +171,20 @@ def test_completed_gates_must_be_known_and_unique() -> None:
         ExternalQualificationPlan(1, "lane", ("paper",), (), ("known", "known"))
 
 
+def test_code_revisions_must_not_contain_exact_duplicates() -> None:
+    revision = ExternalCodeRevision("https://github.com/org/repo.git", "a" * 40)
+    with pytest.raises(ValueError, match="code_revisions must not contain duplicates"):
+        ExternalQualificationPlan(
+            1, "lane", ("paper",), (revision, revision), ("known",)
+        )
+    # The same repository pinned at two different commits is not a duplicate.
+    other = ExternalCodeRevision("https://github.com/org/repo.git", "b" * 40)
+    plan = ExternalQualificationPlan(
+        1, "lane", ("paper",), (revision, other), ("known",)
+    )
+    assert plan.code_revisions == (revision, other)
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
