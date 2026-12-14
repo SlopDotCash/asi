@@ -155,6 +155,20 @@ def set_publication_style(
                 "font.serif": ["Computer Modern Roman"],
             }
         )
+    else:
+        # Undo the LaTeX font selection above when switching back off.
+        # plt.style.use() only resets these keys for styles that set them,
+        # and the unavailable-style fallback resets nothing, so without
+        # this the serif/Computer Modern choice leaked into later
+        # non-LaTeX figures. Only the exact values the LaTeX branch sets
+        # are restored, leaving a caller's own font choice untouched.
+        restore: dict[str, Any] = {}
+        if plt.rcParams["font.family"] == ["serif"]:
+            restore["font.family"] = plt.rcParamsDefault["font.family"]
+        if plt.rcParams["font.serif"] == ["Computer Modern Roman"]:
+            restore["font.serif"] = plt.rcParamsDefault["font.serif"]
+        if restore:
+            plt.rcParams.update(restore)
 
 
 def plot_learning_curves(
