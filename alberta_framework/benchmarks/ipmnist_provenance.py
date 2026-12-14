@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import stat
 import platform
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -15,6 +16,8 @@ import numpy as np
 
 def sha256_file(path: Path) -> str:
     """Hash one regular input file without loading it all at once."""
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError(f"provenance input is not a regular file: {path}")
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
