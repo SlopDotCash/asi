@@ -973,14 +973,83 @@ def _pairs(left: Array, right: Array) -> tuple[Pair, ...]:
     )
 
 
+def _scaled_nmse_inputs(
+    errors: npt.NDArray[np.float64],
+    targets: npt.NDArray[np.float64],
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Rescale both inputs by one exact power of two outside a safe band.
+
+    Squaring a finite peak above ``2**500`` can overflow and squaring one
+    below ``2**-500`` can underflow to zero, even though the NMSE ratio
+    itself is perfectly representable.  A common power-of-two factor cancels
+    in the ratio, so ordinary-scale inputs are returned untouched (keeping
+    their results bit-identical) and only extreme scales are rescaled.
+    """
+    if errors.size == 0 and targets.size == 0:
+        return errors, targets
+    peak = 0.0
+    if errors.size:
+        peak = max(peak, float(np.max(np.abs(errors))))
+    if targets.size:
+        peak = max(peak, float(np.max(np.abs(targets))))
+    if peak == 0.0 or not math.isfinite(peak):
+        return errors, targets
+    exponent = math.frexp(peak)[1]
+    if -500 <= exponent <= 500:
+        return errors, targets
+    return np.ldexp(errors, -exponent), np.ldexp(targets, -exponent)
+
+
+def _scaled_mean_square(
+    values: npt.NDArray[np.float64],
+) -> tuple[float, int]:
+    """Mean square of ``values`` rescaled by an exact power of two.
+
+    Returns ``(scaled_mean_square, exponent)`` such that the true mean
+    square is ``scaled_mean_square * 2**exponent``.  Scaling by the peak
+    keeps the squares themselves inside float64 range at any input scale.
+    """
+    peak = float(np.max(np.abs(values))) if values.size else 0.0
+    if peak == 0.0 or not math.isfinite(peak):
+        return peak, 0
+    exponent = math.frexp(peak)[1]
+    scaled = np.ldexp(values, -exponent)
+    return float(np.mean(np.square(scaled))), 2 * exponent
+
+
 def _nmse(
     errors: npt.NDArray[np.float64],
     targets: npt.NDArray[np.float64],
 ) -> float:
-    denominator = float(np.mean(np.square(targets)))
-    if not math.isfinite(denominator) or denominator <= 0.0:
+    if errors.size == 0 or targets.size == 0:
         return math.inf
-    return float(np.mean(np.square(errors)) / denominator)
+    error_peak = float(np.max(np.abs(errors)))
+    target_peak = float(np.max(np.abs(targets)))
+    if not (math.isfinite(error_peak) and math.isfinite(target_peak)):
+        return math.inf
+    if target_peak == 0.0:
+        return math.inf
+    if error_peak == 0.0:
+        return 0.0
+    error_exponent = math.frexp(error_peak)[1]
+    target_exponent = math.frexp(target_peak)[1]
+    if -500 <= error_exponent <= 500 and -500 <= target_exponent <= 500:
+        denominator = float(np.mean(np.square(targets)))
+        if not math.isfinite(denominator) or denominator <= 0.0:
+            return math.inf
+        return float(np.mean(np.square(errors)) / denominator)
+    # At extreme scales the squares themselves overflow to inf or underflow
+    # to 0 before the ratio is taken.  Scale each mean square by its own
+    # exact power of two and fold the exponent difference back in, so a
+    # representable ratio survives (and a genuinely overflowing one is inf).
+    numerator, numerator_exponent = _scaled_mean_square(errors)
+    denominator, denominator_exponent = _scaled_mean_square(targets)
+    try:
+        return math.ldexp(
+            numerator / denominator, numerator_exponent - denominator_exponent
+        )
+    except OverflowError:
+        return math.inf
 
 
 def _recovery_steps(
@@ -991,12 +1060,34 @@ def _recovery_steps(
     threshold: float,
 ) -> int | None:
     """First full rolling window whose empirical NMSE reaches threshold."""
-    squared_errors = np.square(errors)
-    squared_targets = np.square(targets)
+    scaled_errors, scaled_targets = _scaled_nmse_inputs(errors, targets)
+    squared_errors = np.square(scaled_errors)
+    squared_targets = np.square(scaled_targets)
     kernel = np.ones(window, dtype=np.float64)
     error_sums = np.convolve(squared_errors, kernel, mode="valid")
     target_sums = np.convolve(squared_targets, kernel, mode="valid")
     rolling_nmse = error_sums / np.maximum(target_sums, np.finfo(np.float64).tiny)
+    # A window whose squared sums overflowed, underflowed, or went
+    # non-finite cannot be judged from the convolved sums: at a tiny local
+    # scale both sums collapse to 0 and ``0 / tiny`` falsely reports
+    # recovery, while at a huge local scale ``inf / inf`` is NaN and
+    # recovery is missed.  Recompute only those windows from their raw
+    # (locally rescaled) inputs; ordinary windows keep the convolved result.
+    suspect = (
+        ~np.isfinite(error_sums)
+        | ~np.isfinite(target_sums)
+        | (np.abs(error_sums) < 2.0**-1000)
+        | (np.abs(target_sums) < 2.0**-1000)
+    )
+    for start in np.flatnonzero(suspect):
+        window_errors = errors[start : start + window]
+        window_targets = targets[start : start + window]
+        if not np.any(window_targets):
+            # Preserve the existing zero-target semantics: an all-zero
+            # window scores 0, any error against zero targets is unbounded.
+            rolling_nmse[start] = 0.0 if not np.any(window_errors) else math.inf
+        else:
+            rolling_nmse[start] = _nmse(window_errors, window_targets)
     recovered = np.flatnonzero(rolling_nmse <= threshold)
     if recovered.size == 0:
         return None
