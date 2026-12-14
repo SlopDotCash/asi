@@ -14,6 +14,7 @@ from alberta_framework.utils.metrics import (
     StabilityGap,
     compare_learners,
     compute_backward_transfer,
+    compute_cumulative_error,
     compute_forward_transfer,
     compute_per_task_forgetting,
     compute_prequential_performance,
@@ -414,6 +415,20 @@ def test_tracking_error_shorter_than_window_has_no_computable_values() -> None:
 
     assert result.shape == (2,)
     assert np.all(np.isnan(result))
+
+
+def test_negative_squared_error_is_rejected_not_scored() -> None:
+    """A squared error cannot be negative; scoring one invents negative loss."""
+    history = [{"squared_error": 1.0}, {"squared_error": -0.5}]
+
+    with pytest.raises(ValueError, match="squared_error values must be non-negative"):
+        compute_cumulative_error(history)
+    with pytest.raises(ValueError, match="squared_error values must be non-negative"):
+        compute_tracking_error(history, window_size=2)
+
+    # A signed custom error key keeps its signed cumulative semantics.
+    signed = [{"error": 1.0}, {"error": -0.5}]
+    np.testing.assert_allclose(compute_cumulative_error(signed, error_key="error"), [1.0, 0.5])
 
 
 @pytest.mark.parametrize("window_size", [True, False, np.int64(3), 3.0, 0, -1])
