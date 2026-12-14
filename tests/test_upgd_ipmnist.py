@@ -601,6 +601,38 @@ class TestSeedBoundary:
                 ]
             )
 
+    @pytest.mark.parametrize(
+        ("learners", "seed_list", "message"),
+        [
+            ("upgd_w,adamw", "0", "exactly one learner"),
+            ("adamw", "0,1", "exactly one seed"),
+        ],
+    )
+    def test_cli_rejects_non_shard_partial_out_before_loading_mnist(
+        self,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+        learners: str,
+        seed_list: str,
+        message: str,
+    ) -> None:
+        def unexpected_load(*args: object, **kwargs: object) -> None:
+            del args, kwargs
+            raise AssertionError("non-shard --partial-out reached dataset loading")
+
+        monkeypatch.setattr(upgd_ipmnist, "load_mnist_train", unexpected_load)
+        with pytest.raises(SystemExit, match=message):
+            upgd_ipmnist.main_v2_compat(
+                [
+                    "--learners",
+                    learners,
+                    "--seed-list",
+                    seed_list,
+                    "--partial-out",
+                    str(tmp_path / "must-not-exist.json"),
+                ]
+            )
+
 
 @pytest.fixture(scope="module")
 def debug_run():
