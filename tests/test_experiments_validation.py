@@ -311,6 +311,22 @@ def test_get_final_performance_rejects_non_positive_window(window: int) -> None:
         get_final_performance({"candidate": _two_seed_trace()}, window=window)
 
 
+def test_get_final_performance_rejects_metric_array_without_one_row_per_seed() -> None:
+    mismatched = AggregatedResults(
+        config_name="mismatched",
+        seeds=[0, 1],
+        metric_arrays={"squared_error": np.zeros((3, 2), dtype=np.float64)},
+        summary={},
+    )
+    with pytest.raises(ValueError, match="one row per seed"):
+        get_final_performance({"mismatched": mismatched}, window=1)
+    flat = mismatched._replace(
+        metric_arrays={"squared_error": np.zeros((2,), dtype=np.float64)}
+    )
+    with pytest.raises(ValueError, match="one row per seed"):
+        get_final_performance({"mismatched": flat}, window=1)
+
+
 def test_get_final_performance_rejects_empty_time_axis() -> None:
     empty = AggregatedResults(
         config_name="empty",
