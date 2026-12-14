@@ -388,8 +388,9 @@ class SparseFTLWorldModelUpdateResult:
     """Predict-before-update diagnostics and updated state.
 
     ``update_applied`` is False when the transition was rejected: a
-    non-finite observation, action, or next observation, or a source state
-    whose sufficient statistics are already non-finite. In that case the
+    non-finite observation, action, or next observation, a source state
+    whose sufficient statistics are already non-finite, or a proposed
+    Gram/cross/weights state that would become non-finite. In that case the
     returned state is the unchanged source state and every reported
     diagnostic is neutralized to zero.
     """
@@ -561,7 +562,10 @@ class SparseFTLWorldModel:
         state whose sufficient statistics are already non-finite — rejects
         the transition: the state is returned unchanged, the reported
         diagnostics are neutralized to zero, and ``update_applied`` is
-        False. The error EMA is a repairable diagnostic, so its own
+        False. Finite inputs can still overflow the target delta or the
+        proposed Gram/cross/weights, so a non-finite proposal is rejected
+        the same way instead of poisoning the lifetime statistics. The
+        error EMA is a repairable diagnostic, so its own
         finiteness is not a rejection condition (``error_decay=0`` replaces
         an infinite prior EMA with the new squared error).
         """
@@ -654,7 +658,12 @@ class SparseFTLWorldModel:
             prediction_error_ema=error_ema,
             step_count=next_step_count,
         )
-        update_applied = inputs_valid & source_valid
+        candidate_valid = (
+            jnp.all(jnp.isfinite(gram))
+            & jnp.all(jnp.isfinite(cross))
+            & jnp.all(jnp.isfinite(weights))
+        )
+        update_applied = inputs_valid & source_valid & candidate_valid
         return SparseFTLWorldModelUpdateResult(
             state=select_transaction(update_applied, new_state, state),
             prediction=jax.tree.map(
