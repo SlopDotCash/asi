@@ -148,12 +148,22 @@ def input_interpolation_transaction(old: object, new: object, alpha: float) -> t
         raise ValueError("input size must be in [1, 1000000]")
     if old_array.dtype != new_array.dtype or not jnp.issubdtype(old_array.dtype, jnp.floating):
         raise ValueError("old and new inputs must share a floating dtype")
-    candidate = (1.0 - resolved) * old_array + resolved * new_array
-    valid = (
-        jnp.all(jnp.isfinite(old_array))
-        & jnp.all(jnp.isfinite(new_array))
-        & jnp.all(jnp.isfinite(candidate))
-    )
+    # At an endpoint the other input has zero weight, so its non-finite
+    # values must not poison the result through ``0 * inf == nan``: alpha=0
+    # is exactly the old input and alpha=1 is exactly the new input.
+    if resolved == 0.0:
+        candidate = old_array
+        valid = jnp.all(jnp.isfinite(old_array))
+    elif resolved == 1.0:
+        candidate = new_array
+        valid = jnp.all(jnp.isfinite(new_array))
+    else:
+        candidate = (1.0 - resolved) * old_array + resolved * new_array
+        valid = (
+            jnp.all(jnp.isfinite(old_array))
+            & jnp.all(jnp.isfinite(new_array))
+            & jnp.all(jnp.isfinite(candidate))
+        )
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
     return safe, valid
 
