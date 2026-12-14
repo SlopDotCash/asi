@@ -1,0 +1,20 @@
+"""Duplicate scalar options must fail closed instead of last-wins."""
+
+from __future__ import annotations
+
+import pytest
+
+from alberta_framework.evaluation import evidence_manifest_cli
+
+pytestmark = pytest.mark.unit
+
+
+def test_duplicate_scalar_option_is_rejected() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        evidence_manifest_cli.main(['--root', 'a', '--root', 'b'])
+    assert excinfo.value.code == 2
+
+
+def test_single_scalar_option_still_parses() -> None:
+    args = evidence_manifest_cli._parser().parse_args(['--output', 'new.json'])
+    assert str(args.output) == 'new.json'
