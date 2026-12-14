@@ -423,7 +423,17 @@ def _scaled_std(values: NDArray[np.float64], axis: int) -> NDArray[np.float64]:
     )
     scale = np.max(np.abs(centered), axis=axis, keepdims=True)
     scale = np.where(scale == 0.0, 1.0, scale)
-    return np.asarray(np.std(centered / scale, axis=axis, ddof=1) * np.squeeze(scale, axis=axis))
+    with np.errstate(over="ignore", invalid="ignore"):
+        spread = np.asarray(
+            np.std(centered / scale, axis=axis, ddof=1) * np.squeeze(scale, axis=axis)
+        )
+    # Finite opposite extremes can have a sample spread past float64
+    # (two seeds at +/-float64 max have std sqrt(2) * max). Recording inf
+    # would publish a summary the export surface then refuses as
+    # non-finite, so fail closed at the reduction instead.
+    if not np.all(np.isfinite(spread)):
+        raise ValueError("sample standard deviation must remain finite")
+    return spread
 
 
 def aggregate_metrics(results: list[SingleRunResult]) -> AggregatedResults:
@@ -443,8 +453,9 @@ def aggregate_metrics(results: list[SingleRunResult]) -> AggregatedResults:
 
     Raises:
         ValueError: If ``results`` is empty, mixes configuration names or seed
-            identities, drifts in metric keys, or any metric sample is
-            non-finite.
+            identities, drifts in metric keys, any metric sample is
+            non-finite, or a summary sample standard deviation cannot be
+            represented in float64.
     """
     if not results:
         raise ValueError("Cannot aggregate empty results list")
