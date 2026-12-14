@@ -1109,3 +1109,14 @@ def test_riverswim_random_gain_mixes_action_kernels_exactly(
     )
 
     assert env.uniform_random_average_reward() == float(_exact_uniform_random_gain(env))
+
+
+def test_riverswim_probabilities_below_one_narrow_to_float32_one_rejected() -> None:
+    tiny = 2.0**-126
+    for name in ("p_right_up", "p_right_down"):
+        other = "p_right_down" if name == "p_right_up" else "p_right_up"
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            RiverSwimConfig(**{name: 1.0 - 2**-30, other: tiny})
+        # Largest float32 below one stays legal (exact 1.0 cannot pair with
+        # the positive other probability without exceeding a total of one).
+        RiverSwimConfig(**{name: 1.0 - 2**-24, other: tiny})
