@@ -80,6 +80,12 @@ def shard_matrix(
     return {"include": include}
 
 
+def _require_label(label: str) -> str:
+    if not label or any(character in label for character in "\r\n"):
+        raise ValueError("shard label must be a nonempty single line")
+    return label
+
+
 def _append_line(path: Path, line: str) -> None:
     with path.open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
@@ -96,6 +102,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(arguments)
+    label = _require_label(args.label)
     counts = selected_file_counts(args.nodeids.read_text(encoding="utf-8").splitlines())
     shards = balanced_file_shards(counts, args.shards)
     matrix = json.dumps(
@@ -113,7 +120,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     if github_summary:
         _append_line(
             Path(github_summary),
-            f"Selected {sum(counts.values())} {args.label} nodes in "
+            f"Selected {sum(counts.values())} {label} nodes in "
             f"{len(counts)} files across {len(shards)} shards.",
         )
     return 0
