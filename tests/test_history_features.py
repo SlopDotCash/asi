@@ -61,6 +61,15 @@ class TestValidation:
         with pytest.raises(ValueError, match="channels"):
             HistoryFeatureExtractor(raw_dim=4, channels=(0, 5))
 
+    def test_duplicate_channels_are_rejected(self) -> None:
+        with pytest.raises(ValueError, match="channels must be unique"):
+            HistoryFeatureExtractor(raw_dim=4, channels=(0, 0))
+
+    def test_duplicate_decay_rates_are_rejected(self) -> None:
+        # Fraction(1, 2) canonicalizes to the same float32 rate as 0.5.
+        with pytest.raises(ValueError, match="decay_rates must be unique"):
+            HistoryFeatureExtractor(raw_dim=4, decay_rates=(0.5, Fraction(1, 2)))
+
     @pytest.mark.parametrize("value", [True, 1.5, 0, 2**31, "4"])
     def test_raw_dim_requires_supported_signed_int32(self, value: object) -> None:
         with pytest.raises(ValueError, match="raw_dim"):
