@@ -1252,6 +1252,9 @@ class ContinuousActorCriticConfig:
         actor_lamda: Eligibility trace decay for the actor.
         critic_lamda: Eligibility trace decay for the critic.
         log_sigma_init: Initial value for ``log_sigma`` per action dimension.
+    Must lie within [log_sigma_min, log_sigma_max]: the initial policy is the
+    first policy, so an out-of-range init would run with a sigma outside the
+    configured clamp until the first update.
         log_sigma_min: Lower bound clamp on ``log_sigma`` after each update.
         log_sigma_max: Upper bound clamp on ``log_sigma`` after each update.
         action_low: Lower bound for action clipping. ``None`` disables clipping.
@@ -1328,6 +1331,10 @@ class ContinuousActorCriticConfig:
         )
         if self.log_sigma_min > self.log_sigma_max:
             raise ValueError("log_sigma_min must be <= log_sigma_max")
+        if not (self.log_sigma_min <= self.log_sigma_init <= self.log_sigma_max):
+            raise ValueError(
+                "log_sigma_init must lie within [log_sigma_min, log_sigma_max]"
+            )
         action_low = (
             None
             if self.action_low is None
