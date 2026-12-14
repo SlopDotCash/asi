@@ -477,6 +477,12 @@ def _require_float32_real(
         raise ValueError(f"{name} must not underflow to zero in float32")
     if not in_domain(narrowed):
         raise ValueError(f"{name} must remain {domain} once narrowed to float32")
+    if maximum == 1 and narrowed == 1.0 and bool(real_value < 1):
+        # A sub-one admission floor within half a float32 ulp of one
+        # would narrow to exactly 1.0 at the float32 comparison sink,
+        # silently raising the floor; exact 1 and the largest float32
+        # below one stay legal.
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     if not preserve_builtin_payload:
         return narrowed
     number = float(real_value)
