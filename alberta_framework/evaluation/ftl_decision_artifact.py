@@ -1427,6 +1427,8 @@ def write_ftl_decision_artifact(
     a path that already exists is refused before any bytes are written.
     """
 
+    if type(path) is not type(Path()):
+        raise ValueError("path must be an exact Path")
     expanded = path.expanduser()
     destination = expanded.resolve()
     if os.path.lexists(expanded) or os.path.lexists(destination):

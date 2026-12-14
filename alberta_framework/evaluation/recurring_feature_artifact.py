@@ -1971,6 +1971,8 @@ def write_recurring_feature_artifact(
 ) -> dict[str, object]:
     """Build, validate, and atomically create one artifact without overwriting."""
 
+    if type(path) is not type(Path()):
+        raise ValueError("path must be an exact Path")
     artifact = build_recurring_feature_artifact(
         result,
         gate_wall_seconds=gate_wall_seconds,
