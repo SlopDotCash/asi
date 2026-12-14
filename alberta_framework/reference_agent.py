@@ -578,10 +578,12 @@ class SpaceSpec:
         high: Sequence[float | int] | None,
         semantic_id: str,
     ) -> SpaceSpec:
-        try:
-            rank = len(shape)
-        except TypeError as exc:
-            raise ValueError("shape must be a tuple of positive integer dimensions or ()") from exc
+        if type(shape) not in (list, tuple):
+            raise ValueError(
+                "shape rank must be declared as an exact list or tuple of positive "
+                "integer dimensions or ()"
+            )
+        rank = len(shape)
         if rank > _MAX_ARRAY_RANK:
             raise ValueError(f"space rank must be <= {_MAX_ARRAY_RANK}")
         host_shape = tuple(shape)
@@ -793,6 +795,12 @@ class AgentManifest:
         action_spec: SpaceSpec,
         capabilities: AgentCapabilities,
     ) -> AgentManifest:
+        if not isinstance(observation_spec, SpaceSpec):
+            raise ValueError("observation_spec must be a SpaceSpec")
+        if not isinstance(action_spec, SpaceSpec):
+            raise ValueError("action_spec must be a SpaceSpec")
+        if not isinstance(capabilities, AgentCapabilities):
+            raise ValueError("capabilities must be AgentCapabilities")
         config_bytes = _canonical_json_bytes(config)
         config_sha256 = hashlib.sha256(config_bytes).hexdigest()
         manifest_id = _manifest_digest(
