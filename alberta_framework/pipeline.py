@@ -239,6 +239,10 @@ def _require_unit_interval(name: object, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{host_name} must be in [0, 1]")
+    if numerator != 0 and narrowed == 0.0:
+        raise ValueError(
+            f"{host_name} must remain nonzero once narrowed to float32"
+        )
     return canonical_float32_storage(real, narrowed)
 
 
@@ -275,6 +279,10 @@ def _require_half_open_zero_one_interval(name: object, value: object) -> float:
         or not narrowed < 1.0
     ):
         raise ValueError(f"{host_name} must be in [0, 1)")
+    if numerator != 0 and narrowed == 0.0:
+        raise ValueError(
+            f"{host_name} must remain nonzero once narrowed to float32"
+        )
     return canonical_float32_storage(real, narrowed)
 
 
@@ -284,6 +292,10 @@ def _require_nonnegative_real(name: object, value: object) -> float:
     real, numerator, _, narrowed = finite_real_and_float32(host_name, value)
     if real < 0.0 or numerator < 0 or narrowed < 0.0:
         raise ValueError(f"{host_name} must be non-negative")
+    if numerator != 0 and narrowed == 0.0:
+        raise ValueError(
+            f"{host_name} must remain nonzero once narrowed to float32"
+        )
     return canonical_float32_storage(real, narrowed)
 
 
