@@ -1100,6 +1100,30 @@ class TestObGD:
             4e-22, rel=1e-5, abs=0.0
         )
 
+    @pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+    @pytest.mark.parametrize(
+        ("step_size", "kappa"),
+        [(1e-30, 1e-30), (1e-38, 1e-38), (1.0, 1e-38), (1e-38, 1.0), (1e-38, 0.0)],
+    )
+    def test_overflowing_trace_sum_respects_small_parameters(
+        self, step_size: float, kappa: float, jit: bool
+    ) -> None:
+        optimizer = ObGD(step_size=step_size, kappa=kappa)
+        observation = jnp.asarray([2e38, 2e38], dtype=jnp.float32)
+        update = jax.jit(optimizer.update) if jit else optimizer.update
+        result = update(optimizer.init(2), jnp.float32(1.0), observation)
+
+        # Compute the reference from the stored float32 inputs without overflowing the sum.
+        traces = np.asarray(observation, dtype=np.float64)
+        alpha = float(np.float32(step_size))
+        bound = alpha * float(np.float32(kappa)) * (np.abs(traces).sum() + 1.0)
+        effective = alpha / max(bound, 1.0)
+        assert bool(result.update_applied)
+        np.testing.assert_allclose(result.weight_delta, effective * traces, rtol=1e-5)
+        assert float(result.metrics["bounding_factor"]) == pytest.approx(bound, rel=1e-5, abs=0)
+        if bound <= 1.0:
+            assert float(result.metrics["effective_step_size"]) == alpha
+
     def test_collapsed_infinite_bound_from_finite_inputs_commits_noop_step(self) -> None:
         """When M overflows to +inf from finite inputs, alpha_eff collapses to 0 and commits."""
         optimizer = ObGD(step_size=1.0, kappa=2.0)
@@ -1128,6 +1152,16 @@ class TestObGD:
             jnp.asarray([1e15, 1e-5], dtype=jnp.float32),
             rtol=1e-6,
         )
+
+    @pytest.mark.parametrize("kappa", [1e-38, 1e-40])
+    def test_obgd_bounding_overflowing_total_respects_small_kappa(self, kappa: float) -> None:
+        bounder = ObGDBounding(kappa=kappa)
+        steps = (jnp.asarray([2e38, 2e38], dtype=jnp.float32),)
+        bounded, scale = jax.jit(bounder.bound)(steps, jnp.float32(1.0), steps)
+        values = np.asarray(steps[0], dtype=np.float64)
+        expected_scale = 1.0 / max(float(np.float32(kappa)) * values.sum(), 1.0)
+        np.testing.assert_allclose(bounded[0], values * expected_scale, rtol=1e-5)
+        assert float(scale) == pytest.approx(expected_scale, rel=1e-5)
 
     def test_obgd_bounding_zero_kappa_with_overflowing_total_step_keeps_unit_scale(
         self,

@@ -171,6 +171,26 @@ class Bounder(ABC):
         ...
 
 
+def _subnormal_significand(value: Array) -> Array:
+    """Return the integer significand of a positive float32 subnormal, or zero."""
+    if value.dtype != jnp.float32:
+        return jnp.asarray(0, dtype=jnp.uint32)
+    # Comparisons and frexp can both flush subnormals to zero. The unsigned
+    # bit range below the first normal excludes all negative values.
+    bits = jax.lax.bitcast_convert_type(value, jnp.uint32)
+    return jnp.where(bits < 0x00800000, bits, jnp.uint32(0))
+
+
+def _obgd_parameter_parts(value: Array, dtype: np.dtype[Any]) -> tuple[Array, Array]:
+    """Split an ObGD parameter before promotion can flush its float32 significand."""
+    # A float32 subnormal is exactly its integer significand times 2**-149.
+    significand = _subnormal_significand(value)
+    subnormal = significand != 0
+    promoted = jnp.where(subnormal, significand.astype(dtype), jnp.asarray(value, dtype=dtype))
+    mantissa, exponent = jnp.frexp(promoted)
+    return mantissa, exponent - jnp.where(subnormal, 149, 0)
+
+
 def _factored_obgd_scale(
     values: tuple[Array, ...],
     delta_bar: Array,
@@ -190,9 +210,7 @@ def _factored_obgd_scale(
     # enable_x64. Resolve promotion as in the direct branch before splitting.
     values = tuple(jnp.asarray(value, dtype=dtype) for value in values)
     delta_bar = jnp.asarray(delta_bar, dtype=dtype)
-    kappa = jnp.asarray(kappa, dtype=dtype)
-    alpha = jnp.asarray(alpha, dtype=dtype)
-    peak = jnp.zeros_like(alpha)
+    peak = jnp.zeros_like(alpha, dtype=dtype)
     for value in values:
         if value.size:
             peak = jnp.maximum(peak, jnp.max(jnp.abs(value)))
@@ -200,16 +218,16 @@ def _factored_obgd_scale(
     # Keep the largest scaled value below four. Even at float32 max
     # this only needs a normal power of two (2**-126).
     shift = peak_exp - 2
-    scaled_total = jnp.zeros_like(alpha)
+    scaled_total = jnp.zeros_like(peak)
     for value in values:
         scaled_total = scaled_total + jnp.sum(jnp.ldexp(jnp.abs(value), -shift))
 
     total_mant, total_exp = jnp.frexp(scaled_total)
-    kappa_mant, kappa_exp = jnp.frexp(kappa)
+    kappa_mant, kappa_exp = _obgd_parameter_parts(kappa, dtype)
     delta_mant, delta_exp = jnp.frexp(delta_bar)
     denominator = kappa_mant * delta_mant * total_mant
     exponent = kappa_exp + delta_exp + total_exp + shift
-    alpha_mant, alpha_exp = jnp.frexp(alpha)
+    alpha_mant, alpha_exp = _obgd_parameter_parts(alpha, dtype)
     bound = jnp.ldexp(alpha_mant * denominator, alpha_exp + exponent)
 
     # An overflowing sum can still give M <= 1 when alpha and kappa are
@@ -246,7 +264,11 @@ def _apply_obgd_bound(
     bound = jnp.where(jnp.isfinite(direct_bound), direct_bound, rearranged_bound)
     scale = 1.0 / jnp.maximum(bound, 1.0)
     collapsed = scale == 0
-    recover = collapsed & jnp.isfinite(error_scalar) & jnp.isfinite(kappa_arr) & (kappa_arr > 0)
+    recover = (
+        ((collapsed & (kappa_arr > 0)) | (_subnormal_significand(kappa_arr) != 0))
+        & jnp.isfinite(error_scalar)
+        & jnp.isfinite(kappa_arr)
+    )
     for step in steps:
         recover = recover & jnp.all(jnp.isfinite(step))
 
@@ -2022,14 +2044,16 @@ class ObGD(Optimizer[ObGDState]):
             rearranged_bias_delta,
         )
 
-        # Recover only when the bound overflowed and every raw step is
-        # finite. Keep the existing zero-kappa and reassociated arithmetic.
+        # A subnormal parameter can flush to zero before the bound overflows.
+        # Keep the direct policy whenever a raw error-times-trace step is nonfinite.
+        small_alpha = _subnormal_significand(alpha) != 0
+        small_kappa = _subnormal_significand(kappa) != 0
         recover = (
-            jnp.isposinf(dot_product)
+            (jnp.isposinf(dot_product) | small_alpha | small_kappa)
             & jnp.isfinite(alpha)
-            & (alpha > 0)
+            & ((alpha > 0) | small_alpha)
             & jnp.isfinite(kappa)
-            & (kappa > 0)
+            & (kappa >= 0)
             & jnp.isfinite(error_scalar)
             & jnp.all(jnp.isfinite(raw_weight_step))
             & jnp.isfinite(raw_bias_step)
@@ -2039,10 +2063,14 @@ class ObGD(Optimizer[ObGDState]):
             mantissa, exponent, bound = _factored_obgd_scale(
                 (new_traces, new_bias_trace), delta_bar, kappa, alpha, dtype=alpha_eff.dtype
             )
+            effective = jnp.ldexp(mantissa, exponent)
+            if alpha.dtype == alpha_eff.dtype:
+                # Reconstructing an unchanged subnormal step size can flush it to zero.
+                effective = jnp.where(bound > 1.0, effective, alpha)
             return (
                 _apply_factored_scale(raw_weight_step, mantissa, exponent),
                 _apply_factored_scale(raw_bias_step, mantissa, exponent),
-                jnp.ldexp(mantissa, exponent),
+                effective,
                 bound,
             )
 
