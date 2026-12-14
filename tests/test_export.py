@@ -1083,3 +1083,23 @@ def test_export_replacement_respects_existing_permissions(
     assert existing.read_text(encoding="utf-8") != "old\n"
     assert _file_mode(existing) == 0o666 & ~process_umask & existing_mode
     assert [path.name for path in tmp_path.iterdir()] == [existing.name]
+
+
+def test_markdown_significance_marker_escapes_stars_like_legend() -> None:
+    results = {"best": _constant_result("best", 1.0), "worse": _constant_result("worse", 2.0)}
+    significance = {
+        ("worse", "best"): SignificanceResult(
+            test_name="paired_t_test",
+            statistic=1.0,
+            p_value=0.0005,
+            significant=True,
+            alpha=0.05,
+            effect_size=0.1,
+            method_a="worse",
+            method_b="best",
+        )
+    }
+
+    table = generate_markdown_table(results, significance_results=significance)
+
+    assert r"| worse | 2.0000 ± 0.0000 \*\*\* | 1 |" in table.splitlines()
