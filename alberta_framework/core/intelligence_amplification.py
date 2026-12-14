@@ -1699,6 +1699,9 @@ def migrate_legacy_recommendation_protocol_state(
 def measure_exo_cerebellum_state_nbytes(state: ExoCerebellumState) -> int:
     """Measure all persistent JAX-array bytes in a cerebellum state."""
 
+    if type(state) is not ExoCerebellumState:
+        raise ValueError("state must be an exact ExoCerebellumState")
+
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)
@@ -1708,6 +1711,9 @@ def measure_exo_cerebellum_state_nbytes(state: ExoCerebellumState) -> int:
 
 def measure_ia_state_nbytes(state: IAState) -> int:
     """Measure all persistent JAX-array bytes in the complete IA state."""
+
+    if type(state) is not IAState:
+        raise ValueError("state must be an exact IAState")
 
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
@@ -1719,6 +1725,9 @@ def measure_ia_state_nbytes(state: IAState) -> int:
 def measure_ia_wrapper_state_nbytes(state: IAState) -> int:
     """Measure IA-owned outer/cerebellum arrays, excluding nested OaK."""
 
+    if type(state) is not IAState:
+        raise ValueError("state must be an exact IAState")
+
     return measure_ia_state_nbytes(state) - measure_oak_state_nbytes(state.cortex_state)
 
 
@@ -1727,6 +1736,8 @@ def measure_recommendation_protocol_state_nbytes(
 ) -> int:
     """Measure persistent protocol telemetry, EMA, and exact authorities."""
 
+    if type(state) is not RecommendationProtocolState:
+        raise ValueError("state must be an exact RecommendationProtocolState")
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)

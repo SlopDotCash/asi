@@ -3586,6 +3586,9 @@ STOMP_STATE_PREVIOUS_DISCOUNT_FIELDS = ("base_previous_discount",)
 def measure_stomp_state_nbytes(state: STOMPState) -> int:
     """Measure STOMP-owned arrays plus its nested base-learner arrays."""
 
+    if type(state) is not STOMPState:
+        raise ValueError("state must be an exact STOMPState")
+
     persistent_learner = state.base_learner_state.replace(
         birth_timestamp=0.0,
         uptime_s=0.0,
@@ -3600,6 +3603,9 @@ def measure_stomp_state_nbytes(state: STOMPState) -> int:
 
 def measure_stomp_wrapper_state_nbytes(state: STOMPState) -> int:
     """Measure STOMP-owned arrays, excluding the nested base learner."""
+
+    if type(state) is not STOMPState:
+        raise ValueError("state must be an exact STOMPState")
 
     persistent_learner = state.base_learner_state.replace(
         birth_timestamp=0.0,

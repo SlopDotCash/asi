@@ -3907,6 +3907,9 @@ def interaction_feature_transaction_clock_nbytes() -> int:
 def measure_interaction_feature_state_nbytes(state: InteractionFeatureState) -> int:
     """Measure persistent JAX-array bytes in one interaction-feature state."""
 
+    if type(state) is not InteractionFeatureState:
+        raise ValueError("state must be an exact InteractionFeatureState")
+
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)
