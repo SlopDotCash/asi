@@ -740,15 +740,19 @@ def build_ceiling_summary(ceiling_dir: Path, confirm_dir: Path) -> dict[str, Any
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    frontier = subparsers.add_parser("frontier", help="build a paired-seed frontier")
+    frontier = subparsers.add_parser(
+        "frontier", help="build a paired-seed frontier", allow_abbrev=False
+    )
     frontier.add_argument("--screen-dir", type=Path, required=True)
     frontier.add_argument("--confirm-dir", type=Path, required=True)
     frontier.add_argument("--base", default=DEFAULT_BASE)
     frontier.add_argument("--arms", nargs="+", default=list(DEFAULT_ARMS))
     frontier.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
-    ceiling = subparsers.add_parser("ceiling", help="recompute the ceiling summary")
+    ceiling = subparsers.add_parser(
+        "ceiling", help="recompute the ceiling summary", allow_abbrev=False
+    )
     ceiling.add_argument("--ceiling-dir", type=Path, required=True)
     ceiling.add_argument("--confirm-dir", type=Path, required=True)
     return parser
