@@ -69,6 +69,10 @@ class TestValidation:
         # Fraction(1, 2) canonicalizes to the same float32 rate as 0.5.
         with pytest.raises(ValueError, match="decay_rates must be unique"):
             HistoryFeatureExtractor(raw_dim=4, decay_rates=(0.5, Fraction(1, 2)))
+        # Distinct host floats collapsing to one float32 rate are duplicates
+        # at the EMA sink even though the stored values differ.
+        with pytest.raises(ValueError, match="decay_rates must be unique"):
+            HistoryFeatureExtractor(raw_dim=4, decay_rates=(0.5, 0.5 + 1e-9))
 
     @pytest.mark.parametrize("value", [True, 1.5, 0, 2**31, "4"])
     def test_raw_dim_requires_supported_signed_int32(self, value: object) -> None:
