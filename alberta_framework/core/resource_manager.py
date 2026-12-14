@@ -718,6 +718,7 @@ class LearnedResourceManager:
         )
         update_applied = (
             context_valid
+            & jnp.any(valid_actions)
             & (state.step_count >= 0)
             & jnp.all(state.action_counts >= 0)
             & floating_tree_is_finite(previous_checked)
@@ -1278,6 +1279,7 @@ class GeneratorMetaResourceManager:
         masked_weights = jnp.where(positive, normalized, uniform)
         baseline = _finite_convex_reduction(masked_weights, adjusted)
         selection_input_valid = jnp.asarray(True, dtype=jnp.bool_)
+        has_observation = jnp.any(finite)
         if self._update_rule == "exp3":
             if selected_action is None:
                 raise ValueError("selected_action is required for update_rule='exp3'")
@@ -1300,6 +1302,7 @@ class GeneratorMetaResourceManager:
             probability = jnp.maximum(jnp.where(probability_valid, raw_probability, 1.0), 1e-6)
             selection_input_valid = action_valid & probability_valid
             selected_finite = finite[action] & selection_input_valid
+            has_observation = selected_finite
             reward_hat = jnp.where(
                 selected_finite,
                 adjusted[action] / probability,
@@ -1373,6 +1376,7 @@ class GeneratorMetaResourceManager:
         update_applied = (
             context_valid
             & selection_input_valid
+            & has_observation
             & (state.step_count >= 0)
             & jnp.all(state.action_counts >= 0)
             & floating_tree_is_finite(previous_checked)
