@@ -2735,3 +2735,14 @@ def test_validated_scalar_and_finite_array_reject_complex_dtypes() -> None:
             jnp.asarray([1.0 + 2.0j], dtype=jnp.complex64),
             expected_shape=(1,),
         )
+
+
+def test_recurrent_trace_agent_rejects_wrong_type_config() -> None:
+    """A wrong-type config must fail at construction, not later in to_config."""
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(
+            TypeError, match="config must be a RecurrentTraceActorCriticConfig"
+        ):
+            RecurrentTraceActorCriticAgent(bad)  # type: ignore[arg-type]
+    config = RecurrentTraceActorCriticConfig(n_actions=2)
+    assert RecurrentTraceActorCriticAgent(config).config is config
