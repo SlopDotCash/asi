@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 
 import chex
 import jax
@@ -96,6 +97,56 @@ class TestRandom:
             PartialObservationWrapper(
                 inner, mode=MaskMode.RANDOM, mask_prob=float("nan")
             )
+
+    @pytest.mark.parametrize(
+        "mask_prob",
+        [
+            1.0 - 1e-9,
+            1e-50,
+            Fraction((1 << 25) - 1, 1 << 25),
+            Fraction(1, 1 << 150),
+            Fraction(1, 1 << 200),
+        ],
+    )
+    def test_random_rejects_interior_mask_prob_narrowing_to_endpoint(
+        self, mask_prob: float | Fraction
+    ) -> None:
+        """An interior keep probability must not execute as an endpoint.
+
+        ``1 - 1e-9`` narrows to float32 ``1.0`` (keep everything) and
+        ``1e-50`` narrows to ``0.0`` (keep nothing); the two ``Fraction``
+        cases sit exactly on the ties-to-even midpoints ``1 - 2**-25`` and
+        ``2**-150``. The configured masking rate would otherwise be
+        silently replaced by a degenerate protocol.
+        """
+        inner = RandomWalkStream(feature_dim=4, drift_rate=0.0)
+        with pytest.raises(ValueError, match="mask_prob"):
+            PartialObservationWrapper(
+                inner, mode=MaskMode.RANDOM, mask_prob=mask_prob
+            )
+
+    @pytest.mark.parametrize(
+        "mask_prob",
+        [
+            0.0,
+            1.0,
+            2.0**-149,
+            1.0 - 2.0**-24,
+            Fraction(3, 1 << 151),
+            Fraction((1 << 24) - 1, 1 << 24),
+        ],
+    )
+    def test_random_accepts_endpoint_and_nearest_interior_mask_prob(
+        self, mask_prob: float | Fraction
+    ) -> None:
+        """Exact endpoints and the nearest interior float32 values stay legal."""
+        inner = RandomWalkStream(feature_dim=4, drift_rate=0.0)
+        wrapper = PartialObservationWrapper(
+            inner, mode=MaskMode.RANDOM, mask_prob=mask_prob
+        )
+        state = wrapper.init(jr.key(0))
+        ts, _ = wrapper.step(state, jnp.array(0))
+        chex.assert_tree_all_finite(ts.observation)
 
     def test_random_rejects_class_spoofed_non_real_mask_prob(self) -> None:
         """A ``__class__``-spoofed object must not bypass validation.
