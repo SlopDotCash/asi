@@ -1995,3 +1995,17 @@ def test_float64_observation_under_x64_keeps_float32_compute_dtype(with_normaliz
     for leaf in jax.tree.leaves(result):
         if jnp.issubdtype(leaf.dtype, jnp.floating):
             assert leaf.dtype == jnp.float32
+
+
+def test_multi_head_sparsity_rejects_sparse_init_subnormal() -> None:
+    # sparse_init rejects positive sparsity up to and including the smallest
+    # float32 subnormal, so accepting it here would serialize a config whose
+    # init() crashes. Reject at construction instead.
+    for sparsity in (2.0**-149, 1e-50):
+        with pytest.raises(ValueError, match="sparsity must remain nonzero"):
+            MultiHeadMLPLearner(n_heads=2, hidden_sizes=(4,), sparsity=sparsity)
+    # Exact zero (dense) and the next subnormal up stay supported end to end.
+    for sparsity in (0.0, 2.0**-148):
+        learner = MultiHeadMLPLearner(n_heads=2, hidden_sizes=(4,), sparsity=sparsity)
+        assert learner.to_config()["sparsity"] == sparsity
+        learner.init(3, jr.key(0))

@@ -198,6 +198,26 @@ def _validated_nonnegative_float32_scalar(
     return stored
 
 
+def _validated_sparsity_float32_scalar(value: object) -> float:
+    """Validate sparsity against its stricter ``sparse_init`` sink.
+
+    ``sparse_init`` rejects every positive value up to and including the
+    smallest float32 subnormal (``2**-149``), one step stricter than the
+    flush-to-zero check above. Accepting such a value here would serialize
+    a configuration whose ``init()`` then crashes inside ``sparse_init``.
+    Exact zero (dense init) and ``2**-148`` remain supported.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "sparsity",
+        value,
+        lower=0.0,
+        upper=1.0,
+    )
+    if numerator != 0 and numerator * (1 << 149) <= denominator:
+        raise ValueError("sparsity must remain nonzero once narrowed to float32")
+    return stored
+
+
 def _require_exact_bool(name: str, value: object) -> bool:
     if type(value) is not bool:
         raise ValueError(f"{name} must be an exact bool")
@@ -1173,9 +1193,7 @@ class MLPLearner:
         """
         self._hidden_sizes = _require_hidden_sizes(hidden_sizes)
         step_size = validated_float32_scalar("step_size", step_size, positive=True)
-        sparsity = _validated_nonnegative_float32_scalar(
-            "sparsity", sparsity, upper=1.0
-        )
+        sparsity = _validated_sparsity_float32_scalar(sparsity)
         leaky_relu_slope = _validated_nonnegative_float32_scalar(
             "leaky_relu_slope", leaky_relu_slope
         )
