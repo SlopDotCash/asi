@@ -640,3 +640,19 @@ def test_upgd_memory_finite_operation_overflow_rolls_back_atomically() -> None:
             state,
         )
     )
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    for name in (
+        "memory_update_rate",
+        "target_trace_blend_scale",
+        "target_allocation_rate",
+    ):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            UPGDMemoryConfig(
+                feature_dim=2, n_heads=2, hidden_sizes=(4,), **{name: 1.0 - 2**-30}
+            )
+        for legal in (1.0, 1.0 - 2**-24):
+            UPGDMemoryConfig(
+                feature_dim=2, n_heads=2, hidden_sizes=(4,), **{name: legal}
+            )

@@ -28,7 +28,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.optimizers import ObGDBounding
 from alberta_framework.core.prototype_memory import (
     PrototypeMemoryConfig,
@@ -174,19 +177,33 @@ def _require_real(name: str, value: object) -> float:
     return validated_float32_scalar(name, value)
 
 
+def _reject_narrow_to_one(name: str, numerator: int, denominator: int) -> None:
+    # A value strictly below one within half a float32 ulp of it narrows to
+    # exactly 1.0 at the sink; exact 1.0 and the largest float32 below one
+    # stay legal.
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
+
+
 def _require_unit_interval(name: str, value: object) -> float:
     _trusted_real(name, value)
-    return validated_float32_scalar(name, value, lower=0.0, upper=1.0)
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    _reject_narrow_to_one(name, numerator, denominator)
+    return stored
 
 
 def _require_half_open_unit_interval(name: str, value: object) -> float:
     _trusted_real(name, value)
-    return validated_float32_scalar(
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
         name,
         value,
         positive=True,
         upper=1.0,
     )
+    _reject_narrow_to_one(name, numerator, denominator)
+    return stored
 
 
 def _require_half_open_zero_one_interval(name: str, value: object) -> float:
