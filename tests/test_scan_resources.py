@@ -56,3 +56,36 @@ def test_array_gate_binds_rank_budget_and_matching_length() -> None:
         require_matching_jax_leading_length(
             "mismatch", jnp.zeros((2,), dtype=jnp.float32), expected=3
         )
+
+
+def test_step_units_rejects_axes_that_are_not_positive_exact_integers() -> None:
+    budget = ScanBudget("test", maximum_steps=4, maximum_parallel=2, maximum_step_units=6)
+    for bad in (0, -3, True, 1.5, float("nan")):
+        with pytest.raises(ValueError, match="positive exact integer"):
+            require_step_units(bad, 2, budget)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="positive exact integer"):
+            require_step_units(3, bad, budget)  # type: ignore[arg-type]
+
+
+def test_array_gate_rejects_scalar_arrays_as_value_errors() -> None:
+    budget = ScanBudget("test", maximum_steps=4)
+    scalar = jnp.zeros((), dtype=jnp.float32)
+    with pytest.raises(ValueError, match="leading axis"):
+        require_jax_leading_length("scalar", scalar, budget)
+    with pytest.raises(ValueError, match="leading axis"):
+        require_jax_leading_length("scalar", scalar, budget, ranks=(1,))
+    with pytest.raises(ValueError, match="leading axis"):
+        require_matching_jax_leading_length("scalar", scalar, expected=1)
+
+
+def test_array_gate_rejects_unusable_rank_and_expected_declarations() -> None:
+    budget = ScanBudget("test", maximum_steps=4)
+    values = jnp.zeros((3, 2), dtype=jnp.float32)
+    for ranks in ((), (0,), (-1,), (True,), [2]):
+        with pytest.raises(ValueError, match="ranks must be"):
+            require_jax_leading_length("values", values, budget, ranks=ranks)  # type: ignore[arg-type]
+    for expected in (0, -1, True, 3.0):
+        with pytest.raises(ValueError, match="expected must be"):
+            require_matching_jax_leading_length(
+                "values", values, expected=expected  # type: ignore[arg-type]
+            )
