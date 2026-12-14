@@ -701,7 +701,7 @@ def run_jepa_transfer_feasibility(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--steps", type=int, default=256)
     parser.add_argument("--phase-length", type=int, default=32)
     parser.add_argument("--pretraining-steps", type=int, default=32)

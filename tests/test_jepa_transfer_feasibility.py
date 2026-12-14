@@ -202,3 +202,12 @@ def test_permuted_encoder_control_is_not_a_latent_relabeling() -> None:
             jnp.sort(jnp.asarray(transfer.encoder_bias)),  # type: ignore[attr-defined]
         )
     )
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        lane.main(["--pretraining-s", "1"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --pretraining-s" in capsys.readouterr().err
