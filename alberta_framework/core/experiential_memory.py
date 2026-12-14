@@ -35,7 +35,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 
 _INT32_MAX = 2_147_483_647
 _UINT32_MAX = 4_294_967_295
@@ -292,6 +295,25 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     return validated_float32_scalar(name, value, **bounds)
 
 
+def _validated_unit_config_float(
+    name: str, value: object, *, positive: bool = False
+) -> float:
+    """Validate a unit-interval float32 sink without collapsing below-one to one.
+
+    A value strictly below one within half a float32 ulp of it narrows to
+    exactly ``1.0``, silently turning a near-complete threshold/decay into a
+    complete one; reject it instead. Exact ``1.0`` stays legal.
+    """
+    if type(value) not in (frozenset(_ACTUAL_INT_TYPES) | _ACTUAL_FLOAT_TYPES):
+        raise ValueError(f"{name} must be a finite real scalar")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, positive=positive, lower=0, upper=1
+    )
+    if numerator < denominator and (denominator - numerator) * (1 << 25) <= denominator:
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
+    return stored
+
+
 def _require_float32_allocation(name: str, scalars: int) -> None:
     if scalars > _INT32_MAX or 4 * scalars > _INT32_MAX:
         raise ValueError(f"{name} scalar and byte counts must fit signed int32")
@@ -444,13 +466,13 @@ def _validate_config(config: ExperientialMemoryConfig) -> None:
     object.__setattr__(
         config,
         "min_similarity",
-        _validated_config_float("min_similarity", config.min_similarity, lower=0, upper=1),
+        _validated_unit_config_float("min_similarity", config.min_similarity),
     )
     object.__setattr__(
         config,
         "min_effective_reliability",
-        _validated_config_float(
-            "min_effective_reliability", config.min_effective_reliability, positive=True, upper=1
+        _validated_unit_config_float(
+            "min_effective_reliability", config.min_effective_reliability, positive=True
         ),
     )
     object.__setattr__(
@@ -471,7 +493,7 @@ def _validate_config(config: ExperientialMemoryConfig) -> None:
     object.__setattr__(
         config,
         "utility_decay",
-        _validated_config_float("utility_decay", config.utility_decay, lower=0, upper=1),
+        _validated_unit_config_float("utility_decay", config.utility_decay),
     )
     object.__setattr__(
         config,

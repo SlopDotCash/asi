@@ -425,3 +425,26 @@ def test_eviction_weight_sum_must_be_positive_at_the_float32_sink() -> None:
             eviction_utility_weight=tiny,
             eviction_recency_weight=tiny,
         )
+
+
+@pytest.mark.parametrize(
+    "field", ["min_similarity", "min_effective_reliability", "utility_decay"]
+)
+def test_unit_scalar_below_one_that_narrows_to_float32_one_is_rejected(field: str) -> None:
+    """A unit scalar below one must not execute as exact one in float32."""
+    common = {
+        "capacity": 4,
+        "observation_dim": 2,
+        "key_dim": 2,
+        "action_dim": 1,
+        "outcome_dim": 1,
+    }
+    with pytest.raises(ValueError, match="must remain below one"):
+        ExperientialMemoryConfig(**common, **{field: 1.0 - 2.0**-30})
+
+    exact_one = ExperientialMemoryConfig(**common, **{field: 1.0})
+    assert getattr(exact_one, field) == 1.0
+
+    largest_below_one = 1.0 - 2.0**-24
+    below = ExperientialMemoryConfig(**common, **{field: largest_below_one})
+    assert getattr(below, field) == largest_below_one
