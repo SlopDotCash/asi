@@ -61,7 +61,10 @@ from jax import Array
 from jax.typing import ArrayLike
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.multi_head_learner import (
     AnyOptimizer,
     MultiHeadMLPLearner,
@@ -348,11 +351,27 @@ class LatentWorldModelConfig:
             ("encoder_collapse_gate_threshold", {"lower": 0.0, "upper": 1.0}),
         )
         for name, bounds in scalar_specs:
-            object.__setattr__(
-                self,
-                name,
-                validated_float32_scalar(name, getattr(self, name), **bounds),
-            )
+            if name in {"gamma", "leaky_relu_slope", "encoder_collapse_gate_threshold"}:
+                # These unit scalars are consumed as float32 (discount array,
+                # leaky slope, collapse-gate comparison); a value strictly
+                # below one within half a float32 ulp of it would narrow to
+                # exactly 1.0 at the sink, so refuse it. Exact 1.0 and the
+                # largest float32 below one stay legal. Sparsity is exempt:
+                # sparse_init deliberately keeps one live weight below one.
+                stored, numerator, denominator = validated_float32_scalar_with_ratio(
+                    name, getattr(self, name), **bounds
+                )
+                if numerator < denominator and numerator * 2**25 >= denominator * (
+                    2**25 - 1
+                ):
+                    raise ValueError(f"{name} below one must not narrow to float32 one")
+                object.__setattr__(self, name, stored)
+            else:
+                object.__setattr__(
+                    self,
+                    name,
+                    validated_float32_scalar(name, getattr(self, name), **bounds),
+                )
 
         _require_int32_product(
             "encoder_matrix_scalars", self.observation_dim, self.latent_dim
