@@ -740,7 +740,10 @@ def _exact_cumulative_sums(values: NDArray[np.float64]) -> NDArray[np.float64]:
     total = 0
     cumulative = np.empty(values.size, dtype=np.float64)
     for index, value in enumerate(values):
-        numerator, denominator = float(value).as_integer_ratio()
+        element = float(value)
+        if not math.isfinite(element):
+            raise ValueError("cumulative error must remain finite")
+        numerator, denominator = element.as_integer_ratio()
         total += numerator << (unit_exponent - (denominator.bit_length() - 1))
         try:
             cumulative[index] = total / divisor
