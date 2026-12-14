@@ -1028,6 +1028,31 @@ class TestScheduleModuliRejectInvalid:
         with pytest.raises(ValueError, match="working set byte count"):
             CyclicStream(feature_dim=3, num_configurations=59_652_323)
 
+    @pytest.mark.parametrize(
+        ("stream_type", "feature_dim"),
+        [
+            (AbruptChangeStream, 134_217_726),
+            (PeriodicChangeStream, 76_695_844),
+        ],
+        ids=["abrupt", "periodic"],
+    )
+    def test_rejects_unnameable_step_working_set(self, stream_type, feature_dim):
+        """A legal int32 feature_dim must not defer a huge state to JAX init."""
+        with pytest.raises(ValueError, match="working set byte count"):
+            stream_type(feature_dim=feature_dim)
+
+    @pytest.mark.parametrize(
+        ("stream_type", "feature_dim"),
+        [
+            (AbruptChangeStream, 134_217_725),
+            (PeriodicChangeStream, 76_695_843),
+        ],
+        ids=["abrupt", "periodic"],
+    )
+    def test_accepts_largest_nameable_step_working_set(self, stream_type, feature_dim):
+        """The largest feature_dim whose step working set fits int32 stays legal."""
+        assert stream_type(feature_dim=feature_dim).feature_dim == feature_dim
+
 
 def test_scaled_stream_wrapper_rejects_non_vector_feature_scales():
     """Per-feature scales must stay one-dimensional to preserve observation shape."""

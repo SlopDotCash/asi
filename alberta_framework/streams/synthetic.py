@@ -99,6 +99,16 @@ def _sutton_experiment1_persistent_bytes(feature_dim: int) -> int:
     return 4 * (feature_dim + 3)
 
 
+def _abrupt_change_persistent_bytes(feature_dim: int) -> int:
+    """Bytes in the true-weight vector, key words, and lifetime counter."""
+    return 4 * (feature_dim + 3)
+
+
+def _periodic_change_persistent_bytes(feature_dim: int) -> int:
+    """Bytes in the base-weight/phase vectors, key words, and counter."""
+    return 4 * (2 * feature_dim + 3)
+
+
 def _cyclic_persistent_bytes(feature_dim: int, num_configurations: int) -> int:
     """Bytes in the configuration matrix, key words, and lifetime counter."""
     return 4 * (feature_dim * num_configurations + 3)
@@ -525,6 +535,16 @@ class AbruptChangeStream:
             feature_std: Std dev of feature values
         """
         self._feature_dim = _require_positive_int("feature_dim", feature_dim)
+        _require_float32_resource(
+            "AbruptChangeStream state",
+            vector_scalars=self._feature_dim,
+            fixed_scalars=3,
+        )
+        _preflight_synthetic_step_working_set(
+            "AbruptChangeStream",
+            _abrupt_change_persistent_bytes(self._feature_dim),
+            self._feature_dim,
+        )
         self._change_interval = _require_positive_int("change_interval", change_interval)
         self._noise_std = _require_finite_nonnegative_float32("noise_std", noise_std)
         self._feature_std = _require_finite_nonnegative_float32("feature_std", feature_std)
@@ -923,6 +943,16 @@ class PeriodicChangeStream:
             feature_std: Std dev of feature values
         """
         self._feature_dim = _require_positive_int("feature_dim", feature_dim)
+        _require_float32_resource(
+            "PeriodicChangeStream state",
+            vector_scalars=2 * self._feature_dim,
+            fixed_scalars=3,
+        )
+        _preflight_synthetic_step_working_set(
+            "PeriodicChangeStream",
+            _periodic_change_persistent_bytes(self._feature_dim),
+            self._feature_dim,
+        )
         self._period = _require_positive_int("period", period)
         self._amplitude = _require_finite_nonnegative_float32("amplitude", amplitude)
         self._noise_std = _require_finite_nonnegative_float32("noise_std", noise_std)
