@@ -48,7 +48,10 @@ from jax import Array
 from jaxtyping import Bool, Float, Int
 
 from alberta_framework._float32 import round_real_to_float32
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.update_safety import neutralize_array, select_transaction
 
 _FLOAT32_TINY = 2.0**-126
@@ -135,6 +138,18 @@ def _finite_positive_normal_float32(name: str, value: object) -> float:
         if round_real_to_float32(cast(Real, concrete)) == narrowed:
             return concrete
     return narrowed
+
+
+def _validated_statistics_decay(value: object) -> float:
+    """Validate (0, 1] statistics decay, refusing values below one narrowing to 1.0."""
+    if not _has_exact_type(value, _ACTUAL_REAL_TYPES):
+        raise ValueError("statistics_decay must be a finite real scalar")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "statistics_decay", value, positive=True, upper=1.0
+    )
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError("statistics_decay below one must not narrow to float32 one")
+    return stored
 
 
 def _configured_state_nbytes(
@@ -293,13 +308,7 @@ class SparseFTLWorldModelConfig:
             bins,
         )
         ridge = _finite_positive_normal_float32("ridge", self.ridge)
-        statistics_decay = validated_float32_scalar(
-            "statistics_decay",
-            self.statistics_decay,
-            positive=True,
-            upper=1.0,
-            upper_inclusive=True,
-        )
+        statistics_decay = _validated_statistics_decay(self.statistics_decay)
         prediction_clip = _finite_positive_normal_float32(
             "prediction_clip",
             self.prediction_clip,
