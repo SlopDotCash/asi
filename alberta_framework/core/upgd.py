@@ -330,12 +330,16 @@ class UPGDUpdateResult:
         metrics: 1D array ``[mean_loss, mean_utility, min_utility,
             max_perturbation_magnitude]``. ``mean_utility`` and
             ``min_utility`` are 0 when there are no hidden layers.
+        update_applied: Whether the step committed. A rejected step
+            returns the prior state exactly, so this verdict is the only
+            way a caller can tell a rejection from a no-op update.
     """
 
     state: UPGDState
     predictions: Float[Array, " n_heads"]
     errors: Float[Array, " n_heads"]
     metrics: Float[Array, " 4"]
+    update_applied: Array
 
 
 @chex.dataclass(frozen=True)
@@ -3580,6 +3584,7 @@ class UPGDLearner:
             predictions=neutralize_array(update_applied, predictions),
             errors=neutralize_array(update_applied, errors),
             metrics=neutralize_array(update_applied, metrics),
+            update_applied=update_applied,
         )
 
 
