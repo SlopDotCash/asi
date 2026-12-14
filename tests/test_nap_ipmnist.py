@@ -269,6 +269,18 @@ def test_validator_rejects_forged_runtime_identity() -> None:
         validate_result(dataclasses.replace(_result(), runtime_identity=("forged",) * 4))
 
 
+def test_catalog_cli_rejects_a_dataset_instead_of_ignoring_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "missing.npz"
+    with pytest.raises(SystemExit) as excinfo:
+        main(("--catalog", "--dataset", str(missing)))
+    assert excinfo.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "--catalog and --dataset are mutually exclusive" in captured.err
+
+
 def test_catalog_and_execution_cli_are_bounded(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
