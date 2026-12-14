@@ -139,6 +139,11 @@ def _require_unit_interval(name: str, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{name} must be in [0, 1], got invalid value")
+    if numerator != 0 and narrowed == 0.0:
+        # A positive host value at or below 2**-150 narrows to float32
+        # zero, silently turning the configured decay into exact zero at
+        # its float32 sink. Exact zero stays legal.
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
     return canonical_float32_storage(real, narrowed)
 
 
@@ -160,6 +165,10 @@ def _require_nonnegative_real(name: str, value: object) -> float:
     real, numerator, _, narrowed = finite_real_and_float32(name, value)
     if real < 0.0 or numerator < 0 or narrowed < 0.0:
         raise ValueError(f"{name} must be non-negative, got invalid value")
+    if numerator != 0 and narrowed == 0.0:
+        # Same float32 flush-to-zero guard as _require_unit_interval:
+        # a positive step-size at or below 2**-150 would execute as 0.0.
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
     return canonical_float32_storage(real, narrowed)
 
 
