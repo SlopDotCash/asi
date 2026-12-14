@@ -1320,3 +1320,43 @@ def test_current_rule_discovery_legacy_payload_reconstructs_exactly() -> None:
     )
 
     assert actual == expected
+
+
+def test_parser_rejects_duplicate_options_instead_of_last_wins(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        campaign_tools_module.main(
+            [
+                "frontier",
+                "--screen-dir",
+                "screen",
+                "--confirm-dir",
+                "confirm",
+                "--threshold",
+                "0.1",
+                "--threshold",
+                "0.2",
+            ]
+        )
+    assert excinfo.value.code == 2
+    assert "may only be given once" in capsys.readouterr().err
+
+
+def test_parser_still_accepts_each_option_once() -> None:
+    args = campaign_tools_module._parser().parse_args(
+        [
+            "frontier",
+            "--screen-dir",
+            "screen",
+            "--confirm-dir",
+            "confirm",
+            "--arms",
+            "arm_a",
+            "arm_b",
+            "--threshold",
+            "0.1",
+        ]
+    )
+    assert args.threshold == 0.1
+    assert args.arms == ["arm_a", "arm_b"]
