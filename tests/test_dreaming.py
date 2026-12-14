@@ -894,3 +894,27 @@ def test_sarsa_items_keep_terminal_rows_before_a_rejected_row(
         jnp.array([1.0, 0.0], dtype=jnp.float32),
     )
     chex.assert_trees_all_close(items.discounts, jnp.zeros((2,), dtype=jnp.float32))
+
+
+def test_dream_selection_breaks_exact_score_ties_by_candidate_index() -> None:
+    result = score_dream_candidates(
+        jnp.ones((64,), dtype=jnp.float32),
+        jnp.ones((64,), dtype=jnp.float32),
+        config=DreamSelectionConfig(max_items=3),
+    )
+
+    assert result.selected_indices.tolist() == [0, 1, 2]
+    assert result.selected_mask.tolist()[:3] == [True, True, True]
+    assert not bool(jnp.any(result.selected_mask[3:]))
+
+    rejected = score_dream_candidates(
+        jnp.ones((64,), dtype=jnp.float32),
+        jnp.ones((64,), dtype=jnp.float32),
+        valid=jnp.zeros((64,), dtype=jnp.bool_),
+        config=DreamSelectionConfig(max_items=3),
+    )
+
+    # Every rejected score is -inf; the reported indices must still be the
+    # deterministic lowest candidate indices, with nothing selected.
+    assert rejected.selected_indices.tolist() == [0, 1, 2]
+    assert not bool(jnp.any(rejected.selected_mask))

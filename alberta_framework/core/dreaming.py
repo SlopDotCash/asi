@@ -662,7 +662,9 @@ def score_dream_candidates(
     )
     accepted = accepted & jnp.isfinite(raw_scores)
     scores = jnp.where(accepted, raw_scores, -jnp.inf)
-    selected_indices = jnp.argsort(-scores)[: cfg.max_items].astype(jnp.int32)
+    # Stable sort: exact score ties (including rejected -inf scores) keep
+    # candidate-index order instead of an unspecified quicksort order.
+    selected_indices = jnp.argsort(-scores, stable=True)[: cfg.max_items].astype(jnp.int32)
     selected_accepted = accepted[selected_indices]
     selected_mask = jnp.zeros_like(accepted).at[selected_indices].set(selected_accepted)
     return DreamSelectionResult(
