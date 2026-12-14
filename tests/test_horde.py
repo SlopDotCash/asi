@@ -1264,3 +1264,19 @@ def test_horde_final_state_and_batched_loops_finish_device_work_before_stopping_
         for leaf in tracked_outputs
     )
     assert batched.per_demon_metrics.shape == (2, 64, 2, 3)
+
+
+def test_horde_sparsity_rejects_below_one_that_narrows_to_float32_one() -> None:
+    from alberta_framework.core.horde import MixedHorde
+
+    spec = create_horde_spec(_make_all_gamma0_spec(1))
+    below_one = 1.0 - 2.0**-30
+    with pytest.raises(ValueError, match="sparsity"):
+        HordeLearner(horde_spec=spec, hidden_sizes=(4,), sparsity=below_one)
+    with pytest.raises(ValueError, match="sparsity"):
+        MixedHorde(horde_spec=spec, hidden_sizes=(4,), sparsity=below_one)
+
+    assert HordeLearner(horde_spec=spec, hidden_sizes=(4,), sparsity=1.0)._sparsity == 1.0
+    largest_below_one = 1.0 - 2.0**-24
+    horde = HordeLearner(horde_spec=spec, hidden_sizes=(4,), sparsity=largest_below_one)
+    assert horde._sparsity == largest_below_one
