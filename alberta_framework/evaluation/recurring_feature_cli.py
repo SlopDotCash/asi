@@ -49,6 +49,17 @@ def _resolved_new_output(path: Path) -> Path:
     return resolved
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=("Run or verify the frozen Gaussian/L2 recurring pair-feature gate.")
@@ -116,7 +127,8 @@ def main(
 ) -> int:
     """Generate frozen evidence or verify a file; injection keeps tests cheap."""
 
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(_require_argv(parser, argv))
     if args.verify is not None:
         return _verify(args.verify)
     if args.output is None:
