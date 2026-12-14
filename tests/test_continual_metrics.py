@@ -38,6 +38,22 @@ def test_compare_learners_uses_population_spread_over_recorded_steps() -> None:
     assert summary["learner"]["std"] == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+def test_compare_learners_std_keeps_clustered_spread_precision(sign: float) -> None:
+    import math
+
+    upper = sign * 1e300
+    lower = math.nextafter(upper, 0.0)
+    summary = compare_learners(
+        {"learner": [{"signal": upper}, {"signal": lower}]}, metric="signal"
+    )
+    # One-ulp spread: population std is |upper - lower| / 2. Max-abs
+    # normalization alone reported this roughly 25% too small.
+    assert summary["learner"]["std"] == pytest.approx(
+        abs(upper - lower) / 2.0, rel=1e-12, abs=0.0
+    )
+
+
 def test_compare_learners_preserves_finite_cumulative_cancellation() -> None:
     summary = compare_learners(
         {
