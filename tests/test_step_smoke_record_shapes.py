@@ -119,10 +119,10 @@ def _records_and_shape_fields() -> tuple[tuple[object, tuple[str, ...]], ...]:
                 (8,),
                 (8,),
                 (8,),
-                (8, 0),
+                (8,),
                 True,
                 0,
-                {},
+                Step10STOMPConfig().to_stomp_config().to_config(),
             ),
             (
                 "td_errors_shape",
