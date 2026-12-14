@@ -44,7 +44,10 @@ from alberta_framework.core.learners import (
 )
 from alberta_framework.core.types import LearnerState
 from alberta_framework.streams.base import ScanStream
-from alberta_framework.utils.statistics import common_final_window
+from alberta_framework.utils.statistics import (
+    _compensated_mean_along_axis,
+    common_final_window,
+)
 
 _INT32_MAX = 2**31 - 1
 # Public last-fit in tests is seeds=3. Origin handed unbounded counts to
@@ -401,10 +404,20 @@ def _require_finite_metric_array(arr: NDArray[np.float64], metric: object) -> No
 
 
 def _scaled_mean(values: NDArray[np.float64], axis: int) -> NDArray[np.float64]:
-    """Reduce each slice without overflowing its finite sample sum."""
-    scale = np.max(np.abs(values), axis=axis, keepdims=True)
-    scale = np.where(scale == 0.0, 1.0, scale)
-    return np.asarray(np.mean(values / scale, axis=axis) * np.squeeze(scale, axis=axis))
+    """Reduce each slice without overflowing or erasing a cancelling residual.
+
+    Max-abs scaling alone rounds ``[1e16, 1.0, -1e16]`` to a zero mean: the
+    scaled residual ``1e-16`` is below half an ulp of the scaled ``1.0`` and
+    vanishes before the large terms cancel. The compensated cascade used by
+    the statistics helpers preserves that residual and falls back to exact
+    arithmetic when a slice sum itself overflows.
+    """
+    if axis < 0:
+        axis += values.ndim
+    if values.shape[axis] == 0:
+        shape = values.shape[:axis] + values.shape[axis + 1 :]
+        return np.full(shape, np.nan, dtype=np.float64)
+    return _compensated_mean_along_axis(values, axis=axis, name="metric mean")
 
 
 def _scaled_std(values: NDArray[np.float64], axis: int) -> NDArray[np.float64]:
