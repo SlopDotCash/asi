@@ -414,3 +414,19 @@ def test_fourier_off_accepts_odd_widths_with_exact_control_parity(
     for arm in ("deep_fourier", "deep_fourier_first_layer", "deep_fourier_sine_only"):
         with pytest.raises(ValueError, match="even hidden widths"):
             run_activation_feature_arm(x, y, arm=arm, seed=3, config=config)
+
+
+def test_main_refuses_occupied_output_before_loading_mnist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "result.json"
+    output.write_text("{}", encoding="utf-8")
+
+    def fail_load(data_home: Path) -> None:
+        raise AssertionError("occupied output must be refused before loading MNIST")
+
+    monkeypatch.setattr(activation_lane, "load_mnist_train", fail_load)
+    with pytest.raises(FileExistsError, match="refusing to overwrite immutable output"):
+        activation_lane.main(
+            ["--arm", "aid", "--seed", "0", "--output", str(output)]
+        )
