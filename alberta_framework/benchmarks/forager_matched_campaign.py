@@ -2534,16 +2534,47 @@ def campaign_status(
     )
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _cli(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     subparsers = parser.add_subparsers(dest="operation", required=True)
     for operation in ("prepare", "run", "verify", "status"):
         command = subparsers.add_parser(operation, allow_abbrev=False)
-        command.add_argument("--qualification-root", type=Path, required=True)
-        command.add_argument("--output-root", type=Path, required=True)
-        command.add_argument("--runtime", default="docker")
+        command.add_argument(
+            "--qualification-root",
+            type=Path,
+            required=True,
+            action=_SingleValueAction,
+        )
+        command.add_argument("--output-root", type=Path, required=True, action=_SingleValueAction)
+        command.add_argument("--runtime", default="docker", action=_SingleValueAction)
         if operation == "run":
-            command.add_argument("--max-cells", type=int)
+            command.add_argument("--max-cells", type=int, action=_SingleValueAction)
     arguments = parser.parse_args(argv)
     if arguments.operation == "prepare":
         status = prepare_open_tuning_campaign(
