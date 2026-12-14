@@ -106,3 +106,18 @@ def test_forager_tuning_selection_validation() -> None:
             file_sha256="invalid",
             selected_variants={},
         )
+
+
+def test_forager_tuning_rule_rejects_huge_int_confidence_as_manifest_error() -> None:
+    for confidence in (10**400, -(10**400)):
+        with pytest.raises(
+            ForagerMatrixManifestError, match="confidence must be a finite float in"
+        ):
+            ForagerTuningRule(
+                metric="metric",
+                direction="maximize",
+                statistic="mean",
+                confidence=confidence,  # type: ignore[arg-type]
+                bootstrap_resamples=100,
+                bootstrap_seed=42,
+            )
