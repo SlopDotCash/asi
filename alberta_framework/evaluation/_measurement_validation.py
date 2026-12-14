@@ -16,7 +16,10 @@ def real_number(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a real number")
-    return float(cast("int | float", value))
+    try:
+        return float(cast("int | float", value))
+    except OverflowError:
+        raise ValueError(f"{name} must be a real number") from None
 
 
 def finite_real(name: str, value: object) -> float:
@@ -25,7 +28,10 @@ def finite_real(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a finite real number")
-    numeric = float(cast("int | float", value))
+    try:
+        numeric = float(cast("int | float", value))
+    except OverflowError:
+        raise ValueError(f"{name} must be a finite real number") from None
     if not math.isfinite(numeric):
         raise ValueError(f"{name} must be a finite real number")
     return numeric
@@ -43,8 +49,18 @@ def nonnegative_finite_real(name: str, value: object) -> float:
 def validate_interval_bounds(
     *, lower: float, upper: float, confidence_level: float
 ) -> None:
-    """Validate ordering and the open-unit confidence domain."""
+    """Validate ordering and the open-unit confidence domain.
 
+    The bounds and level pass through `finite_real` first:
+    a NaN bound makes the ordering comparison vacuously false
+    and an infinite bound pair has no interval ordering to
+    validate, so non-finite or facade-typed spellings refuse
+    here instead of silently passing as an ordered interval.
+    """
+
+    lower = finite_real("lower", lower)
+    upper = finite_real("upper", upper)
+    confidence_level = finite_real("confidence_level", confidence_level)
     if lower > upper:
         raise ValueError("lower must not exceed upper")
     if not 0.0 < confidence_level < 1.0:
