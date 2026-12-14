@@ -59,6 +59,12 @@ _ACTUAL_FLOAT_TYPES = frozenset(
 )
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
+
 def _require_int32(name: str, value: object, *, minimum: int) -> int:
     if type(value) not in _ACTUAL_INT_TYPES:
         raise ValueError(f"{name} must be an integer in [{minimum}, {_INT32_MAX}]")
@@ -1167,6 +1173,8 @@ def run_action_conditioned_world_model_learning_loop(
     discounts: Float[Array, " num_steps"] | None = None,
 ) -> ActionConditionedWorldModelLearningResult:
     """Run online one-step model learning over transition arrays."""
+    _require_exact_identity("model", model, ActionConditionedWorldModel)
+    _require_exact_identity("state", state, ActionConditionedWorldModelState)
     observation_dim = model.config.observation_dim
     n_heads = observation_dim + 2
     observation_shape = _scan_array_metadata("observations", observations)
@@ -1752,6 +1760,8 @@ def run_world_model_learning_loop(
     next_observations: Array,
 ) -> WorldModelLearningResult:
     """Run one-step world-model learning with ``jax.lax.scan``."""
+    _require_exact_identity("model", model, OneStepWorldModel)
+    _require_exact_identity("state", state, WorldModelState)
     observation_dim = model.config.observation_dim
     n_heads = observation_dim + 1
     observation_shape = _scan_array_metadata("observations", observations)
