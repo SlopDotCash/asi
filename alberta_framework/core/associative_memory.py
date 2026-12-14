@@ -530,7 +530,10 @@ def _softmax(logits: Array) -> Array:
 
 def _masked_softmax(logits: Array, mask: Array) -> Array:
     active = mask > 0
-    masked = jnp.where(active, logits, -1.0e9)
+    # A finite sentinel is not a mask: an enabled logit below -1e9 would
+    # lose to the sentinel, zeroing every probability. Exclude inactive
+    # entries with -inf so the peak always comes from an active logit.
+    masked = jnp.where(active, logits, -jnp.inf)
     shifted = masked - jnp.max(masked)
     exp = jnp.where(active, jnp.exp(shifted), 0.0)
     return exp / jnp.maximum(jnp.sum(exp), 1e-12)
