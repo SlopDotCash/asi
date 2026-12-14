@@ -6,7 +6,10 @@ from numbers import Real
 import numpy as np
 import pytest
 
-from alberta_framework._float32 import round_real_to_float32
+from alberta_framework._float32 import (
+    round_real_to_float32,
+    round_real_to_float32_with_ratio,
+)
 
 
 def _raw_float32(value: float) -> int:
@@ -118,3 +121,33 @@ def test_rejects_float_subclass_before_malformed_ratio_hook() -> None:
 
     with pytest.raises(TypeError, match="actual non-bool real"):
         round_real_to_float32(MalformedRatioFloat(0.5))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("inf"),
+        float("-inf"),
+        float("nan"),
+        np.float16("inf"),
+        np.float32("-inf"),
+        np.float64("nan"),
+        np.longdouble("inf"),
+        np.longdouble("nan"),
+    ],
+)
+def test_rejects_nonfinite_inputs_with_value_error(value: object) -> None:
+    # Non-finite values have no exact ratio; both entry points must reject
+    # them with ValueError rather than leaking as_integer_ratio's
+    # OverflowError for infinities.
+    with pytest.raises(ValueError, match="value must be finite"):
+        round_real_to_float32(value)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="value must be finite"):
+        round_real_to_float32_with_ratio(value)  # type: ignore[arg-type]
+
+
+def test_finite_longdouble_above_float64_range_still_rounds_to_inf() -> None:
+    # The finiteness gate must not narrow through binary64: a finite
+    # longdouble beyond the float64 range is still a valid exact-ratio
+    # input and rounds to float32 infinity like other huge finite values.
+    assert round_real_to_float32(np.finfo(np.longdouble).max) == float("inf")

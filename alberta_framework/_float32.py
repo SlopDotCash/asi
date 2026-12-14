@@ -102,6 +102,15 @@ def _real_ratio(value: object) -> tuple[int, int, bool]:
     actual_type = type(value)
     if not any(actual_type is allowed_type for allowed_type in _ALLOWED_REAL_TYPES):
         raise TypeError("value must be an actual non-bool real")
+    if (
+        actual_type in _ACTUAL_FLOAT_TYPES
+        and actual_type is not Fraction
+        and not bool(np.isfinite(cast(Any, value)))
+    ):
+        # Non-finite floats have no exact ratio. Reject them uniformly here
+        # instead of leaking as_integer_ratio's OverflowError for infinities
+        # (NaN already raises ValueError there).
+        raise ValueError("value must be finite")
     if _is_actual_int(value):
         ratio: object = (int(cast(Any, value)), 1)
     elif actual_type is float:
