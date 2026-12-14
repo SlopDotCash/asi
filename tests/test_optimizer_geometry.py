@@ -43,6 +43,37 @@ def test_orthogonal_correction_removes_protected_direction() -> None:
     np.testing.assert_array_equal(orthogonal_correction(update, jnp.zeros((0, 2))), update)
 
 
+def test_orthogonal_correction_recovers_overflowing_coordinates() -> None:
+    # Aligned with the protected diagonal at float32 max: the coordinate
+    # dot product is sqrt(2) * float32_max, outside float32, although the
+    # exact correction is zero.
+    largest = np.finfo(np.float32).max
+    update = jnp.full((2,), largest, dtype=jnp.float32)
+    diagonal = jnp.full((1, 2), np.float32(1.0 / np.sqrt(2.0)), dtype=jnp.float32)
+    corrected, valid = orthogonal_correction_transaction(update, diagonal)
+    assert bool(valid)
+    assert float(jnp.max(jnp.abs(corrected))) <= 2.0**105
+
+    # The orthogonal component at the same magnitude is retained exactly.
+    axis = jnp.array([[1.0, 0.0]], dtype=jnp.float32)
+    np.testing.assert_array_equal(
+        orthogonal_correction(update, axis),
+        jnp.array([0.0, largest], dtype=jnp.float32),
+    )
+
+    # An amplifying basis whose exact correction lies outside float32
+    # stays invalid, as does a non-finite input.
+    amplified = jnp.array([[2.0, 0.0]], dtype=jnp.float32)
+    _, amplified_valid = orthogonal_correction_transaction(update, amplified)
+    assert not bool(amplified_valid)
+    with pytest.raises(ValueError, match="finite"):
+        orthogonal_correction(update, amplified)
+    _, nonfinite_valid = orthogonal_correction_transaction(
+        jnp.array([jnp.inf, 0.0], dtype=jnp.float32), axis
+    )
+    assert not bool(nonfinite_valid)
+
+
 @pytest.mark.parametrize("shape", [(2, 2), (2, 3), (3, 2)])
 def test_spectral_matrix_sign_matches_pinned_muon_ogd_ns5(shape: tuple[int, int]) -> None:
     matrix = jnp.arange(1, shape[0] * shape[1] + 1, dtype=jnp.float32).reshape(shape)
