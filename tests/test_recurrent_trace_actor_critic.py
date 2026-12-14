@@ -2735,3 +2735,11 @@ def test_validated_scalar_and_finite_array_reject_complex_dtypes() -> None:
             jnp.asarray([1.0 + 2.0j], dtype=jnp.complex64),
             expected_shape=(1,),
         )
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    for name in ("gamma", "actor_lamda", "critic_lamda", "r_max"):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            RecurrentTraceActorCriticConfig(n_actions=2, **{name: 1.0 - 2**-30})
+        for legal in (1.0, 1.0 - 2**-24):
+            RecurrentTraceActorCriticConfig(n_actions=2, **{name: legal})
