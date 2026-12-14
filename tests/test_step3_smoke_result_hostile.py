@@ -102,3 +102,31 @@ def test_step3_smoke_result_owns_bounded_horde_config_snapshot() -> None:
         _legal(horde_config={"type": object()})
     with pytest.raises(ValueError, match="node limit"):
         _legal(horde_config={f"key-{index}": None for index in range(4096)})
+
+
+def test_step3_smoke_result_finite_claim_requires_finite_handoff_observations() -> None:
+    nan_observations = Step3HandoffArrays(
+        jnp.full((8, 3), jnp.nan, dtype=jnp.float32),
+        jnp.ones((8, 3), dtype=jnp.float32),
+        jnp.ones((8, 3), dtype=jnp.float32),
+    )
+    with pytest.raises(ValueError, match="finite handoff observations"):
+        _legal(handoff=nan_observations)
+
+    inf_next = Step3HandoffArrays(
+        jnp.ones((8, 3), dtype=jnp.float32),
+        jnp.ones((8, 3), dtype=jnp.float32),
+        jnp.full((8, 3), jnp.inf, dtype=jnp.float32),
+    )
+    with pytest.raises(ValueError, match="finite handoff next_observations"):
+        _legal(handoff=inf_next)
+
+    # A non-finite run stays recordable, and NaN cumulants are the
+    # inactive-demon marker rather than a finiteness failure.
+    assert _legal(handoff=nan_observations, finite=False).finite is False
+    nan_cumulants = Step3HandoffArrays(
+        jnp.ones((8, 3), dtype=jnp.float32),
+        jnp.full((8, 3), jnp.nan, dtype=jnp.float32),
+        jnp.ones((8, 3), dtype=jnp.float32),
+    )
+    assert _legal(handoff=nan_cumulants).finite is True
