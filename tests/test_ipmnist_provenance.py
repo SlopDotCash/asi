@@ -1,13 +1,19 @@
-"""Boundary checks for IPMNIST provenance array identities."""
+"""Boundary checks for IPMNIST provenance identities."""
 
 from __future__ import annotations
 
 import hashlib
+import os
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from alberta_framework.benchmarks.ipmnist_provenance import array_identity
+from alberta_framework.benchmarks.ipmnist_provenance import (
+    array_identity,
+    file_identity,
+    sha256_file,
+)
 
 
 def test_array_identity_binds_zero_dimensional_shape() -> None:
@@ -60,3 +66,56 @@ def test_array_identity_keeps_c_order_bytes_for_fortran_layout() -> None:
         "dtype": "<i4",
         "sha256": hashlib.sha256(values.tobytes(order="C")).hexdigest(),
     }
+
+
+def test_file_identity_binds_size_and_hash_of_the_same_content(tmp_path: Path) -> None:
+    payload = b"provenance payload" * 100
+    target = tmp_path / "input.bin"
+    target.write_bytes(payload)
+    identity = file_identity(target, relative_to=tmp_path)
+    assert identity == {
+        "path": "input.bin",
+        "bytes": len(payload),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+    }
+    assert sha256_file(target) == hashlib.sha256(payload).hexdigest()
+
+
+def test_file_identity_rejects_a_directory(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="not a regular file"):
+        file_identity(tmp_path)
+
+
+def test_sha256_file_rejects_non_regular_files(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="not a regular file"):
+        sha256_file(tmp_path)
+    zero_device = Path("/dev/zero")
+    if zero_device.exists():
+        with pytest.raises(ValueError, match="not a regular file"):
+            sha256_file(zero_device)
+    if hasattr(os, "mkfifo"):
+        fifo = tmp_path / "input.fifo"
+        os.mkfifo(fifo)
+        with pytest.raises(ValueError, match="not a regular file"):
+            sha256_file(fifo)
+
+
+def test_file_identity_rejects_a_file_changed_while_hashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "input.bin"
+    target.write_bytes(b"before")
+    real_read = os.read
+    mutated = False
+
+    def mutating_read(descriptor: int, count: int) -> bytes:
+        nonlocal mutated
+        chunk = real_read(descriptor, count)
+        if chunk and not mutated:
+            mutated = True
+            target.write_bytes(b"after, with a different size")
+        return chunk
+
+    monkeypatch.setattr(os, "read", mutating_read)
+    with pytest.raises(ValueError, match="changed while being hashed"):
+        file_identity(target)
