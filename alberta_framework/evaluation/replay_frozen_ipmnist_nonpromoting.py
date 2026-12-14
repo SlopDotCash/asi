@@ -98,7 +98,11 @@ def _int(value: object, context: str, minimum: int = 0) -> int:
 def _float(value: object, context: str, maximum: float = 3.4028234663852886e38) -> float:
     if type(value) is not float or not math.isfinite(value) or not 0.0 <= value <= maximum:
         raise ValueError(f"{context} must be an exact bounded nonnegative float")
-    return value
+    # Canonicalize negative zero: -0.0 compares equal to 0.0 (so it passes
+    # the registered-hyperparameter gate and the shard reload comparisons)
+    # but serializes differently in JSON, so identical receipts embedded in
+    # screening shards would retain two spellings.
+    return 0.0 if value == 0.0 else value
 
 
 def _strings(value: object, context: str) -> tuple[str, ...]:
