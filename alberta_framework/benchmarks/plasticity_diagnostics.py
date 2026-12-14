@@ -922,11 +922,15 @@ def _preflight_dataset_npz(source: IO[bytes]) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path)
-    parser.add_argument("--seed", type=int, default=FROZEN_SEEDS[0])
-    parser.add_argument("--profile", choices=tuple(PROFILES), default="contract-smoke")
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--profile", choices=tuple(PROFILES))
     parser.add_argument("--catalog", action="store_true")
     args = parser.parse_args(argv)
     if args.catalog:
+        if args.dataset is not None or args.seed is not None or args.profile is not None:
+            parser.error(
+                "--catalog cannot be combined with --dataset, --seed, or --profile"
+            )
         print(
             json.dumps(
                 {"schema": SCHEMA, "costly_lane_gates": costly_lane_gates()},
@@ -960,7 +964,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if set(payload.files) != {"images", "labels"}:
                     raise ValueError("dataset NPZ must contain exactly images and labels")
                 result = run_diagnostic(
-                    payload["images"], payload["labels"], seed=args.seed, profile_id=args.profile
+                    payload["images"],
+                    payload["labels"],
+                    seed=FROZEN_SEEDS[0] if args.seed is None else args.seed,
+                    profile_id="contract-smoke" if args.profile is None else args.profile,
                 )
             final = os.fstat(source.fileno())
     finally:
