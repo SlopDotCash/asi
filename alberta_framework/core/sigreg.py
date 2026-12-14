@@ -321,25 +321,27 @@ def _stable_mean(values: Array, *, axis: int | None = None) -> Array:
 
 
 def _stable_std(values: Array, *, axis: int) -> Array:
-    """Compute float32 standard deviation without overflowing finite inputs."""
-    scale = jnp.max(jnp.abs(values), axis=axis, keepdims=True)
-    safe_scale = jnp.where(scale == 0.0, jnp.ones_like(scale), scale)
-    normalized = values / safe_scale
-    direct = jnp.std(normalized, axis=axis) * jnp.squeeze(scale, axis=axis)
+    """Compute float32 standard deviation without overflowing finite inputs.
 
-    # XLA can lower division by a value near FLT_MAX to a reciprocal multiply.
-    # That reciprocal is subnormal and may flush to zero, falsely reporting a
-    # zero spread. Power-of-two scaling keeps both factors representable.
+    Power-of-two scaling keeps the scaled values in ``[-1, 1]`` exactly,
+    but centering them by their float32 mean still erases a clustered
+    spread: when the spread is a few ulps of the mean, the mean's own
+    rounding is as large as the deviations being measured, and dividing
+    by a non-power-of-two maximum first rounds the clustered values onto
+    the coarse grid near 1.0.  Subtracting a pivot element before
+    centering makes the deviations exact for clustered values (Sterbenz
+    lemma), so the second centering operates at the spread's own scale.
+    """
+    scale = jnp.max(jnp.abs(values), axis=axis, keepdims=True)
     _, exponent = jnp.frexp(scale)
     power_scaled = jnp.ldexp(values, -exponent)
-    stable = jnp.ldexp(
-        jnp.std(power_scaled, axis=axis),
-        jnp.squeeze(exponent, axis=axis),
+    pivot = jax.lax.slice_in_dim(power_scaled, 0, 1, axis=axis)
+    deviations = power_scaled - pivot
+    centered = deviations - jnp.expand_dims(
+        _stable_mean(deviations, axis=axis), axis=axis
     )
-    maximum = jnp.squeeze(jnp.max(values, axis=axis, keepdims=True), axis=axis)
-    minimum = jnp.squeeze(jnp.min(values, axis=axis, keepdims=True), axis=axis)
-    direct_failed = (~jnp.isfinite(direct)) | ((direct == 0.0) & (maximum != minimum))
-    return jnp.where(direct_failed & jnp.isfinite(stable), stable, direct)
+    variance = _stable_mean(jnp.square(centered), axis=axis)
+    return jnp.ldexp(jnp.sqrt(variance), jnp.squeeze(exponent, axis=axis))
 
 
 def _epps_pulley_gaussian_statistic(samples: Array, width: Array) -> Array:

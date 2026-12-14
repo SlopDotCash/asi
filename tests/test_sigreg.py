@@ -127,6 +127,34 @@ def test_sigreg_diagnostics_preserve_std_at_float32_extremes() -> None:
     np.testing.assert_array_equal(diagnostics.projected_std_mean, maximum)
 
 
+def test_sigreg_diagnostics_preserve_clustered_std() -> None:
+    """A spread of a few ulps beside a large offset must survive centering.
+
+    The stored float32 values are 2**30, 2**30, and 2**30 + 128, whose
+    exact population std is 60.339778661252055.  Normalizing by the
+    non-power-of-two maximum rounds the clustered values onto the coarse
+    grid near 1.0 and reports 64.0 instead; centering by the float32
+    mean of the power-scaled values loses the same spread to the mean's
+    own rounding.
+    """
+    base = float(2**30)
+    embeddings = jnp.asarray([[base], [base], [base + 128.0]], dtype=jnp.float32)
+    directions = jnp.ones((1, 1), dtype=jnp.float32)
+    diagnostics = sigreg_diagnostics(embeddings, directions, SIGRegConfig(n_projections=1))
+    expected = 60.339778661252055
+    assert float(diagnostics.latent_std_mean) == pytest.approx(expected, rel=1.0e-6)
+    assert float(diagnostics.latent_std_min) == pytest.approx(expected, rel=1.0e-6)
+    assert float(diagnostics.projected_std_mean) == pytest.approx(expected, rel=1.0e-6)
+
+    clustered = jnp.asarray(
+        [[10_000_000.0], [10_000_001.0], [10_000_002.0]], dtype=jnp.float32
+    )
+    diagnostics = sigreg_diagnostics(clustered, directions, SIGRegConfig(n_projections=1))
+    assert float(diagnostics.latent_std_mean) == pytest.approx(
+        0.816496580927726, rel=1.0e-6
+    )
+
+
 def test_sigreg_diagnostics_preserve_mean_at_float32_extremes() -> None:
     """Naive ``jnp.mean`` sums overflow for same-sign float32 extremes.
 
