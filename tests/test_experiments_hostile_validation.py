@@ -196,3 +196,10 @@ def test_single_run_result_validates_nested_sufficient_statistics() -> None:
     run = _legal_run(metrics_history=source)
     source[0]["loss"] = 9
     assert run.metrics_history == [{"loss": 1.0}]
+
+
+def test_single_run_result_rejects_metric_int_beyond_float64() -> None:
+    with pytest.raises(ValueError, match="finite builtin number"):
+        _legal_run(metrics_history=[{"loss": 10**400}])
+    with pytest.raises(ValueError, match="finite builtin number"):
+        _legal_run(metrics_history=[{"loss": -(10**400)}])
