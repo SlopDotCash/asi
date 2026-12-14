@@ -394,3 +394,12 @@ def test_cli_accepts_bounded_hardlinked_dataset_on_portable_runtime(
         monkeypatch.delattr(os, "O_CLOEXEC", raising=False)
     assert main(("--dataset", str(dataset), "--seed", str(FROZEN_SEEDS[0]))) == 0
     assert observed == [True]
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        plasticity_diagnostics.main(["--cata"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --cata" in capsys.readouterr().err
