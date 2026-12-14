@@ -2199,8 +2199,34 @@ class UPGDLearner:
     # Update
     # -------------------------------------------------------------------------
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
+        self,
+        state: UPGDState,
+        observation: Array,
+        targets: Array,
+    ) -> UPGDUpdateResult:
+        """Run one UPGD update step (see :meth:`_update_compiled`).
+
+        Performs one step of the learning algorithm. The compiled body
+        narrows the host-only Python-float ``birth_timestamp`` and
+        ``uptime_s`` to ``float32``, so the incoming values are restored
+        on host calls when the result is not traced -- the same pattern
+        as ``MultiHeadMLPLearner.update`` (#3914) and
+        ``MLPLearner.update`` (#3924). The scan loops restore the clocks
+        themselves.
+        """
+        result = self._update_compiled(state, observation, targets)
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    birth_timestamp=state.birth_timestamp,
+                    uptime_s=state.uptime_s,
+                ),
+            )
+        return cast(UPGDUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
         self,
         state: UPGDState,
         observation: Array,
