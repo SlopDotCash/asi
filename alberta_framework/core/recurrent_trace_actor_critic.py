@@ -309,7 +309,17 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
         raise ValueError(
             f"{name} must be exactly zero or representable as a finite normal float32"
         )
-    normalized, numerator, _ = validated_float32_scalar_with_ratio(name, value, **bounds)
+    normalized, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, **bounds
+    )
+    if bounds.get("upper") == 1.0 and bounds.get("upper_inclusive", True):
+        # Unit scalars consumed as float32 (gamma/lamda trace discounts,
+        # r_min/r_max radius bounds): a value strictly below one within
+        # half a float32 ulp of it would narrow to exactly 1.0 at the
+        # sink, so refuse it. Exact 1.0 and the largest float32 below
+        # one stay legal.
+        if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+            raise ValueError(f"{name} below one must not narrow to float32 one")
     narrowed_magnitude = abs(float(np.float32(normalized)))
     if numerator != 0 and narrowed_magnitude < _FLOAT32_TINY:
         raise ValueError(
