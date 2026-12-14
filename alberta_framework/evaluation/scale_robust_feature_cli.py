@@ -92,7 +92,8 @@ def _parser() -> argparse.ArgumentParser:
             "Generate or verify the frozen exhaustive-pair scale-robustness evidence artifact."
         )
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--output",
         type=Path,
         default=None,
@@ -101,7 +102,7 @@ def _parser() -> argparse.ArgumentParser:
             f"artifact {DEFAULT_OUTPUT} and existing files are never overwritten)"
         ),
     )
-    parser.add_argument(
+    mode.add_argument(
         "--verify",
         type=Path,
         help="validate an existing artifact without running the protocol",
