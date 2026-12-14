@@ -133,19 +133,32 @@ def _require_int32_workload(name: str, value: int) -> None:
         raise ValueError(f"derived {name} must fit in signed int32")
 
 
+def _canonical_float(value: float) -> float:
+    """Return the canonical spelling of a finite float.
+
+    ``-0.0`` passes every numeric gate here, but the canonical JSON digests
+    binding traces, summaries, and scores serialize it as ``-0.0``, so two
+    records of identical evidence would bind different ``trace_sha256`` /
+    ``sentinel_snapshots_sha256`` digests.  Every other scalar in this module
+    is stored canonically (``operator.index`` integers, lowercase
+    identifiers); floats get the same treatment.
+    """
+    return 0.0 if value == 0.0 else value
+
+
 def _unit_float(value: object, *, name: str, binary: bool = False) -> float:
     if type(value) is not float or not math.isfinite(value) or not 0.0 <= value <= 1.0:
         qualifier = "finite binary" if binary else "finite in [0, 1]"
         raise ValueError(f"{name} must be {qualifier}")
     if binary and value not in {0.0, 1.0}:
         raise ValueError(f"{name} must be binary (0.0 or 1.0)")
-    return value
+    return _canonical_float(value)
 
 
 def _finite_float(value: object, *, name: str) -> float:
     if type(value) is not float or not math.isfinite(value):
         raise ValueError(f"{name} must be a finite float")
-    return value
+    return _canonical_float(value)
 
 
 def _signed_int(value: object, *, name: str, maximum: int = _INT32_MAX) -> int:
@@ -485,10 +498,22 @@ class RecurringIPMNISTTrace:
         _require_int32_workload(
             "online trace scalar count", 2 * len(self.pre_update_online_accuracy)
         )
-        for index, value in enumerate(self.pre_update_online_accuracy):
-            _unit_float(value, name=f"pre_update_online_accuracy[{index}]", binary=True)
-        for index, value in enumerate(self.post_update_one_step_plasticity):
-            _unit_float(value, name=f"post_update_one_step_plasticity[{index}]")
+        object.__setattr__(
+            self,
+            "pre_update_online_accuracy",
+            tuple(
+                _unit_float(value, name=f"pre_update_online_accuracy[{index}]", binary=True)
+                for index, value in enumerate(self.pre_update_online_accuracy)
+            ),
+        )
+        object.__setattr__(
+            self,
+            "post_update_one_step_plasticity",
+            tuple(
+                _unit_float(value, name=f"post_update_one_step_plasticity[{index}]")
+                for index, value in enumerate(self.post_update_one_step_plasticity)
+            ),
+        )
 
     def to_config(self) -> dict[str, object]:
         return {
