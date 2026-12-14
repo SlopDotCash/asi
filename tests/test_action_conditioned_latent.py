@@ -18,6 +18,7 @@ from alberta_framework.benchmarks.action_conditioned_latent import (
     ActionLatentProtocol,
     run_action_conditioned_latent_lane,
     select_latent_action,
+    main,
     validate_action_latent_payload,
 )
 from alberta_framework.core.latent_world_model import LatentWorldModel, LatentWorldModelConfig
@@ -189,3 +190,8 @@ def test_result_research_pins_are_deeply_immutable(lane_result) -> None:
 def test_protocol_rejects_hostile_unbounded_or_unmatched_axes(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         ActionLatentProtocol(**kwargs)  # type: ignore[arg-type]
+
+def test_duplicate_scalar_option_is_rejected() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--steps", "8", "--steps", "16"])
+    assert excinfo.value.code == 2
