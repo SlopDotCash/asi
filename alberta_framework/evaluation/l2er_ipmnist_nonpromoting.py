@@ -98,7 +98,7 @@ def _float(value: object, *, context: str, nonnegative: bool = False) -> float:
         raise ValueError(f"{context} must be a finite float")
     if nonnegative and value < 0.0:
         raise ValueError(f"{context} must be nonnegative")
-    return value
+    return 0.0 if value == 0.0 else value
 
 
 def _strings(value: object, *, context: str) -> tuple[str, ...]:
