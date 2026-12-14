@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from alberta_framework.benchmarks.ipmnist_provenance import array_identity
+from alberta_framework.benchmarks.ipmnist_provenance import (
+    analysis_provenance,
+    array_identity,
+)
 
 
 def test_array_identity_binds_zero_dimensional_shape() -> None:
@@ -60,3 +64,27 @@ def test_array_identity_keeps_c_order_bytes_for_fortran_layout() -> None:
         "dtype": "<i4",
         "sha256": hashlib.sha256(values.tobytes(order="C")).hexdigest(),
     }
+
+
+def test_analysis_provenance_rejects_reserved_source_key(tmp_path: Path) -> None:
+    caller_source = tmp_path / "caller_source.py"
+    caller_source.write_text("CALLER = 1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="reserved 'ipmnist_provenance'"):
+        analysis_provenance(
+            command="test",
+            input_paths=[],
+            sources={"ipmnist_provenance": caller_source},
+        )
+
+
+def test_analysis_provenance_binds_caller_and_own_sources(tmp_path: Path) -> None:
+    caller_source = tmp_path / "caller_source.py"
+    caller_source.write_text("CALLER = 1\n", encoding="utf-8")
+    provenance = analysis_provenance(
+        command="test",
+        input_paths=[],
+        sources={"caller": caller_source},
+    )
+    sources = provenance["sources"]
+    assert sources["caller"]["sha256"] == hashlib.sha256(b"CALLER = 1\n").hexdigest()
+    assert sources["ipmnist_provenance"]["path"].endswith("ipmnist_provenance.py")

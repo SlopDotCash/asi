@@ -111,6 +111,11 @@ def analysis_provenance(
     dependencies: Sequence[str] = ("numpy",),
 ) -> dict[str, Any]:
     """Build complete provenance for one analysis execution and its input bytes."""
+    if "ipmnist_provenance" in sources:
+        raise ValueError(
+            "sources must not use the reserved 'ipmnist_provenance' key; "
+            "that identity is bound to this module, so rename the caller source"
+        )
     provenance_source = Path(__file__)
     bound_sources = dict(sources)
     bound_sources["ipmnist_provenance"] = provenance_source
