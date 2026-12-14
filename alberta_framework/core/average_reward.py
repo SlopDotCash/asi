@@ -810,6 +810,8 @@ class AverageRewardHordeActorCriticAgent:
         actor_optimizer: Autostep | None = None,
     ):
         """Initialize the agent."""
+        if not isinstance(config, AverageRewardHordeActorCriticConfig):
+            raise TypeError("config must be an AverageRewardHordeActorCriticConfig")
         self._config = config
         self._actor_optimizer = (
             actor_optimizer if actor_optimizer is not None else Autostep(initial_step_size=0.05)
