@@ -194,3 +194,23 @@ def test_archive_exact_distance_breaks_multiscale_ties_and_add_overflows() -> No
     with pytest.raises(ValueError, match="query latent"):
         empty.retrieve_nearest((0.0,) * 65_537)
 
+
+def test_archive_retrieve_nearest_exact_checks_ulp_inverted_float_order() -> None:
+    # math.dist orders these two entries opposite to their exact distance:
+    # exact_near is truly nearer, but its float distance is 1 ulp larger, so
+    # exact-checking only float ties returns the wrong (float_near) entry.
+    query = (-0.9093224309298789, 0.994946114674621, 0.08041043582728058, -1.9655545793137432)
+    exact_near = _entry(
+        "exact_near",
+        (-1.5125440612805936, -0.731556894945562, 0.9072229065171755, 1.1388267078269854),
+        1.0,
+    )
+    float_near = _entry(
+        "float_near",
+        (-1.5125440612805943, -0.7315568949455616, 0.9072229065171757, 1.1388267078269854),
+        2.0,
+    )
+    archive = BoundedPolicyArchive(
+        byte_budget=1024, min_latent_distance=0.0, entries=(exact_near, float_near)
+    )
+    assert archive.retrieve_nearest(query) is exact_near
