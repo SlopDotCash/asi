@@ -1049,7 +1049,10 @@ def _reward_sum(record: Mapping[str, Any]) -> float:
     value = outcome.get("reward_sum")
     if type(value) is not int and type(value) is not float:
         raise ValueError("completed run reward_sum must be finite")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError("completed run reward_sum must be finite") from exc
     if not math.isfinite(result):
         raise ValueError("completed run reward_sum must be finite")
     return result
@@ -1750,7 +1753,10 @@ def build_scorecard_artifact(
 def _require_finite_nonnegative(value: Any, *, path: str) -> float:
     if type(value) is not int and type(value) is not float:
         raise ValueError(f"{path} must be a finite nonnegative number")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{path} must be a finite nonnegative number") from exc
     if not math.isfinite(result) or result < 0.0:
         raise ValueError(f"{path} must be a finite nonnegative number")
     return result
@@ -1765,7 +1771,10 @@ def _require_nonnegative_int(value: Any, *, path: str) -> int:
 def _require_finite_number(value: Any, *, path: str) -> float:
     if type(value) is not int and type(value) is not float:
         raise ValueError(f"{path} must be a finite number")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{path} must be a finite number") from exc
     if not math.isfinite(result):
         raise ValueError(f"{path} must be a finite number")
     return result

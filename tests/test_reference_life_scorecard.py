@@ -1461,3 +1461,15 @@ def test_validate_cli_accepts_the_canonical_plan(
     result = json.loads(capsys.readouterr().out)
     assert result["valid"] is True
     assert result["evidence_policy"]["permanently_nonpromoting"] is True
+
+
+
+def test_finite_helpers_refuse_huge_int_as_value_error() -> None:
+    huge = 10**400
+    with pytest.raises(ValueError, match="must be a finite number"):
+        scorecard._require_finite_number(huge, path="metric")
+    with pytest.raises(ValueError, match="must be a finite nonnegative number"):
+        scorecard._require_finite_nonnegative(huge, path="metric")
+    with pytest.raises(ValueError, match="reward_sum must be finite"):
+        scorecard._reward_sum({"outcome": {"reward_sum": huge}})
+    assert scorecard._require_finite_number(3, path="metric") == 3.0
