@@ -305,6 +305,15 @@ class PavlovianPhase:
         if len(set(self.cs_active)) != len(self.cs_active):
             raise ValueError("cs_active indices must be unique")
         _require_builtin_int(self.compound_index, name="compound_index", minimum=-1)
+        if self.compound_index != -1 and self.compound_index in self.cs_active:
+            # The compound is an *additional* CS firing with the trial CS.
+            # If it can also be sampled as the trial CS, those trials
+            # activate only that one CS (maximum of identical one-hots),
+            # silently turning the compound phase into a single-CS phase.
+            raise ValueError(
+                "compound_index must not also be in cs_active: the compound "
+                "CS fires in addition to the sampled trial CS"
+            )
 
 
 @chex.dataclass(frozen=True)
