@@ -438,6 +438,8 @@ class ForagerTuningSelection:
             raise ForagerMatrixManifestError("file_sha256 must be a lowercase SHA-256 digest")
         if not isinstance(self.selected_variants, Mapping):
             raise ForagerMatrixManifestError("selected_variants must be a mapping")
+        if any(key == value for key, value in self.selected_variants.items()):
+            raise ForagerMatrixManifestError("selected_variants must not map a variant to itself")
 
     def to_dict(self) -> dict[str, Any]:
         """Return the canonical JSON representation."""
