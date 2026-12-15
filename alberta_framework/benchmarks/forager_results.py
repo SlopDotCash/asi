@@ -192,7 +192,7 @@ def _flatten_json(value: Any, *, prefix: str = "") -> dict[str, Any]:
     if type(value) in (dict, MappingProxyType):
         flattened: dict[str, Any] = {}
         for key, child in value.items():
-            if type(key) is not str or not key:
+            if type(key) is not str or not key.strip():
                 raise ValueError("config object keys must be non-empty strings")
             child_prefix = f"{prefix}.{key}" if prefix else key
             flattened.update(_flatten_json(child, prefix=child_prefix))
