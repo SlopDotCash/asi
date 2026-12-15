@@ -179,3 +179,18 @@ def test_runtime_scripts_parse_as_python38_and_fetch_is_bounded() -> None:
     assert "_MAX_EXPANDED_BYTES = 64 * 1024 * 1024" in fetch
     assert "member.isdir() or member.isreg()" in fetch
     assert "SOURCE_ARCHIVE_SHA256" in fetch
+
+
+def test_verifier_rejects_unknown_arguments_before_loading_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    verifier = _module()
+    loads: list[None] = []
+    monkeypatch.setattr(verifier, "_load_plan", lambda: loads.append(None))
+    with pytest.raises(SystemExit) as help_exit:
+        verifier.main(["--help"])
+    assert help_exit.value.code == 0
+    with pytest.raises(SystemExit) as bogus_exit:
+        verifier.main(["--bogus"])
+    assert bogus_exit.value.code == 2
+    assert loads == []
