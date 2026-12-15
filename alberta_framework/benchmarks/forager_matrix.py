@@ -472,6 +472,8 @@ class ForagerMatrixManifest:
     def __post_init__(self) -> None:
         if type(self.schema_version) is not str or not self.schema_version:
             raise ValueError("schema_version must be a non-empty string")
+        if self.metric_evidence_mode not in ("raw_reward_npz_v2", "scalar_summary_unsealed"):
+            raise ValueError("metric_evidence_mode must be a known metric evidence mode")
         for attr in ("steps", "jax_chunk_size", "seed_batch_size"):
             val = getattr(self, attr)
             if type(val) is not int or val <= 0:
