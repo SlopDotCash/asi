@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 
 import jax
 import pytest
@@ -9,6 +10,8 @@ from alberta_framework.benchmarks.dreamer_continual_development import (
     ARM_IDS,
     DREAMERV3_CODE,
     FROZEN_SEEDS,
+    ArmResult,
+    ResourceReceipt,
     run_development_lane,
     validate_result,
 )
@@ -145,3 +148,33 @@ def test_replay_never_exceeds_the_reported_capacity(capacity: int) -> None:
     assert max(peaks) == min(capacity, 3)
     for arm in result.arms[:2]:
         assert arm.receipt.peak_replay_bytes == max(peaks) * 8
+
+
+def test_arm_result_stores_canonical_zero_instead_of_negative_zero() -> None:
+    receipt = ResourceReceipt(
+        environment_steps=1,
+        world_model_updates=0,
+        world_model_queries=0,
+        replay_inserts=0,
+        replay_samples=0,
+        imagination_proposals=0,
+        imagination_accepts=0,
+        imagined_value_updates=0,
+        logical_compute_units=0,
+        persistent_bytes=1,
+        peak_replay_bytes=0,
+        elapsed_ns=0,
+    )
+    arm = ArmResult(
+        arm_id=ARM_IDS[0],
+        task_returns=(-0.0, 0.0, -1.5),
+        final_action_values=(-0.0, 1.5),
+        receipt=receipt,
+        candidate_eligible=True,
+    )
+    # -0.0 == 0.0, so only the sign bit (and its "-0.0" serialization)
+    # distinguishes the two spellings of the same receipt metrics.
+    assert [math.copysign(1.0, value) for value in arm.task_returns] == [1.0, 1.0, -1.0]
+    assert [math.copysign(1.0, value) for value in arm.final_action_values] == [1.0, 1.0]
+    assert arm.task_returns == (0.0, 0.0, -1.5)
+    assert arm.final_action_values == (0.0, 1.5)
