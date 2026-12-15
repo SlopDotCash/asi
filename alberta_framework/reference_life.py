@@ -99,6 +99,14 @@ def _require_id(value: str, *, name: str) -> None:
         raise ValueError(f"{name} must be a lowercase safe identifier")
 
 
+def _is_finite_metric(value: object) -> bool:
+    """Finiteness probe that refuses huge ints instead of leaking OverflowError."""
+    try:
+        return math.isfinite(cast(float, value))
+    except (OverflowError, TypeError):
+        return False
+
+
 def _require_digest(value: str, *, name: str) -> None:
     if type(value) is not str or _SHA256.fullmatch(value) is None:
         raise ValueError(f"{name} must be a lowercase SHA-256 digest")
@@ -593,7 +601,7 @@ class ReferenceLifeMetricsState:
             *self.first_completed_segment_reward,
             *self.latest_completed_segment_reward,
         )
-        if any(value is not None and not math.isfinite(value) for value in optional):
+        if any(value is not None and not _is_finite_metric(value) for value in optional):
             raise ValueError("optional segment metrics must be finite when present")
         numeric = (
             self.reward_sum,
@@ -604,7 +612,7 @@ class ReferenceLifeMetricsState:
             self.current_segment_reward,
             self.current_segment_regret,
         )
-        if not all(math.isfinite(value) for value in numeric):
+        if not all(_is_finite_metric(value) for value in numeric):
             raise ValueError("metric accumulators must be finite")
 
 
