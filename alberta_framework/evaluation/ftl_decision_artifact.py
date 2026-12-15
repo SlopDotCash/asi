@@ -824,7 +824,11 @@ def _operational_payload(
     evaluation_wall_seconds: float,
     generated_at: datetime | None,
 ) -> dict[str, object]:
-    if not math.isfinite(evaluation_wall_seconds) or evaluation_wall_seconds < 0.0:
+    try:
+        finite = math.isfinite(evaluation_wall_seconds)
+    except OverflowError:
+        finite = False
+    if not finite or evaluation_wall_seconds < 0.0:
         raise ValueError("evaluation_wall_seconds must be finite and non-negative")
     timestamp = datetime.now(UTC) if generated_at is None else generated_at
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
