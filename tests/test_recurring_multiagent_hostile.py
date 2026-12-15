@@ -162,3 +162,10 @@ def test_recurring_world_from_config_rejects_invalid_initial_positions() -> None
         RecurringTwoAgentWorld.from_config({**valid, "initial_positions": [-0.5]})
     with pytest.raises(ValueError, match="initial_positions must have length 2"):
         RecurringTwoAgentWorld.from_config({**valid, "initial_positions": [-0.5, 0.0, 0.5]})
+
+
+def test_recurring_world_rejects_huge_int_scalars_as_value_error() -> None:
+    for name in ("nuisance_scale","world_limit","damping","acceleration","time_delta","max_speed"):
+        with pytest.raises(ValueError, match="must be finite"):
+            RecurringTwoAgentWorld(**{name: 10**400})  # type: ignore[arg-type]
+    assert RecurringTwoAgentWorld(nuisance_scale=1) is not None
