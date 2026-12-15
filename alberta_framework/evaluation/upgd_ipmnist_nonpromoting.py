@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -342,6 +343,47 @@ def _finite_number(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _is_negative_zero(value: object) -> bool:
+    """True only for the float spelling -0.0, which no producer emits.
+
+    Producer zeros are +0.0 (accuracy counts over task_length, clipped
+    plasticity, and the literal 0.0 hyperparameters), while -0.0 serializes
+    to different canonical JSON bytes and therefore a different evidence
+    digest for identical values.
+    """
+    return type(value) is float and value == 0.0 and math.copysign(1.0, value) < 0.0
+
+
+def _exact_same(actual: object, expected: object) -> bool:
+    """Type-exact equality: floats must match bit for bit, incl. zero sign."""
+    if type(actual) is not type(expected):
+        return False
+    if type(actual) is float:
+        return struct.pack(">d", actual) == struct.pack(">d", expected)  # type: ignore[arg-type]
+    if type(actual) is dict:
+        # Keys must match type-exactly too: set equality alone credits a
+        # True key as the int key 1 (and -0.0 as 0.0), so match each key
+        # against an unused expected key with _exact_same itself.
+        if len(actual) != len(expected):  # type: ignore[arg-type]
+            return False
+        remaining = list(expected)  # type: ignore[arg-type]
+        for key, value in actual.items():  # type: ignore[attr-defined]
+            for index, expected_key in enumerate(remaining):
+                if _exact_same(key, expected_key):
+                    if not _exact_same(value, expected[expected_key]):  # type: ignore[index]
+                        return False
+                    del remaining[index]
+                    break
+            else:
+                return False
+        return True
+    if type(actual) is list:
+        return len(actual) == len(expected) and all(  # type: ignore[arg-type]
+            _exact_same(left, right) for left, right in zip(actual, expected)  # type: ignore[arg-type]
+        )
+    return bool(actual == expected)
+
+
 def _numeric_matrix(
     value: object,
     *,
@@ -364,6 +406,8 @@ def _numeric_matrix(
         numeric_row: list[float] = []
         for item in row:
             number = _finite_number(item)
+            if number is not None and _is_negative_zero(number):
+                number = None
             if number is None:
                 errors.append(f"{field} must contain only finite JSON numbers")
                 return None
@@ -416,7 +460,7 @@ def _parse_partial(path: Path, errors: list[str]) -> _Shard | None:
     else:
         for name, expected_float in expected_hp.items():
             number = _finite_number(hyperparameters_value.get(name))
-            if number is None or number != expected_float:
+            if number is None or _is_negative_zero(number) or number != expected_float:
                 errors.append(f"{path}: hyperparameters.{name} must equal {expected_float}")
             else:
                 hyperparameters[name] = number
@@ -626,7 +670,7 @@ def _validate_artifact_payload(
 ) -> None:
     if set(artifact) != _EXPECTED_ARTIFACT_FIELDS:
         errors.append("artifact fields do not match the v1 result schema")
-    if artifact.get("benchmark") != UPGD_IPMNIST_BENCHMARK:
+    if not _exact_same(artifact.get("benchmark"), UPGD_IPMNIST_BENCHMARK):
         errors.append("artifact benchmark identifier is unsupported")
     if type(artifact.get("schema_version")) is not int or (
         artifact.get("schema_version") != UPGD_IPMNIST_ARTIFACT_SCHEMA_VERSION
@@ -635,7 +679,7 @@ def _validate_artifact_payload(
     created = _finite_number(artifact.get("created_unix"))
     if created is None or created < MIN_CREATED_UNIX:
         errors.append("artifact created_unix predates the recorded run")
-    if artifact.get("protocol") != _EXPECTED_PROTOCOL:
+    if not _exact_same(artifact.get("protocol"), _EXPECTED_PROTOCOL):
         errors.append("artifact protocol payload does not match the immutable v1 record")
 
     provenance = artifact.get("provenance")
@@ -648,18 +692,18 @@ def _validate_artifact_payload(
         data_home = provenance.get("openml_data_home")
         if type(data_home) is not str or not data_home:
             errors.append("artifact provenance.openml_data_home must be non-empty")
-        if provenance.get("deviations") != _EXPECTED_DEVIATIONS:
+        if not _exact_same(provenance.get("deviations"), _EXPECTED_DEVIATIONS):
             errors.append("artifact deviations do not match the recorded protocol")
 
     expected_summaries = _expected_summaries(shards)
-    if artifact.get("learners") != expected_summaries:
+    if not _exact_same(artifact.get("learners"), expected_summaries):
         errors.append("artifact learner summaries do not recompute exactly from shards")
     expected_comparison = _expected_comparison(expected_summaries)
-    if artifact.get("comparison") != expected_comparison:
+    if not _exact_same(artifact.get("comparison"), expected_comparison):
         errors.append("artifact comparison does not recompute exactly from shards")
-    if artifact.get("environment") != _EXPECTED_ENVIRONMENT:
+    if not _exact_same(artifact.get("environment"), _EXPECTED_ENVIRONMENT):
         errors.append("artifact merge environment does not match the audited environment")
-    if artifact.get("notes") != [EXPECTED_NOTE]:
+    if not _exact_same(artifact.get("notes"), [EXPECTED_NOTE]):
         errors.append("artifact note does not preserve the 10-vs-20-seed limitation")
 
 
@@ -919,7 +963,7 @@ def validate_upgd_ipmnist_v2_artifact(
     schema_version = artifact.get("schema_version")
     if type(schema_version) is not int or schema_version != 2:
         errors.append("v2 artifact schema_version must be integer 2")
-    if artifact.get("benchmark") != UPGD_IPMNIST_BENCHMARK:
+    if not _exact_same(artifact.get("benchmark"), UPGD_IPMNIST_BENCHMARK):
         errors.append("v2 artifact benchmark identifier is unsupported")
     created = _finite_number(artifact.get("created_unix"))
     if created is None or created <= 0.0:
@@ -1033,9 +1077,9 @@ def validate_upgd_ipmnist_v2_artifact(
             errors.append("v2 artifact exact seed ids/counts do not recompute")
 
         summaries = {learner: summarize_result(result) for learner, result in results.items()}
-        if artifact.get("learners") != summaries:
+        if not _exact_same(artifact.get("learners"), summaries):
             errors.append("v2 artifact learner summaries do not recompute from shards")
-        if artifact.get("comparison") != build_comparison(summaries):
+        if not _exact_same(artifact.get("comparison"), build_comparison(summaries)):
             errors.append("v2 artifact comparison does not recompute from shards")
 
     return UPGDIPMNISTValidation(

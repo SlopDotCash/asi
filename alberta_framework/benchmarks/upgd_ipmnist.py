@@ -1652,6 +1652,7 @@ def _validated_partial_payload(
             type(name) is not str
             or (type(value) is not int and type(value) is not float)
             or not math.isfinite(float(value))
+            or (float(value) == 0.0 and math.copysign(1.0, float(value)) < 0.0)
         ):
             raise ValueError(f"{path}: hyperparameters must be finite named numbers")
     try:
@@ -1716,6 +1717,8 @@ def _validated_partial_payload(
             raise ValueError(f"{path}: {field} must be a numeric matrix") from exc
         if matrix.shape != expected_shape or not bool(np.all(np.isfinite(matrix))):
             raise ValueError(f"{path}: {field} must have finite shape {expected_shape}")
+        if bool(np.any((matrix == 0.0) & np.signbit(matrix))):
+            raise ValueError(f"{path}: {field} values are outside the allowed range")
         lower_ok = matrix >= lower if inclusive else matrix > lower
         if not bool(np.all(lower_ok)) or (upper is not None and not bool(np.all(matrix <= upper))):
             raise ValueError(f"{path}: {field} values are outside the allowed range")
