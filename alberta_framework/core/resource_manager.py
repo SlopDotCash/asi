@@ -268,7 +268,13 @@ def _require_theorem_real(name: str, value: object, *, positive: bool) -> float:
     """Reject bool/non-finite host scalars without changing legal float values."""
     if type(value) not in _ACTUAL_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
-    real = float(cast(Any, value))
+    try:
+        real = float(cast(Any, value))
+    except OverflowError as error:
+        # An exact int past the float64 range passes the type gate but
+        # is not a finite theorem scalar; refuse it as ValueError like
+        # every other non-finite value instead of leaking OverflowError.
+        raise ValueError(f"{name} must be finite") from error
     if not math.isfinite(real):
         raise ValueError(f"{name} must be finite")
     if positive:
