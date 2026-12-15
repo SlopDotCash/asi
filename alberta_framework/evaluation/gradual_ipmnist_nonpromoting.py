@@ -403,6 +403,7 @@ def _validated_run(
         or result.loss_sums.shape != (2, plan.config.n_tasks)
         or not np.all(np.isfinite(result.loss_sums))
         or np.any(result.loss_sums < 0.0)
+        or np.any((result.loss_sums == 0.0) & np.signbit(result.loss_sums))
     ):
         raise ValueError("run loss sums are invalid")
     for name, array, dtype, maximum in (
@@ -879,14 +880,17 @@ def validate_gradual_input_development_report(
                 or not 0 <= correct <= plan.config.n_steps
                 or type(loss_sum) is not float
                 or loss_sum < 0.0
+                or (loss_sum == 0.0 and math.copysign(1.0, loss_sum) < 0.0)
             ):
                 raise ValueError("metric numerators are invalid")
             expected_accuracy = correct / plan.config.n_steps
             if (
                 type(metrics["online_accuracy"]) is not float
                 or type(metrics["mean_loss"]) is not float
-                or metrics["online_accuracy"] != expected_accuracy
-                or metrics["mean_loss"] != loss_sum / plan.config.n_steps
+                or not _same(metrics["online_accuracy"], expected_accuracy)
+                or not _same(
+                    metrics["mean_loss"], loss_sum / plan.config.n_steps
+                )
             ):
                 raise ValueError("metrics are not derived from exact numerators")
             accuracies.append(expected_accuracy)
