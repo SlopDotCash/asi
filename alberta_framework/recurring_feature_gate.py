@@ -480,7 +480,13 @@ class RecurringFeatureVariantEvidence:
     def median_heldout_nmse_by_task(self) -> tuple[float, ...]:
         """Per-head medians in the public ``A, B, C, D`` order."""
         if not self.seeds:
-            return tuple(math.inf for _ in TASK_NAMES)
+            # Fail closed in each head's gate direction, matching
+            # median_obsolete_heldout_nmse: critical heads want low NMSE
+            # (so +inf fails the maximum) while obsolete head D wants high
+            # NMSE (so -inf fails the forgetting floor). Returning +inf
+            # for D here made the same empty-evidence quantity disagree
+            # with median_obsolete_heldout_nmse and read as passing.
+            return (math.inf, math.inf, math.inf, -math.inf)
         return tuple(
             float(
                 statistics.median(

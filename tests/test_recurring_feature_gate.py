@@ -1,5 +1,6 @@
 """Acceptance tests for the isolated recurring pair-feature probe."""
 
+import math
 from dataclasses import replace
 
 import pytest
@@ -15,6 +16,7 @@ from alberta_framework.recurring_feature_gate import (
     RecurringFeatureGateError,
     RecurringFeatureGateResult,
     RecurringFeatureProtocol,
+    RecurringFeatureVariantEvidence,
     run_recurring_feature_gate,
 )
 
@@ -128,3 +130,22 @@ def test_scope_does_not_overclaim_general_continual_learning(
     assert "candidate archive remains counted memory" in gate_result.scope
     assert "does not establish" in gate_result.scope
     assert "Alberta Plan completion" in gate_result.scope
+
+
+def test_empty_variant_median_by_task_agrees_with_obsolete_median() -> None:
+    variant = RecurringFeatureVariantEvidence(
+        name="retained",
+        utility_retention_decay=None,
+        seeds=(),
+    )
+
+    # Empty evidence fails closed per head: +inf for the critical heads
+    # (low NMSE is good) and -inf for obsolete head D (high NMSE is good),
+    # so the by-task tuple cannot disagree with the dedicated D median.
+    assert variant.median_heldout_nmse_by_task == (
+        math.inf,
+        math.inf,
+        math.inf,
+        -math.inf,
+    )
+    assert variant.median_heldout_nmse_by_task[3] == variant.median_obsolete_heldout_nmse
