@@ -1703,3 +1703,14 @@ def test_ttest_paired_scaling_preserves_residuals_after_extreme_ties() -> None:
     assert result.statistic == pytest.approx(expected.statistic)
     assert result.p_value == pytest.approx(expected.p_value)
     assert result.effect_size == pytest.approx(expected.effect_size)
+
+def test_bootstrap_ci_reads_the_statistic_in_any_capitalisation() -> None:
+    values = [1.0, 2.0, 3.0, 4.0]
+    expected = bootstrap_ci(values, statistic="mean", n_bootstrap=20, seed=0)
+    assert bootstrap_ci(values, statistic="Mean", n_bootstrap=20, seed=0) == expected
+    assert bootstrap_ci(values, statistic="MEAN", n_bootstrap=20, seed=0) == expected
+    median = bootstrap_ci(values, statistic="median", n_bootstrap=20, seed=0)
+    assert bootstrap_ci(values, statistic="Median", n_bootstrap=20, seed=0) == median
+    with pytest.raises(ValueError, match="statistic"):
+        bootstrap_ci(values, statistic="mode", n_bootstrap=20, seed=0)
+
