@@ -1095,6 +1095,12 @@ def _validate_inventory_payload(payload: Any, *, label: str) -> str:
             raise ForagerMatchedFinalAnalysisError(
                 f"{label} file {index} path must be a bounded string"
             )
+        try:
+            path.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ForagerMatchedFinalAnalysisError(
+                f"{label} file {index} path is unsafe"
+            ) from exc
         relative = PurePosixPath(path)
         if (
             relative.is_absolute()
