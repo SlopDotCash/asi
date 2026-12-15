@@ -394,6 +394,12 @@ class DecisionMetrics:
     def __post_init__(self) -> None:
         if type(self.condition) is not str or not self.condition:
             raise ValueError("condition must be a non-empty string")
+        for _field in (self.condition,):
+            if type(_field) is str:
+                try:
+                    _field.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("identity strings must be valid UTF-8") from error
         for name in (
             "normalized_regret",
             "domain_a_normalized_regret",
@@ -480,6 +486,12 @@ class ConditionAggregate:
     def __post_init__(self) -> None:
         if type(self.condition) is not str or not self.condition:
             raise ValueError("condition must be a non-empty string")
+        for _field in (self.condition,):
+            if type(_field) is str:
+                try:
+                    _field.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("identity strings must be valid UTF-8") from error
         for name in (
             "normalized_regret",
             "domain_a_normalized_regret",
@@ -505,6 +517,12 @@ class PairedComparison:
     def __post_init__(self) -> None:
         if type(self.name) is not str or not self.name:
             raise ValueError("name must be a non-empty string")
+        for _field in (self.name, self.definition):
+            if type(_field) is str:
+                try:
+                    _field.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("identity strings must be valid UTF-8") from error
         if type(self.definition) is not str or not self.definition:
             raise ValueError("definition must be a non-empty string")
         if not isinstance(self.estimate, BootstrapEstimate):
