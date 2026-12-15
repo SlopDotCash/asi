@@ -163,7 +163,7 @@ def _preflight_significance_results(
 
 def _require_filename_component(name: str) -> str:
     _require_exact_str("experiment_name", name, maximum=_MAX_EXPORT_FILENAME_BYTES)
-    if not name or name in {".", ".."} or Path(name).name != name or "\x00" in name:
+    if not name or name in {".", ".."} or Path(name).name != name or "\x00" in name or "\\" in name:
         raise ValueError("experiment_name must be one safe filename component")
     return name
 
