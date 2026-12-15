@@ -2577,3 +2577,30 @@ def test_agent_access_rejects_nonfinite_channel_priorities() -> None:
         )
         assert result["classified"] is False
         assert result["role"] == "unclassified"
+
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        official_foragax_module._parser().parse_args(
+            [
+                "--repository",
+                "/tmp/repo",
+                "--repos",
+                "/tmp/other",
+                "--execution-commit",
+                "abc",
+                "--config",
+                "/tmp/config.json",
+                "--interpreter",
+                "/tmp/python",
+                "--output-dir",
+                "/tmp/out",
+                "--index",
+                "3",
+            ]
+        )
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --repos" in capsys.readouterr().err
