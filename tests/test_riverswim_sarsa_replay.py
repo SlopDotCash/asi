@@ -306,6 +306,22 @@ def test_cli_rejects_ambiguous_or_nonfinite_json(
     assert "failed" in output.err
 
 
+def test_cli_duplicate_surrogate_field_name_is_reported_not_leaked(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A duplicate field name spelled with a lone surrogate escape must be
+    # reported as a duplicate; interpolating the raw name put the
+    # surrogate into the printed error, which fails strict UTF-8 encoding.
+    path = tmp_path / "record.json"
+    path.write_text('{"\\ud800": 1, "\\ud800": 2}', encoding="utf-8")
+    assert _checker().main([str(path)]) == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "duplicate JSON field" in output.err
+    output.err.encode("utf-8")
+
+
 @pytest.mark.parametrize(
     "field,value",
     [
