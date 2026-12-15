@@ -151,7 +151,14 @@ def _require_bool(value: Any, *, path: str) -> bool:
 def _require_float(value: Any, *, path: str) -> float:
     if type(value) not in (int, float) or isinstance(value, bool):
         _fail(f"{path} must be a finite JSON number")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError:
+        # A JSON integer token beyond the float64 range parses to an exact
+        # int and survives the canonical re-encode check, so its overflow
+        # must fail closed with the checkpoint ValueError instead of
+        # leaking OverflowError out of checkpoint loading.
+        _fail(f"{path} must be finite")
     if not np.isfinite(result):
         _fail(f"{path} must be finite")
     return result
