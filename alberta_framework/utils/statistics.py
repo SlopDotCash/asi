@@ -1301,9 +1301,13 @@ def pairwise_comparisons(
 
     if type(test) is not str:
         raise ValueError("test is invalid")
+    test = test.strip().lower()
     if test not in ("ttest", "mann_whitney", "wilcoxon"):
         raise ValueError(f"Unknown test: {test}")
-    if type(correction) is not str or correction not in ("bonferroni", "holm"):
+    if type(correction) is not str:
+        raise ValueError(f"Unknown correction: {correction}")
+    correction = correction.strip().lower()
+    if correction not in ("bonferroni", "holm"):
         raise ValueError(f"Unknown correction: {correction}")
     alpha_value = _require_alpha(alpha)
     window = _require_positive_int("window", window)
