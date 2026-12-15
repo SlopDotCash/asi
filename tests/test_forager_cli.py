@@ -155,3 +155,23 @@ def test_main_passes_explicit_final_window_to_config() -> None:
     assert "_explicit_int_or_default(" in source
     assert "args.final_window, protocol.final_window_steps" in source
     assert "args.final_window or protocol.final_window_steps" not in source
+
+
+def test_json_safe_refuses_keys_that_collide_as_json_strings() -> None:
+    """{1: ..., "1": ...} must not silently drop an entry when stringified."""
+    with pytest.raises(ValueError, match="collide as JSON strings"):
+        forager_cli._json_safe({1: "int key", "1": "str key"})
+    assert forager_cli._json_safe({1: "int key"}) == {"1": "int key"}
+
+
+def test_json_safe_converts_numpy_scalars_and_refuses_other_types() -> None:
+    """NumPy scalars become plain JSON numbers; sets/bytes fail closed here,
+    not as a bare TypeError from json.dumps at the dump site."""
+    safe = forager_cli._json_safe(
+        {"count": np.int64(3), "scale": np.float32(0.5), "flag": True}
+    )
+    assert safe == {"count": 3, "scale": 0.5, "flag": True}
+    json.dumps(safe, allow_nan=False)
+    for bad in ({1, 2}, b"bytes", object()):
+        with pytest.raises(ValueError, match="not JSON-safe"):
+            forager_cli._json_safe({"value": bad})
