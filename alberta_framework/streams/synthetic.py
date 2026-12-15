@@ -487,12 +487,14 @@ class AbruptChangeState:
     Attributes:
         key: JAX random key for generating randomness
         true_weights: Current true target weights
-        step_count: Number of steps taken
+        step_count: Number of steps taken (saturating lifetime counter)
+        change_phase: Bounded schedule phase within one change interval
     """
 
     key: PRNGKeyArray
     true_weights: Float[Array, " feature_dim"]
     step_count: Int[Array, ""]
+    change_phase: Int[Array, ""]
 
 
 class AbruptChangeStream:
@@ -549,6 +551,7 @@ class AbruptChangeStream:
             key=key,
             true_weights=weights,
             step_count=jnp.array(0, dtype=jnp.int32),
+            change_phase=jnp.array(0, dtype=jnp.int32),
         )
 
     def step(self, state: AbruptChangeState, idx: Array) -> tuple[TimeStep, AbruptChangeState]:
@@ -564,9 +567,17 @@ class AbruptChangeStream:
         del idx  # unused
         key, key_weights, key_x, key_noise = jr.split(state.key, 4)
 
-        should_change = (state.step_count > 0) & (
-            state.step_count % self._change_interval == 0
+        # Derive the phase from the lifetime counter while it still
+        # counts; once it saturates at int32 max (odd), its remainder is
+        # constant forever -- never changing for even intervals, changing
+        # every step for interval == int32 max -- so the persisted bounded
+        # phase takes over.
+        change_phase = jnp.where(
+            state.step_count >= _INT32_MAX,
+            jnp.mod(state.change_phase, self._change_interval),
+            state.step_count % self._change_interval,
         )
+        should_change = (state.step_count > 0) & (change_phase == 0)
 
         # Generate new weights (always generated but only used if should_change)
         new_random_weights = jr.normal(key_weights, (self._feature_dim,), dtype=jnp.float32)
@@ -584,6 +595,7 @@ class AbruptChangeStream:
             key=key,
             true_weights=new_weights,
             step_count=_saturating_int32_counter_increment(state.step_count),
+            change_phase=jnp.mod(change_phase + 1, self._change_interval),
         )
 
         return timestep, new_state
