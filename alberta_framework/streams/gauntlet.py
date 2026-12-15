@@ -1497,10 +1497,27 @@ def best_fixed_alpha_errors(
         ``(squared_errors, best_alpha)`` where squared_errors has shape
         ``(n_seeds, num_steps)`` for the winning fixed step-size.
     """
-    best_alpha = step_sizes[0]
+    # Validate the whole grid before constructing or running any learner: an
+    # empty grid used to leak IndexError from step_sizes[0], and a zero,
+    # negative, boolean, or non-finite alpha could be handed to the factory
+    # and even returned as the "best" step size.
+    if type(step_sizes) not in (tuple, list) or not step_sizes:
+        raise ValueError("step_sizes must be a non-empty tuple of step sizes")
+    alphas: list[float] = []
+    for alpha in step_sizes:
+        if type(alpha) not in (int, float):
+            raise ValueError("step_sizes entries must be real numbers")
+        try:
+            value = float(alpha)
+        except OverflowError as error:
+            raise ValueError("step_sizes entries must be finite") from error
+        if not math.isfinite(value) or value <= 0.0:
+            raise ValueError("step_sizes entries must be finite and positive")
+        alphas.append(value)
+    best_alpha = alphas[0]
     best_sq: Array | None = None
     best_score = (jnp.inf, jnp.inf)
-    for alpha in step_sizes:
+    for alpha in alphas:
         sq = run_gauntlet_batched(make_learner(alpha), stream, num_steps, keys)
         finite = jnp.isfinite(sq)
         # Rank first by non-finite step count (stability), then by mean error
