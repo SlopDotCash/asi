@@ -699,6 +699,12 @@ class AcceptanceEvidence:
     def __post_init__(self) -> None:
         if type(self.name) is not str or not self.name:
             raise ValueError("name must be a non-empty string")
+        for _field in (self.name, self.comparator, self.detail):
+            if type(_field) is str:
+                try:
+                    _field.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("identity strings must be valid UTF-8") from error
         if type(self.passed) is not bool:
             raise ValueError("passed must be a boolean")
         actual = real_number("actual", self.actual)
