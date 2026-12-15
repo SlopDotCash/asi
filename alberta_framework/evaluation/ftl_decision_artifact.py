@@ -182,6 +182,19 @@ def _finite_number(value: object) -> float | None:
     return numeric if math.isfinite(numeric) else None
 
 
+def _exact_finite_float(value: object) -> float | None:
+    """Return ``value`` only when it already carries the producer float type.
+
+    Seed metrics are emitted through ``_finite_float``, so a JSON ``1`` in
+    place of ``1.0`` is a different digest-covered record for identical
+    evidence, not a benign spelling of the same primitive.
+    """
+
+    if type(value) is not float:
+        return None
+    return value if math.isfinite(value) else None
+
+
 def canonical_scientific_bytes(payload: Mapping[str, object]) -> bytes:
     """Return the documented canonical representation for hashing."""
 
@@ -934,9 +947,21 @@ def _mapping(
 
 
 def _numbers_match(first: object, second: object) -> bool:
-    left = _finite_number(first)
-    right = _finite_number(second)
-    return left is not None and right is not None and left == right
+    """Match claimed floats to reconstructed floats exactly, sign included.
+
+    The float branch of ``_compare_structure`` binds digest-covered claims
+    to producer floats, so an int spelling (``1`` for ``1.0``) or a
+    negative zero (``-0.0`` for ``0.0``) must not credit: both serialize
+    to distinct canonical JSON and would mint a second digest for
+    identical evidence.  This mirrors the exact-type discipline the
+    neighbouring bool/int/str branches already enforce.
+    """
+
+    if type(first) is not float or type(second) is not float:
+        return False
+    if not (math.isfinite(first) and math.isfinite(second)):
+        return False
+    return first == second and math.copysign(1.0, first) == math.copysign(1.0, second)
 
 
 def _compare_structure(
@@ -1073,7 +1098,7 @@ def _validate_and_extract_seed_vectors(
                 errors.append(f"{metric_location} keys do not match the v1 metric schema")
             parsed: dict[str, float] = {}
             for field in _METRIC_FIELDS:
-                value = _finite_number(metric_payload.get(field))
+                value = _exact_finite_float(metric_payload.get(field))
                 if value is None:
                     errors.append(f"{metric_location}.{field} must be finite")
                     continue
