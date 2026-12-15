@@ -3501,17 +3501,45 @@ def _validate_command(args: argparse.Namespace) -> int:
     return 0
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _add_protocol_root_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--protocol", choices=sorted(LOCAL_PROTOCOLS), required=True)
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument(
+        "--protocol", choices=sorted(LOCAL_PROTOCOLS), required=True, action=_SingleValueAction,
+    )
+    parser.add_argument("--root", type=Path, required=True, action=_SingleValueAction)
 
 
 def _add_binding_arguments(parser: argparse.ArgumentParser) -> None:
     _add_protocol_root_arguments(parser)
-    parser.add_argument("--repository", required=True)
-    parser.add_argument("--ref-name", required=True)
-    parser.add_argument("--cpuset", required=True)
-    parser.add_argument("--data-home", type=Path, required=True)
+    parser.add_argument("--repository", required=True, action=_SingleValueAction)
+    parser.add_argument("--ref-name", required=True, action=_SingleValueAction)
+    parser.add_argument("--cpuset", required=True, action=_SingleValueAction)
+    parser.add_argument("--data-home", type=Path, required=True, action=_SingleValueAction)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3541,7 +3569,7 @@ def build_parser() -> argparse.ArgumentParser:
         "record-cache", help="hash the authorized canonical cache into an exclusive receipt"
     )
     _add_protocol_root_arguments(cache)
-    cache.add_argument("--data-home", type=Path, required=True)
+    cache.add_argument("--data-home", type=Path, required=True, action=_SingleValueAction)
     cache.set_defaults(handler=_record_cache_command)
 
     run_shard = subparsers.add_parser(
@@ -3549,9 +3577,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="run and causally bind one exact authorized benchmark shard",
     )
     _add_protocol_root_arguments(run_shard)
-    run_shard.add_argument("--stage", required=True)
-    run_shard.add_argument("--config-name", required=True)
-    run_shard.add_argument("--seed", type=int, required=True)
+    run_shard.add_argument("--stage", required=True, action=_SingleValueAction)
+    run_shard.add_argument("--config-name", required=True, action=_SingleValueAction)
+    run_shard.add_argument("--seed", type=int, required=True, action=_SingleValueAction)
     run_shard.set_defaults(handler=_run_shard_command)
 
     validate = subparsers.add_parser(
