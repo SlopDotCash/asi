@@ -12881,7 +12881,7 @@ def _require_exact_keys(
 
 
 def _required_nonempty_string(value: object, *, context: str) -> str:
-    if type(value) is not str or not value:
+    if type(value) is not str or not value.strip():
         raise ValueError(f"{context} must be a non-empty string")
     return value
 
