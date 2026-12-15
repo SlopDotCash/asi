@@ -326,7 +326,11 @@ def check_record(record: dict[str, Any]) -> dict[str, Any]:
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name, value in pairs:
-        _require(name not in result, f"duplicate JSON field: {name}")
+        # ascii(): a duplicate field name can carry a lone surrogate
+        # (e.g. "\ud800" in the JSON text); interpolating it raw put the
+        # surrogate in the error message main() prints, which then fails
+        # strict UTF-8 encoding instead of reporting the duplicate.
+        _require(name not in result, f"duplicate JSON field: {ascii(name)}")
         result[name] = value
     return result
 
