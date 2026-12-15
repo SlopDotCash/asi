@@ -43,6 +43,7 @@ def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--optimizer",
+        type=str.lower,
         choices=(
             "lms",
             "idbd",
@@ -57,6 +58,7 @@ def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--normalizer",
+        type=str.lower,
         choices=("none", "ema", "welford", "streaming_batch"),
         default="ema",
     )
