@@ -806,11 +806,37 @@ def validate_result(value: object) -> None:
                 raise ValueError("mechanism-off exact parity failed")
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", action="store_true", help="emit provenance only")
-    parser.add_argument("--steps", type=int, default=32)
-    parser.add_argument("--phase-length", type=int, default=4)
+    parser.add_argument("--steps", type=int, default=32, action=_SingleValueAction)
+    parser.add_argument("--phase-length", type=int, default=4, action=_SingleValueAction)
     args = parser.parse_args(argv)
     payload: object
     if args.catalog:
