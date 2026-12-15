@@ -281,7 +281,7 @@ class PavlovianPhase:
     compound_index: int = -1
 
     def __post_init__(self) -> None:
-        if type(self.name) is not str or not self.name:
+        if type(self.name) is not str or not self.name.strip():
             raise ValueError("phase name must be a non-empty exact string")
         _require_builtin_int(self.n_steps, name="n_steps", minimum=1)
         try:
