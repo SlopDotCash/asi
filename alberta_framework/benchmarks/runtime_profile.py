@@ -186,7 +186,7 @@ def _exact_keys(
 
 
 def _string(value: Any, *, label: str) -> str:
-    if type(value) is not str or not value:
+    if type(value) is not str or not value.strip():
         raise ValueError(f"{label} must be a non-empty string")
     return value
 
