@@ -2084,6 +2084,23 @@ class TestCLI:
         with pytest.raises(ValueError, match="seeds"):
             main(argv)
 
+    @pytest.mark.parametrize("bayes_samples", ["0", "-1", str(2**31)])
+    def test_ladder_rejects_invalid_bayes_samples_before_shards(
+        self, tmp_path: Path, monkeypatch, bayes_samples: str
+    ):
+        def fail_if_called(*args, **kwargs):
+            raise AssertionError("no shard may run with invalid --bayes-samples")
+
+        monkeypatch.setattr(micro_continual, "_run_or_skip_shard", fail_if_called)
+        argv = [
+            "ladder", "--family", "input_permutation", "--seeds", "0",
+            "--arms", "sgd_raw", "--out", str(tmp_path),
+            "--bayes-samples", bayes_samples, *self.ARGS,
+        ]
+        with pytest.raises(ValueError, match="bayes-samples"):
+            main(argv)
+        assert list(tmp_path.iterdir()) == []
+
 
 # =============================================================================
 # Provisional digits-based suite (rule-discovery track compatibility)
