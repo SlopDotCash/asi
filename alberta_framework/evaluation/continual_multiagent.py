@@ -705,9 +705,18 @@ class AcceptanceEvidence:
         if self.passed and not np.isfinite(actual):
             raise ValueError("a passed check must have a finite actual value")
         object.__setattr__(self, "actual", actual)
-        if type(self.comparator) is not str or not self.comparator:
-            raise ValueError("comparator must be a non-empty string")
+        if type(self.comparator) is not str or self.comparator not in (">=", "<="):
+            raise ValueError("comparator must be '>=' or '<='")
         object.__setattr__(self, "threshold", finite_real("threshold", self.threshold))
+        expected = bool(np.isfinite(actual)) and (
+            actual >= self.threshold
+            if self.comparator == ">="
+            else actual <= self.threshold
+        )
+        if self.passed is not expected:
+            raise ValueError(
+                "passed must match the comparator outcome for actual/threshold"
+            )
         if type(self.detail) is not str:
             raise ValueError("detail must be a string")
 
@@ -726,6 +735,12 @@ class AcceptanceResult:
             isinstance(c, AcceptanceEvidence) for c in self.checks
         ):
             raise ValueError("checks must be a tuple of AcceptanceEvidence")
+        if not self.checks:
+            raise ValueError("checks must be non-empty")
+        if self.passed is not all(check.passed for check in self.checks):
+            raise ValueError(
+                "passed must equal the conjunction of check outcomes"
+            )
 
     @property
     def failures(self) -> tuple[AcceptanceEvidence, ...]:
