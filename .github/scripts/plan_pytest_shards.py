@@ -28,12 +28,20 @@ def balanced_file_shards(
     shard_limit: int,
 ) -> tuple[tuple[tuple[str, ...], int], ...]:
     """Assign whole files to deterministic least-loaded shards."""
-    if shard_limit < 1:
-        raise ValueError("shard limit must be positive")
+    if type(shard_limit) is not int or shard_limit < 1:
+        raise ValueError("shard limit must be a positive exact integer")
     if not counts:
         raise ValueError("cannot shard an empty file selection")
-    if any(not path or count < 1 for path, count in counts.items()):
-        raise ValueError("test file counts must use nonempty paths and positive counts")
+    if any(
+        type(path) is not str
+        or not path
+        or type(count) is not int
+        or count < 1
+        for path, count in counts.items()
+    ):
+        raise ValueError(
+            "test file counts must use nonempty paths and positive exact integer counts"
+        )
 
     shard_count = min(shard_limit, len(counts))
     buckets: list[list[str]] = [[] for _ in range(shard_count)]
