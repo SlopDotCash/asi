@@ -268,6 +268,13 @@ def test_seed_axis_surfaces_use_sample_standard_deviation() -> None:
     assert upper == pytest.approx(mean + expected_std)
     assert performance["candidate"] == pytest.approx((float(np.mean(values)), expected_std))
 
+def test_get_final_performance_reads_a_numpy_integer_window() -> None:
+    aggregate = _two_seed_trace()
+    expected = get_final_performance({"candidate": aggregate}, window=1)
+    assert get_final_performance({"candidate": aggregate}, window=np.int64(1)) == expected
+    assert get_final_performance({"candidate": aggregate}, window=np.int32(1)) == expected
+
+
 
 def test_single_seed_surfaces_report_zero_spread() -> None:
     trajectory = np.asarray([[1.0, 2.0, 3.0]], dtype=np.float64)
