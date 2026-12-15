@@ -65,7 +65,7 @@ class CORAFamily:
         _exact_int(self.tasks, "tasks", 1, 32)
         _exact_int(self.cycles, "cycles", 1, 8)
         _exact_int(self.train_steps_per_task, "train_steps_per_task", 1, 100_000_000)
-        if type(self.external_runtime) is not str or not self.external_runtime:
+        if type(self.external_runtime) is not str or not self.external_runtime.strip():
             raise ValueError("external_runtime must be a non-empty exact string")
         if type(self.ready) is not bool or self.ready:
             raise ValueError("external CORA families must remain blocked")
