@@ -472,6 +472,8 @@ class ForagerMatrixManifest:
     def __post_init__(self) -> None:
         if type(self.schema_version) is not str or not self.schema_version:
             raise ValueError("schema_version must be a non-empty string")
+        if self.source_execution_mode not in ("content_verified_snapshot_subprocess_unsealed", "live_tree_unsealed"):
+            raise ValueError("source_execution_mode must be one of "content_verified_snapshot_subprocess_unsealed", "live_tree_unsealed"")
         for attr in ("steps", "jax_chunk_size", "seed_batch_size"):
             val = getattr(self, attr)
             if type(val) is not int or val <= 0:
