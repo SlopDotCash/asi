@@ -32,6 +32,7 @@ References:
 
 from __future__ import annotations
 
+from fractions import Fraction
 from functools import partial
 from typing import cast
 
@@ -78,8 +79,22 @@ def _concrete_numeric_array(
     return array
 
 
+def _host_fraction(name: str, value: object) -> object:
+    if isinstance(value, Fraction):
+        try:
+            return float(value)
+        except OverflowError:
+            raise ValueError(f"{name} must be a finite real number") from None
+    if isinstance(value, (list, tuple)) and any(
+        isinstance(item, Fraction) for item in value
+    ):
+        return [_host_fraction(name, item) for item in value]
+    return value
+
+
 def _require_host_discount[T](name: str, value: T, *, ndim: int) -> T:
     """Reject boolean / non-finite host discounts before they become 0/1 identities."""
+    value = cast(T, _host_fraction(name, value))
     if _is_bool(value):
         raise ValueError(f"{name} must be a finite discount in [0, 1], not a boolean")
     array = _concrete_numeric_array(name, value, ndim=ndim)
@@ -118,6 +133,7 @@ def _require_leading_length(
 
 def _require_host_finite_real[T](name: str, value: T) -> T:
     """Reject boolean / non-finite host scalars before they become 0/1 bootstraps."""
+    value = cast(T, _host_fraction(name, value))
     if _is_bool(value):
         raise ValueError(f"{name} must be a finite real number, not a boolean")
     array = _concrete_numeric_array(name, value, ndim=0)
