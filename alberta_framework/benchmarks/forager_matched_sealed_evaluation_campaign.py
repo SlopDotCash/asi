@@ -391,6 +391,12 @@ def _validate_mutation_pins(
         raise ForagerMatchedSealedEvaluationCampaignError(
             "expected_trust_anchor_identity must be a non-empty string"
         )
+    try:
+        expected_trust_anchor_identity.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ForagerMatchedSealedEvaluationCampaignError(
+            "expected_trust_anchor_identity must be valid UTF-8"
+        ) from error
     _require_sha256(
         expected_seal_manifest_payload_sha256,
         "expected_seal_manifest_payload_sha256",
