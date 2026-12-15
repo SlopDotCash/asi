@@ -66,3 +66,13 @@ def test_matrix_expands_the_same_plan_over_each_python_version() -> None:
         ("3.13", 2),
     ]
     assert json.loads(matrix["include"][0]["files_json"]) == ["tests/test_a.py"]
+
+
+def test_selected_file_counts_counts_bom_prefixed_first_nodeid() -> None:
+    planner = _load_planner()
+
+    counts = planner.selected_file_counts(
+        ("\ufefftests/test_a.py::test_one", "tests/test_a.py::test_two")
+    )
+
+    assert counts == {"tests/test_a.py": 2}
