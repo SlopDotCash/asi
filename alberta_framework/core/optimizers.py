@@ -182,11 +182,22 @@ def _subnormal_significand(value: Array) -> Array:
 
 
 def _obgd_parameter_parts(value: Array, dtype: np.dtype[Any]) -> tuple[Array, Array]:
-    """Split an ObGD parameter before promotion can flush its float32 significand."""
-    # A float32 subnormal is exactly its integer significand times 2**-149.
-    significand = _subnormal_significand(value)
-    subnormal = significand != 0
-    promoted = jnp.where(subnormal, significand.astype(dtype), jnp.asarray(value, dtype=dtype))
+    """Split a float32 value before promotion can flush its subnormal significand."""
+    # A float32 subnormal is exactly its signed integer significand times
+    # 2**-149.  Parameters are non-negative, but raw steps and traces can be
+    # negative subnormals, so preserve the sign bit as well as the magnitude.
+    if value.dtype != jnp.float32:
+        return jnp.frexp(jnp.asarray(value, dtype=dtype))
+    bits = jax.lax.bitcast_convert_type(value, jnp.uint32)
+    magnitude = bits & jnp.uint32(0x7FFFFFFF)
+    subnormal = (magnitude != 0) & (magnitude < 0x00800000)
+    significand = jnp.where(subnormal, magnitude, jnp.uint32(0))
+    sign = jnp.where(bits >= jnp.uint32(0x80000000), -1.0, 1.0)
+    promoted = jnp.where(
+        subnormal,
+        sign.astype(dtype) * significand.astype(dtype),
+        jnp.asarray(value, dtype=dtype),
+    )
     mantissa, exponent = jnp.frexp(promoted)
     return mantissa, exponent - jnp.where(subnormal, 149, 0)
 
@@ -214,7 +225,9 @@ def _factored_obgd_scale(
     for value in values:
         if value.size:
             peak = jnp.maximum(peak, jnp.max(jnp.abs(value)))
-    _, peak_exp = jnp.frexp(peak)
+    # The peak itself can be subnormal when every trace/step is subnormal;
+    # frexp would flush it and collapse the denominator below to zero.
+    _, peak_exp = _obgd_parameter_parts(peak, dtype)
     # Keep the largest scaled value below four. Even at float32 max
     # this only needs a normal power of two (2**-126).
     shift = peak_exp - 2
@@ -239,7 +252,12 @@ def _factored_obgd_scale(
 
 def _apply_factored_scale(step: Array, mantissa: Array, exponent: Array) -> Array:
     """Combine exponents before restoring the step, even if the scale is subnormal."""
-    step_mant, step_exp = jnp.frexp(jnp.asarray(step, dtype=mantissa.dtype))
+    # Split the raw step through its integer significand when it is a
+    # float32 subnormal: frexp(step) can flush it to zero even when the
+    # factored scale restores the product to a normal float32 value.
+    step_mant, step_exp = _obgd_parameter_parts(
+        jnp.asarray(step), cast(np.dtype[Any], mantissa.dtype)
+    )
     return jnp.ldexp(step_mant * mantissa, step_exp + exponent)
 
 
