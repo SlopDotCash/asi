@@ -543,7 +543,13 @@ def _window_mean(
 ) -> float | None:
     total = _exact_finite_float(phase.get(sum_key))
     count = _strict_int(phase.get(count_key))
-    if total is None or count is None or count <= 0:
+    if (
+        total is None
+        or total < 0.0
+        or (total == 0.0 and math.copysign(1.0, total) < 0.0)
+        or count is None
+        or count <= 0
+    ):
         return None
     value = total / count
     return value if math.isfinite(value) else None

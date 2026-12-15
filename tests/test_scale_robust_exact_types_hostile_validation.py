@@ -34,6 +34,7 @@ from alberta_framework.evaluation.scale_robust_feature_artifact import (
     _exact_finite_float,
     _finite_number,
     _same,
+    _window_mean,
     build_evidence_artifact,
     scientific_payload_sha256,
     validate_evidence_artifact,
@@ -380,3 +381,10 @@ def test_exact_float_gate_and_benign_finite_number_behaviour() -> None:
     assert not _same(5000.0, 5000)
     assert not _same(-0.0, 0.0)
     assert _same(5000, 5000)
+    # _window_mean reads the same digest-bound sums as _validate_phase, so
+    # it refuses the same non-producer spellings instead of crediting a
+    # mean from them: a negative or negative-zero squared-error sum.
+    assert _window_mean({"s": 2000.0, "c": 200}, "s", "c") == 10.0
+    assert _window_mean({"s": 0.0, "c": 200}, "s", "c") == 0.0
+    assert _window_mean({"s": -0.0, "c": 200}, "s", "c") is None
+    assert _window_mean({"s": -2000.0, "c": 200}, "s", "c") is None
