@@ -86,7 +86,7 @@ def _require_exact_str(name: str, value: object) -> str:
 
 
 def _require_positive_builtin_int(name: str, value: object) -> int:
-    if type(value) is not int:
+    if not _type_is_one_of(type(value), _ACTUAL_INT_TYPES):
         raise ValueError(f"{name} must be a positive built-in integer")
     number = operator.index(cast(SupportsIndex, value))
     if not 1 <= number <= _INT32_MAX:
