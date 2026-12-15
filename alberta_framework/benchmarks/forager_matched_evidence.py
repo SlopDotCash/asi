@@ -366,6 +366,14 @@ def _exact_keys(
 def _string(value: Any, path: str, *, maximum: int = 512) -> str:
     if type(value) is not str or not value or len(value) > maximum or "\x00" in value:
         raise ForagerMatchedEvidenceError(f"{path} must be a bounded non-empty string")
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ForagerMatchedEvidenceError("path must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ForagerMatchedEvidenceError(f"{path} must be valid UTF-8") from error
     return value
 
 
