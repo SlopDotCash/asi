@@ -155,3 +155,18 @@ def test_main_passes_explicit_final_window_to_config() -> None:
     assert "_explicit_int_or_default(" in source
     assert "args.final_window, protocol.final_window_steps" in source
     assert "args.final_window or protocol.final_window_steps" not in source
+
+
+def test_main_rejects_list_paper_baselines_with_protocol_only(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        forager_cli.main(("--list-paper-baselines", "--protocol-only"))
+
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert (
+        "--list-paper-baselines and --protocol-only are mutually exclusive"
+        in captured.err
+    )
