@@ -100,8 +100,8 @@ def _sutton_experiment1_persistent_bytes(feature_dim: int) -> int:
 
 
 def _cyclic_persistent_bytes(feature_dim: int, num_configurations: int) -> int:
-    """Bytes in the configuration matrix, key words, and lifetime counter."""
-    return 4 * (feature_dim * num_configurations + 3)
+    """Bytes in the configuration matrix, key words, and counters."""
+    return 4 * (feature_dim * num_configurations + 5)
 
 
 def _scale_stream_persistent_bytes(feature_dim: int) -> int:
@@ -759,12 +759,16 @@ class CyclicState:
     Attributes:
         key: JAX random key for generating randomness
         configurations: Pre-generated weight configurations
-        step_count: Number of steps taken
+        step_count: Number of steps taken (saturating lifetime counter)
+        config_index: Bounded schedule phase: configuration in use
+        steps_in_config: Bounded schedule phase: steps spent in it
     """
 
     key: PRNGKeyArray
     configurations: Float[Array, "num_configs feature_dim"]
     step_count: Int[Array, ""]
+    config_index: Int[Array, ""]
+    steps_in_config: Int[Array, ""]
 
 
 class CyclicStream:
@@ -838,6 +842,8 @@ class CyclicStream:
             key=key,
             configurations=configurations,
             step_count=jnp.array(0, dtype=jnp.int32),
+            config_index=jnp.array(0, dtype=jnp.int32),
+            steps_in_config=jnp.array(0, dtype=jnp.int32),
         )
 
     def step(self, state: CyclicState, idx: Array) -> tuple[TimeStep, CyclicState]:
@@ -853,7 +859,22 @@ class CyclicStream:
         del idx  # unused
         key, key_x, key_noise = jr.split(state.key, 3)
 
-        config_idx = (state.step_count // self._cycle_length) % self._num_configurations
+        # Derive the phase from the lifetime counter while it still
+        # counts; once it saturates at int32 max, the persisted bounded
+        # phase is the only thing that can keep the cycle moving.
+        derived_config = (state.step_count // self._cycle_length) % self._num_configurations
+        derived_steps = state.step_count % self._cycle_length
+        saturated = state.step_count >= _INT32_MAX
+        config_idx = jnp.where(
+            saturated,
+            jnp.mod(state.config_index, self._num_configurations),
+            derived_config,
+        )
+        steps_in_config = jnp.where(
+            saturated,
+            jnp.mod(state.steps_in_config, self._cycle_length),
+            derived_steps,
+        )
         true_weights = state.configurations[config_idx]
 
         x = self._feature_std * jr.normal(key_x, (self._feature_dim,), dtype=jnp.float32)
@@ -862,10 +883,17 @@ class CyclicStream:
         target = jnp.dot(true_weights, x) + noise
 
         timestep = TimeStep(observation=x, target=jnp.atleast_1d(target))
+        advance = steps_in_config + 1 >= self._cycle_length
         new_state = CyclicState(
             key=key,
             configurations=state.configurations,
             step_count=_saturating_int32_counter_increment(state.step_count),
+            config_index=jnp.where(
+                advance,
+                jnp.mod(config_idx + 1, self._num_configurations),
+                config_idx,
+            ),
+            steps_in_config=jnp.where(advance, jnp.int32(0), steps_in_config + 1),
         )
 
         return timestep, new_state
@@ -879,13 +907,15 @@ class PeriodicChangeState:
         key: JAX random key for generating randomness
         base_weights: Base target weights (center of oscillation)
         phases: Per-weight phase offsets
-        step_count: Number of steps taken
+        step_count: Number of steps taken (saturating lifetime counter)
+        phase_index: Bounded schedule phase within one period
     """
 
     key: PRNGKeyArray
     base_weights: Float[Array, " feature_dim"]
     phases: Float[Array, " feature_dim"]
     step_count: Int[Array, ""]
+    phase_index: Int[Array, ""]
 
 
 class PeriodicChangeStream:
@@ -951,6 +981,7 @@ class PeriodicChangeStream:
             base_weights=base_weights,
             phases=phases,
             step_count=jnp.array(0, dtype=jnp.int32),
+            phase_index=jnp.array(0, dtype=jnp.int32),
         )
 
     def step(self, state: PeriodicChangeState, idx: Array) -> tuple[TimeStep, PeriodicChangeState]:
@@ -968,8 +999,15 @@ class PeriodicChangeStream:
 
         # Compute oscillating weights: w(t) = base + amplitude * sin(2π * t / period + phase)
         # Reduce the int32 clock modulo the integer period first: float32(t)
-        # loses the phase once t exceeds 2**24.
-        t = (state.step_count % self._period).astype(jnp.float32)
+        # loses the phase once t exceeds 2**24.  Once the lifetime counter
+        # saturates at int32 max it can no longer name the phase, so the
+        # persisted bounded phase index takes over.
+        phase_index = jnp.where(
+            state.step_count >= _INT32_MAX,
+            jnp.mod(state.phase_index, self._period),
+            state.step_count % self._period,
+        )
+        t = phase_index.astype(jnp.float32)
         oscillation = self._amplitude * jnp.sin(2.0 * jnp.pi * t / self._period + state.phases)
         true_weights = state.base_weights + oscillation
 
@@ -984,6 +1022,7 @@ class PeriodicChangeStream:
             base_weights=state.base_weights,
             phases=state.phases,
             step_count=_saturating_int32_counter_increment(state.step_count),
+            phase_index=jnp.mod(phase_index + 1, self._period),
         )
 
         return timestep, new_state
