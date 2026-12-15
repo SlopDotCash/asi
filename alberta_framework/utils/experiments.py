@@ -665,6 +665,9 @@ def get_metric_timeseries(
         Tuple of ``(mean, mean - sample_std, mean + sample_std)`` arrays. A
         one-seed aggregate has zero spread and therefore a point band.
     """
+    _require_exact_str("metric", metric)
+    if metric not in results.metric_arrays:
+        raise ValueError(f"unknown metric {metric!r}; available: {sorted(results.metric_arrays)}")
     arr = results.metric_arrays[metric]
     _require_finite_metric_array(arr, metric)
     mean = _scaled_mean(arr, axis=0)
