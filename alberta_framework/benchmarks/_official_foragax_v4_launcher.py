@@ -146,12 +146,26 @@ def _validate_arguments(args: argparse.Namespace) -> tuple[Path, ...]:
         r"(0|[1-9][0-9]*):(0|[1-9][0-9]*)",
         args.index,
     )
-    valid_range = (
-        range_match is not None
-        and 0 <= int(range_match.group(1)) < int(range_match.group(2))
-        <= (1 << 32)
+    # A canonical index fits the uint32 domain, so it has at most ten
+    # digits. Bound the digit count before int(): a longer digit string is
+    # non-canonical, and past Python's int digit limit int() would raise a
+    # bare ValueError that escapes main()'s LauncherError handling as a
+    # traceback instead of the launcher's error exit.
+    single_value = (
+        int(args.index) if single is not None and len(args.index) <= 10 else None
     )
-    valid_single = single is not None and int(args.index) <= (1 << 32) - 1
+    range_values = (
+        (int(range_match.group(1)), int(range_match.group(2)))
+        if range_match is not None
+        and len(range_match.group(1)) <= 10
+        and len(range_match.group(2)) <= 10
+        else None
+    )
+    valid_range = (
+        range_values is not None
+        and 0 <= range_values[0] < range_values[1] <= (1 << 32)
+    )
+    valid_single = single_value is not None and single_value <= (1 << 32) - 1
     if not valid_single and not valid_range:
         raise LauncherError("index expression is not canonical")
 
