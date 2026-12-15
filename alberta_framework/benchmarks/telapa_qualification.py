@@ -229,13 +229,15 @@ class TeLAPACatalogEntry:
             raise ValueError("missing TeLAPA license file must fail closed")
         if (
             type(self.paper_mechanism) is not str
+            or not self.paper_mechanism.strip()
             or type(self.development_adapter) is not str
+            or not self.development_adapter.strip()
             or type(self.protocol_differences) is not tuple
             or len(self.protocol_differences) != 5
-            or any(type(value) is not str for value in self.protocol_differences)
+            or any(type(value) is not str or not value.strip() for value in self.protocol_differences)
             or type(self.paper_metrics) is not tuple
             or len(self.paper_metrics) != 4
-            or any(type(value) is not str for value in self.paper_metrics)
+            or any(type(value) is not str or not value.strip() for value in self.paper_metrics)
         ):
             raise ValueError("protocol differences must remain explicit")
         if type(self.timing_policy) is not str or self.timing_policy != "telemetry_only":
