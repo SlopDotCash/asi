@@ -1436,6 +1436,10 @@ class HistoricalForagerPairingIdentity:
     def __post_init__(self) -> None:
         if type(self.family_id) is not str or not self.family_id:
             raise HistoricalForagerContractError("family_id must be a non-empty string")
+        try:
+            self.family_id.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise HistoricalForagerContractError("family_id must be valid UTF-8") from error
         if (
             type(self.provenance_sha256) is not str
             or _SHA256_RE.fullmatch(self.provenance_sha256) is None
