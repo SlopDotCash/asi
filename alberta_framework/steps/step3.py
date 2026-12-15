@@ -130,9 +130,19 @@ def _bounded_json_clone(value: object, *, path: str, budget: list[int]) -> Any:
     raise ValueError(f"{path} must contain only exact JSON values")
 
 
-def _require_exact_str(name: str, value: object) -> str:
+def _require_exact_str(name: object, value: object) -> str:
+    if type(name) is not str:
+        raise ValueError("name must be an exact string")
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("name must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{name} must be valid UTF-8") from error
     return value
 
 
