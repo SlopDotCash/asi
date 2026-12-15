@@ -661,3 +661,38 @@ def test_step_recovers_weight_update_after_intermediate_underflow(compiled: bool
     np.testing.assert_array_equal(np.asarray(updated.weights), expected_weights)
     np.testing.assert_array_equal(np.asarray(updated.biases), np.asarray(state.biases))
     assert int(updated.ages[0]) == 1
+
+
+def test_cumulants_fail_closed_on_nonfinite_or_overflowing_values() -> None:
+    discovery = CumulantDiscovery(raw_dim=2, n_candidates=2)
+    state = discovery.init(jr.key(0)).replace(
+        projections=jnp.asarray([[2.0, 0.0], [0.0, 1.0]], dtype=jnp.float32),
+    )
+    zeros = jnp.zeros((2,), dtype=jnp.float32)
+
+    healthy = discovery.cumulants(
+        state, jnp.asarray([3.0, 4.0], dtype=jnp.float32)
+    )
+    chex.assert_trees_all_equal(
+        healthy, jnp.asarray([6.0, 4.0], dtype=jnp.float32)
+    )
+
+    overflowing = discovery.cumulants(
+        state,
+        jnp.asarray([np.finfo(np.float32).max, 1.0], dtype=jnp.float32),
+    )
+    chex.assert_trees_all_equal(overflowing, zeros)
+
+    for invalid in (jnp.inf, -jnp.inf, jnp.nan):
+        values = discovery.cumulants(
+            state, jnp.asarray([invalid, 1.0], dtype=jnp.float32)
+        )
+        chex.assert_trees_all_equal(values, zeros)
+
+    nonfinite_projection = state.replace(
+        projections=jnp.asarray([[jnp.inf, 0.0], [0.0, 1.0]], dtype=jnp.float32),
+    )
+    values = discovery.cumulants(
+        nonfinite_projection, jnp.asarray([1.0, 1.0], dtype=jnp.float32)
+    )
+    chex.assert_trees_all_equal(values, zeros)
