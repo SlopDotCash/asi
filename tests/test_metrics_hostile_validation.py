@@ -187,3 +187,11 @@ def test_public_metric_records_bind_exact_array_schemas_and_totals() -> None:
         ContinualLearningSummary(
             **{**payload, "per_task_backward_transfer": np.array([0.0, 0.0])}
         )
+
+
+def test_rejects_blank_learner_name() -> None:
+    for name in ("", "   ", "\t\n"):
+        with pytest.raises(ValueError, match="learner name"):
+            compare_learners({name: [{"squared_error": 1.0}]})
+    summary = compare_learners({"learner": [{"squared_error": 1.0}]})
+    assert summary["learner"]["mean"] == 1.0
