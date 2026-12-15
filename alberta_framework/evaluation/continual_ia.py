@@ -646,6 +646,12 @@ class IAAcceptanceEvidence:
     def __post_init__(self) -> None:
         if type(self.name) is not str or not self.name:
             raise ValueError("name must be a non-empty string")
+        for _field in (self.name, self.comparator, self.detail):
+            if type(_field) is str:
+                try:
+                    _field.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("evidence strings must be valid UTF-8") from error
         if type(self.scope) is not str or self.scope not in ("primary", "secondary"):
             raise ValueError("scope must be 'primary' or 'secondary'")
         if type(self.passed) is not bool:
