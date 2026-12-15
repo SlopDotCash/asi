@@ -114,3 +114,20 @@ def test_wall_clock_rejects_hostile_before_float(monkeypatch) -> None:
     with pytest.raises(ValueError):
         mod._validated_partial_payload(Path("dummy.json"), schema="test", seed_field="seed_ids")  # type: ignore[arg-type]
     assert _HostileFloat.calls == 0
+
+
+def test_run_result_hyperparameters_refuse_huge_int_as_value_error() -> None:
+    from alberta_framework.benchmarks.upgd_ipmnist import IPMNISTRunResult
+
+    with pytest.raises(ValueError, match="finite built-in numbers"):
+        IPMNISTRunResult(
+            learner="adamw",
+            hyperparameters={"step_size": 10**400},
+            seeds=(0,),
+            config=None,  # type: ignore[arg-type]
+            per_task_accuracy=None,  # type: ignore[arg-type]
+            per_task_loss=None,  # type: ignore[arg-type]
+            per_task_plasticity=None,  # type: ignore[arg-type]
+            average_online_accuracy=None,  # type: ignore[arg-type]
+            wall_clock_seconds=0.0,
+        )
