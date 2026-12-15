@@ -1208,9 +1208,23 @@ def _validate_complexity(value: Any) -> None:
         if depth > _MAX_JSON_DEPTH:
             raise ForagerMatchedExecutorError("JSON value exceeds the nesting bound")
         if type(current) is dict:
+            for key in current:
+                try:
+                    key.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise ForagerMatchedExecutorError(
+                        "JSON object keys must contain valid Unicode"
+                    ) from exc
             stack.extend((item, depth + 1) for item in current.values())
         elif type(current) is list:
             stack.extend((item, depth + 1) for item in current)
+        elif type(current) is str:
+            try:
+                current.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ForagerMatchedExecutorError(
+                    "JSON strings must contain valid Unicode"
+                ) from exc
 
 
 def decode_strict_json(value: bytes | str) -> Any:
@@ -1223,7 +1237,11 @@ def decode_strict_json(value: bytes | str) -> Any:
         except UnicodeDecodeError as exc:
             raise ForagerMatchedExecutorError("JSON input is not UTF-8") from exc
     elif type(value) is str:
-        if len(value.encode("utf-8")) > _MAX_JSON_BYTES:
+        try:
+            encoded = value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ForagerMatchedExecutorError("JSON input is not UTF-8") from exc
+        if len(encoded) > _MAX_JSON_BYTES:
             raise ForagerMatchedExecutorError("JSON input exceeds the byte bound")
         text = value
     else:
@@ -1309,6 +1327,10 @@ def _exact_keys(value: Mapping[str, Any], expected: set[str], label: str) -> Non
 def _string(value: Any, label: str, *, maximum: int = 512) -> str:
     if type(value) is not str or not value or len(value) > maximum or "\x00" in value:
         raise ForagerMatchedExecutorError(f"{label} must be a bounded non-empty string")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ForagerMatchedExecutorError(f"{label} must contain valid Unicode") from exc
     return value
 
 
@@ -1915,6 +1937,12 @@ def _source_tree_snapshot(root: Path) -> tuple[list[str], list[tuple[str, int, b
                         raise ForagerMatchedExecutorError(
                             "source tree contains an unsafe name"
                         )
+                    try:
+                        name.encode("utf-8")
+                    except UnicodeEncodeError as exc:
+                        raise ForagerMatchedExecutorError(
+                            "source tree contains a name that is not valid UTF-8"
+                        ) from exc
                     entry_count += 1
                     if entry_count > _MAX_SOURCE_ENTRIES:
                         raise ForagerMatchedExecutorError(
