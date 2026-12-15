@@ -529,3 +529,22 @@ def test_sigreg_finite_large_kernel_matches_float64_reference(samples, width, co
         )
     np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=2e-7)
     np.testing.assert_allclose(sliced, expected, rtol=2e-6, atol=2e-7)
+
+
+def test_sliced_sigreg_rejects_an_all_zero_direction_row() -> None:
+    """A zero row projects every embedding to 0 and scores a constant."""
+    embeddings = jnp.asarray([[-1.0, 0.5], [0.0, -0.5], [1.0, 0.25]], dtype=jnp.float32)
+    directions = jnp.asarray([[1.0, 0.0], [0.0, 0.0]], dtype=jnp.float32)
+
+    with pytest.raises(ValueError, match="all-zero row"):
+        sliced_sigreg_loss(embeddings, directions)
+    with pytest.raises(ValueError, match="all-zero row"):
+        sigreg_diagnostics(embeddings, directions)
+
+
+def test_sliced_sigreg_compiled_rejects_an_all_zero_direction_row() -> None:
+    embeddings = jnp.asarray([[-1.0, 0.5], [0.0, -0.5]], dtype=jnp.float32)
+    directions = jnp.asarray([[0.0, 0.0]], dtype=jnp.float32)
+
+    with pytest.raises(jax.errors.JaxRuntimeError, match="all-zero row"):
+        jax.jit(sliced_sigreg_loss)(embeddings, directions).block_until_ready()
