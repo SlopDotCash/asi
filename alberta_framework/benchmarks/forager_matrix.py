@@ -472,6 +472,8 @@ class ForagerMatrixManifest:
     def __post_init__(self) -> None:
         if type(self.schema_version) is not str or not self.schema_version:
             raise ValueError("schema_version must be a non-empty string")
+        if type(self.evaluation_seeds) is tuple and any(type(seed) is int and seed < 0 for seed in self.evaluation_seeds):
+            raise ValueError("evaluation_seeds must not be negative")
         for attr in ("steps", "jax_chunk_size", "seed_batch_size"):
             val = getattr(self, attr)
             if type(val) is not int or val <= 0:
