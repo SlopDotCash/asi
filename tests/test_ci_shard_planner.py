@@ -66,3 +66,19 @@ def test_matrix_expands_the_same_plan_over_each_python_version() -> None:
         ("3.13", 2),
     ]
     assert json.loads(matrix["include"][0]["files_json"]) == ["tests/test_a.py"]
+
+
+@pytest.mark.parametrize(
+    "nodeid",
+    (
+        "tests/::test_one",
+        "tests/../tools/test_a.py::test_one",
+        "tests/test_a.py::",
+        "tests/subdir::test_one",
+    ),
+)
+def test_selected_file_counts_rejects_malformed_nodeids(nodeid: str) -> None:
+    planner = _load_planner()
+
+    with pytest.raises(ValueError, match="malformed test node"):
+        planner.selected_file_counts(("tests/test_a.py::test_ok", nodeid))
