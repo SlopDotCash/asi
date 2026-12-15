@@ -56,6 +56,44 @@ CONFIG_FIELDS = {
 # Control configs serialize ``initial_q_value`` since #3308. Records written
 # before it omit the field; both manifests are accepted, nothing else.
 CONFIG_FIELD_SETS = (frozenset(CONFIG_FIELDS), frozenset(CONFIG_FIELDS | {"initial_q_value"}))
+# The supported v1 shard schemas serialize exactly these fields, as the
+# config check below already assumes. Unknown record/environment/snapshot
+# fields are rejected instead of silently ignored, so a record cannot carry
+# unverified claims (for example a promotion flag) past this checker.
+RECORD_FIELDS = frozenset(
+    {
+        "accepted_events",
+        "actions",
+        "config",
+        "development_only",
+        "environment",
+        "positions",
+        "reference_dev_population_allowed",
+        "rewards",
+        "schema",
+        "scientific_promotion_allowed",
+        "snapshots",
+    }
+)
+ENVIRONMENT_FIELDS = frozenset(
+    {
+        "initial_state",
+        "n_states",
+        "p_right_down",
+        "p_right_up",
+        "reward_left",
+        "reward_right",
+    }
+)
+SNAPSHOT_FIELDS = frozenset(
+    {
+        "accepted_events",
+        "eligibility_l2",
+        "eligibility_max_abs",
+        "parameter_l2",
+        "q_by_state_action",
+    }
+)
 type FloatArray = NDArray[np.float32]
 
 
@@ -165,6 +203,7 @@ def _advance(
 def check_record(record: dict[str, Any]) -> dict[str, Any]:
     """Reject inconsistent snapshots; never mutate the input or create output files."""
     _require(type(record) is dict, "record must be an object")
+    _require(frozenset(record) == RECORD_FIELDS, "unsupported record fields")
     schema = record.get("schema")
     _require(type(schema) is str and schema in SUPPORTED_SCHEMAS, "unsupported record schema")
     _require(record.get("development_only") is True, "development_only must be true")
@@ -175,7 +214,10 @@ def check_record(record: dict[str, Any]) -> dict[str, Any]:
         type(config) is dict and frozenset(config) in CONFIG_FIELD_SETS,
         "unsupported config fields",
     )
-    _require(type(env) is dict, "environment must be an object")
+    _require(
+        type(env) is dict and frozenset(env) == ENVIRONMENT_FIELDS,
+        "unsupported environment fields",
+    )
     config = cast(dict[str, Any], config)
     env = cast(dict[str, Any], env)
     required_config = {
@@ -219,6 +261,10 @@ def check_record(record: dict[str, Any]) -> dict[str, Any]:
     _require(type(snapshots) is list and 2 <= len(snapshots) <= 32, "snapshot count/type")
     snapshots = cast(list[dict[str, Any]], snapshots)
     _require(all(type(s) is dict for s in snapshots), "snapshots must be objects")
+    _require(
+        all(frozenset(s) == SNAPSHOT_FIELDS for s in snapshots),
+        "unsupported snapshot fields",
+    )
     raw_indices = [s.get("accepted_events") for s in snapshots]
     _require(all(type(i) is int and 0 <= i <= count for i in raw_indices), "snapshot indices")
     indices = cast(list[int], raw_indices)
