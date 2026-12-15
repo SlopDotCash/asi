@@ -187,3 +187,15 @@ def test_sparse_init_preflight_without_allocation(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(AllocationReachedError):
         sparse_init(key, last_fit_shape)
     assert requested_shapes == [last_fit_shape]
+
+
+def test_sparse_init_reads_init_type_in_any_capitalisation() -> None:
+    key = jr.key(0)
+    assert jnp.array_equal(
+        sparse_init(key, (4, 4), init_type="Uniform"),
+        sparse_init(key, (4, 4), init_type="uniform"),
+    )
+    assert jnp.array_equal(
+        sparse_init(key, (4, 4), init_type="NORMAL"),
+        sparse_init(key, (4, 4), init_type="normal"),
+    )
