@@ -53,3 +53,17 @@ def test_ceiling_resources_reject_derived_overflow() -> None:
     config = FrozenFeatureCeiling(method="replay", feature_dim=1, replay_capacity=2)
     with pytest.raises(ValueError, match="derived replay"):
         config.persistent_replay_bytes(example_bytes=256 * 1024 * 1024)
+
+
+def test_ceiling_method_reads_separator_and_case_spellings() -> None:
+    config = FrozenFeatureCeiling(
+        method=" in-context ", feature_dim=64, replay_capacity=0
+    )
+    assert config.method == "in_context"
+    config = FrozenFeatureCeiling(method="RANDUMB", feature_dim=64, replay_capacity=0)
+    assert config.method == "randumb"
+    assert config.mechanism_off is True
+    with pytest.raises(ValueError, match="registered ceiling"):
+        FrozenFeatureCeiling(method="in__context", feature_dim=64, replay_capacity=0)
+    with pytest.raises(ValueError, match="registered ceiling"):
+        FrozenFeatureCeiling(method="unknown", feature_dim=64, replay_capacity=0)
