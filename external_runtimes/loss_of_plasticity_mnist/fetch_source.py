@@ -55,6 +55,8 @@ def _extract() -> None:
         members = archive.getmembers()
         if not 1 <= len(members) <= _MAX_MEMBERS:
             raise ValueError("source archive member count differs from its bounded contract")
+        seen_paths: set[tuple[str, ...]] = set()
+        file_paths: set[tuple[str, ...]] = set()
         for member in members:
             path = PurePosixPath(member.name)
             if (
@@ -70,6 +72,29 @@ def _extract() -> None:
             expanded_bytes += member.size
             if expanded_bytes > _MAX_EXPANDED_BYTES:
                 raise ValueError("source archive exceeds its expanded byte limit")
+            # A regular file cannot also be an ancestor of another member:
+            # extractall would die partway through (NotADirectoryError or
+            # IsADirectoryError, depending on member order) and leave a
+            # partial tree that then blocks every rerun. Reject the
+            # collision here, before anything is extracted.
+            if any(
+                path.parts[:depth] in file_paths
+                for depth in range(1, len(path.parts))
+            ) or (
+                member.isreg()
+                and any(
+                    len(existing) > len(path.parts)
+                    and existing[: len(path.parts)] == path.parts
+                    for existing in seen_paths
+                )
+            ):
+                raise ValueError(
+                    "source archive contains a file member that is an "
+                    "ancestor of another member"
+                )
+            seen_paths.add(path.parts)
+            if member.isreg():
+                file_paths.add(path.parts)
         archive.extractall("/opt")
     if not SOURCE_DIRECTORY.is_dir():
         raise ValueError("source archive did not create the exact pinned root")
