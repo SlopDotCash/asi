@@ -95,11 +95,24 @@ def source_identities(
 
 
 def repository_specification_identities(repository_root: Path) -> list[dict[str, Any]]:
-    """Bind the project metadata and resolved lock used by the checkout."""
+    """Bind the project metadata and resolved lock used by the checkout.
+
+    Fail closed when neither specification is present: returning an empty
+    list would record provenance with no environment specification bound,
+    indistinguishable from a checkout whose specifications were checked.
+    """
+    if not repository_root.is_dir():
+        raise ValueError(
+            f"repository root is not a directory: {repository_root}"
+        )
     candidates = (repository_root / "pyproject.toml", repository_root / "uv.lock")
-    return input_file_identities(
-        (path for path in candidates if path.is_file()), relative_to=repository_root
-    )
+    present = [path for path in candidates if path.is_file()]
+    if not present:
+        raise ValueError(
+            "repository root contains neither pyproject.toml nor uv.lock; "
+            f"environment specifications cannot be bound: {repository_root}"
+        )
+    return input_file_identities(present, relative_to=repository_root)
 
 
 def analysis_provenance(
