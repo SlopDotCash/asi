@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import os
 import stat
 import tarfile
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 SOURCE_COMMIT = "a6b79580d85f3025bdb601566d3627c5f489f13b"
@@ -75,7 +77,9 @@ def _extract() -> None:
         raise ValueError("source archive did not create the exact pinned root")
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.parse_args(argv)
     if SOURCE_DIRECTORY.exists() or _ARCHIVE_PATH.exists():
         raise ValueError("source destination must start absent")
     try:
