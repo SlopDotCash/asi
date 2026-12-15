@@ -298,8 +298,46 @@ def _protocol_evaluation_seeds(protocol: Any) -> tuple[int, ...]:
     return tuple(range(start, start + count))
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.  Repeatable
+    ``append`` options and boolean flags keep their own actions.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
+class _ForagerArgumentParser(argparse.ArgumentParser):
+    """Benchmark parser whose scalar options may each be given once."""
+
+    def add_argument(self, *args: Any, **kwargs: Any) -> argparse.Action:
+        if kwargs.get("action") is None and any(
+            isinstance(arg, str) and arg.startswith("--") for arg in args
+        ):
+            kwargs["action"] = _SingleValueAction
+        return super().add_argument(*args, **kwargs)
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ForagerArgumentParser(
         description=(
             "Evaluate Alberta on the Forager testbed and compare paired seed-level "
             "outputs from the official DQN/PPO/RTU-PPO repository."
