@@ -472,6 +472,8 @@ class ForagerMatrixManifest:
     def __post_init__(self) -> None:
         if type(self.schema_version) is not str or not self.schema_version:
             raise ValueError("schema_version must be a non-empty string")
+        if isinstance(self.variants, Mapping) and any(type(k) is not str or not k.strip() for k in self.variants):
+            raise ForagerMatrixManifestError("variants keys must be non-empty strings")
         for attr in ("steps", "jax_chunk_size", "seed_batch_size"):
             val = getattr(self, attr)
             if type(val) is not int or val <= 0:
