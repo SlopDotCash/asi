@@ -1083,3 +1083,9 @@ def test_export_replacement_respects_existing_permissions(
     assert existing.read_text(encoding="utf-8") != "old\n"
     assert _file_mode(existing) == 0o666 & ~process_umask & existing_mode
     assert [path.name for path in tmp_path.iterdir()] == [existing.name]
+
+def test_experiment_name_with_a_backslash_is_refused() -> None:
+    for name in ("a\\b", "..\\evil"):
+        with pytest.raises(ValueError, match="safe filename"):
+            export_module._require_filename_component(name)
+
