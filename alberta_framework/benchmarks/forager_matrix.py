@@ -345,6 +345,10 @@ class ForagerTuningRule:
     def __post_init__(self) -> None:
         if type(self.metric) is not str or not self.metric:
             raise ForagerMatrixManifestError("metric must be a non-empty string")
+        try:
+            self.metric.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerMatrixManifestError("metric must be valid UTF-8") from error
         if type(self.direction) is not str or self.direction not in ("maximize", "minimize"):
             raise ForagerMatrixManifestError("direction must be 'maximize' or 'minimize'")
         if type(self.statistic) is not str or self.statistic not in (
@@ -397,6 +401,10 @@ class ForagerMatrixVariant:
     def __post_init__(self) -> None:
         if type(self.selection_group) is not str or not self.selection_group:
             raise ForagerMatrixManifestError("selection_group must be a non-empty string")
+        try:
+            self.selection_group.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerMatrixManifestError("selection_group must be valid UTF-8") from error
 
     def to_dict(self) -> dict[str, Any]:
         """Return the normalized full variant descriptor."""
@@ -434,6 +442,10 @@ class ForagerTuningSelection:
     def __post_init__(self) -> None:
         if type(self.report_path) is not str or not self.report_path:
             raise ForagerMatrixManifestError("report_path must be a non-empty string")
+        try:
+            self.report_path.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerMatrixManifestError("report_path must be valid UTF-8") from error
         if type(self.file_sha256) is not str or _SHA256.fullmatch(self.file_sha256) is None:
             raise ForagerMatrixManifestError("file_sha256 must be a lowercase SHA-256 digest")
         if not isinstance(self.selected_variants, Mapping):
