@@ -267,7 +267,10 @@ def _require_result_scalar(value: Any, *, name: str) -> float:
     """Reject bool/inf identities; NaN remains the historical unavailable marker."""
     if type(value) not in _ACTUAL_RESULT_SCALAR_TYPES:
         raise ValueError(f"{name} must be a real number")
-    converted = float(value)
+    try:
+        converted = float(value)
+    except OverflowError as error:
+        raise ValueError(f"{name} must be finite") from error
     if math.isinf(converted):
         raise ValueError(f"{name} must be finite")
     return converted
