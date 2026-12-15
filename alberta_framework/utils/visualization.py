@@ -743,7 +743,12 @@ def _metric_to_label(metric: str) -> str:
         "max_step_size": "Max Step Size",
         "min_step_size": "Min Step Size",
     }
-    return labels.get(metric, metric.replace("_", " ").title())
+    if metric in labels:
+        return labels[metric]
+    words = metric.replace("-", "_").split("_")
+    return " ".join(
+        word if word.isupper() else word.capitalize() for word in words if word
+    )
 
 
 def _get_significance_marker_for_plot(
