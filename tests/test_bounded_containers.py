@@ -86,3 +86,15 @@ def test_tree_preflight_rejects_invalid_own_configuration(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         require_bounded_container_tree([], children=_json_children, **kwargs)  # type: ignore[arg-type]
+
+
+def test_json_text_scanner_rejects_closing_brackets_that_bank_negative_depth() -> None:
+    # Leading closers must not offset later openers: without this, the text
+    # below scans at depth <= 0 and an arbitrarily deep document reaches the
+    # recursive parser the preflight is meant to bound.
+    with pytest.raises(ValueError, match="not canonical JSON"):
+        require_json_text_nesting("]" * 8 + "[" * 8 + "]" * 8, max_depth=3, name="payload")
+    with pytest.raises(ValueError, match="not canonical JSON"):
+        require_json_text_nesting("}", max_depth=3, name="payload")
+    # Balanced text at the limit still passes.
+    assert require_json_text_nesting("[[[]]]", max_depth=3, name="payload") == "[[[]]]"
