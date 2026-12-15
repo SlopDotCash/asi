@@ -896,3 +896,20 @@ def test_reserve_output_refuses_without_linux_descriptor_support(tmp_path: Path)
         OSError, match="immutable output publication requires Linux descriptor support"
     ):
         runner._reserve_output(destination, _capability=runner._TEST_EXECUTION_CAPABILITY)
+
+
+@pytest.mark.parametrize("argv", [["--cata"], ["--data-h", "/nonexistent-home"]])
+def test_main_refuses_abbreviated_long_options(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        runner.main(argv)
+    assert excinfo.value.code == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_main_accepts_exact_catalog_spelling(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert runner.main(["--catalog"]) == 0
+    assert json.loads(capsys.readouterr().out)["schema"] == runner.frozen_plan()["schema"]
