@@ -734,7 +734,7 @@ def coerce_security_action(action: object) -> SecurityAction:
             raise ValueError("unknown security action") from exc
     if type(action) is str:
         _require_exact_str("security action", action)
-        normalized = action.strip().lower()
+        normalized = "_".join(action.strip().lower().replace("-", " ").split())
         if normalized in _ACTION_ALIASES:
             return _ACTION_ALIASES[normalized]
         for candidate in SecurityAction:
