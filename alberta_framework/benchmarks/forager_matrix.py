@@ -480,6 +480,8 @@ class ForagerMatrixManifest:
             raise TypeError("selection_rule must be a ForagerTuningRule")
         if not isinstance(self.variants, Mapping):
             raise TypeError("variants must be a Mapping")
+        if not self.variants:
+            raise ValueError("variants must not be empty")
         if (
             self.tuning_selection is not None
             and type(self.tuning_selection) is not ForagerTuningSelection
