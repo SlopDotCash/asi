@@ -525,6 +525,7 @@ def compute_timeseries_statistics(
             the result cannot be represented as finite float64 statistics, or
             ``confidence_level`` is not strictly between 0 and 1.
     """
+    metric_array = np.asarray(metric_array)
     if metric_array.ndim != 2:
         raise ValueError(
             "metric_array must be a two-dimensional seed-by-step matrix "
