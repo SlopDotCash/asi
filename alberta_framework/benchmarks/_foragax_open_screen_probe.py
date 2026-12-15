@@ -8,6 +8,7 @@ or environment construction, and never executes an environment transition.
 
 from __future__ import annotations
 
+import argparse
 import glob
 import hashlib
 import importlib.metadata
@@ -17,6 +18,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn, TypeGuard, cast
 
@@ -512,7 +514,9 @@ def _validate_executable_imports(
     }
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.parse_args(argv)
     protocol_path = _PROTOCOL_ROOT / "PROTOCOL.json"
     protocol = _load_config(protocol_path)
     schema = protocol.get("schema_version")
