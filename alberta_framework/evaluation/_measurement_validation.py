@@ -16,7 +16,13 @@ def real_number(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a real number")
-    return float(cast("int | float", value))
+    try:
+        return float(cast("int | float", value))
+    except OverflowError as exc:
+        # A huge builtin int is a real number mathematically, but it has no
+        # float representation; surface the validator's ValueError contract
+        # instead of leaking OverflowError to callers that only catch that.
+        raise ValueError(f"{name} must be a real number") from exc
 
 
 def finite_real(name: str, value: object) -> float:
@@ -25,7 +31,10 @@ def finite_real(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a finite real number")
-    numeric = float(cast("int | float", value))
+    try:
+        numeric = float(cast("int | float", value))
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite real number") from exc
     if not math.isfinite(numeric):
         raise ValueError(f"{name} must be a finite real number")
     return numeric
