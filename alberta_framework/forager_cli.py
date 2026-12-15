@@ -609,6 +609,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if arguments and arguments[0] == "historical":
         return historical_main(arguments[1:], prog=f"{parser.prog} historical")
     args = parser.parse_args(arguments)
+    if args.list_paper_baselines and args.protocol_only:
+        parser.error(
+            "--list-paper-baselines and --protocol-only are mutually exclusive"
+        )
     source_tree_sha256_at_start = _source_tree_sha256()
     preset = cast(ForagerPreset, args.preset)
     protocol = paper_protocol(preset)
