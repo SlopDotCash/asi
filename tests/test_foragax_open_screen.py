@@ -1297,3 +1297,9 @@ def test_inspect_image_accepts_finite_inspect_json(monkeypatch: pytest.MonkeyPat
         "entrypoint": screen._EXPECTED_IMAGE_ENTRYPOINT,
         "working_dir": screen._EXPECTED_IMAGE_WORKDIR,
     }
+
+def test_duplicate_scalar_option_is_rejected() -> None:
+    from alberta_framework.benchmarks.foragax_open_screen import main
+    with pytest.raises(SystemExit) as excinfo:
+        main(["run", "--docker", "a", "--docker", "b"])
+    assert excinfo.value.code == 2

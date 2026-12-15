@@ -3475,6 +3475,20 @@ def validate_screen(
         }
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store an option, rejecting a repeated occurrence instead of last-wins."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # type: ignore[override]
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -3484,20 +3498,20 @@ def _parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     run = subparsers.add_parser("run", help="execute/resume every candidate and aggregate")
-    run.add_argument("--protocol-dir", type=Path, required=True)
-    run.add_argument("--output-dir", type=Path, required=True)
-    run.add_argument("--image-id", required=True)
-    run.add_argument("--docker", default="docker")
+    run.add_argument("--protocol-dir", type=Path, required=True, action=_SingleValueAction)
+    run.add_argument("--output-dir", type=Path, required=True, action=_SingleValueAction)
+    run.add_argument("--image-id", required=True, action=_SingleValueAction)
+    run.add_argument("--docker", default="docker", action=_SingleValueAction)
     validate_protocol = subparsers.add_parser(
         "validate-protocol", help="validate frozen protocol/configuration bytes without execution"
     )
-    validate_protocol.add_argument("--protocol-dir", type=Path, required=True)
+    validate_protocol.add_argument("--protocol-dir", type=Path, required=True, action=_SingleValueAction)
     validate = subparsers.add_parser(
         "validate-results", help="read-only validation and exact aggregate recomputation"
     )
-    validate.add_argument("--protocol-dir", type=Path, required=True)
-    validate.add_argument("--output-dir", type=Path, required=True)
-    validate.add_argument("--docker", default="docker")
+    validate.add_argument("--protocol-dir", type=Path, required=True, action=_SingleValueAction)
+    validate.add_argument("--output-dir", type=Path, required=True, action=_SingleValueAction)
+    validate.add_argument("--docker", default="docker", action=_SingleValueAction)
     return parser
 
 
