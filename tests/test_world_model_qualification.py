@@ -135,3 +135,11 @@ def test_world_model_smoke_result_binds_arm_metrics_and_step_count() -> None:
 
     with pytest.raises(ValueError, match="step count"):
         dataclasses.replace(result, steps=1, actions=(0,))
+
+
+def test_world_model_smoke_result_binds_actions_to_alternating_trace() -> None:
+    result = run_native_world_model_smoke(seed=0, steps=4)
+    assert result.actions == (0, 1, 0, 1)
+    for actions in [(0, 0, 0, 0), (1, 0, 1, 0), (0, 1, 1, 0)]:
+        with pytest.raises(ValueError, match="alternating trace"):
+            dataclasses.replace(result, actions=actions)
