@@ -10337,3 +10337,8 @@ class TestLaunchHardeningS02Wd0Wclip:
         assert _worker_xla_flags(_exp_path("s02_wd0_wclip", "worker.sh")) == (
             "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
         )
+
+def test_duplicate_scalar_option_is_rejected() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        ipmnist_screening.main(["run", "--seed", "1", "--seed", "2"])
+    assert excinfo.value.code == 2
