@@ -140,8 +140,19 @@ class SignificanceResult(_SignificanceResultTuple):
         checked_test_name = _require_exact_str("test_name", test_name)
         checked_method_a = _require_exact_str("method_a", method_a)
         checked_method_b = _require_exact_str("method_b", method_b)
-        if not checked_test_name or not checked_method_a or not checked_method_b:
-            raise ValueError("test and method names must be non-empty")
+        for field_name, checked_name in (
+            ("test_name", checked_test_name),
+            ("method_a", checked_method_a),
+            ("method_b", checked_method_b),
+        ):
+            if not checked_name.strip() or any(
+                ord(character) < 32 or ord(character) == 127
+                for character in checked_name
+            ):
+                raise ValueError(
+                    f"{field_name} must be a non-blank string "
+                    "without control characters"
+                )
         if checked_method_a == checked_method_b:
             raise ValueError("method_a and method_b must be distinct")
         checked_p = _require_result_probability("p_value", p_value, strict=False)
