@@ -158,20 +158,25 @@ def _json_safe(value: Any) -> Any:
 
 def _git_provenance() -> dict[str, Any]:
     def git(*args: str) -> str | None:
-        result = subprocess.run(
-            ("git", *args),
-            cwd=REPO_ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            result = subprocess.run(
+                ("git", *args),
+                cwd=REPO_ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        except OSError:
+            return None
         return result.stdout.strip() if result.returncode == 0 else None
 
     status = git("status", "--porcelain=v1")
     diff = git("diff", "HEAD", "--no-ext-diff", "--binary")
     return {
         "commit": git("rev-parse", "HEAD"),
-        "dirty": bool(status),
+        # A failed status probe means cleanliness is unknown, not clean:
+        # reporting dirty=False would attest a pristine tree we never saw.
+        "dirty": bool(status) if status is not None else None,
         "status": status.splitlines() if status else [],
         "diff_sha256": (hashlib.sha256(diff.encode()).hexdigest() if diff is not None else None),
     }
