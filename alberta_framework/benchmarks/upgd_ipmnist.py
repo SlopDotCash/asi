@@ -355,7 +355,7 @@ def _require_finite_real(name: str, value: object) -> float:
 
 
 def _require_nonempty_string(name: str, value: object) -> str:
-    if type(value) is not str or not value:
+    if type(value) is not str or not value.strip():
         raise ValueError(f"{name} must be a non-empty string")
     return value
 
