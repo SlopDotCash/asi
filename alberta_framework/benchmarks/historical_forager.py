@@ -1434,7 +1434,7 @@ class HistoricalForagerPairingIdentity:
     runtime_sha256: str
 
     def __post_init__(self) -> None:
-        if type(self.family_id) is not str or not self.family_id:
+        if type(self.family_id) is not str or not self.family_id.strip():
             raise HistoricalForagerContractError("family_id must be a non-empty string")
         if (
             type(self.provenance_sha256) is not str
