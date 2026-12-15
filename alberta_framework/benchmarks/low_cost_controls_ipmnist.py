@@ -260,7 +260,7 @@ class LowCostCatalogEntry:
         if (
             type(self.protocol_differences) is not tuple
             or len(self.protocol_differences) != 6
-            or any(type(value) is not str or not value for value in self.protocol_differences)
+            or any(type(value) is not str or not value.strip() for value in self.protocol_differences)
         ):
             raise ValueError("paper protocol differences must remain explicit")
         if self.development_only is not True or self.scientific_promotion_allowed is not False:
