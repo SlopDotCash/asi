@@ -551,6 +551,22 @@ def _clip_l2_sum(
     norm saturated at the float32 maximum.
     """
 
+    # Prefer the direct sum whenever it is finite: scaling both
+    # contributions by their shared max exponent flushes a tiny
+    # residual to zero when two huge contributions nearly cancel
+    # (e.g. [3e38, 0] + [-3e38, 1e-30] == [0, 1e-30]), even though
+    # that residual is exactly representable.  The scaled path below
+    # is only needed when the direct sum itself overflows.
+    direct_sum = first + second
+    direct_finite = jnp.all(jnp.isfinite(direct_sum))
+    safe_direct_sum = jnp.where(
+        jnp.isfinite(direct_sum),
+        direct_sum,
+        jnp.float32(0.0),
+    )
+    direct_candidate = _clip_l2(safe_direct_sum, limit)
+    direct_norm = _finite_saturated_norm(safe_direct_sum)
+
     max_abs = jnp.maximum(
         jnp.max(jnp.abs(first)),
         jnp.max(jnp.abs(second)),
@@ -590,7 +606,10 @@ def _clip_l2_sum(
             jnp.float32(_FLOAT32_MAX),
         ),
     )
-    return candidate, saturated_norm
+    return (
+        jnp.where(direct_finite, direct_candidate, candidate),
+        jnp.where(direct_finite, direct_norm, saturated_norm),
+    )
 
 
 def _prepare_source(
