@@ -69,3 +69,34 @@ def test_open_directory_validation() -> None:
             descriptor=3,
             inode_identity=(1, True, 3),
         )
+
+
+def test_plain_refuses_negative_zero() -> None:
+    from alberta_framework.benchmarks.forager_matched_seal import _plain
+
+    with pytest.raises(ForagerMatchedSealError, match="negative zero"):
+        _plain(-0.0)
+    with pytest.raises(ForagerMatchedSealError, match="negative zero"):
+        _plain({"a": [1, -0.0]})
+    assert _plain(0.0) == 0.0
+    assert _plain({"a": [1, 0.0]}) == {"a": [1, 0.0]}
+
+
+def test_canonical_bytes_refuse_negative_zero() -> None:
+    from alberta_framework.benchmarks.forager_matched_seal import canonical_json_bytes
+
+    with pytest.raises(ForagerMatchedSealError):
+        canonical_json_bytes({"m": -0.0})
+    assert canonical_json_bytes({"m": 0.0}) == b'{"m":0.0}'
+
+
+def test_parse_finite_json_float_refuses_negative_zero() -> None:
+    from alberta_framework.benchmarks.forager_matched_seal import (
+        _parse_finite_json_float,
+    )
+
+    for text in ("-0.0", "-0e5", "-0E-3"):
+        with pytest.raises(ForagerMatchedSealError, match="negative-zero"):
+            _parse_finite_json_float(text)
+    assert _parse_finite_json_float("0.0") == 0.0
+    assert _parse_finite_json_float("1.5") == 1.5

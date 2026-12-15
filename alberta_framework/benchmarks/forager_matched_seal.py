@@ -172,6 +172,11 @@ def _plain(value: Any) -> Any:
             raise ForagerMatchedSealError(
                 "canonical content contains a non-finite JSON number"
             )
+        if value == 0.0 and math.copysign(1.0, value) < 0.0:
+            raise ForagerMatchedSealError(
+                "canonical content contains negative zero, which has no "
+                "unique canonical JSON identity"
+            )
         return value
     if value is None or type(value) is str or type(value) is bool or type(value) is int:
         return value
@@ -257,6 +262,10 @@ def _parse_finite_json_float(value: str) -> float:
     parsed = float(value)
     if not math.isfinite(parsed):
         raise ForagerMatchedSealError(f"non-finite JSON number {value!r} is forbidden")
+    if parsed == 0.0 and math.copysign(1.0, parsed) < 0.0:
+        raise ForagerMatchedSealError(
+            f"negative-zero JSON number {value!r} is forbidden"
+        )
     return parsed
 
 
