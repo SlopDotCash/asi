@@ -840,10 +840,38 @@ def _publish_report(
         os.close(published_fd)
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute once and publish only to the explicit append-only development path."""
     parser = argparse.ArgumentParser(description="Run the frozen L2-ER development screen")
-    parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
+    parser.add_argument(
+        "--data-home", type=Path, default=default_openml_data_home(), action=_SingleValueAction,
+    )
     args = parser.parse_args(argv)
     # Parsing never executes anything; every execution path is gated below it.
     _require_execution_authorized()
