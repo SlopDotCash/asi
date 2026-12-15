@@ -34,6 +34,7 @@ from alberta_framework.benchmarks.replay_frozen_ipmnist import (
 from alberta_framework.benchmarks.upgd_ipmnist import IPMNISTConfig, init_mlp_params
 from alberta_framework.evaluation.replay_frozen_ipmnist_nonpromoting import (
     PROTOCOL_GAPS,
+    expected_resources_for_result,
     validate_matched_replay_frozen_results,
     validate_replay_frozen_result,
 )
@@ -221,6 +222,35 @@ def test_receipt_rejects_hostile_types_resource_drift_and_missing_gap() -> None:
     missing_gap["protocol_gaps"].pop()  # type: ignore[union-attr]
     with pytest.raises(ValueError, match="protocol gaps"):
         validate_replay_frozen_result(missing_gap)
+
+
+@pytest.mark.parametrize(
+    ("family", "observations", "input_dim", "hidden1", "hidden2", "classes"),
+    [
+        ("bogus", 4, 8, 4, 4, 2),
+        ("replay", 0, 8, 4, 4, 2),
+        ("replay", 4, 0, 4, 4, 2),
+        ("ranpac", 4, 8, 4, 4, 1),
+        ("replay", True, 8, 4, 4, 2),
+    ],
+)
+def test_expected_resources_rejects_unknown_family_and_invalid_axes(
+    family: object,
+    observations: object,
+    input_dim: object,
+    hidden1: object,
+    hidden2: object,
+    classes: object,
+) -> None:
+    with pytest.raises(ValueError):
+        expected_resources_for_result(
+            family,  # type: ignore[arg-type]
+            observations,  # type: ignore[arg-type]
+            input_dim,  # type: ignore[arg-type]
+            hidden1,  # type: ignore[arg-type]
+            hidden2,  # type: ignore[arg-type]
+            classes,  # type: ignore[arg-type]
+        )
 
 
 def test_matched_validator_freezes_all_arms_and_seed_axes() -> None:
