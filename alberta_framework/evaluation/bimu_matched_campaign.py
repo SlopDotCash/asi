@@ -1544,6 +1544,32 @@ def _print_json(value: object) -> None:
     print(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False))
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="permanently nonpromoting bounded BiMU matched campaign"
@@ -1551,14 +1577,17 @@ def _parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     for name in ("plan", "summarize", "validate"):
         command = subparsers.add_parser(name)
-        command.add_argument("--root", type=Path, required=True)
+        command.add_argument("--root", type=Path, required=True, action=_SingleValueAction)
         if name in {"summarize", "validate"}:
-            command.add_argument("--data-home", type=Path)
+            command.add_argument("--data-home", type=Path, action=_SingleValueAction)
     shard = subparsers.add_parser("run-shard")
-    shard.add_argument("--root", type=Path, required=True)
-    shard.add_argument("--arm", choices=_ARMS, required=True)
-    shard.add_argument("--seed", choices=FROZEN_BIMU_MATCHED_PLAN.seeds, required=True, type=int)
-    shard.add_argument("--data-home", type=Path)
+    shard.add_argument("--root", type=Path, required=True, action=_SingleValueAction)
+    shard.add_argument("--arm", choices=_ARMS, required=True, action=_SingleValueAction)
+    shard.add_argument(
+        "--seed", choices=FROZEN_BIMU_MATCHED_PLAN.seeds, required=True, type=int,
+        action=_SingleValueAction,
+    )
+    shard.add_argument("--data-home", type=Path, action=_SingleValueAction)
     return parser
 
 
