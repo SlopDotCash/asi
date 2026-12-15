@@ -757,11 +757,25 @@ def _preflight_dataset_npz(path: Path) -> None:
         raise ValueError("MNIST dataset size is empty or unbounded")
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store an option, rejecting a repeated occurrence instead of last-wins."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # type: ignore[override]
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path)
-    parser.add_argument("--seed", type=int, default=FROZEN_SEEDS[0])
-    parser.add_argument("--profile", choices=tuple(PROFILES), default="contract-smoke")
+    parser.add_argument("--dataset", type=Path, action=_SingleValueAction)
+    parser.add_argument("--seed", type=int, default=FROZEN_SEEDS[0], action=_SingleValueAction)
+    parser.add_argument("--profile", choices=tuple(PROFILES), default="contract-smoke", action=_SingleValueAction)
     parser.add_argument("--catalog", action="store_true")
     args = parser.parse_args(argv)
     if args.catalog:
