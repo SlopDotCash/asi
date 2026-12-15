@@ -144,7 +144,7 @@ class NaPCatalogEntry:
             "asi_dependency_commit",
         ):
             value = getattr(self, name)
-            if type(value) is not str or not value or len(value.encode()) > 1024:
+            if type(value) is not str or not value.strip() or len(value.encode()) > 1024:
                 raise ValueError(f"{name} must be bounded exact text")
         if self.disclosed_baseline_revision is not None:
             raise ValueError("paper-disclosed baseline must not acquire an invented revision")
@@ -159,7 +159,7 @@ class NaPCatalogEntry:
         if (
             type(self.protocol_differences) is not tuple
             or len(self.protocol_differences) != 7
-            or any(type(value) is not str or not value for value in self.protocol_differences)
+            or any(type(value) is not str or not value.strip() for value in self.protocol_differences)
         ):
             raise ValueError("paper protocol differences must remain explicit")
         if self.development_only is not True or self.scientific_promotion_allowed is not False:
