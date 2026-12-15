@@ -159,3 +159,16 @@ def test_checkpoint_exists_true_after_save(tmp_path: Path) -> None:
     assert not checkpoint_exists(p)
     save_checkpoint(state, p)
     assert checkpoint_exists(p)
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\t\n"])
+def test_blank_checkpoint_path_refused_instead_of_using_cwd(blank: str) -> None:
+    state = _learner_state()
+    with pytest.raises(ValueError, match="must not be blank"):
+        save_checkpoint(state, blank)
+    with pytest.raises(ValueError, match="must not be blank"):
+        load_checkpoint(state, blank)
+    with pytest.raises(ValueError, match="must not be blank"):
+        load_checkpoint_metadata(blank)
+    with pytest.raises(ValueError, match="must not be blank"):
+        checkpoint_exists(blank)
