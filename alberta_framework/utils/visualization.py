@@ -709,7 +709,7 @@ def save_figure(
     transparent = _require_exact_bool("transparent", transparent)
 
     filename = Path(filename)
-    if not filename.name or filename.suffix:
+    if not filename.name or filename.suffix or filename.name.endswith("."):
         raise ValueError("filename must be a base name without an extension")
     # Refuse the whole request up front so a late bad format cannot leave a
     # partial artifact set behind.
