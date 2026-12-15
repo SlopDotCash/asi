@@ -717,7 +717,12 @@ def run_option_value_duration_from_arrays(
     num_steps = _require_option_duration_scan_steps(
         "scan sequence length num_steps", actual_obs_shape[0]
     )
-    output_scalars = num_steps * (4 * learner.n_options + 3)
+    # Per-step scan output is fixed-width: four 2-vectors (predictions,
+    # next_predictions, td_targets, td_errors), one continuation discount,
+    # one 2-vector of head flags and one update flag = 12 scalars, whatever
+    # n_options is. Charging 4 * n_options + 3 per step falsely rejected
+    # large-option learners whose actual result is a few kilobytes.
+    output_scalars = num_steps * 12
     if output_scalars > _INT32_MAX or 4 * output_scalars > _INT32_MAX:
         raise ValueError("option value duration scan result bytes must fit signed int32")
     observations = jnp.asarray(observations)
