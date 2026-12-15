@@ -178,4 +178,8 @@ def sparse_init(
     row_idx = jnp.arange(fan_out)[:, None]
     masks = jnp.ones((fan_out, fan_in), dtype=jnp.float32).at[row_idx, zero_idx].set(0.0)
 
-    return weights * masks
+    # A masked-out connection is an exact canonical zero.  Multiplying by
+    # the 0/1 mask instead leaks the pre-mask sign (a negative weight lands
+    # on -0.0), so the sparsified matrix is not bitwise the zero matrix the
+    # sparsity contract describes.
+    return jnp.where(masks != 0.0, weights, jnp.zeros_like(weights))
