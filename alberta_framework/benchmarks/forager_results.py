@@ -2307,7 +2307,7 @@ class ForagerPairedComparison:
     def __post_init__(self) -> None:
         if type(self.candidate) is not str or not self.candidate:
             raise ValueError("candidate must be a non-empty string")
-        if type(self.baseline) is not str or not self.baseline:
+        if type(self.baseline) is not str or not self.baseline.strip():
             raise ValueError("baseline must be a non-empty string")
         if type(self.candidate_privileged) is not bool:
             raise TypeError("candidate_privileged must be an exact boolean")
