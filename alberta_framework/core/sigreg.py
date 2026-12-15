@@ -61,6 +61,7 @@ _KERNEL_WIDTH_ERROR = (
 _SAMPLES_FINITE_ERROR = "samples must be finite"
 _EMBEDDINGS_FINITE_ERROR = "embeddings must be finite"
 _DIRECTIONS_FINITE_ERROR = "directions must be finite"
+_DIRECTIONS_NONZERO_ERROR = "directions must not contain an all-zero row"
 _PROJECTIONS_FINITE_ERROR = "projected samples must be finite"
 
 
@@ -276,6 +277,23 @@ def _require_finite_array(values: Array, message: str) -> Array:
     return _runtime_checked_value(array, predicate, message)
 
 
+def _require_nonzero_direction_rows(directions: Array) -> Array:
+    """Reject a degenerate slice that scores a constant instead of the data.
+
+    An all-zero direction row projects every embedding to exactly ``0.0``,
+    so its Epps-Pulley term is the same positive constant for every batch
+    and its gradient carries no signal about the latent distribution.  The
+    row silently dilutes the mean over directions instead of failing at
+    the boundary where the caller supplied it.
+    """
+    predicate = jnp.all(jnp.any(directions != 0.0, axis=1))
+    if not isinstance(predicate, jax.core.Tracer):
+        if not bool(predicate):
+            raise ValueError(_DIRECTIONS_NONZERO_ERROR)
+        return directions
+    return _runtime_checked_value(directions, predicate, _DIRECTIONS_NONZERO_ERROR)
+
+
 def _preflight_projected_statistic(
     embeddings: Array,
     directions: Array,
@@ -436,7 +454,9 @@ def sliced_sigreg_loss(
     z, dirs, _, _ = _preflight_projected_statistic(embeddings, directions)
     width = _validated_kernel_width(kernel_width)
     z = _require_finite_array(z, _EMBEDDINGS_FINITE_ERROR)
-    dirs = _require_finite_array(dirs, _DIRECTIONS_FINITE_ERROR)
+    dirs = _require_nonzero_direction_rows(
+        _require_finite_array(dirs, _DIRECTIONS_FINITE_ERROR)
+    )
     flat = jnp.reshape(z, (-1, z.shape[-1]))
     projections = _require_finite_array(flat @ dirs.T, _PROJECTIONS_FINITE_ERROR)
     per_projection = jax.vmap(
@@ -455,7 +475,9 @@ def sigreg_diagnostics(
     cfg = config or SIGRegConfig()
     z, dirs, _, _ = _preflight_projected_statistic(embeddings, directions)
     z = _require_finite_array(z, _EMBEDDINGS_FINITE_ERROR)
-    dirs = _require_finite_array(dirs, _DIRECTIONS_FINITE_ERROR)
+    dirs = _require_nonzero_direction_rows(
+        _require_finite_array(dirs, _DIRECTIONS_FINITE_ERROR)
+    )
     flat = jnp.reshape(z, (-1, z.shape[-1]))
     projected = _require_finite_array(flat @ dirs.T, _PROJECTIONS_FINITE_ERROR)
     latent_std = _stable_std(flat, axis=0)
