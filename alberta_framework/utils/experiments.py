@@ -343,7 +343,14 @@ class MetricSummary(NamedTuple):
     values: NDArray[np.float64]
 
 
-class AggregatedResults(NamedTuple):
+class _AggregatedResultsTuple(NamedTuple):
+    config_name: str
+    seeds: list[int]
+    metric_arrays: dict[str, NDArray[np.float64]]
+    summary: dict[str, MetricSummary]
+
+
+class AggregatedResults(_AggregatedResultsTuple):
     """Aggregated results across multiple seeds.
 
     Attributes:
@@ -353,10 +360,72 @@ class AggregatedResults(NamedTuple):
         summary: Dict mapping metric name to MetricSummary (final values)
     """
 
-    config_name: str
-    seeds: list[int]
-    metric_arrays: dict[str, NDArray[np.float64]]
-    summary: dict[str, MetricSummary]
+    __slots__ = ()
+
+    def __new__(
+        cls,
+        config_name: str,
+        seeds: list[int],
+        metric_arrays: dict[str, NDArray[np.float64]],
+        summary: dict[str, MetricSummary],
+    ) -> "AggregatedResults":
+        checked_name = _require_exact_str("config_name", config_name)
+        if type(seeds) is not list:
+            raise ValueError("seeds must be an exact list of seeds")
+        checked_seeds = list(require_unique_jax_seeds(seeds, name="seeds"))
+        seed_count = len(checked_seeds)
+        if type(metric_arrays) is not dict:
+            raise ValueError("metric_arrays must be an exact dictionary")
+        for metric_name, array in metric_arrays.items():
+            _require_exact_str("metric name", metric_name)
+            if not isinstance(array, np.ndarray) or array.ndim != 2:
+                raise ValueError(
+                    f"metric_arrays[{metric_name!r}] must be a two-dimensional "
+                    "seed-by-step array"
+                )
+            if array.dtype.kind not in "iuf":
+                raise ValueError(
+                    f"metric_arrays[{metric_name!r}] must contain real numeric values"
+                )
+            if array.shape[0] != seed_count:
+                raise ValueError(
+                    f"metric_arrays[{metric_name!r}] rows ({array.shape[0]}) must "
+                    f"match the seed count ({seed_count})"
+                )
+        if type(summary) is not dict:
+            raise ValueError("summary must be an exact dictionary")
+        for metric_name, entry in summary.items():
+            _require_exact_str("metric name", metric_name)
+            if type(entry) is not MetricSummary:
+                raise ValueError(f"summary[{metric_name!r}] must be an exact MetricSummary")
+            if type(entry.n_seeds) is not int or entry.n_seeds != seed_count:
+                raise ValueError(
+                    f"summary[{metric_name!r}] n_seeds must match the seed count "
+                    f"({seed_count})"
+                )
+            values = np.asarray(entry.values)
+            if values.ndim != 1 or values.size != seed_count:
+                raise ValueError(
+                    f"summary[{metric_name!r}] values must hold one value per seed"
+                )
+        return tuple.__new__(
+            cls, (checked_name, checked_seeds, metric_arrays, summary)
+        )
+
+    @classmethod
+    def _make(cls, iterable: Iterable[Any]) -> Self:  # type: ignore[override]
+        values = tuple(iterable)
+        if len(values) != len(cls._fields):
+            raise TypeError(f"Expected {len(cls._fields)} arguments, got {len(values)}")
+        return cls(*values)
+
+    def _replace(self, **changes: object) -> "AggregatedResults":
+        unexpected = changes.keys() - self._fields
+        if unexpected:
+            raise ValueError(f"Got unexpected field names: {sorted(unexpected)!r}")
+        values = self._asdict()
+        values.update(changes)
+        return type(self)(**values)
 
 
 def run_single_experiment(
