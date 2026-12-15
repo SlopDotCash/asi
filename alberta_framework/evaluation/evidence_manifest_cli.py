@@ -35,7 +35,7 @@ def _resolved_new_output(path: Path) -> Path:
     return resolved
 
 
-def _emit_error(error: OSError) -> None:
+def _emit_error(error: OSError | ValueError) -> None:
     sys.stderr.write(f"error: {error}\n")
 
 
