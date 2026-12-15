@@ -2248,8 +2248,11 @@ class DualReplayMemory:
                 for item in untyped
             ):
                 raise ValueError(f"{name} must contain only JSON real numbers")
-            with np.errstate(over="ignore", under="ignore", invalid="ignore"):
-                array: npt.NDArray[np.float32] = np.asarray(value, dtype=np.float32)
+            try:
+                with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                    array: npt.NDArray[np.float32] = np.asarray(value, dtype=np.float32)
+            except (OverflowError, TypeError, ValueError) as error:
+                raise ValueError(f"{name} must contain finite float32 values") from error
             if not np.all(np.isfinite(array)):
                 raise ValueError(f"{name} must contain finite float32 values")
             for source, narrowed in zip(untyped, array.flat, strict=True):
