@@ -212,7 +212,7 @@ def load_strict_json_object(path: Path | str) -> dict[str, Any]:
 def load_strict_json_object_from_text(text: object, *, label: str) -> dict[str, Any]:
     """Parse one in-memory JSON object under the same bounds as the file loader."""
 
-    if type(label) is not str or not label:
+    if type(label) is not str or not label.strip():
         raise ValueError("label must be a non-empty exact string")
     if type(text) is not str:
         raise ValueError(f"{label} must be an exact string")
