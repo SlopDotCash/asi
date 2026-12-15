@@ -91,3 +91,9 @@ def test_probe_invocation_rejects_nonhex_sha256(field: str) -> None:
     inv = _make_probe_invocation()
     with pytest.raises(ForagerMatchedQualificationError, match=f"{field} must be"):
         replace(inv, **{field: "z" * 64})
+
+
+def test_bounded_process_rejects_huge_int_timeout_as_value_error() -> None:
+    from alberta_framework.benchmarks.forager_matched_qualification import _run_bounded_process
+    with pytest.raises(ValueError, match="bounded process timeout must be finite and positive"):
+        _run_bounded_process(["true"], timeout=10**400, maximum_stdout_bytes=0, maximum_stderr_bytes=0)  # type: ignore[arg-type]
