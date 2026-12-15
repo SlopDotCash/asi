@@ -90,6 +90,7 @@ def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--stream",
+        type=str.lower,
         choices=("polynomial", "frequency", "compositional"),
         default="polynomial",
     )
