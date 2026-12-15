@@ -44,6 +44,8 @@ def require_unique_jax_seeds(
     """Validate one bounded ordered list/tuple of unique canonical JAX seeds."""
 
     _require_exact_str("name", name)
+    if not name.strip():
+        raise ValueError("name must be a non-empty exact string")
     if type(values) not in (list, tuple):
         raise ValueError(f"{name} must be an exact list or tuple of seeds")
     raw = cast(list[object] | tuple[object, ...], values)
