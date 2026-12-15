@@ -931,3 +931,85 @@ def test_unit_l2_normalization_grad_is_nan_free_at_large_scale() -> None:
     )(behavior)
     assert bool(jnp.all(jnp.isfinite(grad)))
 
+
+
+def test_final_clip_rescues_a_sum_that_overflows_from_finite_contributions() -> None:
+    # Each contribution is finite, but 3e38 + 3e38 overflows float32.
+    # The configured final clip makes the true result representable, so
+    # the mix must apply at the clip norm instead of rejecting to zero.
+    huge = jnp.asarray([3e38, 0.0], dtype=jnp.float32)
+    clipped = mix_representation_gradients(
+        RepresentationGradientMixerConfig(
+            representation_dim=2,
+            final_clip_norm=1.0,
+        ),
+        huge,
+        huge,
+    )
+    assert bool(clipped.valid)
+    assert bool(clipped.applied)
+    np.testing.assert_allclose(clipped.gradient, jnp.asarray([1.0, 0.0]), rtol=1e-6)
+    np.testing.assert_allclose(clipped.diagnostics.final_mixed_norm, 1.0, rtol=1e-6)
+    np.testing.assert_array_equal(
+        clipped.diagnostics.unclipped_mixed_norm,
+        jnp.asarray(float(np.finfo(np.float32).max), dtype=jnp.float32),
+    )
+
+    # A tiny clip against the same huge contributions must not underflow
+    # to a zero output either.
+    tiny_clipped = mix_representation_gradients(
+        RepresentationGradientMixerConfig(
+            representation_dim=2,
+            final_clip_norm=1e-30,
+        ),
+        huge,
+        huge,
+    )
+    assert bool(tiny_clipped.valid)
+    np.testing.assert_allclose(
+        tiny_clipped.gradient,
+        jnp.asarray([1e-30, 0.0], dtype=jnp.float32),
+        rtol=1e-5,
+    )
+
+    # Without a final clip the overflowing sum stays unrepresentable and
+    # the mix still rejects.
+    unclipped = mix_representation_gradients(
+        RepresentationGradientMixerConfig(representation_dim=2),
+        huge,
+        huge,
+    )
+    assert not bool(unclipped.valid)
+    assert bool(unclipped.rejected)
+    np.testing.assert_array_equal(unclipped.gradient, jnp.zeros((2,), dtype=jnp.float32))
+
+def test_final_clip_keeps_tiny_residual_when_huge_contributions_cancel() -> None:
+    # The two huge contributions cancel exactly, leaving a representable
+    # residual.  Scaling both by their shared max exponent would flush
+    # that residual to zero, so a finite direct sum must be used as-is.
+    result = mix_representation_gradients(
+        RepresentationGradientMixerConfig(
+            representation_dim=2,
+            final_clip_norm=1e-20,
+        ),
+        jnp.asarray([3e38, 0.0], dtype=jnp.float32),
+        jnp.asarray([-3e38, 1e-30], dtype=jnp.float32),
+    )
+    assert bool(result.valid)
+    assert bool(result.applied)
+    assert not bool(result.zero_output)
+    np.testing.assert_allclose(
+        result.gradient,
+        jnp.asarray([0.0, 1e-30], dtype=jnp.float32),
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        result.diagnostics.unclipped_mixed_norm,
+        jnp.asarray(1e-30, dtype=jnp.float32),
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        result.diagnostics.final_mixed_norm,
+        jnp.asarray(1e-30, dtype=jnp.float32),
+        rtol=1e-6,
+    )
