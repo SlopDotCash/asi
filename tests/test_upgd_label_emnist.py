@@ -1268,6 +1268,9 @@ def test_parser_refuses_abbreviated_long_options(
     capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        upgd_label_emnist.main(["plan", "--plan-o", "x.json"])
+        upgd_label_emnist.main(
+            ["plan", "--plan-out", "x.json", "--seed-list", "0",
+             "--plan-o", "y.json"]
+        )
     assert excinfo.value.code == 2
     assert "unrecognized arguments: --plan-o" in capsys.readouterr().err
