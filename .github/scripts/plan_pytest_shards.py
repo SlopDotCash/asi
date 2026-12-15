@@ -62,12 +62,14 @@ def shard_matrix(
     python_versions: Sequence[str],
 ) -> dict[str, list[dict[str, object]]]:
     """Expand one file plan over the requested Python runtimes."""
-    if not python_versions or any(not version for version in python_versions):
+    if isinstance(python_versions, (str, bytes)) or not python_versions or any(
+        not isinstance(version, str) or not version for version in python_versions
+    ):
         raise ValueError("at least one nonempty Python version is required")
     include: list[dict[str, object]] = []
     for version in python_versions:
         for index, (files, node_count) in enumerate(shards, start=1):
-            if not files or node_count < 1:
+            if isinstance(files, (str, bytes)) or not files or node_count < 1:
                 raise ValueError("shards must be nonempty and have positive node counts")
             include.append(
                 {
