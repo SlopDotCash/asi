@@ -1078,6 +1078,10 @@ def make_gymnasium_stream(
     """
     if type(env_id) is not str or not env_id:
         raise ValueError("env_id must be a non-empty exact string")
+    try:
+        env_id.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("env_id must be valid UTF-8") from error
     mode = _require_mode(mode)
     include_action_in_features = _require_exact_bool(
         "include_action_in_features", include_action_in_features
