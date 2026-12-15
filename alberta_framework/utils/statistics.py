@@ -1246,6 +1246,7 @@ def common_final_window(step_counts: Mapping[str, int], window: int, metric: str
             integer, or the per-method ``min(window, n_steps)`` values disagree.
     """
     window = _require_positive_int("window", window)
+    metric = _require_exact_str("metric", metric)
     if not step_counts:
         raise ValueError("at least one method is required to derive a final window")
     final_windows = {
@@ -1256,7 +1257,6 @@ def common_final_window(step_counts: Mapping[str, int], window: int, metric: str
         described = ", ".join(
             f"{name}: {n_steps} steps" for name, n_steps in sorted(step_counts.items())
         )
-        _require_exact_str("metric", metric)
         raise ValueError(
             f"window={window} exceeds the shortest '{metric}' trace and the traces differ "
             f"in length ({described}); every method must average the same number of "
