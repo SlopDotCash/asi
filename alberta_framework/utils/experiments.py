@@ -699,8 +699,9 @@ def get_final_performance(
             trace, so the helper refuses rather than silently reporting a
             full-horizon mean.
     """
-    if type(window) is not int:
+    if isinstance(window, bool) or not isinstance(window, (int, np.integer)):
         raise ValueError("window must be a positive built-in integer")
+    window = int(window)
     if window <= 0:
         raise ValueError(f"window must be positive (got {window})")
 
