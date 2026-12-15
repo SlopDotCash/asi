@@ -125,7 +125,10 @@ def _require_finite_real(name: str, value: object) -> float:
     value_type = type(value)
     if value_type is not int and value_type is not float:
         raise ValueError(f"{name} must be a finite real number")
-    number = float(cast(int | float, value))
+    try:
+        number = float(cast(int | float, value))
+    except OverflowError as error:
+        raise ValueError(f"{name} must be a finite real number") from error
     if not math.isfinite(number):
         raise ValueError(f"{name} must be a finite real number")
     return number
