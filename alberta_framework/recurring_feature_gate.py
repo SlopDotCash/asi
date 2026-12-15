@@ -624,7 +624,7 @@ class RecurringFeatureGateDecision:
         _require_exact_bool("accepted", self.accepted)
         if type(self.summary) is not str:
             raise ValueError("summary must be an exact string")
-        if not self.summary:
+        if not self.summary.strip():
             raise ValueError("summary must be non-empty")
         if type(self.failures) is not tuple:
             raise ValueError("failures must be an exact tuple")
