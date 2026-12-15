@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib
 import importlib.metadata
@@ -480,7 +481,9 @@ def _validate_runtime(plan: dict[str, JsonValue]) -> None:
         raise ValueError("plan and imported Avalanche version differ")
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.parse_args(argv)
     plan = _load_plan()
     _validate_plan(plan)
     _validate_source()
