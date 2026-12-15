@@ -240,6 +240,22 @@ class TestResultContract:
         with pytest.raises(ValueError, match="unknown profile"):
             run_comparator(images, labels, profile_id="not-a-profile")
 
+    @pytest.mark.parametrize("seed", [True, FROZEN_SEEDS[0] - 1, "15660"])
+    def test_non_frozen_seed_is_refused_before_running(self, seed: object) -> None:
+        images, labels = _fixture()
+        with pytest.raises(ValueError, match="frozen low-cost development schedule"):
+            run_comparator(images, labels, seed=seed)
+
+    def test_non_string_profile_is_refused_as_value_error(self) -> None:
+        images, labels = _fixture()
+        with pytest.raises(ValueError, match="unknown profile"):
+            run_comparator(images, labels, profile_id=["contract-smoke"])
+
+    def test_dataset_smaller_than_one_task_is_refused_before_running(self) -> None:
+        images, labels = _fixture(rows=2)
+        with pytest.raises(ValueError, match="too few examples"):
+            run_comparator(images, labels)
+
     def test_gates_declare_each_mechanism_off_reduction(self) -> None:
         gates = qualification_gates()
         assert gates["development_only"] is True
