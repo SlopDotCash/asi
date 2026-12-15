@@ -2577,3 +2577,8 @@ def test_agent_access_rejects_nonfinite_channel_priorities() -> None:
         )
         assert result["classified"] is False
         assert result["role"] == "unclassified"
+
+def test_duplicate_scalar_option_is_rejected() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        official_foragax_module._parser().parse_args(["--index", "1", "--index", "2"])
+    assert excinfo.value.code == 2
