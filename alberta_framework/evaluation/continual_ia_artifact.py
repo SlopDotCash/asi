@@ -721,7 +721,8 @@ def _compare_claimed_summary(
         "changed_action_intervention_rate": (result.changed_action_intervention_rate),
     }
     for field_name, expected in numeric_expected.items():
-        if not _numbers_match(summary.get(field_name), expected):
+        claimed = summary.get(field_name)
+        if type(claimed) is not float or not _numbers_match(claimed, expected):
             errors.append(f"{location}.{field_name} is inconsistent with primitives")
     integer_expected = {
         "executed_accepted_recommendations": (result.executed_accepted_recommendations),
@@ -729,11 +730,28 @@ def _compare_claimed_summary(
         "executed_action_credit_mismatches": (result.executed_action_credit_mismatches),
     }
     for field_name, expected in integer_expected.items():
-        if summary.get(field_name) != expected:
+        claimed = summary.get(field_name)
+        if type(claimed) is not int or claimed != expected:
             errors.append(f"{location}.{field_name} is inconsistent with primitives")
-    if summary.get("phase_mean_rewards") != [float(value) for value in result.phase_mean_rewards]:
+    claimed_phase_means = summary.get("phase_mean_rewards")
+    expected_phase_means = [float(value) for value in result.phase_mean_rewards]
+    if (
+        not isinstance(claimed_phase_means, list)
+        or len(claimed_phase_means) != len(expected_phase_means)
+        or any(
+            type(value) is not float
+            or value != expected
+            or math.copysign(1.0, value) != math.copysign(1.0, expected)
+            for value, expected in zip(claimed_phase_means, expected_phase_means)
+        )
+    ):
         errors.append(f"{location}.phase_mean_rewards is inconsistent")
-    if summary.get("recovery_lengths") != [int(value) for value in result.recovery_lengths]:
+    claimed_recovery_lengths = summary.get("recovery_lengths")
+    if (
+        not isinstance(claimed_recovery_lengths, list)
+        or any(type(value) is not int for value in claimed_recovery_lengths)
+        or claimed_recovery_lengths != [int(value) for value in result.recovery_lengths]
+    ):
         errors.append(f"{location}.recovery_lengths is inconsistent")
 
 
