@@ -1032,6 +1032,16 @@ class TDStream:
 
         if terminated:
             target = _float32_scalar_target(reward)
+        elif truncated and not self._include_action_in_features:
+            # A truncated V(s) bootstrap needs only the next observation.
+            # Asking the policy for a next action here would consume its
+            # RNG/side effects for an action that the reset then discards,
+            # shifting every later exploration draw. Q(s, a) mode below
+            # still samples it: the SARSA bootstrap is defined by that action.
+            next_action = None
+            bootstrap = self._value_fn(next_obs)
+            target_val = float(reward) + _discounted_bootstrap(self._gamma, float(bootstrap))
+            target = _float32_scalar_target(target_val)
         else:
             next_action = self._policy(next_obs)
             next_flat_action = _flatten_action(next_action, self._env.action_space)
