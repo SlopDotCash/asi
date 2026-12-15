@@ -345,6 +345,8 @@ class ForagerTuningRule:
     def __post_init__(self) -> None:
         if type(self.metric) is not str or not self.metric:
             raise ForagerMatrixManifestError("metric must be a non-empty string")
+        if self.metric != self.metric.strip():
+            raise ForagerMatrixManifestError("metric must not be whitespace-padded")
         if type(self.direction) is not str or self.direction not in ("maximize", "minimize"):
             raise ForagerMatrixManifestError("direction must be 'maximize' or 'minimize'")
         if type(self.statistic) is not str or self.statistic not in (
