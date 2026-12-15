@@ -254,6 +254,10 @@ class Step8SmokeResult:
     model_config: dict[str, Any]
 
     def __post_init__(self) -> None:
+        if type(self.config) is not Step8WorldModelConfig:
+            raise TypeError("config must be an exact Step8WorldModelConfig")
+        if type(self.model_config) is not dict:
+            raise TypeError("model_config must be an exact dictionary")
         object.__setattr__(
             self, "steps", _require_int("steps", self.steps, minimum=1, maximum=_INT32_MAX)
         )
