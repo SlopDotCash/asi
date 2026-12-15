@@ -344,3 +344,24 @@ def test_protocol_keeps_paper_and_asi_schedules_and_boundaries_explicit() -> Non
     assert ADALIN_PROTOCOL["asi_examples_per_task"] == 5_000
     assert ADALIN_PROTOCOL["asi_batch_size"] == 1
     assert ADALIN_PROTOCOL["learner_observes_task_boundary"] is False
+
+
+def test_validator_refuses_dataset_larger_than_producer_cap() -> None:
+    train_x = np.array([[1, 0, 0, 0], [0, 1, 0, 0], [1, 1, 0, 0], [0, 0, 1, 1]], np.float32)
+    train_y = np.array([0, 1, 0, 1], np.int32)
+    config = AdaLinConfig(
+        tasks=2, examples_per_task=4, batch_size=2, hidden_widths=(3, 2), classes=2
+    )
+    result = run_adalin_development(
+        train_x, train_y, train_x.copy(), train_y.copy(), config=config, seed=3
+    )
+    validate_adalin_result(result)
+    forged = copy.deepcopy(result)
+    # 10_000_001 test rows at input_dim 4 is 40_000_004 input elements, past
+    # the producer's 10_000_000-element cap; keep the resource counts
+    # consistent with the forged size so only the dataset bound can refuse it.
+    forged["dataset"]["test_examples"] = 10_000_001
+    forged["resources"]["model_queries"] = 8 + 2 * 10_000_001
+    forged["resources"]["model_forward_calls"] = 4 + 2 * 41
+    with pytest.raises(ValueError, match="dataset inputs exceed"):
+        validate_adalin_result(forged)
