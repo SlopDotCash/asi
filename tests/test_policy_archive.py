@@ -194,3 +194,10 @@ def test_archive_exact_distance_breaks_multiscale_ties_and_add_overflows() -> No
     with pytest.raises(ValueError, match="query latent"):
         empty.retrieve_nearest((0.0,) * 65_537)
 
+def test_archive_mode_ignores_surrounding_whitespace() -> None:
+    archive = BoundedPolicyArchive(byte_budget=21, min_latent_distance=0.0, mode=" one_model ")
+    assert archive.mode == "one_model"
+    archive = archive.add(_entry("a", (0.0,), 1.0)).add(_entry("b", (1.0,), 0.0))
+    assert [entry.identity for entry in archive.entries] == ["b"]
+    with pytest.raises(ValueError, match="unknown archive mode"):
+        BoundedPolicyArchive(byte_budget=21, min_latent_distance=0.0, mode=" one model ")
