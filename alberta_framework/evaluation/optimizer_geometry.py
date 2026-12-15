@@ -321,12 +321,22 @@ def muon_ogd_dual_update_transaction(
             shifted, steps=newton_schulz_steps
         )
         conflicts = jnp.einsum("kij,ij->k", protected, matrix_sign)
-        next_multipliers = multipliers - dual_learning_rate * conflicts
+        if dual_learning_rate == 0.0:
+            # A zero dual step is an exact no-op: forming
+            # ``multipliers - 0.0 * conflicts`` would turn a conflict sum
+            # that overflows float32 (finite huge constraints against an
+            # O(1) matrix sign) into ``0.0 * inf == nan`` and reject an
+            # update whose multipliers never move.
+            next_multipliers = multipliers
+            conflicts_valid = jnp.asarray(True, dtype=jnp.bool_)
+        else:
+            next_multipliers = multipliers - dual_learning_rate * conflicts
+            conflicts_valid = jnp.all(jnp.isfinite(conflicts))
         valid = (
             valid
             & jnp.all(jnp.isfinite(shifted))
             & sign_valid
-            & jnp.all(jnp.isfinite(conflicts))
+            & conflicts_valid
             & jnp.all(jnp.isfinite(next_multipliers))
         )
         multipliers = next_multipliers
