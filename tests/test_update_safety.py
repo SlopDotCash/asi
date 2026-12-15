@@ -292,3 +292,26 @@ def test_actor_critic_narrow_actions_match_int32_scan(dtype) -> None:
             if jax.dtypes.issubdtype(actual.dtype, jax.dtypes.prng_key):
                 actual, reference = jax.random.key_data(actual), jax.random.key_data(reference)
             np.testing.assert_array_equal(actual, reference)
+
+
+def test_zero_if_collapsed_infinity_preserves_the_infinite_sign() -> None:
+    from alberta_framework.core.update_safety import zero_if_collapsed_infinity
+
+    product = jnp.asarray([jnp.nan, jnp.nan, jnp.nan, 2.5], dtype=jnp.float32)
+    infinite_input = jnp.asarray(
+        [-jnp.inf, jnp.inf, -jnp.inf, -jnp.inf], dtype=jnp.float32
+    )
+    collapsed = jnp.asarray([True, True, False, True])
+
+    repaired = zero_if_collapsed_infinity(product, infinite_input, collapsed)
+
+    # The collapsed negative infinity repairs to -0.0, matching the signed
+    # zero a finite underflowing step would commit; the positive one to +0.0.
+    assert float(repaired[0]) == 0.0
+    assert bool(jnp.signbit(repaired[0]))
+    assert float(repaired[1]) == 0.0
+    assert not bool(jnp.signbit(repaired[1]))
+    # Without a collapsed scale the NaN stays visible, and a finite product
+    # is never rewritten.
+    assert bool(jnp.isnan(repaired[2]))
+    assert float(repaired[3]) == 2.5
