@@ -645,6 +645,8 @@ def test_parser_refuses_abbreviated_long_options(
     capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        parity.build_argument_parser().parse_args(["--see", "1", "--actions", "0"])
+        parity.build_argument_parser().parse_args(
+            ["--seed", "1", "--actions", "0", "--see", "1"]
+        )
     assert excinfo.value.code == 2
     assert "unrecognized arguments: --see" in capsys.readouterr().err
