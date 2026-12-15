@@ -414,3 +414,8 @@ def test_fourier_off_accepts_odd_widths_with_exact_control_parity(
     for arm in ("deep_fourier", "deep_fourier_first_layer", "deep_fourier_sine_only"):
         with pytest.raises(ValueError, match="even hidden widths"):
             run_activation_feature_arm(x, y, arm=arm, seed=3, config=config)
+
+def test_duplicate_scalar_option_is_rejected() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        activation_lane.main(["--tasks", "1", "--tasks", "2"])
+    assert excinfo.value.code == 2

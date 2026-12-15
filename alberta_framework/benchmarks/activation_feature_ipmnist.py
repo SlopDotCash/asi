@@ -1020,14 +1020,28 @@ def validate_matched_activation_feature_campaign_results(
     )
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store an option, rejecting a repeated occurrence instead of last-wins."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # type: ignore[override]
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arm", required=True, choices=tuple(ACTIVATION_FEATURE_SPECS))
-    parser.add_argument("--seed", required=True, type=int, choices=DEVELOPMENT_SEEDS)
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
-    parser.add_argument("--tasks", type=int, default=200)
-    parser.add_argument("--task-length", type=int, default=5_000)
+    parser.add_argument("--arm", required=True, choices=tuple(ACTIVATION_FEATURE_SPECS), action=_SingleValueAction)
+    parser.add_argument("--seed", required=True, type=int, choices=DEVELOPMENT_SEEDS, action=_SingleValueAction)
+    parser.add_argument("--output", required=True, type=Path, action=_SingleValueAction)
+    parser.add_argument("--data-home", type=Path, default=default_openml_data_home(), action=_SingleValueAction)
+    parser.add_argument("--tasks", type=int, default=200, action=_SingleValueAction)
+    parser.add_argument("--task-length", type=int, default=5_000, action=_SingleValueAction)
     return parser
 
 
