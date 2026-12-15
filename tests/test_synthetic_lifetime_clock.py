@@ -37,6 +37,54 @@ def test_cyclic_stream_wrap_would_change_config_slot() -> None:
     assert wrap_slot == 0
 
 
+def test_cyclic_schedule_keeps_cycling_after_counter_saturation() -> None:
+    """The persisted phase, not the saturated counter, drives the cycle."""
+
+    stream = CyclicStream(
+        feature_dim=3,
+        cycle_length=2,
+        num_configurations=2,
+        noise_std=0.0,
+        feature_std=1.0,
+    )
+    planted = stream.init(jr.key(0)).replace(
+        step_count=jnp.asarray(_INT32_MAX, dtype=jnp.int32),
+        config_index=jnp.asarray(1, dtype=jnp.int32),
+        steps_in_config=jnp.asarray(1, dtype=jnp.int32),
+    )
+    _, advanced = stream.step(planted, jnp.asarray(0, dtype=jnp.int32))
+    assert int(advanced.step_count) == _INT32_MAX
+    assert int(advanced.config_index) == 0
+    assert int(advanced.steps_in_config) == 0
+    _, advanced = stream.step(advanced, jnp.asarray(0, dtype=jnp.int32))
+    assert int(advanced.config_index) == 0
+    assert int(advanced.steps_in_config) == 1
+    _, advanced = stream.step(advanced, jnp.asarray(0, dtype=jnp.int32))
+    assert int(advanced.config_index) == 1
+    assert int(advanced.steps_in_config) == 0
+
+
+def test_periodic_schedule_keeps_oscillating_after_counter_saturation() -> None:
+    """The persisted phase index wraps instead of pinning one phase."""
+
+    stream = PeriodicChangeStream(
+        feature_dim=2,
+        period=8,
+        amplitude=1.0,
+        noise_std=0.0,
+        feature_std=1.0,
+    )
+    planted = stream.init(jr.key(2)).replace(
+        step_count=jnp.asarray(_INT32_MAX, dtype=jnp.int32),
+        phase_index=jnp.asarray(7, dtype=jnp.int32),
+    )
+    _, advanced = stream.step(planted, jnp.asarray(0, dtype=jnp.int32))
+    assert int(advanced.step_count) == _INT32_MAX
+    assert int(advanced.phase_index) == 0
+    _, advanced = stream.step(advanced, jnp.asarray(0, dtype=jnp.int32))
+    assert int(advanced.phase_index) == 1
+
+
 def test_abrupt_change_wrap_would_silence_the_change_schedule() -> None:
     """Wrap stores INT32_MIN, so the next interval-1 change is skipped."""
 
