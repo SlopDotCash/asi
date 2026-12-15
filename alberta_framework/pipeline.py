@@ -107,8 +107,18 @@ _PIPELINE_SCAN_MAX: int = _PIPELINE_SCAN_BUDGET.maximum_steps
 _ACTUAL_INT_TYPES: tuple[type, ...] = (int, *(np.dtype(code).type for code in "bBhHiIlLqQpP"))
 
 def _require_exact_str(name: str, value: object) -> str:
+    if type(name) is not str:
+        raise ValueError("name must be an exact string")
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("name must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{name} must be valid UTF-8") from error
     return value
 
 
