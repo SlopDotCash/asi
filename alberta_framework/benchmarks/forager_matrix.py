@@ -343,7 +343,7 @@ class ForagerTuningRule:
     tie_break: Literal["variant_id_ascending"] = "variant_id_ascending"
 
     def __post_init__(self) -> None:
-        if type(self.metric) is not str or not self.metric:
+        if type(self.metric) is not str or not self.metric.strip():
             raise ForagerMatrixManifestError("metric must be a non-empty string")
         if type(self.direction) is not str or self.direction not in ("maximize", "minimize"):
             raise ForagerMatrixManifestError("direction must be 'maximize' or 'minimize'")
