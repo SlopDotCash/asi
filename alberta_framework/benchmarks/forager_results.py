@@ -2498,7 +2498,7 @@ class ForagerComparisonReport:
     unpaired_methods: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        if type(self.candidate) is not str or not self.candidate:
+        if type(self.candidate) is not str or not self.candidate.strip():
             raise ValueError("candidate must be a non-empty string")
         if type(self.metric) is not str or self.metric not in (
             "mean_reward",
