@@ -90,7 +90,7 @@ def require_json_text_nesting(
     if type(name) is not str or not name:
         raise ValueError("name must be a non-empty exact string")
 
-    depth = 0
+    stack: list[str] = []
     in_string = False
     escaped = False
     for character in text:
@@ -105,9 +105,14 @@ def require_json_text_nesting(
         if character == '"':
             in_string = True
         elif character in "[{":
-            depth += 1
-            if depth > max_depth:
+            stack.append(character)
+            if len(stack) > max_depth:
                 raise ValueError(f"{name} exceeds the JSON nesting limit")
         elif character in "]}":
-            depth -= 1
+            expected = "[" if character == "]" else "{"
+            if not stack or stack[-1] != expected:
+                raise ValueError(f"{name} has mismatched JSON brackets")
+            stack.pop()
+    if in_string or stack:
+        raise ValueError(f"{name} has unterminated JSON nesting")
     return text
