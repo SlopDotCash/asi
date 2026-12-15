@@ -1,0 +1,19 @@
+"""Forager manifest padded variants key."""
+
+from __future__ import annotations
+
+import pytest
+
+from alberta_framework.benchmarks.forager_matrix import (
+    ForagerMatrixManifest,
+    ForagerTuningRule,
+)
+
+
+def _rule() -> ForagerTuningRule:
+    return ForagerTuningRule(metric="mean_reward", direction="maximize", statistic="mean", confidence=0.95, bootstrap_resamples=10, bootstrap_seed=1)
+
+
+def test_a_padded_variants_key_is_refused() -> None:
+    with pytest.raises(ValueError):
+        ForagerMatrixManifest(schema_version="1", preset="p", stage="tuning", steps=1, seeds=(1,), jax_chunk_size=1, seed_batch_size=1, mode="vmap", source_execution_mode="s", metric_evidence_mode="m", selection_rule=_rule(), variants={" a ": None})  # type: ignore[arg-type]
