@@ -98,6 +98,15 @@ def _default_clock() -> int:
 def _string(value: Any, label: str, *, maximum: int = 512) -> str:
     if type(value) is not str or not value or len(value) > maximum or "\x00" in value:
         raise ForagerMatchedTrustError(f"{label} must be a bounded non-empty string")
+    if type(label) is str:
+        try:
+            label.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerMatchedTrustError("label must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ForagerMatchedTrustError(f"{label} must be valid UTF-8") from error
     return value
 
 
