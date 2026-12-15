@@ -69,6 +69,13 @@ class DecisionOwnershipError(ValueError):
     """A record does not own the current lifecycle transaction."""
 
 
+def _refuse_surrogate_reason(value: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("identity strings must be valid UTF-8") from error
+
+
 def _require_safe_id(value: str, *, name: str) -> None:
     if (
         type(value) is not str
@@ -966,6 +973,7 @@ class DispatchAuthorization:
                 raise ValueError("vetoed authorization cannot carry an action")
             if type(self.veto_reason) is not str or not self.veto_reason.strip():
                 raise ValueError("vetoed authorization requires a nonempty reason")
+            _refuse_surrogate_reason(self.veto_reason)
             return
         if not isinstance(self.authorized_action, ArrayValue):
             raise ValueError("non-vetoed authorization requires an encoded action")
@@ -1290,6 +1298,7 @@ class ReferenceAgentUpdate:
                 raise ValueError("a rejected update cannot arm a next decision")
             if type(self.rejection_reason) is not str or not self.rejection_reason.strip():
                 raise ValueError("a rejected update requires a nonempty reason")
+            _refuse_surrogate_reason(self.rejection_reason)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -1313,6 +1322,7 @@ class StepResult:
                 raise ValueError("a rejected transaction cannot change parameters")
             if type(self.rejection_reason) is not str or not self.rejection_reason.strip():
                 raise ValueError("a rejected transaction requires a nonempty rejection_reason")
+            _refuse_surrogate_reason(self.rejection_reason)
             if self.next_decision is not None:
                 raise ValueError("a rejected transaction cannot arm a next decision")
             return
@@ -1399,6 +1409,7 @@ class ReferenceTransactionState:
         if self.phase is TransactionPhase.HALTED:
             if type(self.halt_reason) is not str or not self.halt_reason.strip():
                 raise ValueError("halted state requires a nonempty halt_reason")
+            _refuse_surrogate_reason(self.halt_reason)
         elif self.halt_reason is not None:
             raise ValueError("non-halted state cannot carry halt_reason")
 
