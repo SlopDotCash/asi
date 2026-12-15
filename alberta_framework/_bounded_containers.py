@@ -87,7 +87,7 @@ def require_json_text_nesting(
         raise ValueError(f"{name} must be canonical JSON")
     if type(max_depth) is not int or max_depth < 1:
         raise ValueError("max_depth must be a positive exact integer")
-    if type(name) is not str or not name:
+    if type(name) is not str or not name.strip():
         raise ValueError("name must be a non-empty exact string")
 
     depth = 0
