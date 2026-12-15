@@ -110,10 +110,16 @@ class Timer:
         self.start_time: float = 0.0
         self.end_time: float = 0.0
         self.duration: float = 0.0
+        self._running = False
+        self._finished = False
 
     def __enter__(self) -> "Timer":
         """Start the timer."""
         self.start_time = time.perf_counter()
+        self.end_time = 0.0
+        self.duration = 0.0
+        self._running = True
+        self._finished = False
         return self
 
     def __exit__(
@@ -125,6 +131,8 @@ class Timer:
         """Stop the timer and report completion or failure, never both."""
         self.end_time = time.perf_counter()
         self.duration = self.end_time - self.start_time
+        self._running = False
+        self._finished = True
 
         if self.verbose:
             formatted = format_duration(self.duration)
@@ -139,7 +147,13 @@ class Timer:
         Returns:
             Elapsed time in seconds
         """
-        return time.perf_counter() - self.start_time
+        if self._running:
+            return time.perf_counter() - self.start_time
+        # Before the first entry nothing has elapsed yet (start_time is
+        # still the 0.0 placeholder, so a raw subtraction would report the
+        # perf_counter epoch); after exit the elapsed time is the recorded
+        # duration and must not keep growing past it.
+        return self.duration if self._finished else 0.0
 
     def __repr__(self) -> str:
         """Return string representation."""
