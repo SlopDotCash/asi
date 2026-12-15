@@ -192,6 +192,30 @@ def test_contribution_trace_has_no_future_label_leakage() -> None:
     assert float(second_a[0][0, 0]) != float(first_a[0][0, 0])
 
 
+def test_trace_estimator_zero_step_size_still_decays_overflowing_traces() -> None:
+    result = trace_output_loss_reduction_with_diagnostics(
+        errors=jnp.array([0.0], dtype=jnp.float32),
+        feature_values=jnp.array([0.0], dtype=jnp.float32),
+        active_mask=jnp.array([True]),
+        step_size_output=0.0,
+        active_count=1.0,
+        error_trace=jnp.array([3.0e38], dtype=jnp.float32),
+        feature_trace=jnp.array([3.0e38], dtype=jnp.float32),
+        feature_energy_trace=jnp.zeros(1, dtype=jnp.float32),
+        trace_decay=0.5,
+    )
+    assert bool(result.update_applied)
+    np.testing.assert_array_equal(
+        result.reductions, np.zeros((1, 1), dtype=np.float32)
+    )
+    np.testing.assert_array_equal(
+        result.error_trace, np.array([1.5e38], dtype=np.float32)
+    )
+    np.testing.assert_array_equal(
+        result.feature_trace, np.array([1.5e38], dtype=np.float32)
+    )
+
+
 def test_trace_decay_from_half_life() -> None:
     assert float(trace_decay_from_half_life(0.0)) == 0.0
     assert abs(float(trace_decay_from_half_life(10.0) ** 10) - 0.5) < 1e-6

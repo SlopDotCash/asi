@@ -456,8 +456,12 @@ def trace_output_loss_reduction_with_diagnostics(
     )
     recurring_error_feature = new_error_trace[:, None] * new_feature_trace[None, :]
     recurring_feature_energy = new_feature_energy_trace[None, :]
-    reduction = delta_weight * (
-        recurring_error_feature - (0.5 * delta_weight) * recurring_feature_energy
+    # A zero step size makes the reduction exactly zero; do not let an
+    # overflowing trace product turn it into 0 * inf = NaN and refuse the
+    # (finite) trace decay, matching the one-step estimator's skip.
+    reduction = _skip_zero_scale(
+        delta_weight,
+        recurring_error_feature - (0.5 * delta_weight) * recurring_feature_energy,
     )
     reduction = jnp.maximum(reduction, 0.0)
     proposed_reductions = jnp.where(active_mask[:, None], reduction, 0.0)
