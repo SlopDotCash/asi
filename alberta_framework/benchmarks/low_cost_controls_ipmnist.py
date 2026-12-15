@@ -448,14 +448,21 @@ def run_comparator(
     images: object,
     labels: object,
     *,
-    profile_id: str = "contract-smoke",
-    seed: int = FROZEN_SEEDS[0],
+    profile_id: object = "contract-smoke",
+    seed: object = FROZEN_SEEDS[0],
 ) -> LowCostResult:
     """Run every arm against one frozen schedule and return the matched result."""
-    if profile_id not in PROFILES:
+    # Fail closed before any arm runs, like the sibling NaP/diagnostic lanes:
+    # LowCostResult only rejects a non-frozen seed (or a short dataset, via
+    # the update count) after every arm has already executed.
+    if type(seed) is not int or seed not in FROZEN_SEEDS:
+        raise ValueError("seed is outside the frozen low-cost development schedule")
+    if type(profile_id) is not str or profile_id not in PROFILES:
         raise ValueError("unknown profile")
     profile = PROFILES[profile_id]
     image_array, label_array = _arrays(images, labels)
+    if image_array.shape[0] < profile.examples_per_task:
+        raise ValueError("dataset has too few examples for the selected profile")
     tasks = _schedule(image_array, label_array, profile, seed)
     arms = tuple(_run_arm(arm_id, tasks, profile, seed) for arm_id in ARM_IDS)
     return LowCostResult(
