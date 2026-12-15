@@ -37,3 +37,13 @@ def test_timer_still_records_duration_when_the_block_raises() -> None:
 
     assert timer.duration > 0.0
     assert timer.end_time >= timer.start_time
+
+
+def test_timer_elapsed_is_zero_before_entry_and_frozen_after_exit() -> None:
+    timer = Timer("Experiment", verbose=False)
+    assert timer.elapsed() == 0.0
+
+    with timer:
+        assert timer.elapsed() >= 0.0
+
+    assert timer.elapsed() == timer.duration
