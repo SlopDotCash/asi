@@ -417,6 +417,23 @@ def _require_p_value(value: object, *, name: str) -> float:
     return _require_probability(value, name=name, strict=False)
 
 
+def _validated_p_values(p_values: object) -> list[float]:
+    """Return the ordered p-value family, rejecting unordered containers.
+
+    Decisions are returned positionally, one per test, and the correction
+    divides by the family size. A set or dict silently drops duplicate
+    p-values (shrinking the family and inflating every threshold) and has
+    no caller-meaningful order to map decisions back to tests, so only an
+    exact list or tuple is a valid family.
+    """
+    if type(p_values) not in (list, tuple):
+        raise ValueError("p_values must be an exact list or tuple")
+    return [
+        _require_p_value(p_value, name=f"p_values[{index}]")
+        for index, p_value in enumerate(cast(list[object] | tuple[object, ...], p_values))
+    ]
+
+
 def _summary_quantile(sorted_values: NDArray[np.float64], quantile: float) -> float:
     """Interpolate only the selected neighbors, preserving their original units."""
     position = (len(sorted_values) - 1) * quantile
@@ -1163,14 +1180,12 @@ def bonferroni_correction(
         Tuple of (list of significant booleans, corrected alpha)
 
     Raises:
-        ValueError: If ``alpha`` is not strictly between 0 and 1 or any
-            p-value is not finite and inside [0, 1].
+        ValueError: If ``alpha`` is not strictly between 0 and 1, ``p_values``
+            is not an exact list or tuple, or any p-value is not finite and
+            inside [0, 1].
     """
     alpha_value = _require_alpha(alpha)
-    validated_p_values = [
-        _require_p_value(p_value, name=f"p_values[{index}]")
-        for index, p_value in enumerate(p_values)
-    ]
+    validated_p_values = _validated_p_values(p_values)
     n_tests = len(validated_p_values)
     if n_tests == 0:
         return [], alpha_value
@@ -1195,14 +1210,12 @@ def holm_correction(
         List of significant booleans
 
     Raises:
-        ValueError: If ``alpha`` is not strictly between 0 and 1 or any
-            p-value is not finite and inside [0, 1].
+        ValueError: If ``alpha`` is not strictly between 0 and 1, ``p_values``
+            is not an exact list or tuple, or any p-value is not finite and
+            inside [0, 1].
     """
     alpha_value = _require_alpha(alpha)
-    validated_p_values = [
-        _require_p_value(p_value, name=f"p_values[{index}]")
-        for index, p_value in enumerate(p_values)
-    ]
+    validated_p_values = _validated_p_values(p_values)
     significant, _ = _holm_decisions(validated_p_values, alpha_value)
     return significant
 
