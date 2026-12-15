@@ -118,6 +118,7 @@ class ContinualWorldSmokePlan:
     def __post_init__(self) -> None:
         if type(self.runtime) is not IsolatedRuntimeIdentity:
             raise ValueError("runtime must be an exact IsolatedRuntimeIdentity")
+        IsolatedRuntimeIdentity.__post_init__(self.runtime)
         if _int(self.seed, name="seed") != FROZEN_DEVELOPMENT_SEED:
             raise ValueError("development seed is frozen")
         if _int(self.steps_per_task, name="steps_per_task", minimum=1, maximum=200) != 2:
@@ -183,6 +184,7 @@ class ContinualWorldSmokeReceipt:
             raise ValueError("unsupported Continual World receipt schema")
         if type(self.plan) is not ContinualWorldSmokePlan:
             raise ValueError("plan must be an exact ContinualWorldSmokePlan")
+        ContinualWorldSmokePlan.__post_init__(self.plan)
         if _digest(self.plan_sha256, name="plan_sha256", prefixed=False) != self.plan.sha256:
             raise ValueError("plan_sha256 does not bind the exact plan")
         for name in (
@@ -254,6 +256,7 @@ def build_smoke_receipt(
     """Snapshot one external official-runtime trace into a strict host receipt."""
     if type(plan) is not ContinualWorldSmokePlan:
         raise ValueError("plan must be exact")
+    ContinualWorldSmokePlan.__post_init__(plan)
     horizon = len(CW20_TASKS) * plan.steps_per_task
     arrays = (
         ("actions", actions, np.dtype(np.float32), (horizon, 4)),

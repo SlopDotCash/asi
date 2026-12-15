@@ -182,3 +182,16 @@ def test_runtime_and_plan_fail_closed(runtime) -> None:
     with pytest.raises(ValueError, match="development seed"):
         ContinualWorldSmokePlan(runtime=runtime, seed=0)
     assert len(protocol_gap_record()) >= 8
+
+
+def test_receipt_revalidates_mutated_plan_and_runtime(runtime, receipt) -> None:
+    mutated_plan = ContinualWorldSmokePlan(runtime=copy.deepcopy(runtime))
+    object.__setattr__(mutated_plan, "seed", 0)
+    with pytest.raises(ValueError, match="development seed is frozen"):
+        dataclasses.replace(
+            receipt, plan=mutated_plan, plan_sha256=mutated_plan.sha256
+        )
+    mutated_runtime = copy.deepcopy(runtime)
+    object.__setattr__(mutated_runtime, "python_version", "")
+    with pytest.raises(ValueError, match="python_version must be bounded exact text"):
+        ContinualWorldSmokePlan(runtime=mutated_runtime)
