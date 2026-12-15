@@ -395,12 +395,19 @@ def _integer(
     return value
 
 
+def _is_negative_zero(value: float) -> bool:
+    return value == 0.0 and math.copysign(1.0, value) < 0.0
+
+
 def _score_from_hex(value: Any, path: str) -> float:
     """Parse a score transported as ``float.hex()`` text.
 
     Hex transport round-trips IEEE-754 doubles exactly and, with the enforced
     ``score.hex() == text`` identity, gives each value one canonical spelling —
-    score digests cannot be perturbed by decimal formatting.
+    score digests cannot be perturbed by decimal formatting.  Negative zero is
+    refused: the frozen scorer's EMA starts at ``+0.0`` and its tail mean can
+    only spell an exact zero as ``+0.0``, so ``-0x0.0p+0`` is a respelling that
+    would mint a second digest identity for the same numeric evidence.
     """
     text = _string(value, path, maximum=32)
     try:
@@ -409,12 +416,16 @@ def _score_from_hex(value: Any, path: str) -> float:
         raise ForagerMatchedEvidenceError(f"{path} is not a hexadecimal float") from exc
     if not math.isfinite(score) or score.hex() != text:
         raise ForagerMatchedEvidenceError(f"{path} is not a canonical finite hexadecimal float")
+    if _is_negative_zero(score):
+        raise ForagerMatchedEvidenceError(f"{path} must not spell zero as negative zero")
     return score
 
 
 def _finite_float(value: Any, path: str) -> float:
     if type(value) is not float or not math.isfinite(value):
         raise ForagerMatchedEvidenceError(f"{path} must be a finite built-in float")
+    if _is_negative_zero(value):
+        raise ForagerMatchedEvidenceError(f"{path} must not spell zero as negative zero")
     return value
 
 
