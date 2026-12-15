@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from alberta_framework.benchmarks import adalin as adalin_module
 from alberta_framework.benchmarks.adalin import (
     ADALIN_OFFICIAL_COMMIT,
     ADALIN_PROTOCOL,
@@ -344,3 +345,10 @@ def test_protocol_keeps_paper_and_asi_schedules_and_boundaries_explicit() -> Non
     assert ADALIN_PROTOCOL["asi_examples_per_task"] == 5_000
     assert ADALIN_PROTOCOL["asi_batch_size"] == 1
     assert ADALIN_PROTOCOL["learner_observes_task_boundary"] is False
+
+
+
+def test_exact_finite_number_refuses_huge_int_as_value_error() -> None:
+    with pytest.raises(ValueError, match="must be an exact finite number"):
+        adalin_module._exact_finite_number(10**400, "metric")
+    assert adalin_module._exact_finite_number(3, "metric") == 3.0

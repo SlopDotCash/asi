@@ -752,7 +752,13 @@ def _require_builtin_json(value: object, *, depth: int = 0) -> None:
 def _exact_finite_number(value: object, name: str) -> float:
     if type(value) is not int and type(value) is not float:
         raise ValueError(f"{name} must be an exact finite number")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        # An exact int beyond the float64 range is an accepted input type
+        # here, so its overflow must fail closed with the gate's ValueError
+        # instead of leaking OverflowError past the result-record boundary.
+        raise ValueError(f"{name} must be an exact finite number") from exc
     if not math.isfinite(result):
         raise ValueError(f"{name} must be an exact finite number")
     return result
