@@ -66,3 +66,16 @@ def test_matrix_expands_the_same_plan_over_each_python_version() -> None:
         ("3.13", 2),
     ]
     assert json.loads(matrix["include"][0]["files_json"]) == ["tests/test_a.py"]
+
+
+def test_selected_file_counts_refuses_a_duplicate_nodeid() -> None:
+    planner = _load_planner()
+
+    with pytest.raises(ValueError, match="duplicate test node"):
+        planner.selected_file_counts(
+            (
+                "tests/test_a.py::test_one",
+                "tests/test_b.py::test_two",
+                "tests/test_a.py::test_one",
+            )
+        )
