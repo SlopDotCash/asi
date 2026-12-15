@@ -2307,8 +2307,16 @@ class ForagerPairedComparison:
     def __post_init__(self) -> None:
         if type(self.candidate) is not str or not self.candidate:
             raise ValueError("candidate must be a non-empty string")
+        try:
+            self.candidate.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError("candidate must be valid UTF-8") from error
         if type(self.baseline) is not str or not self.baseline:
             raise ValueError("baseline must be a non-empty string")
+        try:
+            self.baseline.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError("baseline must be valid UTF-8") from error
         if type(self.candidate_privileged) is not bool:
             raise TypeError("candidate_privileged must be an exact boolean")
         if type(self.baseline_privileged) is not bool:
