@@ -14,9 +14,16 @@ from pathlib import Path
 def selected_file_counts(nodeids: Iterable[str]) -> Counter[str]:
     """Count selected test nodes by repository-relative test file."""
     counts: Counter[str] = Counter()
+    seen: set[str] = set()
     for raw in nodeids:
         nodeid = raw.strip()
         if nodeid.startswith("tests/") and "::" in nodeid:
+            if nodeid in seen:
+                # A repeated collected nodeid would inflate its file's
+                # count (and the reported selected-node total) even though
+                # the shard job runs that test only once.
+                raise ValueError(f"pytest selected a duplicate test node: {nodeid}")
+            seen.add(nodeid)
             counts[nodeid.split("::", 1)[0]] += 1
     if not counts:
         raise ValueError("pytest selected no test nodes")
