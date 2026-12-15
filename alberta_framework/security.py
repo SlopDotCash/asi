@@ -112,7 +112,10 @@ def _copy_json_value(
 
 def _copy_json_mapping(payload: object, *, name: str) -> dict[str, Any]:
     copied = _copy_mapping(payload, name=name)
-    budget = [_JSON_MAX_NODES]
+    # The root mapping is itself one JSON node, matching the accounting in
+    # _require_frozen_json_value; otherwise a record can be constructed at
+    # the boundary only for its canonical revalidation to reject it.
+    budget = [_JSON_MAX_NODES - 1]
     return {
         key: _copy_json_value(value, name=name, depth=1, budget=budget)
         for key, value in copied.items()
