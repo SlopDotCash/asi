@@ -982,3 +982,34 @@ def test_final_clip_rescues_a_sum_that_overflows_from_finite_contributions() -> 
     assert not bool(unclipped.valid)
     assert bool(unclipped.rejected)
     np.testing.assert_array_equal(unclipped.gradient, jnp.zeros((2,), dtype=jnp.float32))
+
+def test_final_clip_keeps_tiny_residual_when_huge_contributions_cancel() -> None:
+    # The two huge contributions cancel exactly, leaving a representable
+    # residual.  Scaling both by their shared max exponent would flush
+    # that residual to zero, so a finite direct sum must be used as-is.
+    result = mix_representation_gradients(
+        RepresentationGradientMixerConfig(
+            representation_dim=2,
+            final_clip_norm=1e-20,
+        ),
+        jnp.asarray([3e38, 0.0], dtype=jnp.float32),
+        jnp.asarray([-3e38, 1e-30], dtype=jnp.float32),
+    )
+    assert bool(result.valid)
+    assert bool(result.applied)
+    assert not bool(result.zero_output)
+    np.testing.assert_allclose(
+        result.gradient,
+        jnp.asarray([0.0, 1e-30], dtype=jnp.float32),
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        result.diagnostics.unclipped_mixed_norm,
+        jnp.asarray(1e-30, dtype=jnp.float32),
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        result.diagnostics.final_mixed_norm,
+        jnp.asarray(1e-30, dtype=jnp.float32),
+        rtol=1e-6,
+    )
