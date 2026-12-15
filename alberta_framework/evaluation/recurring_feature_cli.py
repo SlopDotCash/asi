@@ -33,7 +33,12 @@ from alberta_framework.recurring_feature_gate import (
     run_recurring_feature_gate,
 )
 
-DEFAULT_OUTPUT = Path("outputs/recurring_feature/evidence.v1.json")
+# Anchor the pinned canonical artifact to the repository root: a bare
+# relative path resolved against the caller's cwd, so from another
+# directory the guard refused an unrelated outputs/ path as pinned
+# while letting the real pinned artifact through by absolute path.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_OUTPUT = _REPO_ROOT / "outputs/recurring_feature/evidence.v1.json"
 
 
 def _resolved_new_output(path: Path) -> Path:
