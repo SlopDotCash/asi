@@ -3024,7 +3024,11 @@ def _run_bounded_process(
     environment: Mapping[str, str] | None = None,
 ) -> QualificationProcessResult:
     """Drain both pipes into bounded memory or a caller-owned stdout sink."""
-    if type(timeout) not in (int, float) or not math.isfinite(float(timeout)) or timeout <= 0:
+    try:
+        timeout_finite = type(timeout) in (int, float) and math.isfinite(float(timeout))
+    except OverflowError:
+        timeout_finite = False
+    if not timeout_finite or timeout <= 0:
         raise ValueError("bounded process timeout must be finite and positive")
     if any(
         type(limit) is not int or limit < 0
