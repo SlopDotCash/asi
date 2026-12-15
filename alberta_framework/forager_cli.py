@@ -20,6 +20,7 @@ import importlib.metadata
 import json
 import logging
 import math
+import numbers
 import os
 import platform
 import subprocess
@@ -146,14 +147,33 @@ def _json_safe(value: Any) -> Any:
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return _json_safe(dataclasses.asdict(value))
     if isinstance(value, Mapping):
-        return {str(key): _json_safe(item) for key, item in value.items()}
+        safe: dict[str, Any] = {}
+        for key, item in value.items():
+            text_key = str(key)
+            if text_key in safe:
+                # {1: ..., "1": ...} would silently drop one entry when the
+                # keys are stringified for JSON; refuse instead of losing data.
+                raise ValueError(
+                    f"forager CLI payload keys collide as JSON strings: {text_key!r}"
+                )
+            safe[text_key] = _json_safe(item)
+        return safe
     if isinstance(value, (list, tuple)):
         return [_json_safe(item) for item in value]
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError("forager CLI payload is not finite JSON")
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    if isinstance(value, numbers.Real):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("forager CLI payload is not finite JSON")
+        return number
     if isinstance(value, Path):
         return str(value)
-    return value
+    raise ValueError(
+        f"forager CLI payload is not JSON-safe: {type(value).__name__}"
+    )
 
 
 def _git_provenance() -> dict[str, Any]:
