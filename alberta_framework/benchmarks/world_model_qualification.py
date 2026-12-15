@@ -106,6 +106,8 @@ class WorldModelSmokeResult:
             raise ValueError("actions must be an exact tuple with one item per step")
         if any(type(action) is not int or action not in (0, 1) for action in self.actions):
             raise ValueError("actions must contain exact binary integers")
+        if self.actions != tuple(index % 2 for index in range(steps)):
+            raise ValueError("actions must match the deterministic alternating trace")
         if type(self.arms) is not tuple or len(self.arms) != 4:
             raise ValueError("smoke result must contain the four frozen arms")
         if any(type(arm) is not WorldModelSmokeArm for arm in self.arms):
