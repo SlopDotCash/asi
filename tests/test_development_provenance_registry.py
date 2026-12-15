@@ -110,3 +110,29 @@ def test_collect_development_identity_binds_jaxlib_version(
     assert dict(original.dependency_versions)["jaxlib"] != "different-compiled-runtime"
     assert dict(changed.dependency_versions)["jaxlib"] == "different-compiled-runtime"
     assert changed != original
+
+
+@pytest.mark.parametrize(
+    "field,pairs",
+    [
+        ("dependency_source_sha256", (("  ", "a" * 64),)),
+        ("runtime_identity", (("machine", "   "),)),
+        ("runtime_identity", (("  ", "x86_64"),)),
+        ("dependency_versions", (("jax", "  "),)),
+    ],
+)
+def test_development_identity_refuses_blank_pair_entries(
+    field: str, pairs: tuple[tuple[str, str], ...]
+) -> None:
+    sha = "a" * 64
+    kwargs: dict[str, object] = {
+        "lane_source_sha256": sha,
+        "dependency_source_sha256": (("dep", sha),),
+        "runtime_identity": (("machine", "x86_64"),),
+        "dependency_versions": (("jax", "1.0"),),
+        "workload_registry_sha256": sha,
+        "paper_registry_sha256": sha,
+    }
+    kwargs[field] = pairs
+    with pytest.raises(ValueError, match="nonempty string pairs"):
+        provenance.DevelopmentIdentity(**kwargs)  # type: ignore[arg-type]
