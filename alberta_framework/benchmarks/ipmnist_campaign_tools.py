@@ -71,7 +71,10 @@ def _safe_identifier(value: object, *, name: str) -> str:
 def _finite_scalar(value: object, *, name: str) -> float:
     if type(value) not in (int, float):
         raise ValueError(f"{name} must be a finite built-in number")
-    number = float(cast(int | float, value))
+    try:
+        number = float(cast(int | float, value))
+    except OverflowError:
+        raise ValueError(f"{name} must be a finite built-in number") from None
     if not math.isfinite(number):
         raise ValueError(f"{name} must be a finite built-in number")
     return number
