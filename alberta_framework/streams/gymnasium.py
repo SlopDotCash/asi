@@ -358,6 +358,21 @@ def _make_random_policy(
         else:
             low_array = np.asarray(action_space.low, dtype=np.float32)
             high_array = np.asarray(action_space.high, dtype=np.float32)
+            # Narrowing wider bounds to float32 rounds to nearest, which can
+            # move a bound outside the declared Box (e.g. a float64 low of
+            # 1.00000003 narrows to 1.0). Round inward instead so every
+            # sampled float32 action stays inside the declared space; a Box
+            # containing no float32 value at all is rejected below.
+            low_array = np.where(
+                low_array.astype(np.float64) < action_space.low,
+                np.nextafter(low_array, np.float32(np.inf)),
+                low_array,
+            )
+            high_array = np.where(
+                high_array.astype(np.float64) > action_space.high,
+                np.nextafter(high_array, np.float32(-np.inf)),
+                high_array,
+            )
             if not bool(
                 np.all(
                     np.isfinite(low_array)

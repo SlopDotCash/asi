@@ -270,6 +270,35 @@ def test_random_box_policy_samples_full_finite_float32_domain() -> None:
         assert bool(jnp.all(action < StubEnv.action_space.high))
 
 
+def test_random_box_policy_keeps_float64_bounds_inside_declared_space() -> None:
+    class StubEnv:
+        def __init__(self, action_space: object):
+            self.action_space = action_space
+
+    # Narrowing the float64 low 1.00000003 to float32 rounds down to 1.0,
+    # below the declared Box; sampled actions must still respect the bound.
+    narrow = gymnasium.spaces.Box(
+        np.asarray((1.00000003,), dtype=np.float64),
+        np.asarray((1.0000002,), dtype=np.float64),
+        dtype=np.float64,
+    )
+    policy = make_random_policy(StubEnv(narrow), seed=0)  # type: ignore[arg-type]
+    for _ in range(20):
+        action = policy(jnp.zeros(1, dtype=jnp.float32))
+        assert bool(jnp.all(action >= narrow.low))
+        assert bool(jnp.all(action <= narrow.high))
+
+    # This Box contains no float32 value at all, so it must be rejected
+    # instead of sampling 1.0, which lies outside the declared space.
+    empty = gymnasium.spaces.Box(
+        np.asarray((1.00000003,), dtype=np.float64),
+        np.asarray((1.00000004,), dtype=np.float64),
+        dtype=np.float64,
+    )
+    with pytest.raises(ValueError, match="finite ordered"):
+        make_random_policy(StubEnv(empty), seed=0)  # type: ignore[arg-type]
+
+
 def test_random_box_preflights_dimension_before_jax_bound_conversion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
