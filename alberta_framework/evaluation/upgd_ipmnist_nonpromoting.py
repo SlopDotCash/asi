@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -342,6 +343,34 @@ def _finite_number(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _is_negative_zero(value: object) -> bool:
+    """True only for the float spelling -0.0, which no producer emits.
+
+    Producer zeros are +0.0 (accuracy counts over task_length, clipped
+    plasticity, and the literal 0.0 hyperparameters), while -0.0 serializes
+    to different canonical JSON bytes and therefore a different evidence
+    digest for identical values.
+    """
+    return type(value) is float and value == 0.0 and math.copysign(1.0, value) < 0.0
+
+
+def _exact_same(actual: object, expected: object) -> bool:
+    """Type-exact equality: floats must match bit for bit, incl. zero sign."""
+    if type(actual) is not type(expected):
+        return False
+    if type(actual) is float:
+        return struct.pack(">d", actual) == struct.pack(">d", expected)  # type: ignore[arg-type]
+    if type(actual) is dict:
+        return set(actual) == set(expected) and all(  # type: ignore[arg-type]
+            _exact_same(actual[key], expected[key]) for key in actual  # type: ignore[index]
+        )
+    if type(actual) is list:
+        return len(actual) == len(expected) and all(  # type: ignore[arg-type]
+            _exact_same(left, right) for left, right in zip(actual, expected)  # type: ignore[arg-type]
+        )
+    return bool(actual == expected)
+
+
 def _numeric_matrix(
     value: object,
     *,
@@ -364,6 +393,8 @@ def _numeric_matrix(
         numeric_row: list[float] = []
         for item in row:
             number = _finite_number(item)
+            if number is not None and _is_negative_zero(number):
+                number = None
             if number is None:
                 errors.append(f"{field} must contain only finite JSON numbers")
                 return None
@@ -416,7 +447,7 @@ def _parse_partial(path: Path, errors: list[str]) -> _Shard | None:
     else:
         for name, expected_float in expected_hp.items():
             number = _finite_number(hyperparameters_value.get(name))
-            if number is None or number != expected_float:
+            if number is None or _is_negative_zero(number) or number != expected_float:
                 errors.append(f"{path}: hyperparameters.{name} must equal {expected_float}")
             else:
                 hyperparameters[name] = number
@@ -652,10 +683,10 @@ def _validate_artifact_payload(
             errors.append("artifact deviations do not match the recorded protocol")
 
     expected_summaries = _expected_summaries(shards)
-    if artifact.get("learners") != expected_summaries:
+    if not _exact_same(artifact.get("learners"), expected_summaries):
         errors.append("artifact learner summaries do not recompute exactly from shards")
     expected_comparison = _expected_comparison(expected_summaries)
-    if artifact.get("comparison") != expected_comparison:
+    if not _exact_same(artifact.get("comparison"), expected_comparison):
         errors.append("artifact comparison does not recompute exactly from shards")
     if artifact.get("environment") != _EXPECTED_ENVIRONMENT:
         errors.append("artifact merge environment does not match the audited environment")
@@ -1033,9 +1064,9 @@ def validate_upgd_ipmnist_v2_artifact(
             errors.append("v2 artifact exact seed ids/counts do not recompute")
 
         summaries = {learner: summarize_result(result) for learner, result in results.items()}
-        if artifact.get("learners") != summaries:
+        if not _exact_same(artifact.get("learners"), summaries):
             errors.append("v2 artifact learner summaries do not recompute from shards")
-        if artifact.get("comparison") != build_comparison(summaries):
+        if not _exact_same(artifact.get("comparison"), build_comparison(summaries)):
             errors.append("v2 artifact comparison does not recompute from shards")
 
     return UPGDIPMNISTValidation(
