@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from alberta_framework.benchmarks.ipmnist_provenance import array_identity
+from alberta_framework.benchmarks.ipmnist_provenance import (
+    array_identity,
+    repository_specification_identities,
+)
 
 
 def test_array_identity_binds_zero_dimensional_shape() -> None:
@@ -60,3 +64,16 @@ def test_array_identity_keeps_c_order_bytes_for_fortran_layout() -> None:
         "dtype": "<i4",
         "sha256": hashlib.sha256(values.tobytes(order="C")).hexdigest(),
     }
+
+
+def test_repository_specification_identities_fail_closed_without_specs(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="neither pyproject.toml nor uv.lock"):
+        repository_specification_identities(tmp_path)
+    with pytest.raises(ValueError, match="not a directory"):
+        repository_specification_identities(tmp_path / "missing")
+
+
+def test_repository_specification_identities_bind_present_specs(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    identities = repository_specification_identities(tmp_path)
+    assert [identity["path"] for identity in identities] == ["pyproject.toml"]
