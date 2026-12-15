@@ -412,3 +412,9 @@ def test_cli_rejects_compressed_oversize_members_before_materialize(
     with pytest.raises(ValueError, match="unbounded"):
         main(("--dataset", str(dataset), "--seed", str(FROZEN_SEEDS[0])))
 
+
+def test_duplicate_scalar_option_is_rejected() -> None:
+    from alberta_framework.benchmarks.nap_ipmnist import main
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--seed", "1", "--seed", "2"])
+    assert excinfo.value.code == 2
