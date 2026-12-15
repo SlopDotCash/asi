@@ -10,6 +10,8 @@ full generation/verification contract lives in
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -97,3 +99,29 @@ def test_existing_output_refusal_names_the_remedy(
     assert "existing output path" in message
     assert "pass --output with a new path" in message
     assert path.read_bytes() == sentinel
+
+
+@pytest.mark.parametrize("umask", [0o022, 0o027], ids=["umask022", "umask027"])
+def test_atomic_create_takes_the_process_umask(tmp_path: Path, umask: int) -> None:
+    if os.name != "posix":
+        pytest.skip("exact umask permission bits require POSIX")
+    previous = os.umask(umask)
+    try:
+        control = tmp_path / "control.txt"
+        control.write_text("plain write\n", encoding="utf-8")
+        output = tmp_path / "evidence.json"
+        scale_robust_feature_cli._atomic_create_text(output, "{}\n")
+    finally:
+        os.umask(previous)
+
+    expected = 0o666 & ~umask
+    assert stat.S_IMODE(control.stat().st_mode) == expected
+    assert stat.S_IMODE(output.stat().st_mode) == expected
+    assert output.read_text(encoding="utf-8") == "{}\n"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "control.txt",
+        "evidence.json",
+    ]
+    with pytest.raises(FileExistsError, match="refusing to overwrite"):
+        scale_robust_feature_cli._atomic_create_text(output, "overwrite\n")
+    assert output.read_text(encoding="utf-8") == "{}\n"
