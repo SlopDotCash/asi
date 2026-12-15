@@ -85,12 +85,38 @@ def _append_line(path: Path, line: str) -> None:
         handle.write(line + "\n")
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nodeids", type=Path, required=True)
-    parser.add_argument("--shards", type=int, required=True)
+    parser.add_argument("--nodeids", type=Path, required=True, action=_SingleValueAction)
+    parser.add_argument("--shards", type=int, required=True, action=_SingleValueAction)
     parser.add_argument("--python-version", action="append", required=True)
-    parser.add_argument("--label", required=True)
+    parser.add_argument("--label", required=True, action=_SingleValueAction)
     return parser
 
 
