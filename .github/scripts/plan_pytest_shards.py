@@ -15,7 +15,10 @@ def selected_file_counts(nodeids: Iterable[str]) -> Counter[str]:
     """Count selected test nodes by repository-relative test file."""
     counts: Counter[str] = Counter()
     for raw in nodeids:
-        nodeid = raw.strip()
+        # A UTF-8 BOM (e.g. a nodeids file written by a Windows shell
+        # redirect) prefixes the first collected nodeid; strip it so that
+        # first test file is counted instead of silently dropped.
+        nodeid = raw.strip().removeprefix("\ufeff").strip()
         if nodeid.startswith("tests/") and "::" in nodeid:
             counts[nodeid.split("::", 1)[0]] += 1
     if not counts:
