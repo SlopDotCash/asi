@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import importlib.metadata
 import platform
 import sys
@@ -27,10 +28,12 @@ def file_identity(path: Path, *, relative_to: Path | None = None) -> dict[str, A
     resolved = path.resolve(strict=True)
     name = str(resolved)
     if relative_to is not None:
-        try:
-            name = str(resolved.relative_to(relative_to.resolve(strict=True)))
-        except ValueError:
-            pass
+        # Always record the path relative to the declared root, even when the
+        # input lives outside it (``../data/...``): falling back to the absolute
+        # path leaks the local checkout location into provenance that is meant
+        # to be portable, and makes the same input record different names on
+        # different machines.
+        name = os.path.relpath(resolved, relative_to.resolve(strict=True))
     metadata = resolved.stat()
     if not resolved.is_file():
         raise ValueError(f"provenance input is not a regular file: {resolved}")
