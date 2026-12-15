@@ -1586,12 +1586,12 @@ def _cmd_merge(args: argparse.Namespace) -> None:
 
 def main(argv: Sequence[str] | None = None) -> None:
     """CLI entry point: ``plan`` / ``shard`` / ``merge``."""
-    parser = argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(allow_abbrev=False, 
         description="UPGD Label-permuted EMNIST replication lane (nonpromoting)"
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    plan_parser = sub.add_parser("plan", help="issue an immutable pre-run plan")
+    plan_parser = sub.add_parser("plan", allow_abbrev=False, help="issue an immutable pre-run plan")
     plan_parser.add_argument("--plan-out", type=Path, required=True)
     plan_parser.add_argument("--seed-list", required=True,
                              help="explicit comma-separated sorted unique seeds")
@@ -1602,7 +1602,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     plan_parser.add_argument("--note", action="append", default=[])
     plan_parser.set_defaults(func=_cmd_plan)
 
-    shard_parser = sub.add_parser("shard", help="run exactly one planned learner x seed")
+    shard_parser = sub.add_parser("shard", allow_abbrev=False, help="run exactly one planned learner x seed")
     shard_parser.add_argument("--plan", type=Path, required=True)
     shard_parser.add_argument("--learner-id", required=True)
     shard_parser.add_argument("--seed-id", type=int, required=True)
@@ -1611,7 +1611,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     shard_parser.add_argument("--progress-every", type=int, default=10)
     shard_parser.set_defaults(func=_cmd_shard)
 
-    merge_parser = sub.add_parser("merge", help="merge planned shards into an artifact")
+    merge_parser = sub.add_parser("merge", allow_abbrev=False, help="merge planned shards into an artifact")
     merge_parser.add_argument("--plan", type=Path, required=True)
     merge_parser.add_argument("--partials", type=Path, nargs="+", required=True)
     merge_parser.add_argument("--output", type=Path, required=True)
