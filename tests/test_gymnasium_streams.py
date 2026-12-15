@@ -72,6 +72,38 @@ def test_trajectory_learning_finishes_device_work_before_stopping_uptime_clock(
     assert int(final_state.step_count) == 8
 
 
+@pytest.mark.parametrize(
+    ("observations", "targets", "field"),
+    (
+        (
+            jnp.asarray([[1.0, float("nan")]], dtype=jnp.float32),
+            jnp.zeros((1, 1), dtype=jnp.float32),
+            "observations",
+        ),
+        (
+            jnp.ones((1, 2), dtype=jnp.float32),
+            jnp.asarray([[float("inf")]], dtype=jnp.float32),
+            "targets",
+        ),
+        (
+            jnp.asarray([[float("-inf"), 1.0]], dtype=jnp.float32),
+            jnp.zeros((1, 1), dtype=jnp.float32),
+            "observations",
+        ),
+    ),
+)
+def test_learn_from_trajectory_rejects_nonfinite_rows(
+    observations: jax.Array,
+    targets: jax.Array,
+    field: str,
+) -> None:
+    """Non-finite rows must not silently report zero error without learning."""
+    from alberta_framework.core.learners import LinearLearner
+
+    with pytest.raises(ValueError, match=f"{field} must be finite"):
+        learn_from_trajectory(LinearLearner(), observations, targets)
+
+
 class TestPredictionMode:
     """Tests for PredictionMode enum."""
 
