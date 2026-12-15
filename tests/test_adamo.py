@@ -340,3 +340,27 @@ def test_large_isometry_scale_checks_final_step_range(compiled, offset):
     else:
         assert bool(result.update_applied)
         np.testing.assert_allclose(result.isometry_step, expected, rtol=2e-6, atol=0)
+
+
+def test_adamo_initializes_and_updates_a_scalar_parameter() -> None:
+    optimizer = AdamO()
+    state = optimizer.init_for_shape(())
+    assert state.m.shape == ()
+    assert state.v.shape == ()
+
+    param = jnp.asarray(1.0, dtype=jnp.float32)
+    result = optimizer.update_from_gradient_checked(
+        state,
+        jnp.asarray(0.5, dtype=jnp.float32),
+        param,
+        regularize=False,
+    )
+    assert result.step.shape == ()
+    assert bool(result.update_applied)
+    np.testing.assert_array_equal(result.isometry_step, jnp.zeros_like(param))
+
+
+@pytest.mark.parametrize("shape", [[3], (0,), (-1,), (True,)])
+def test_adamo_init_for_shape_still_rejects_invalid_shapes(shape: object) -> None:
+    with pytest.raises(ValueError, match="shape"):
+        AdamO().init_for_shape(shape)  # type: ignore[arg-type]
