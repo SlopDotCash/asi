@@ -71,7 +71,10 @@ def _safe_identifier(value: object, *, name: str) -> str:
 def _finite_scalar(value: object, *, name: str) -> float:
     if type(value) not in (int, float):
         raise ValueError(f"{name} must be a finite built-in number")
-    number = float(cast(int | float, value))
+    try:
+        number = float(cast(int | float, value))
+    except OverflowError as error:
+        raise ValueError(f"{name} must be a finite built-in number") from error
     if not math.isfinite(number):
         raise ValueError(f"{name} must be a finite built-in number")
     return number
@@ -94,7 +97,10 @@ def _frontier_arms(value: object, *, base: str) -> tuple[str, ...]:
 
 def across_seed_spread(values: Sequence[float] | np.ndarray[Any, Any]) -> float:
     """Return sample standard deviation, or zero below two observations."""
-    array = np.asarray(values, dtype=np.float64).ravel()
+    try:
+        array = np.asarray(values, dtype=np.float64).ravel()
+    except (OverflowError, TypeError, ValueError) as error:
+        raise ValueError("values must be finite") from error
     if not bool(np.all(np.isfinite(array))):
         raise ValueError("values must be finite")
     if array.size < 2:
@@ -213,7 +219,10 @@ def _seed_measurements(
             )
         if any(type(value) is not int and type(value) is not float for value in accuracies):
             raise ValueError(f"{path} per_task_accuracy must contain JSON numbers")
-        values = np.asarray(accuracies, dtype=np.float64)
+        try:
+            values = np.asarray(accuracies, dtype=np.float64)
+        except (OverflowError, TypeError, ValueError) as error:
+            raise ValueError(f"{path} has invalid per_task_accuracy") from error
         if (
             values.ndim != 1
             or not bool(np.all(np.isfinite(values)))
