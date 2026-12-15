@@ -92,7 +92,12 @@ def _exact_index(name: str, value: object, *, minimum: int) -> int:
 def _alpha(value: object) -> float:
     if type(value) is not float and type(value) is not int:
         raise ValueError("alpha must be a finite real number in [0, 1]")
-    resolved = float(value)
+    try:
+        resolved = float(value)
+    except OverflowError as error:
+        raise ValueError(
+            "alpha must be a finite real number in [0, 1]"
+        ) from error
     if not math.isfinite(resolved) or not 0.0 <= resolved <= 1.0:
         raise ValueError("alpha must be a finite real number in [0, 1]")
     return resolved
