@@ -1463,7 +1463,10 @@ def bootstrap_ci(
             "(a NaN interval would be indistinguishable from a real CI)"
         )
     _require_finite_values(arr, name="values")
-    if type(statistic) is not str or statistic not in ("mean", "median"):
+    if type(statistic) is not str:
+        raise ValueError("statistic must be either 'mean' or 'median'")
+    statistic = statistic.lower()
+    if statistic not in ("mean", "median"):
         raise ValueError("statistic must be either 'mean' or 'median'")
     confidence_level = _validate_confidence_level(confidence_level)
     n_bootstrap = _require_positive_int("n_bootstrap", n_bootstrap)
