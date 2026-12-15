@@ -189,7 +189,13 @@ def _publish_run(
     if type(n_tasks) is not int or n_tasks <= 0:
         raise ValueError("n_tasks must be a positive built-in integer")
     _validate_run_identity(tag, spec_name, permutation_mode, n_tasks)
-    if type(wall_seconds) not in (int, float) or not np.isfinite(wall_seconds):
+    if type(wall_seconds) not in (int, float):
+        raise ValueError("wall_seconds must be a finite built-in number")
+    try:
+        wall_seconds_finite = np.isfinite(wall_seconds)
+    except (OverflowError, TypeError):
+        wall_seconds_finite = False
+    if not wall_seconds_finite:
         raise ValueError("wall_seconds must be a finite built-in number")
     if wall_seconds < 0:
         raise ValueError("wall_seconds must be nonnegative")
