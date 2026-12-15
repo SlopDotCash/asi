@@ -2930,7 +2930,9 @@ def _git_provenance() -> dict[str, Any]:
     )
     return {
         "commit": git("rev-parse", "HEAD"),
-        "dirty": bool(status),
+        # A failed status probe means cleanliness is unknown, not clean:
+        # reporting dirty=False would attest a pristine tree we never saw.
+        "dirty": bool(status) if status is not None else None,
         "status": status.splitlines() if status else [],
         "diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff is not None else None,
     }
@@ -4583,7 +4585,9 @@ def _validate_execution_manifest_structure(payload: Mapping[str, Any]) -> None:
     git = _require_object(source["git"], "execution provenance source.git")
     if set(git) != {"commit", "dirty", "status", "diff_sha256"}:
         raise ForagerMatrixStateError("execution git provenance fields are invalid")
-    if type(git["dirty"]) is not bool or not isinstance(git["status"], list):
+    if (type(git["dirty"]) is not bool and git["dirty"] is not None) or not isinstance(
+        git["status"], list
+    ):
         raise ForagerMatrixStateError("execution git provenance values are invalid")
     if git["commit"] is not None and (
         type(git["commit"]) is not str
