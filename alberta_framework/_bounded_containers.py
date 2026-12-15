@@ -13,6 +13,13 @@ from collections.abc import Callable, Iterable, Iterator
 
 ContainerChildren = Callable[[object], Iterable[object] | None]
 
+def _refuse_surrogate(value: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("identity strings must be valid UTF-8") from error
+
+
 
 def require_bounded_container_tree(
     root: object,
@@ -37,8 +44,10 @@ def require_bounded_container_tree(
         raise ValueError("max_nodes must be a positive exact integer or None")
     if type(name) is not str or not name:
         raise ValueError("name must be a non-empty exact string")
+    _refuse_surrogate(name)
     if type(kind) is not str or not kind:
         raise ValueError("kind must be a non-empty exact string")
+    _refuse_surrogate(kind)
 
     root_children = children(root)
     if root_children is None:
@@ -89,6 +98,7 @@ def require_json_text_nesting(
         raise ValueError("max_depth must be a positive exact integer")
     if type(name) is not str or not name:
         raise ValueError("name must be a non-empty exact string")
+    _refuse_surrogate(name)
 
     depth = 0
     in_string = False
