@@ -91,6 +91,14 @@ def _require_exact_str(name: str, value: object) -> str:
     return value
 
 
+def _require_nonblank_str(name: str, value: object) -> str:
+    """Reject a blank identity instead of carrying a nameless record."""
+    checked = _require_exact_str(name, value)
+    if not checked.strip():
+        raise ValueError(f"{name} must be a non-blank exact string")
+    return checked
+
+
 def _require_positive_int(name: str, value: object) -> int:
     if type(value) is not int or value < 1 or value > _INT32_MAX:
         raise ValueError(f"{name} must be a positive integer")
@@ -246,7 +254,7 @@ class ExperimentConfig(_ExperimentConfigTuple):
         return tuple.__new__(
             cls,
             (
-                _require_exact_str("name", name),
+                _require_nonblank_str("name", name),
                 checked_learner,
                 checked_stream,
                 _require_positive_int("num_steps", num_steps),
@@ -300,7 +308,7 @@ class SingleRunResult(_SingleRunResultTuple):
         return tuple.__new__(
             cls,
             (
-                _require_exact_str("config_name", config_name),
+                _require_nonblank_str("config_name", config_name),
                 require_jax_seed(seed, name="seed"),
                 _require_metrics_history(metrics_history),
                 final_state,
