@@ -102,12 +102,13 @@ class BoundedPolicyArchive:
             or self.min_latent_distance < 0.0
         ):
             raise ValueError("min_latent_distance must be a finite non-negative float")
-        if type(self.mode) is not str or self.mode not in {
+        if type(self.mode) is not str or self.mode.strip() not in {
             "diverse_archive",
             "one_model",
             "fixed_snapshot",
         }:
             raise ValueError("unknown archive mode")
+        object.__setattr__(self, "mode", self.mode.strip())
         if type(self.entries) is not tuple or len(self.entries) > _MAX_ARCHIVE_ENTRIES:
             raise ValueError("entries must be an exact tuple of PolicyEntry values")
         if self.mode != "diverse_archive" and len(self.entries) > 1:
