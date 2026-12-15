@@ -323,7 +323,16 @@ class SingleRunResult(_SingleRunResultTuple):
         return type(self)(**values)
 
 
-class MetricSummary(NamedTuple):
+class _MetricSummaryTuple(NamedTuple):
+    mean: float
+    std: float
+    min: float
+    max: float
+    n_seeds: int
+    values: NDArray[np.float64]
+
+
+class MetricSummary(_MetricSummaryTuple):
     """Summary statistics for a single metric.
 
     Attributes:
@@ -335,12 +344,63 @@ class MetricSummary(NamedTuple):
         values: Raw values per seed
     """
 
-    mean: float
-    std: float
-    min: float
-    max: float
-    n_seeds: int
-    values: NDArray[np.float64]
+    __slots__ = ()
+
+    def __new__(
+        cls,
+        mean: float,
+        std: float,
+        min: float,
+        max: float,
+        n_seeds: int,
+        values: NDArray[np.float64],
+    ) -> "MetricSummary":
+        checked: dict[str, float] = {}
+        for name, value in (("mean", mean), ("std", std), ("min", min), ("max", max)):
+            if type(value) is not int and type(value) is not float:
+                raise ValueError(f"{name} must be a builtin finite number")
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError(f"{name} must be a builtin finite number")
+            checked[name] = number
+        if checked["std"] < 0.0:
+            raise ValueError("std must be non-negative")
+        if checked["min"] > checked["max"]:
+            raise ValueError("min must not exceed max")
+        if type(n_seeds) is not int or n_seeds < 1:
+            raise ValueError("n_seeds must be a positive integer")
+        array = np.asarray(values)
+        if array.ndim != 1 or array.dtype.kind not in "fiu":
+            raise ValueError("values must be a one-dimensional numeric array")
+        checked_values = np.asarray(array, dtype=np.float64)
+        if checked_values.size != n_seeds or not np.isfinite(checked_values).all():
+            raise ValueError("values must hold one finite value per seed")
+        return tuple.__new__(
+            cls,
+            (
+                checked["mean"],
+                checked["std"],
+                checked["min"],
+                checked["max"],
+                n_seeds,
+                checked_values,
+            ),
+        )
+
+    @classmethod
+    def _make(cls, iterable: Iterable[Any]) -> Self:  # type: ignore[override]
+        values = tuple(iterable)
+        if len(values) != len(cls._fields):
+            raise TypeError(f"Expected {len(cls._fields)} arguments, got {len(values)}")
+        return cls(*values)
+
+    def _replace(self, **changes: object) -> "MetricSummary":
+        unexpected = changes.keys() - self._fields
+        if unexpected:
+            raise ValueError(f"Got unexpected field names: {sorted(unexpected)!r}")
+        values = self._asdict()
+        values.update(changes)
+        return type(self)(**values)
 
 
 class AggregatedResults(NamedTuple):
