@@ -395,6 +395,8 @@ class ForagerMatrixVariant:
     config: ForagerVariantConfig
 
     def __post_init__(self) -> None:
+        if self.kind not in ("alberta_horde_ac", "alberta_causal_map", "alberta_rtu_rtrl"):
+            raise ForagerMatrixManifestError("kind must be a known variant kind")
         if type(self.selection_group) is not str or not self.selection_group:
             raise ForagerMatrixManifestError("selection_group must be a non-empty string")
 
