@@ -59,6 +59,14 @@ _SIGN_FLIP_CHUNK_ELEMENTS = 1_000_000
 _MAX_CANONICAL_RESULT_BYTES = 1_048_576
 _MAX_CANONICAL_RESULT_NODES = 50_000
 _MAX_CANONICAL_RESULT_DEPTH = 64
+# Length bounds mirror the sibling protocol/evidence caps (_MAX_SEEDS,
+# _MAX_CANDIDATES, _MAX_HYPOTHESES) so a credited contract always stays
+# replayable and its canonical result stays loadable.
+_MAX_PAIRED_OBSERVATIONS = 4_096
+_MAX_METHODS = 256
+_MAX_SECONDARY_COMPARISONS = 64
+_MAX_DESCRIPTIVE_DIAGNOSTICS = 256
+_MAX_EXCLUSION_REASONS = 64
 
 
 class MatchedStatisticsError(ValueError):
@@ -121,6 +129,10 @@ def _require_seed_tuple(value: object, name: str) -> tuple[int, ...]:
     seeds = cast(tuple[object, ...], value)
     if not seeds:
         raise MatchedStatisticsError(f"{name} must not be empty")
+    if len(seeds) > _MAX_PAIRED_OBSERVATIONS:
+        raise MatchedStatisticsError(
+            f"{name} must contain at most {_MAX_PAIRED_OBSERVATIONS} seeds"
+        )
     checked = tuple(
         _require_exact_int(seed, f"{name}[{index}]") for index, seed in enumerate(seeds)
     )
@@ -135,6 +147,10 @@ def _require_score_tuple(value: object, name: str) -> tuple[float, ...]:
     scores = cast(tuple[object, ...], value)
     if not scores:
         raise MatchedStatisticsError(f"{name} must not be empty")
+    if len(scores) > _MAX_PAIRED_OBSERVATIONS:
+        raise MatchedStatisticsError(
+            f"{name} must contain at most {_MAX_PAIRED_OBSERVATIONS} scores"
+        )
     return tuple(
         _require_finite_float(score, f"{name}[{index}]") for index, score in enumerate(scores)
     )
@@ -150,6 +166,10 @@ def _require_exclusion_reasons(value: object, name: str) -> tuple[str, ...]:
     raw = _require_exact_tuple(value, name)
     if not raw:
         raise MatchedStatisticsError(f"{name} must not be empty")
+    if len(raw) > _MAX_EXCLUSION_REASONS:
+        raise MatchedStatisticsError(
+            f"{name} must contain at most {_MAX_EXCLUSION_REASONS} reasons"
+        )
     reasons = tuple(
         _require_identifier(reason, f"{name}[{index}]") for index, reason in enumerate(raw)
     )
@@ -583,13 +603,27 @@ class MatchedComparisonContract:
         method_objects = _require_exact_tuple(self.methods, "methods")
         if not method_objects:
             raise MatchedStatisticsError("methods must not be empty")
+        if len(method_objects) > _MAX_METHODS:
+            raise MatchedStatisticsError(
+                f"methods must contain at most {_MAX_METHODS} entries"
+            )
         secondary_objects = _require_exact_tuple(
             self.secondary_comparisons, "secondary_comparisons"
         )
+        if len(secondary_objects) > _MAX_SECONDARY_COMPARISONS:
+            raise MatchedStatisticsError(
+                f"secondary_comparisons must contain at most "
+                f"{_MAX_SECONDARY_COMPARISONS} entries"
+            )
         diagnostic_objects = _require_exact_tuple(
             self.fixed_descriptive_diagnostics,
             "fixed_descriptive_diagnostics",
         )
+        if len(diagnostic_objects) > _MAX_DESCRIPTIVE_DIAGNOSTICS:
+            raise MatchedStatisticsError(
+                f"fixed_descriptive_diagnostics must contain at most "
+                f"{_MAX_DESCRIPTIVE_DIAGNOSTICS} entries"
+            )
         for index, method in enumerate(method_objects):
             if type(method) is not LearningMethodScores:
                 raise MatchedStatisticsError(f"learning method {index} has the wrong type")
@@ -1043,10 +1077,20 @@ class MatchedComparisonResult:
         if type(self.primary) is not PrimaryComparisonResult:
             raise MatchedStatisticsError("primary result has the wrong type")
         secondary_objects = _require_exact_tuple(self.secondary, "secondary results")
+        if len(secondary_objects) > _MAX_SECONDARY_COMPARISONS:
+            raise MatchedStatisticsError(
+                f"secondary results must contain at most "
+                f"{_MAX_SECONDARY_COMPARISONS} entries"
+            )
         exclusion_objects = _require_exact_tuple(
             self.fixed_descriptive_exclusions,
             "fixed descriptive exclusions",
         )
+        if len(exclusion_objects) > _MAX_DESCRIPTIVE_DIAGNOSTICS:
+            raise MatchedStatisticsError(
+                f"fixed descriptive exclusions must contain at most "
+                f"{_MAX_DESCRIPTIVE_DIAGNOSTICS} entries"
+            )
         for item in secondary_objects:
             if type(item) is not SecondaryComparisonResult:
                 raise MatchedStatisticsError("secondary result has the wrong type")
@@ -1412,6 +1456,10 @@ def holm_adjust(
     alpha = _require_probability(familywise_alpha, "familywise_alpha")
     if len(id_objects) != len(p_objects):
         raise MatchedStatisticsError("hypothesis_ids and p_values must have the same length")
+    if len(id_objects) > _MAX_SECONDARY_COMPARISONS:
+        raise MatchedStatisticsError(
+            f"hypothesis_ids must contain at most {_MAX_SECONDARY_COMPARISONS} entries"
+        )
     identifiers = tuple(
         _require_identifier(identifier, f"hypothesis_ids[{index}]")
         for index, identifier in enumerate(id_objects)
