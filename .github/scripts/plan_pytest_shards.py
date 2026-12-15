@@ -17,7 +17,18 @@ def selected_file_counts(nodeids: Iterable[str]) -> Counter[str]:
     for raw in nodeids:
         nodeid = raw.strip()
         if nodeid.startswith("tests/") and "::" in nodeid:
-            counts[nodeid.split("::", 1)[0]] += 1
+            path, _, test_name = nodeid.partition("::")
+            segments = path.split("/")
+            if (
+                not test_name
+                or not path.endswith(".py")
+                or any(segment in ("", ".", "..") for segment in segments)
+            ):
+                # A malformed nodeid would otherwise shard a directory
+                # ("tests/"), a path outside tests/ ("tests/../x.py"), or
+                # inflate a file's count with an unnamed node.
+                raise ValueError(f"pytest selected a malformed test node: {nodeid}")
+            counts[path] += 1
     if not counts:
         raise ValueError("pytest selected no test nodes")
     return counts
