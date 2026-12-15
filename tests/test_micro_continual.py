@@ -2301,6 +2301,9 @@ def test_parser_refuses_abbreviated_long_options(
     capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        micro_continual.main(["run", "--fam", "x"])
+        micro_continual.main(
+            ["run", "--family", "input_permutation", "--arm", "sgd_raw",
+             "--seed", "0", "--out", "x", "--fam", "x"]
+        )
     assert excinfo.value.code == 2
     assert "unrecognized arguments: --fam" in capsys.readouterr().err
