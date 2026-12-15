@@ -70,8 +70,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             _emit_error(error)
             return 2
 
-    manifest = build_evidence_manifest(args.root)
-    serialized = evidence_manifest_json(manifest)
+    try:
+        manifest = build_evidence_manifest(args.root)
+        serialized = evidence_manifest_json(manifest)
+    except (OSError, ValueError) as error:
+        _emit_error(error)
+        return 2
     if output_path is not None:
         try:
             output_path.parent.mkdir(parents=True, exist_ok=True)
