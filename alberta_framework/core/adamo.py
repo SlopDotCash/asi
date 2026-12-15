@@ -246,8 +246,11 @@ class AdamO:
         )
 
     def init_for_shape(self, shape: tuple[int, ...]) -> AdamOState:
-        if type(shape) is not tuple or not shape:
-            raise ValueError("shape must be a non-empty tuple")
+        # A scalar parameter has shape (); the underlying Adam state and
+        # update_from_gradient_checked(regularize=False) both support it,
+        # so only the container type and dimension values are gated here.
+        if type(shape) is not tuple:
+            raise ValueError("shape must be a tuple")
         if any(type(dimension) is not int or dimension < 1 for dimension in shape):
             raise ValueError("shape dimensions must be positive built-in integers")
         return self._adam.init_for_shape(shape)
