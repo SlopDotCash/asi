@@ -387,6 +387,11 @@ class SecurityFeatureSchema:
     def from_dict(cls, data: object) -> SecurityFeatureSchema:
         """Reconstruct a schema from ``to_dict`` output."""
         payload = _copy_mapping(data, name="security feature schema")
+        unknown = sorted(set(payload) - {"names", "version", "dtype", "feature_dim"})
+        if unknown:
+            raise ValueError(
+                f"security feature schema has unknown fields: {unknown}"
+            )
         raw_names = payload.get("names")
         if type(raw_names) not in (list, tuple):
             raise ValueError("security feature schema names must be a list or tuple")
@@ -476,6 +481,21 @@ class SecurityRolloutStep:
     def from_dict(cls, data: object) -> SecurityRolloutStep:
         """Reconstruct a rollout step from ``to_dict`` output."""
         payload = _copy_mapping(data, name="security rollout step")
+        unknown = sorted(
+            set(payload)
+            - {
+                "state",
+                "action",
+                "action_name",
+                "reward",
+                "next_state",
+                "terminated",
+                "truncated",
+                "policy_metadata",
+            }
+        )
+        if unknown:
+            raise ValueError(f"security rollout step has unknown fields: {unknown}")
         raw_state = payload.get("state")
         raw_next = payload.get("next_state")
         if type(raw_state) not in (list, tuple) or type(raw_next) not in (list, tuple):
