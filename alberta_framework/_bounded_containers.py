@@ -35,9 +35,9 @@ def require_bounded_container_tree(
         raise ValueError("max_depth must be a positive exact integer")
     if max_nodes is not None and (type(max_nodes) is not int or max_nodes < 1):
         raise ValueError("max_nodes must be a positive exact integer or None")
-    if type(name) is not str or not name:
+    if type(name) is not str or not name.strip():
         raise ValueError("name must be a non-empty exact string")
-    if type(kind) is not str or not kind:
+    if type(kind) is not str or not kind.strip():
         raise ValueError("kind must be a non-empty exact string")
 
     root_children = children(root)
