@@ -820,6 +820,7 @@ def generate_significance_table(
         Formatted table as string
     """
     _require_exact_str("format", format)
+    format = format.strip().lower()
     _preflight_significance_results(significance_results)
     if format == "latex":
         return _generate_significance_latex(significance_results)
