@@ -172,6 +172,19 @@ def _float32_scalar(value: float, *, name: str) -> np.float32:
     return np.float32(converted)
 
 
+def _leaf_exactly_equal(left: Any, right: Any) -> bool:
+    left_array = np.asarray(left)
+    right_array = np.asarray(right)
+    if left_array.dtype != right_array.dtype or left_array.shape != right_array.shape:
+        return False
+    if left_array.dtype.kind == "O":
+        return bool(np.array_equal(left_array, right_array))
+    # ``np.array_equal`` aliases -0.0 with +0.0, so a parameter whose only
+    # change is a zero sign flip would be reported as unchanged. This is an
+    # exact-dispatch adapter, so compare the stored bits instead.
+    return left_array.tobytes() == right_array.tobytes()
+
+
 def _tree_exactly_equal(left: Any, right: Any) -> bool:
     left_leaves, left_structure = jax.tree_util.tree_flatten(left)
     right_leaves, right_structure = jax.tree_util.tree_flatten(right)
@@ -180,9 +193,7 @@ def _tree_exactly_equal(left: Any, right: Any) -> bool:
     ):
         return False
     return all(
-        np.asarray(left_leaf).dtype == np.asarray(right_leaf).dtype
-        and np.asarray(left_leaf).shape == np.asarray(right_leaf).shape
-        and np.array_equal(np.asarray(left_leaf), np.asarray(right_leaf))
+        _leaf_exactly_equal(left_leaf, right_leaf)
         for left_leaf, right_leaf in zip(left_leaves, right_leaves, strict=True)
     )
 
