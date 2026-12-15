@@ -361,9 +361,22 @@ def _exact_same(actual: object, expected: object) -> bool:
     if type(actual) is float:
         return struct.pack(">d", actual) == struct.pack(">d", expected)  # type: ignore[arg-type]
     if type(actual) is dict:
-        return set(actual) == set(expected) and all(  # type: ignore[arg-type]
-            _exact_same(actual[key], expected[key]) for key in actual  # type: ignore[index]
-        )
+        # Keys must match type-exactly too: set equality alone credits a
+        # True key as the int key 1 (and -0.0 as 0.0), so match each key
+        # against an unused expected key with _exact_same itself.
+        if len(actual) != len(expected):  # type: ignore[arg-type]
+            return False
+        remaining = list(expected)  # type: ignore[arg-type]
+        for key, value in actual.items():  # type: ignore[attr-defined]
+            for index, expected_key in enumerate(remaining):
+                if _exact_same(key, expected_key):
+                    if not _exact_same(value, expected[expected_key]):  # type: ignore[index]
+                        return False
+                    del remaining[index]
+                    break
+            else:
+                return False
+        return True
     if type(actual) is list:
         return len(actual) == len(expected) and all(  # type: ignore[arg-type]
             _exact_same(left, right) for left, right in zip(actual, expected)  # type: ignore[arg-type]
@@ -657,7 +670,7 @@ def _validate_artifact_payload(
 ) -> None:
     if set(artifact) != _EXPECTED_ARTIFACT_FIELDS:
         errors.append("artifact fields do not match the v1 result schema")
-    if artifact.get("benchmark") != UPGD_IPMNIST_BENCHMARK:
+    if not _exact_same(artifact.get("benchmark"), UPGD_IPMNIST_BENCHMARK):
         errors.append("artifact benchmark identifier is unsupported")
     if type(artifact.get("schema_version")) is not int or (
         artifact.get("schema_version") != UPGD_IPMNIST_ARTIFACT_SCHEMA_VERSION
@@ -666,7 +679,7 @@ def _validate_artifact_payload(
     created = _finite_number(artifact.get("created_unix"))
     if created is None or created < MIN_CREATED_UNIX:
         errors.append("artifact created_unix predates the recorded run")
-    if artifact.get("protocol") != _EXPECTED_PROTOCOL:
+    if not _exact_same(artifact.get("protocol"), _EXPECTED_PROTOCOL):
         errors.append("artifact protocol payload does not match the immutable v1 record")
 
     provenance = artifact.get("provenance")
@@ -679,7 +692,7 @@ def _validate_artifact_payload(
         data_home = provenance.get("openml_data_home")
         if type(data_home) is not str or not data_home:
             errors.append("artifact provenance.openml_data_home must be non-empty")
-        if provenance.get("deviations") != _EXPECTED_DEVIATIONS:
+        if not _exact_same(provenance.get("deviations"), _EXPECTED_DEVIATIONS):
             errors.append("artifact deviations do not match the recorded protocol")
 
     expected_summaries = _expected_summaries(shards)
@@ -688,9 +701,9 @@ def _validate_artifact_payload(
     expected_comparison = _expected_comparison(expected_summaries)
     if not _exact_same(artifact.get("comparison"), expected_comparison):
         errors.append("artifact comparison does not recompute exactly from shards")
-    if artifact.get("environment") != _EXPECTED_ENVIRONMENT:
+    if not _exact_same(artifact.get("environment"), _EXPECTED_ENVIRONMENT):
         errors.append("artifact merge environment does not match the audited environment")
-    if artifact.get("notes") != [EXPECTED_NOTE]:
+    if not _exact_same(artifact.get("notes"), [EXPECTED_NOTE]):
         errors.append("artifact note does not preserve the 10-vs-20-seed limitation")
 
 
@@ -950,7 +963,7 @@ def validate_upgd_ipmnist_v2_artifact(
     schema_version = artifact.get("schema_version")
     if type(schema_version) is not int or schema_version != 2:
         errors.append("v2 artifact schema_version must be integer 2")
-    if artifact.get("benchmark") != UPGD_IPMNIST_BENCHMARK:
+    if not _exact_same(artifact.get("benchmark"), UPGD_IPMNIST_BENCHMARK):
         errors.append("v2 artifact benchmark identifier is unsupported")
     created = _finite_number(artifact.get("created_unix"))
     if created is None or created <= 0.0:

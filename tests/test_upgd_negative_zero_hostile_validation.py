@@ -173,6 +173,44 @@ def test_artifact_summary_negative_zero_refused(tmp_path: Path) -> None:
     assert any("do not recompute exactly" in error for error in forged.errors)
 
 
+def test_artifact_protocol_alias_spellings_refused(tmp_path: Path) -> None:
+    # Sections outside learners/comparison are compared exactly too: a
+    # float spelling of the int step count, or 1 for the recorded true
+    # marker, aliases the producer record under plain equality.
+    from alberta_framework.benchmarks.upgd_ipmnist import (
+        IPMNISTConfig,
+        build_legacy_v1_artifact,
+        merge_legacy_v1_partial_results,
+    )
+    from alberta_framework.evaluation.upgd_ipmnist_nonpromoting import EXPECTED_NOTE
+
+    paths = _write_shards(tmp_path)
+    results = merge_legacy_v1_partial_results(paths)
+    artifact = build_legacy_v1_artifact(
+        results, IPMNISTConfig(), tmp_path / "openml-cache", notes=(EXPECTED_NOTE,)
+    )
+    historical = json.loads(
+        (
+            Path(__file__).resolve().parents[1]
+            / "outputs/upgd_ipmnist/results.v1.json"
+        ).read_text(encoding="utf-8")
+    )
+    artifact["environment"] = historical["environment"]
+
+    for field, alias in (("n_steps", 1_000_000.0), ("is_protocol_exact", 1)):
+        forged_artifact = json.loads(json.dumps(artifact))
+        forged_artifact["protocol"][field] = alias
+        forged_path = tmp_path / f"results.{field}.json"
+        forged_path.write_text(
+            json.dumps(forged_artifact, sort_keys=True), encoding="utf-8"
+        )
+        forged = validate_upgd_ipmnist_artifact(
+            forged_path, paths, expected_seeds=(0,)
+        )
+        assert not forged.valid, field
+        assert any("protocol payload" in error for error in forged.errors), field
+
+
 def test_v2_negative_zero_accuracy_refused(tmp_path: Path) -> None:
     genuine = validate_upgd_ipmnist_v2_partials(_write_v2_shards(tmp_path))
     assert genuine.valid, genuine.errors
