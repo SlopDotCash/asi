@@ -14,7 +14,9 @@ from alberta_framework.benchmarks.ftl_online_agent_development import (
     FROZEN_GOALS,
     FROZEN_SEEDS,
     OFFICIAL_CODE_REVISION,
+    ArmResult,
     DevelopmentResult,
+    ResourceReceipt,
     _mpc_action,
     run_development_lane,
     validate_result,
@@ -216,3 +218,42 @@ def test_deeper_planning_never_degrades_the_privileged_dynamics_control() -> Non
         arm = next(x for x in result.arms if x.arm_id == "privileged_dynamics_mpc")
         privileged_returns.append(sum(arm.task_returns))
     assert privileged_returns == pytest.approx([_OPTIMAL_DEFAULT_RETURN] * 3)
+
+
+def _valid_receipt() -> ResourceReceipt:
+    return ResourceReceipt(
+        environment_steps=3,
+        model_updates=3,
+        model_queries=3,
+        planner_candidates=12,
+        logical_compute_units=21,
+        persistent_bytes=64,
+        elapsed_ns=0,
+    )
+
+
+@pytest.mark.parametrize("receipt", [None, object(), "receipt"])
+def test_arm_result_rejects_non_receipt_at_construction(receipt: object) -> None:
+    with pytest.raises(ValueError, match="exact ResourceReceipt"):
+        ArmResult(
+            arm_id=ARM_IDS[0],
+            task_returns=(-2.0, -2.0, -2.0),
+            prequential_squared_errors=(0.0,),
+            receipt=receipt,  # type: ignore[arg-type]
+            candidate_eligible=True,
+        )
+
+
+def test_arm_result_revalidates_tampered_receipt_at_construction() -> None:
+    receipt = _valid_receipt()
+    object.__setattr__(receipt, "environment_steps", 0)
+    with pytest.raises(
+        ValueError, match="steps, queries, and persistent bytes must be positive"
+    ):
+        ArmResult(
+            arm_id=ARM_IDS[0],
+            task_returns=(-2.0, -2.0, -2.0),
+            prequential_squared_errors=(0.0,),
+            receipt=receipt,
+            candidate_eligible=True,
+        )
