@@ -470,7 +470,7 @@ class ForagerMatrixManifest:
     source_path: Path | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
-        if type(self.schema_version) is not str or not self.schema_version:
+        if type(self.schema_version) is not str or not self.schema_version.strip():
             raise ValueError("schema_version must be a non-empty string")
         for attr in ("steps", "jax_chunk_size", "seed_batch_size"):
             val = getattr(self, attr)
