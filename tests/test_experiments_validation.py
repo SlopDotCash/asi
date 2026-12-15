@@ -268,6 +268,11 @@ def test_seed_axis_surfaces_use_sample_standard_deviation() -> None:
     assert upper == pytest.approx(mean + expected_std)
     assert performance["candidate"] == pytest.approx((float(np.mean(values)), expected_std))
 
+def test_get_metric_timeseries_refuses_an_unknown_metric_by_name() -> None:
+    with pytest.raises(ValueError, match="unknown metric"):
+        get_metric_timeseries(_two_seed_trace(), metric="bogus")
+
+
 
 def test_single_seed_surfaces_report_zero_spread() -> None:
     trajectory = np.asarray([[1.0, 2.0, 3.0]], dtype=np.float64)
