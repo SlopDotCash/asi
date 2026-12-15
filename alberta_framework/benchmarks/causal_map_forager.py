@@ -119,6 +119,14 @@ def _finite_float32(value: Any) -> bool:
     return bool(np.isfinite(converted))
 
 
+def _is_finite_real(value: Any) -> bool:
+    """Return finiteness without leaking OverflowError for huge exact ints."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _prng_impl_name(key: Array) -> str:
     """Return the stable JAX PRNG implementation name for a typed key."""
     return str(jr.key_impl(key))
@@ -424,7 +432,7 @@ class CausalMapForagerConfig:
             value = getattr(self, name)
             if (
                 type(value) not in _EXACT_REAL_TYPES
-                or not math.isfinite(value)
+                or not _is_finite_real(value)
                 or not _finite_float32(value)
             ):
                 raise ValueError(f"{name} must be finite")
@@ -440,7 +448,7 @@ class CausalMapForagerConfig:
             value = getattr(self, name)
             if (
                 type(value) not in _EXACT_REAL_TYPES
-                or not math.isfinite(value)
+                or not _is_finite_real(value)
                 or value <= 0.0
                 or not _finite_float32(value)
                 or np.float32(value) <= 0.0
@@ -460,7 +468,7 @@ class CausalMapForagerConfig:
             value = getattr(self, name)
             if (
                 type(value) not in _EXACT_REAL_TYPES
-                or not math.isfinite(value)
+                or not _is_finite_real(value)
                 or value < 0.0
                 or not _finite_float32(value)
             ):
@@ -468,7 +476,7 @@ class CausalMapForagerConfig:
             object.__setattr__(self, name, float(value))
         if (
             type(self.exploration_probability) not in _EXACT_REAL_TYPES
-            or not math.isfinite(self.exploration_probability)
+            or not _is_finite_real(self.exploration_probability)
             or not 0.0 <= self.exploration_probability <= 1.0
             or not _finite_float32(self.exploration_probability)
         ):
@@ -533,7 +541,7 @@ class CausalMapForagerConfig:
             )
         if (
             type(self.respawn_safety_quantile) not in _EXACT_REAL_TYPES
-            or not math.isfinite(self.respawn_safety_quantile)
+            or not _is_finite_real(self.respawn_safety_quantile)
             or not 0.5 <= self.respawn_safety_quantile < 1.0
             or not _finite_float32(self.respawn_safety_quantile)
         ):
