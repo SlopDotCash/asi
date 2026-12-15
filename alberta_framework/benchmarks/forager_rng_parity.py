@@ -2345,7 +2345,7 @@ def _parse_actions_argument(value: str) -> tuple[int, ...]:
 
 
 def build_argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(allow_abbrev=False, 
         description=(
             "Compare the exact upstream wrapper and direct Foragax environment under "
             "one fixed action sequence. Output is hash-only content identity."
