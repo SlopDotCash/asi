@@ -751,9 +751,16 @@ def noise_curvature_step_size(
     """One bounded per-layer cooling/warming decision from paper Algorithm 1."""
     base = _finite_scalar("base_step_size", base_step_size)
     effective = _finite_scalar("effective_step_size", effective_step_size)
-    if type(safe_bound) not in (int, float) or math.isnan(safe_bound) or safe_bound < 0:
+    if type(safe_bound) not in (int, float) or safe_bound < 0:
         raise ValueError("safe_bound must be an exact nonnegative scalar")
-    bound = float(safe_bound)
+    try:
+        bound = float(safe_bound)
+    except OverflowError:
+        # A positive int beyond float64 exceeds every finite bound, like the
+        # infinite no-noise bound this gate already accepts.
+        bound = math.inf
+    if math.isnan(bound):
+        raise ValueError("safe_bound must be an exact nonnegative scalar")
     rate = _probability("adjustment", adjustment, include_one=False)
     if type(early_training) is not bool:
         raise ValueError("early_training must be an exact bool")
