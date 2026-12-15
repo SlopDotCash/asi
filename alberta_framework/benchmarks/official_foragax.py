@@ -11368,10 +11368,11 @@ def official_foragax_run_spec_from_manifest(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Run one index or one native half-open index range through the "
             "hash-attested official continual-Foragax agents."
-        )
+        ),
     )
     parser.add_argument("--repository", type=Path, required=True)
     parser.add_argument("--execution-commit", required=True)
