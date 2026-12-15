@@ -133,6 +133,10 @@ class Step4SmokeResult:
     agent_config: dict[str, Any]
 
     def __post_init__(self) -> None:
+        if type(self.config) is not Step4SARSAConfig:
+            raise TypeError("config must be an exact Step4SARSAConfig")
+        if type(self.agent_config) is not dict:
+            raise TypeError("agent_config must be an exact dictionary")
         object.__setattr__(self, "steps", _require_positive_int("steps", self.steps))
         object.__setattr__(self, "seed", require_jax_seed(self.seed, name="seed"))
         for name in ("q_values_shape", "td_errors_shape", "actions_shape"):
