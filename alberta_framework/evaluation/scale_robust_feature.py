@@ -330,6 +330,12 @@ class PhaseWindowRecord:
         )
         if type(self.phase_name) is not str:
             raise ValueError("phase_name must be a string")
+        for _field in (self.phase_name,):
+            if type(_field) is str:
+                try:
+                    _field.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("identity strings must be valid UTF-8") from error
         object.__setattr__(
             self,
             "step_count",
@@ -404,6 +410,12 @@ class ConditionSeedRecord:
         object.__setattr__(self, "seed", require_jax_seed(self.seed, name="seed"))
         if type(self.condition) is not str or not self.condition:
             raise ValueError("condition must be a non-empty string")
+        for _field in (self.condition,):
+            if type(_field) is str:
+                try:
+                    _field.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("identity strings must be valid UTF-8") from error
         if type(self.phases) is not tuple:
             raise TypeError("phases must be an exact tuple")
         if any(type(phase) is not PhaseWindowRecord for phase in self.phases):
