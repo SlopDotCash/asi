@@ -713,6 +713,15 @@ def _require_array(value: Any, path: str) -> list[Any]:
 def _require_string(value: Any, path: str) -> str:
     if type(value) is not str or not value or len(value) > 1_024:
         raise ForagerRngParityError(f"{path} must be a non-empty bounded string")
+    if type(path) is str:
+        try:
+            path.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerRngParityError("path must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ForagerRngParityError(f"{path} must be valid UTF-8") from error
     return value
 
 
