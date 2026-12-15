@@ -16,9 +16,9 @@ _MAX_JSON_VALUES = 1_000_000
 
 
 def _require_path(value: object, *, name: str = "path") -> Path:
-    if type(value) is str:
+    if type(value) is str and value.strip():
         return Path(value)
-    if type(value) is _CONCRETE_PATH_TYPE:
+    if type(value) is _CONCRETE_PATH_TYPE and str(value).strip():
         return Path(value)
     raise ValueError(f"{name} must be an exact str or Path")
 
