@@ -315,7 +315,7 @@ class LegacyFOVSQLiteRunSpec:
             or self.expected_config_agent not in LEGACY_FOV_CONFIG_AGENTS
         ):
             raise ValueError("expected_config_agent must name a checked-in paper FOV configuration")
-        if type(self.agent) is not str or not self.agent:
+        if type(self.agent) is not str or not self.agent.strip():
             raise ValueError("agent must be a non-empty string")
         if not isinstance(self.expected_aperture_size, int) or isinstance(
             self.expected_aperture_size, bool
