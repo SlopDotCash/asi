@@ -880,6 +880,10 @@ class Step2SmokeResult:
     learner_config: dict[str, Any]
 
     def __post_init__(self) -> None:
+        if type(self.config) is not Step2KernelConfig:
+            raise TypeError("config must be an exact Step2KernelConfig")
+        if type(self.learner_config) is not dict:
+            raise TypeError("learner_config must be an exact dictionary")
         object.__setattr__(
             self, "steps", _require_int("steps", self.steps, minimum=1, maximum=_INT32_MAX)
         )
@@ -892,7 +896,7 @@ class Step2SmokeResult:
         object.__setattr__(
             self,
             "final_window_mse",
-            _require_real("final_window_mse", self.final_window_mse),
+            _require_nonnegative_real("final_window_mse", self.final_window_mse),
         )
         object.__setattr__(self, "finite", _require_bool("finite", self.finite))
 
@@ -918,6 +922,10 @@ class Step2AssociativeSmokeResult:
     learner_config: dict[str, object]
 
     def __post_init__(self) -> None:
+        if type(self.config) is not Step2AssociativeConfig:
+            raise TypeError("config must be an exact Step2AssociativeConfig")
+        if type(self.learner_config) is not dict:
+            raise TypeError("learner_config must be an exact dictionary")
         object.__setattr__(
             self, "steps", _require_int("steps", self.steps, minimum=1, maximum=_INT32_MAX)
         )
