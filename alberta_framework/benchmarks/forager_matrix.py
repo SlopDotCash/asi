@@ -432,7 +432,7 @@ class ForagerTuningSelection:
     selected_variants: Mapping[str, str]
 
     def __post_init__(self) -> None:
-        if type(self.report_path) is not str or not self.report_path:
+        if type(self.report_path) is not str or not self.report_path.strip():
             raise ForagerMatrixManifestError("report_path must be a non-empty string")
         if type(self.file_sha256) is not str or _SHA256.fullmatch(self.file_sha256) is None:
             raise ForagerMatrixManifestError("file_sha256 must be a lowercase SHA-256 digest")
