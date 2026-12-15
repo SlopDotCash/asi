@@ -135,6 +135,13 @@ def _expected_resources(
     hidden2: int,
     classes: int,
 ) -> dict[str, int]:
+    if type(family) is not str or family not in {"prol", "randumb", "ranpac", "replay"}:
+        raise ValueError("family must be a registered replay/frozen family")
+    observations = _int(observations, "observations", 1)
+    input_dim = _int(input_dim, "input_dim", 1)
+    hidden1 = _int(hidden1, "hidden1", 1)
+    hidden2 = _int(hidden2, "hidden2", 1)
+    classes = _int(classes, "n_classes", 2)
     parameters = _parameter_count(input_dim, hidden1, hidden2, classes)
     if family == "replay":
         persistent_scalars = (
