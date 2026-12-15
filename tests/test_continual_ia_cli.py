@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -140,3 +141,67 @@ def test_verify_treats_missing_validator_dependency_as_invalid(
     assert emitted["valid"] is False
     assert emitted["accepted"] is False
     assert emitted["errors"] == ["registered source dependency is missing"]
+
+
+def test_generation_benchmark_failure_is_error_exit_not_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def failing_run(**_: object) -> ContinualIAReport:
+        raise ValueError("benchmark exploded")
+
+    monkeypatch.setattr(continual_ia_cli, "run_continual_ia_benchmark", failing_run)
+    output = tmp_path / "new" / "evidence.json"
+
+    status = continual_ia_cli.main(["--output", str(output)])
+    emitted = json.loads(capsys.readouterr().out)
+
+    assert status == 2
+    assert emitted["valid"] is False
+    assert emitted["accepted"] is False
+    assert emitted["errors"] == ["benchmark exploded"]
+    assert not output.exists()
+
+
+def test_generation_serialize_failure_leaves_no_output_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = SimpleNamespace(
+        aggregate=SimpleNamespace(seeds=(30,)),
+        acceptance=SimpleNamespace(primary_passed=True),
+    )
+    monkeypatch.setattr(
+        continual_ia_cli, "run_continual_ia_benchmark", lambda **_: report
+    )
+    monkeypatch.setattr(
+        continual_ia_cli,
+        "build_ia_consumed_seed_replay",
+        lambda evidence_report: {
+            "content_digest": {"sha256": "abc"},
+            "schema_version": "test",
+        },
+    )
+    monkeypatch.setattr(
+        continual_ia_cli,
+        "validate_ia_evidence_artifact",
+        lambda artifact: SimpleNamespace(accepted=True, valid=True, errors=[]),
+    )
+
+    def failing_serialize(artifact: object) -> str:
+        del artifact
+        raise ValueError("cannot serialize artifact")
+
+    monkeypatch.setattr(continual_ia_cli, "ia_artifact_json", failing_serialize)
+    output = tmp_path / "new" / "evidence.json"
+
+    status = continual_ia_cli.main(["--output", str(output)])
+    emitted = json.loads(capsys.readouterr().out)
+
+    assert status == 2
+    assert emitted["valid"] is False
+    assert emitted["errors"] == ["cannot serialize artifact"]
+    assert not output.exists()
+    assert not output.parent.exists()
