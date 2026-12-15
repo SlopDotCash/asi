@@ -2344,6 +2344,32 @@ def _parse_actions_argument(value: str) -> tuple[int, ...]:
     return actions
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -2351,12 +2377,13 @@ def build_argument_parser() -> argparse.ArgumentParser:
             "one fixed action sequence. Output is hash-only content identity."
         )
     )
-    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--seed", type=int, required=True, action=_SingleValueAction)
     parser.add_argument(
         "--actions",
         type=_parse_actions_argument,
         required=True,
         help="comma-separated action integers in [0,3]",
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--collector",
@@ -2365,6 +2392,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
             "emit one isolated collector trace for host-side qualification; "
             "omit to run the in-process diagnostic comparison"
         ),
+        action=_SingleValueAction,
     )
     return parser
 
