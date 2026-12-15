@@ -1917,12 +1917,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Micro-suite CLI: ``run`` one shard; ``ladder`` runs arms x seeds, merges
     a summary, and (on M1 with the full ladder) writes the transfer-validation
     receipt (exit 0 = ordering reproduced, 2 = not)."""
-    parser = argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(allow_abbrev=False, 
         description="First-principles micro-continual benchmark suite (M1-M4)"
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    run_p = sub.add_parser("run", help="run one (family, arm, seed) shard")
+    run_p = sub.add_parser("run", allow_abbrev=False, help="run one (family, arm, seed) shard")
     run_p.add_argument("--family", required=True, choices=FAMILIES)
     run_p.add_argument("--arm", required=True, choices=sorted(MICRO_ARM_REGISTRY))
     run_p.add_argument("--seed", type=int, required=True)
@@ -1930,7 +1930,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _add_stream_arguments(run_p)
 
     ladder_p = sub.add_parser(
-        "ladder", help="run the method ladder, merge, and validate the proxy"
+        "ladder", allow_abbrev=False, help="run the method ladder, merge, and validate the proxy"
     )
     ladder_p.add_argument("--family", required=True, choices=FAMILIES)
     ladder_p.add_argument("--seeds", type=int, nargs="+", required=True)
