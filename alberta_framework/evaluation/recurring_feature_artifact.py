@@ -925,6 +925,61 @@ def _finite_number(value: object) -> float | None:
     return numeric if math.isfinite(numeric) else None
 
 
+def _exact_finite_float(value: object) -> float | None:
+    """Return ``value`` only when it already carries the producer float type.
+
+    Seed NMSE values and acceptance actual/threshold fields are emitted as
+    exact floats (``_finite_float``, ``float(...)``, criteria constants), so
+    a JSON ``1`` in place of ``1.0`` is a different digest-covered record
+    for identical evidence, not a benign spelling of the same primitive.
+    ``_finite_number`` keeps its benign int behaviour for operational and
+    already-validated integer inputs outside these bindings.
+    """
+
+    if type(value) is not float:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _exact_floats_match(first: object, second: object) -> bool:
+    """Match a claimed float to a reconstructed float exactly, sign included.
+
+    An int spelling (``1`` for ``1.0``) or a negative zero (``-0.0`` for
+    ``0.0``) must not credit against reconstructed evidence: both serialize
+    to distinct canonical JSON and would mint a second digest for
+    identical evidence.
+    """
+
+    left = _exact_finite_float(first)
+    right = _exact_finite_float(second)
+    return (
+        left is not None
+        and right is not None
+        and left == right
+        and math.copysign(1.0, left) == math.copysign(1.0, right)
+    )
+
+
+def _canonical_payloads_match(
+    claimed: Mapping[str, object],
+    reconstructed: Mapping[str, object],
+) -> bool:
+    """Bind a claimed section to its reconstruction by canonical bytes.
+
+    Plain ``==`` credits type aliases that canonical JSON keeps distinct
+    (``{"a": 1.0} == {"a": 1}``, ``0.0 == -0.0``, ``True == 1``), so a
+    rehashed alias would validate under a second digest for identical
+    evidence.  Comparing the declared canonical bytes requires the exact
+    producer spelling of every leaf while remaining consistent with the
+    digest's own canonicalization.
+    """
+
+    try:
+        return canonical_scientific_bytes(claimed) == canonical_scientific_bytes(reconstructed)
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
 def _validate_source_provenance(
     provenance: Mapping[str, object],
     errors: list[str],
@@ -1004,7 +1059,7 @@ def _nmse_values(
         if set(raw_nmse) != set(TASK_NAMES):
             errors.append(f"{name}[{index}].final_heldout_nmse keys are not A/B/C/D")
         for task in TASK_NAMES:
-            value = _finite_number(raw_nmse.get(task))
+            value = _exact_finite_float(raw_nmse.get(task))
             if value is None or value < 0.0:
                 errors.append(f"{name}[{index}] has invalid {task} NMSE")
             else:
@@ -1214,7 +1269,7 @@ def _recomputed_aggregate(
                         or occurrence != expected_occurrences[phase_index]
                     ):
                         errors.append(f"{phase_location}.occurrence is inconsistent")
-                    phase_nmse = _finite_number(raw_phase.get("prequential_nmse"))
+                    phase_nmse = _exact_finite_float(raw_phase.get("prequential_nmse"))
                     if phase_nmse is None or phase_nmse < 0.0:
                         errors.append(f"{phase_location}.prequential_nmse is invalid")
                     recovery_step = raw_phase.get("recovery_steps")
@@ -1459,20 +1514,20 @@ def _validate_checks(
             all_passed = False
             continue
         by_name[name] = raw_check
-        actual = _finite_number(raw_check.get("actual"))
-        threshold = _finite_number(raw_check.get("threshold"))
+        actual = _exact_finite_float(raw_check.get("actual"))
+        threshold = _exact_finite_float(raw_check.get("threshold"))
         comparator = raw_check.get("comparator")
         declared = raw_check.get("passed")
         detail = raw_check.get("detail")
         if type(detail) is not str or not detail:
             errors.append(f"{location}.detail must be a non-empty string")
         expected_actual = expected_actuals.get(name)
-        if expected_actual is not None and actual != expected_actual:
+        if expected_actual is not None and not _exact_floats_match(actual, expected_actual):
             errors.append(f"{location}.actual is inconsistent with raw evidence")
         expected_spec = expected_specs.get(name)
         if expected_spec is None:
             errors.append(f"{location}.name is not a canonical v1 check")
-        elif comparator != expected_spec[0] or threshold != expected_spec[1]:
+        elif comparator != expected_spec[0] or not _exact_floats_match(threshold, expected_spec[1]):
             errors.append(f"{location} does not use the frozen comparison")
         if (
             actual is None
@@ -1510,7 +1565,9 @@ def _expected_check_actuals(
     configuration = scientific.get("configuration")
     memory = scientific.get("memory_budget")
     canonical = _configuration_payload(RecurringFeatureProtocol())
-    canonical_protocol = isinstance(configuration, Mapping) and configuration == canonical
+    canonical_protocol = isinstance(configuration, Mapping) and _canonical_payloads_match(
+        configuration, canonical
+    )
     matched = (
         len(seeds) == len(set(seeds))
         and seeds == sorted(seeds)
@@ -1547,7 +1604,7 @@ def _expected_check_actuals(
             phases_finite = (
                 all(
                     isinstance(raw_phase, Mapping)
-                    and (phase_nmse := _finite_number(raw_phase.get("prequential_nmse")))
+                    and (phase_nmse := _exact_finite_float(raw_phase.get("prequential_nmse")))
                     is not None
                     and phase_nmse >= 0.0
                     for raw_phase in raw_phases
@@ -1560,7 +1617,7 @@ def _expected_check_actuals(
                 finite_ok
                 and isinstance(raw_nmse, Mapping)
                 and all(
-                    (value := _finite_number(raw_nmse.get(task))) is not None and value >= 0.0
+                    (value := _exact_finite_float(raw_nmse.get(task))) is not None and value >= 0.0
                     for task in TASK_NAMES
                 )
                 and phases_finite
@@ -1575,18 +1632,18 @@ def _expected_check_actuals(
             output_heads=RecurringFeatureProtocol().output_heads,
         )
     )
-    retained_rate = _finite_number(retained_map.get("all_critical_retention_rate"))
-    eviction_rate = _finite_number(retained_map.get("obsolete_active_bank_eviction_rate"))
-    retained_nmse = _finite_number(retained_map.get("maximum_critical_task_median_nmse"))
-    obsolete_nmse = _finite_number(retained_map.get("median_obsolete_heldout_nmse"))
-    baseline_rate = _finite_number(baseline_map.get("all_critical_retention_rate"))
-    baseline_nmse = _finite_number(baseline_map.get("maximum_critical_task_median_nmse"))
-    acquisition = _finite_number(retained_map.get("median_acquisition_recovery_steps"))
-    recurrence = _finite_number(retained_map.get("median_recurrence_recovery_steps"))
+    retained_rate = _exact_finite_float(retained_map.get("all_critical_retention_rate"))
+    eviction_rate = _exact_finite_float(retained_map.get("obsolete_active_bank_eviction_rate"))
+    retained_nmse = _exact_finite_float(retained_map.get("maximum_critical_task_median_nmse"))
+    obsolete_nmse = _exact_finite_float(retained_map.get("median_obsolete_heldout_nmse"))
+    baseline_rate = _exact_finite_float(baseline_map.get("all_critical_retention_rate"))
+    baseline_nmse = _exact_finite_float(baseline_map.get("maximum_critical_task_median_nmse"))
+    acquisition = _exact_finite_float(retained_map.get("median_acquisition_recovery_steps"))
+    recurrence = _exact_finite_float(retained_map.get("median_recurrence_recovery_steps"))
     heldout_samples = _finite_number(
         configuration.get("heldout_samples") if isinstance(configuration, Mapping) else None
     )
-    memory_ok = isinstance(memory, Mapping) and memory == expected_memory
+    memory_ok = isinstance(memory, Mapping) and _canonical_payloads_match(memory, expected_memory)
     actuals = {
         "canonical_protocol": float(canonical_protocol),
         "evidence_seed_schedule": float(tuple(seeds) == EVIDENCE_SEEDS),
@@ -1624,7 +1681,7 @@ def _expected_check_actuals(
     }
     criteria = RecurringFeatureGateCriteria()
     retained_name_ok = retained_map.get("name") == "retained"
-    retained_decay = _finite_number(retained_map.get("utility_retention_decay"))
+    retained_decay = _exact_finite_float(retained_map.get("utility_retention_decay"))
     baseline_name_ok = baseline_map.get("name") == "no_retention"
     baseline_decay_ok = baseline_map.get("utility_retention_decay") is None
     upstream_accepted = (
@@ -1638,7 +1695,7 @@ def _expected_check_actuals(
         and active_ok
         and memory_ok
         and retained_name_ok
-        and retained_decay == protocol.retained_utility_decay
+        and _exact_floats_match(retained_decay, protocol.retained_utility_decay)
         and baseline_name_ok
         and baseline_decay_ok
         and retained_rate is not None
@@ -1853,27 +1910,35 @@ def validate_recurring_feature_artifact(
             errors,
         )
         if protocol is not None:
-            if protocol != _protocol_payload():
+            if not _canonical_payloads_match(protocol, _protocol_payload()):
                 errors.append("scientific_payload protocol is not canonical v1")
-        if configuration is not None and configuration != _configuration_payload(
-            RecurringFeatureProtocol()
+        if configuration is not None and not _canonical_payloads_match(
+            configuration, _configuration_payload(RecurringFeatureProtocol())
         ):
             errors.append("scientific_payload configuration is not canonical v1")
-        if criteria is not None and criteria != _criteria_payload(RecurringFeatureGateCriteria()):
+        if criteria is not None and not _canonical_payloads_match(
+            criteria, _criteria_payload(RecurringFeatureGateCriteria())
+        ):
             errors.append("scientific_payload criteria are not canonical v1")
-        if bootstrap is not None and bootstrap != {
-            "resamples": BOOTSTRAP_RESAMPLES,
-            "confidence_level": BOOTSTRAP_CONFIDENCE_LEVEL,
-            "seed": BOOTSTRAP_SEED,
-            "role": "descriptive paired uncertainty; not threshold calibration",
-        }:
+        if bootstrap is not None and not _canonical_payloads_match(
+            bootstrap,
+            {
+                "resamples": BOOTSTRAP_RESAMPLES,
+                "confidence_level": BOOTSTRAP_CONFIDENCE_LEVEL,
+                "seed": BOOTSTRAP_SEED,
+                "role": "descriptive paired uncertainty; not threshold calibration",
+            },
+        ):
             errors.append("scientific_payload bootstrap policy is not canonical v1")
-        if memory is not None and memory != _memory_payload(
-            FeatureMemoryBudget(
-                active_pair_slots=RecurringFeatureProtocol().active_pair_budget,
-                candidate_pair_slots=RecurringFeatureProtocol().candidate_pair_budget,
-                output_heads=RecurringFeatureProtocol().output_heads,
-            )
+        if memory is not None and not _canonical_payloads_match(
+            memory,
+            _memory_payload(
+                FeatureMemoryBudget(
+                    active_pair_slots=RecurringFeatureProtocol().active_pair_budget,
+                    candidate_pair_slots=RecurringFeatureProtocol().candidate_pair_budget,
+                    output_heads=RecurringFeatureProtocol().output_heads,
+                )
+            ),
         ):
             errors.append("scientific_payload memory budget is not canonical v1")
         if provenance is not None:
@@ -1884,7 +1949,11 @@ def validate_recurring_feature_artifact(
             errors,
         )
         recomputed = _recomputed_aggregate(seeds, variants, errors)
-        if aggregate is not None and recomputed is not None and aggregate != recomputed:
+        if (
+            aggregate is not None
+            and recomputed is not None
+            and not _canonical_payloads_match(aggregate, recomputed)
+        ):
             errors.append("scientific_payload.aggregate is inconsistent with seed summaries")
         expected_actuals = (
             _expected_check_actuals(scientific, aggregate, seeds, variants)
