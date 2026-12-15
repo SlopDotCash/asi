@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from numbers import Integral
 from typing import Final
 
 import jax
@@ -21,11 +22,11 @@ def require_positive_builtin_int(value: object, *, name: str) -> int:
     """Return an exact positive built-in integer in the JAX int32 domain."""
 
     _require_exact_str("name", name)
-    if type(value) is not int or not 1 <= value <= _INT32_MAX:
+    if isinstance(value, bool) or not isinstance(value, Integral) or not 1 <= value <= _INT32_MAX:
         raise ValueError(
             f"{name} must be a positive built-in integer at most int32 max ({_INT32_MAX})"
         )
-    return value
+    return int(value)
 
 
 def stable_smallest_mask(scores: Array, count: int) -> Array:
