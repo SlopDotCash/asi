@@ -165,6 +165,8 @@ class Timer:
             print_fn: Custom print function (defaults to built-in print)
         """
         validated_name = _require_exact_str("name", name)
+        if not validated_name.strip():
+            raise ValueError("name must be a non-empty exact string")
         if type(verbose) is not bool:
             raise ValueError("verbose must be a built-in bool")
         if print_fn is not None and not callable(print_fn):
