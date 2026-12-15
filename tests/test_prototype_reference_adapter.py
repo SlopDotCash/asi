@@ -28,6 +28,7 @@ from alberta_framework.prototype_reference_adapter import (
     PROTOTYPE_REFERENCE_STATE_SCHEMA,
     PrototypeReferenceAdapter,
     PrototypeReferenceState,
+    _tree_exactly_equal,
 )
 from alberta_framework.reference_agent import (
     AuthorizationStatus,
@@ -909,3 +910,17 @@ def test_apply_outcome_handles_empty_message_runtime_exception_cleanly(
     assert not rejected.accepted
     assert rejected.state is agent_state
     assert rejected.rejection_reason == "RuntimeError"
+
+
+def test_tree_exactly_equal_distinguishes_negative_zero_parameters() -> None:
+    """A zero sign flip is a parameter change, not an exact match.
+
+    ``np.array_equal`` treats -0.0 and +0.0 as equal, which made
+    ``parameters_changed`` report False when an update only flipped the
+    sign of a zero parameter.
+    """
+    positive_zero = (jnp.asarray([0.0], dtype=jnp.float32),)
+    negative_zero = (jnp.asarray([-0.0], dtype=jnp.float32),)
+    assert not _tree_exactly_equal(positive_zero, negative_zero)
+    assert _tree_exactly_equal(negative_zero, negative_zero)
+    assert _tree_exactly_equal(positive_zero, positive_zero)
