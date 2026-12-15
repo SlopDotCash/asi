@@ -127,3 +127,41 @@ def test_local_candidate_generation_binding_artifact_tuple_validation() -> None:
             source_inventory_sha256="f" * 64,
             artifacts=[BoundJsonArtifact(role="plan", path="plan.json", sha256="a" * 64)],  # type: ignore[arg-type]
         )
+
+def test_finite_real_refuses_negative_zero() -> None:
+    with pytest.raises(
+        ForagerMatchedCandidateUniverseError, match="must not be negative zero"
+    ):
+        universe._require_finite_real(-0.0, "value")
+    assert universe._require_finite_real(0.0, "value") == 0.0
+    assert universe._require_finite_real(3, "value") == 3.0
+    assert universe._require_finite_real(1.5, "value") == 1.5
+
+
+def test_parse_finite_json_float_refuses_negative_zero() -> None:
+    for token in ("-0.0", "-0e5", "-0.000"):
+        with pytest.raises(
+            ForagerMatchedCandidateUniverseError, match="negative-zero"
+        ):
+            universe._parse_finite_json_float(token)
+    assert universe._parse_finite_json_float("0.0") == 0.0
+    assert universe._parse_finite_json_float("1.5") == 1.5
+
+
+def test_screened_arm_refuses_negative_zero_mean() -> None:
+    def arm(mean: object) -> universe.ScreenedArmDecision:
+        return universe.ScreenedArmDecision(
+            screen_id="dqn_common_control_v3",
+            configuration="configs/x",
+            configuration_sha256="a" * 64,
+            open_development_rank=1,
+            open_development_aggregate_mean=mean,  # type: ignore[arg-type]
+            disposition="excluded_lower_rank_same_family",
+            registered_candidate_ids=(),
+            rationale="r",
+        )
+
+    with pytest.raises(ForagerMatchedCandidateUniverseError):
+        arm(-0.0)
+    assert arm(0.0).open_development_aggregate_mean == 0.0
+    assert arm(1.25).open_development_aggregate_mean == 1.25
