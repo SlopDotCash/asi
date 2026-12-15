@@ -10337,3 +10337,22 @@ class TestLaunchHardeningS02Wd0Wclip:
         assert _worker_xla_flags(_exp_path("s02_wd0_wclip", "worker.sh")) == (
             "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
         )
+
+
+def test_screening_hyperparameters_refuse_huge_int_as_value_error() -> None:
+    with pytest.raises(ValueError, match="finite built-in numbers"):
+        ScreeningSpec(
+            name="huge-int",
+            base_learner="adamw",
+            mechanism="probe",
+            hyperparameters={"step_size": 10**400},
+            factory=lambda hyperparameters: None,  # type: ignore[arg-type,return-value]
+        )
+    spec = ScreeningSpec(
+        name="ordinary-int",
+        base_learner="adamw",
+        mechanism="probe",
+        hyperparameters={"step_size": 1},
+        factory=lambda hyperparameters: None,  # type: ignore[arg-type,return-value]
+    )
+    assert spec.hyperparameters == {"step_size": 1.0}

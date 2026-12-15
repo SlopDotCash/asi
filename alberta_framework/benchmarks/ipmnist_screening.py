@@ -396,6 +396,15 @@ _AUTOSTEP_ALPHA_MAX = 1.0
 _MISSING_NOISE_POOL_STEPS = object()
 
 
+def _is_finite_json_number(value: object) -> bool:
+    if type(value) is not int and type(value) is not float:
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, ValueError):
+        return False
+
+
 def _validated_wall_clock_seconds(value: object, path: Path | str) -> float:
     """Return one shard wall clock as a finite, non-negative Python float."""
     message = f"{path}: wall_clock_seconds must be a finite, non-negative number"
@@ -7882,7 +7891,7 @@ class ScreeningSpec:
         for key, value in self.hyperparameters.items():
             if type(key) is not str or not key:
                 raise TypeError("hyperparameter keys must be exact non-empty strings")
-            if (type(value) is not int and type(value) is not float) or not math.isfinite(value):
+            if not _is_finite_json_number(value):
                 raise ValueError("hyperparameter values must be finite built-in numbers")
             normalized[key] = float(value)
         object.__setattr__(self, "hyperparameters", normalized)
@@ -11488,7 +11497,7 @@ class ScreeningRunResult:
         for key, value in self.hyperparameters.items():
             if type(key) is not str or not key:
                 raise TypeError("hyperparameter keys must be exact non-empty strings")
-            if (type(value) is not int and type(value) is not float) or not math.isfinite(value):
+            if not _is_finite_json_number(value):
                 raise ValueError("hyperparameter values must be finite built-in numbers")
             normalized[key] = float(value)
         object.__setattr__(self, "hyperparameters", normalized)
@@ -11500,7 +11509,7 @@ class ScreeningRunResult:
                 type(self.wall_clock_seconds) is not int
                 and type(self.wall_clock_seconds) is not float
             )
-            or not math.isfinite(self.wall_clock_seconds)
+            or not _is_finite_json_number(self.wall_clock_seconds)
             or self.wall_clock_seconds < 0.0
         ):
             raise ValueError("wall_clock_seconds must be a finite float")
@@ -12884,15 +12893,6 @@ def _required_nonempty_string(value: object, *, context: str) -> str:
     if type(value) is not str or not value:
         raise ValueError(f"{context} must be a non-empty string")
     return value
-
-
-def _is_finite_json_number(value: object) -> bool:
-    if type(value) is not int and type(value) is not float:
-        return False
-    try:
-        return math.isfinite(float(value))
-    except (OverflowError, ValueError):
-        return False
 
 
 def _require_screening_curve_domain(
