@@ -111,7 +111,7 @@ def _exact_int(value: object, *, name: str, minimum: int, maximum: int) -> int:
 
 
 def _bounded_string(value: object, *, name: str, maximum: int = 128) -> str:
-    if type(value) is not str or not value or len(value.encode("utf-8")) > maximum:
+    if type(value) is not str or not value.strip() or len(value.encode("utf-8")) > maximum:
         raise ValueError(f"{name} must be a bounded exact string")
     return value
 
