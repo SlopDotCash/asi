@@ -172,6 +172,11 @@ class DevelopmentIdentity:
         }
 
 
+def _runtime_identity_value(value: object) -> str:
+    """Return a nonempty runtime descriptor, using ``unknown`` when unavailable."""
+    return value if type(value) is str and value else "unknown"
+
+
 def collect_development_identity(
     *,
     lane_module: ModuleType,
@@ -190,11 +195,11 @@ def collect_development_identity(
     runtime = tuple(
         sorted(
             (
-                ("jax_backend", jax.default_backend()),
-                ("machine", platform.machine()),
-                ("python_implementation", sys.implementation.name),
-                ("python_version", platform.python_version()),
-                ("system", platform.system()),
+                ("jax_backend", _runtime_identity_value(jax.default_backend())),
+                ("machine", _runtime_identity_value(platform.machine())),
+                ("python_implementation", _runtime_identity_value(sys.implementation.name)),
+                ("python_version", _runtime_identity_value(platform.python_version())),
+                ("system", _runtime_identity_value(platform.system())),
             )
         )
     )
