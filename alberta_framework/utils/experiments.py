@@ -115,7 +115,7 @@ def _require_metrics_history(value: object) -> list[dict[str, float]]:
             raise ValueError(f"metrics_history[{step_index}] must be an exact dict")
         metrics: dict[str, float] = {}
         for key, raw_metric in raw_metrics.items():
-            if type(key) is not str or not key:
+            if type(key) is not str or not key.strip():
                 raise ValueError("metric names must be non-empty exact strings")
             if type(raw_metric) is not int and type(raw_metric) is not float:
                 raise ValueError(f"metric '{key}' must be a finite builtin number")
