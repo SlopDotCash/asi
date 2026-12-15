@@ -137,6 +137,10 @@ def _finite_float(
         raise ValueError(f"{name} must be >= {lower}")
     if lower is not None and lower == 0.0 and _is_negative_zero(resolved):
         raise ValueError(f"{name} must be >= {lower}")
+    if _is_negative_zero(resolved):
+        # A signed or unbounded field still spells zero canonically as
+        # +0.0; -0.0 would mint a second digest for the same value.
+        raise ValueError(f"{name} must not be negative zero")
     if upper is not None and resolved > upper:
         raise ValueError(f"{name} must be <= {upper}")
     return resolved

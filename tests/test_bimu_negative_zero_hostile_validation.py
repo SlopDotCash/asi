@@ -21,6 +21,7 @@ import alberta_framework.evaluation.bimu_matched_campaign as campaign
 import alberta_framework.evaluation.bimu_matched_nonpromoting as plan_module
 from alberta_framework.benchmarks.bimu import (
     BiMUConfig,
+    _finite_float,
     run_bimu_development,
     validate_bimu_result,
 )
@@ -259,3 +260,17 @@ def test_aggregate_refuses_negative_zero_timing_shard(tiny_campaign: Any) -> Non
     _resign(forged[0])
     with pytest.raises(ValueError, match="wall timing must be one finite nonnegative float"):
         campaign.summarize_bimu_shards(forged)
+
+
+def test_finite_float_refuses_negative_zero_at_signed_bounds() -> None:
+    # The shared helper must refuse the -0.0 spelling even where the
+    # lower bound is below zero (or absent): zero is spelled +0.0
+    # canonically, so -0.0 would mint a second digest for one value.
+    assert _finite_float(0.0, "signed", lower=-1.0) == 0.0
+    assert _finite_float(-0.5, "signed", lower=-1.0) == -0.5
+    with pytest.raises(ValueError, match="signed must not be negative zero"):
+        _finite_float(-0.0, "signed", lower=-1.0)
+    with pytest.raises(ValueError, match="signed must not be negative zero"):
+        _finite_float(-0.0, "signed")
+    with pytest.raises(ValueError, match=r"signed must be >= 0\.0"):
+        _finite_float(-0.0, "signed", lower=0.0)
