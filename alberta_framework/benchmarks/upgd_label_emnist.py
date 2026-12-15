@@ -532,7 +532,13 @@ class LabelEMNISTRunResult:
         for name, value in self.hyperparameters.items():
             if type(name) is not str or not name:
                 raise TypeError("hyperparameters keys must be exact non-empty strings")
-            if (type(value) is not int and type(value) is not float) or not math.isfinite(value):
+            if type(value) is not int and type(value) is not float:
+                raise ValueError("hyperparameters values must be finite built-in numbers")
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                finite = False
+            if not finite:
                 raise ValueError("hyperparameters values must be finite built-in numbers")
             normalized_hyperparameters[name] = float(value)
         object.__setattr__(self, "hyperparameters", normalized_hyperparameters)
