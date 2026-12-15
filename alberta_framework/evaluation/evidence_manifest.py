@@ -373,7 +373,7 @@ class ValidationResult(Protocol):
 
 
 def _require_exact_text(name: str, value: object) -> str:
-    if type(value) is not str or not value:
+    if type(value) is not str or not value.strip():
         raise ValueError(f"{name} must be a non-empty string")
     if len(value) > _MAX_SPEC_TEXT_BYTES or len(value.encode("utf-8")) > _MAX_SPEC_TEXT_BYTES:
         raise ValueError(f"{name} exceeds {_MAX_SPEC_TEXT_BYTES} UTF-8 bytes")
