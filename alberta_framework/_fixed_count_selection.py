@@ -21,6 +21,8 @@ def require_positive_builtin_int(value: object, *, name: str) -> int:
     """Return an exact positive built-in integer in the JAX int32 domain."""
 
     _require_exact_str("name", name)
+    if not name.strip():
+        raise ValueError("name must be a non-empty exact string")
     if type(value) is not int or not 1 <= value <= _INT32_MAX:
         raise ValueError(
             f"{name} must be a positive built-in integer at most int32 max ({_INT32_MAX})"
