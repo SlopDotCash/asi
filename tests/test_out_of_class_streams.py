@@ -771,16 +771,29 @@ class TestFrequencyMismatchStream:
         float32_max = (2**24 - 1) * 2**104
         overflow_midpoint = float32_max + 2**103
 
-        stream = FrequencyMismatchStream(
-            omega_min=1.0,
-            omega_max=Fraction(overflow_midpoint - 1),
-        )
-        assert stream._omega_max == float(np.finfo(np.float32).max)  # noqa: SLF001
+        # Just below the midpoint the bound canonicalizes to the float32
+        # maximum, which now exceeds the finite sine-argument limit.
+        with pytest.raises(ValueError, match="omega_max must keep"):
+            FrequencyMismatchStream(
+                omega_min=1.0,
+                omega_max=Fraction(overflow_midpoint - 1),
+            )
         with pytest.raises(ValueError, match="omega_max"):
             FrequencyMismatchStream(
                 omega_min=1.0,
                 omega_max=Fraction(overflow_midpoint),
             )
+
+    def test_frequency_omega_max_keeps_sine_argument_finite(self) -> None:
+        # 1.0e38 * pi stays inside float32, so targets remain finite.
+        stream = FrequencyMismatchStream(omega_min=9.0e37, omega_max=1.0e38)
+        state = stream.init(jr.key(7))
+        timestep, _ = stream.step(state, jnp.array(0))
+        assert bool(jnp.all(jnp.isfinite(timestep.target)))
+
+        # 1.1e38 * pi overflows float32; sin(inf) would emit NaN targets.
+        with pytest.raises(ValueError, match="omega_max must keep"):
+            FrequencyMismatchStream(omega_min=1.0, omega_max=1.1e38)
 
     def test_frequency_bounds_apply_exact_subnormal_midpoint(self) -> None:
         subnormal_midpoint = Fraction(1, 2**150)

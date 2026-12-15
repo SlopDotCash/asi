@@ -216,6 +216,26 @@ def _require_positive_float32(value: object, name: str) -> float:
     return converted
 
 
+def _require_omega_sine_argument_finite(omega_max: float) -> None:
+    """Reject frequencies whose sine argument can overflow float32.
+
+    ``FrequencyMismatchStream.step`` evaluates ``sin(omega * x + phase)``
+    in float32 with ``x`` in ``[-pi, pi]`` and ``phase`` in ``[0, 2*pi)``.
+    A merely finite ``omega_max`` near the float32 maximum makes
+    ``omega * x`` overflow to ``inf`` for ordinary ``x`` values, and
+    ``sin(inf)`` is NaN, so the stream would silently emit NaN targets.
+    Check the worst-case argument in float32 arithmetic itself so every
+    accepted frequency keeps the argument finite.
+    """
+    with np.errstate(over="ignore", invalid="ignore"):
+        worst_product = np.float32(np.float32(omega_max) * np.float32(np.pi))
+        worst_argument = np.float32(worst_product + np.float32(2.0 * np.pi))
+    if not np.isfinite(worst_argument):
+        raise ValueError(
+            "omega_max must keep omega * pi + phase finite in float32"
+        )
+
+
 def _require_finite_float32_multiplier(
     value: object,
     *,
@@ -650,7 +670,10 @@ class FrequencyMismatchStream:
             n_contexts: Number of recurring relevance contexts.
             context_length: Steps before switching context.
             omega_min: Minimum sinusoid angular frequency.
-            omega_max: Maximum sinusoid angular frequency.
+            omega_max: Maximum sinusoid angular frequency. Must keep the
+                worst-case float32 sine argument ``omega_max * pi + phase``
+                finite; larger values are rejected instead of emitting
+                NaN targets from ``sin(inf)``.
             amplitude_scale: Scale of per-component amplitudes (drawn from
                 a centered Gaussian times this factor).
             noise_std: Standard deviation of target noise.
@@ -672,6 +695,7 @@ class FrequencyMismatchStream:
         omega_max_float32 = _require_positive_float32(omega_max, "omega_max")
         if omega_max_float32 <= omega_min_float32:
             raise ValueError("omega_max must exceed omega_min in float32")
+        _require_omega_sine_argument_finite(omega_max_float32)
 
         self._feature_dim = feature_dim
         self._n_tasks = n_tasks
