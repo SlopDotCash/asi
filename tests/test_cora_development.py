@@ -114,6 +114,28 @@ def test_validator_rejects_promotion_metric_and_resource_forgery() -> None:
         validate_result(dataclasses.asdict(result))
 
 
+def test_result_rejects_float_and_int_aliases_of_frozen_identity() -> None:
+    result = run_cora_development(seed=FROZEN_SEEDS[0], steps_per_task=1)
+
+    class SchemaStr(str):
+        pass
+
+    aliases = (
+        {"schema": SchemaStr(result.schema)},
+        {"seed": float(FROZEN_SEEDS[0])},
+        {"task_targets": (0.0, 1.0, 0.0)},
+        {"cycles": float(result.cycles)},
+        # Negated flag checks used to admit falsy non-bool stand-ins for a
+        # required False nonpromotion flag.
+        {"task_ids_available_to_candidate": 0},
+        {"scientific_promotion_allowed": 0},
+        {"cora_parity_claimed": None},
+    )
+    for changes in aliases:
+        with pytest.raises(ValueError):
+            dataclasses.replace(result, **changes)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("seed", [True, -1, 0, FROZEN_SEEDS[-1] + 1])
 def test_runner_rejects_hostile_or_unfrozen_seeds(seed: object) -> None:
     with pytest.raises(ValueError):
