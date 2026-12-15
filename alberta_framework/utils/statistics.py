@@ -75,7 +75,27 @@ def _require_extended_statistic(name: str, value: object) -> float:
     return result
 
 
-class StatisticalSummary(NamedTuple):
+class _StatisticalSummaryTuple(NamedTuple):
+    mean: float
+    std: float
+    sem: float
+    ci_lower: float
+    ci_upper: float
+    median: float
+    iqr: float
+    n_seeds: int
+
+
+def _require_finite_statistic(name: str, value: object) -> float:
+    if type(value) is not int and type(value) is not float:
+        raise ValueError(f"{name} must be a builtin finite number")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be a builtin finite number")
+    return result
+
+
+class StatisticalSummary(_StatisticalSummaryTuple):
     """Summary statistics for a set of values.
 
     Attributes:
@@ -89,14 +109,65 @@ class StatisticalSummary(NamedTuple):
         n_seeds: Number of samples
     """
 
-    mean: float
-    std: float
-    sem: float
-    ci_lower: float
-    ci_upper: float
-    median: float
-    iqr: float
-    n_seeds: int
+    __slots__ = ()
+
+    def __new__(
+        cls,
+        mean: float,
+        std: float,
+        sem: float,
+        ci_lower: float,
+        ci_upper: float,
+        median: float,
+        iqr: float,
+        n_seeds: int,
+    ) -> "StatisticalSummary":
+        checked = {
+            name: _require_finite_statistic(name, value)
+            for name, value in (
+                ("mean", mean),
+                ("std", std),
+                ("sem", sem),
+                ("ci_lower", ci_lower),
+                ("ci_upper", ci_upper),
+                ("median", median),
+                ("iqr", iqr),
+            )
+        }
+        if checked["std"] < 0.0 or checked["sem"] < 0.0 or checked["iqr"] < 0.0:
+            raise ValueError("std, sem and iqr must be non-negative")
+        if checked["ci_lower"] > checked["ci_upper"]:
+            raise ValueError("ci_lower must not exceed ci_upper")
+        if type(n_seeds) is not int or n_seeds < 1:
+            raise ValueError("n_seeds must be a positive integer")
+        return tuple.__new__(
+            cls,
+            (
+                checked["mean"],
+                checked["std"],
+                checked["sem"],
+                checked["ci_lower"],
+                checked["ci_upper"],
+                checked["median"],
+                checked["iqr"],
+                n_seeds,
+            ),
+        )
+
+    @classmethod
+    def _make(cls, iterable: Iterable[Any]) -> Self:  # type: ignore[override]
+        values = tuple(iterable)
+        if len(values) != len(cls._fields):
+            raise TypeError(f"Expected {len(cls._fields)} arguments, got {len(values)}")
+        return cls(*values)
+
+    def _replace(self, **changes: object) -> "StatisticalSummary":
+        unexpected = changes.keys() - self._fields
+        if unexpected:
+            raise ValueError(f"Got unexpected field names: {sorted(unexpected)!r}")
+        values = self._asdict()
+        values.update(changes)
+        return type(self)(**values)
 
 
 class _SignificanceResultTuple(NamedTuple):
