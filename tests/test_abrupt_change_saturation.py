@@ -36,7 +36,7 @@ def test_abrupt_schedule_unchanged_before_saturation():
     for _ in range(3):
         _, state = stream.step(state, jnp.asarray(0, dtype=jnp.int32))
         seen.append(state.true_weights)
-    # No change at step 0 or 1; first change at step 2.
+    # Steps run at step_count 0, 1, 2: no change at 0 or 1, change at 2.
     assert bool(jnp.allclose(seen[1], seen[0]))
-    assert not bool(jnp.allclose(seen[2], seen[1]))
-    assert bool(jnp.allclose(seen[3], seen[2]))
+    assert bool(jnp.allclose(seen[2], seen[1]))
+    assert not bool(jnp.allclose(seen[3], seen[2]))
