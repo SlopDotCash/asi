@@ -82,3 +82,24 @@ def test_non_foragax_pairing_identity_rejects_nonfinite_metric_contract() -> Non
                 metric_contract={"metric": "mean_reward", "ewm_decay": math.inf},
             )
         )
+
+
+def test_paired_comparison_refuses_huge_int_scalars_as_value_error() -> None:
+    from alberta_framework.benchmarks.forager_results import ForagerPairedComparison
+
+    base = dict(
+        candidate="a",
+        baseline="b",
+        candidate_privileged=False,
+        baseline_privileged=False,
+        metric="mean_reward",
+        seeds=(0,),
+        mean_difference=0.0,
+        ci_low=0.0,
+        ci_high=1.0,
+        confidence=0.95,
+    )
+    for field in ("mean_difference", "ci_low", "ci_high"):
+        with pytest.raises(ValueError, match="must be a finite float"):
+            ForagerPairedComparison(**{**base, field: 10**400})
+    assert ForagerPairedComparison(**{**base, "mean_difference": 1}).mean_difference == 1.0
