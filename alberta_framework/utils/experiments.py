@@ -719,6 +719,11 @@ def get_final_performance(
             raise ValueError(
                 "every AggregatedResults comparison must use the same ordered seed schedule"
             )
+        if metric not in agg.metric_arrays:
+            raise ValueError(
+                f"AggregatedResults '{host_name}' has no metric {metric!r}; "
+                f"available: {sorted(agg.metric_arrays)}"
+            )
         arr = agg.metric_arrays[metric]
         if arr.shape[1] == 0:
             raise ValueError(
