@@ -1452,46 +1452,84 @@ def _seal_command(args: argparse.Namespace) -> int:
     return 0
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     def add_launch_arguments(command: argparse.ArgumentParser) -> None:
-        command.add_argument("--protocol", choices=sorted(PROTOCOLS), required=True)
-        command.add_argument("--repository", required=True)
-        command.add_argument("--source", required=True)
-        command.add_argument("--tree", required=True)
-        command.add_argument("--uv-lock-sha256", required=True)
-        command.add_argument("--workflow-blob-sha1", required=True)
-        command.add_argument("--driver-blob-sha1", required=True)
-        command.add_argument("--ref-name", required=True)
-        command.add_argument("--run-id", type=int, required=True)
-        command.add_argument("--run-attempt", type=int, required=True)
-        command.add_argument("--output", type=Path, required=True)
+        command.add_argument(
+            "--protocol", choices=sorted(PROTOCOLS), required=True,
+            action=_SingleValueAction,
+        )
+        command.add_argument("--repository", required=True, action=_SingleValueAction)
+        command.add_argument("--source", required=True, action=_SingleValueAction)
+        command.add_argument("--tree", required=True, action=_SingleValueAction)
+        command.add_argument("--uv-lock-sha256", required=True, action=_SingleValueAction)
+        command.add_argument("--workflow-blob-sha1", required=True, action=_SingleValueAction)
+        command.add_argument("--driver-blob-sha1", required=True, action=_SingleValueAction)
+        command.add_argument("--ref-name", required=True, action=_SingleValueAction)
+        command.add_argument("--run-id", type=int, required=True, action=_SingleValueAction)
+        command.add_argument("--run-attempt", type=int, required=True, action=_SingleValueAction)
+        command.add_argument("--output", type=Path, required=True, action=_SingleValueAction)
 
     authorize = subparsers.add_parser("authorize")
     add_launch_arguments(authorize)
     authorize.set_defaults(handler=_authorize_command)
     preflight = subparsers.add_parser("preflight")
     add_launch_arguments(preflight)
-    preflight.add_argument("--root", type=Path, required=True)
-    preflight.add_argument("--owner-authorization", type=Path, required=True)
+    preflight.add_argument("--root", type=Path, required=True, action=_SingleValueAction)
+    preflight.add_argument(
+        "--owner-authorization", type=Path, required=True,
+        action=_SingleValueAction,
+    )
     preflight.set_defaults(handler=_preflight_command)
 
     validate = subparsers.add_parser("validate")
-    validate.add_argument("--protocol", choices=sorted(PROTOCOLS), required=True)
-    validate.add_argument("--root", type=Path, required=True)
-    validate.add_argument("--runner-receipt", type=Path, required=True)
-    validate.add_argument("--source", required=True)
-    validate.add_argument("--tree", required=True)
-    validate.add_argument("--uv-lock-sha256", required=True)
-    validate.add_argument("--output", type=Path, required=True)
+    validate.add_argument(
+        "--protocol", choices=sorted(PROTOCOLS), required=True,
+        action=_SingleValueAction,
+    )
+    validate.add_argument("--root", type=Path, required=True, action=_SingleValueAction)
+    validate.add_argument("--runner-receipt", type=Path, required=True, action=_SingleValueAction)
+    validate.add_argument("--source", required=True, action=_SingleValueAction)
+    validate.add_argument("--tree", required=True, action=_SingleValueAction)
+    validate.add_argument("--uv-lock-sha256", required=True, action=_SingleValueAction)
+    validate.add_argument("--output", type=Path, required=True, action=_SingleValueAction)
     validate.set_defaults(handler=_validate_command)
     seal = subparsers.add_parser("seal")
-    seal.add_argument("--protocol", choices=sorted(PROTOCOLS), required=True)
-    seal.add_argument("--root", type=Path, required=True)
-    seal.add_argument("--launch-preflight", type=Path, required=True)
-    seal.add_argument("--result-validation", type=Path, required=True)
-    seal.add_argument("--runner-receipt", type=Path, required=True)
+    seal.add_argument(
+        "--protocol", choices=sorted(PROTOCOLS), required=True,
+        action=_SingleValueAction,
+    )
+    seal.add_argument("--root", type=Path, required=True, action=_SingleValueAction)
+    seal.add_argument("--launch-preflight", type=Path, required=True, action=_SingleValueAction)
+    seal.add_argument("--result-validation", type=Path, required=True, action=_SingleValueAction)
+    seal.add_argument("--runner-receipt", type=Path, required=True, action=_SingleValueAction)
     seal.set_defaults(handler=_seal_command)
     return parser
 
