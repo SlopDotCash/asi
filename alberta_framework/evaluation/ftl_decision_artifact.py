@@ -165,6 +165,10 @@ class ArtifactValidation:
             raise ValueError("accepted must be a boolean")
         if type(self.errors) is not tuple or not all(isinstance(e, str) for e in self.errors):
             raise ValueError("errors must be a tuple of strings")
+        if self.valid != (not self.errors):
+            raise ValueError("valid must match whether errors is empty")
+        if self.accepted and not self.valid:
+            raise ValueError("accepted requires a valid artifact")
 
 
 def _finite_float(value: float) -> float | None:
