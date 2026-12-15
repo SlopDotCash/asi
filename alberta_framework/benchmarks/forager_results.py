@@ -2516,7 +2516,7 @@ class ForagerComparisonReport:
             raise TypeError("unpaired_methods must be an exact tuple")
         summaries: dict[str, ForagerBenchmarkSummary] = {}
         for name, summary in self.summaries.items():
-            if type(name) is not str or not name:
+            if type(name) is not str or not name.strip():
                 raise ValueError("summary names must be non-empty strings")
             if type(summary) is not ForagerBenchmarkSummary:
                 raise TypeError("summaries must contain ForagerBenchmarkSummary instances")
