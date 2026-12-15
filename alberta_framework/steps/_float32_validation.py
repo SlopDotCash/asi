@@ -12,6 +12,12 @@ from alberta_framework._float32 import round_real_to_float32_with_ratio
 def _require_exact_str(name: str, value: object) -> str:
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
+    if not value.strip() or any(
+        ord(character) < 32 or 127 <= ord(character) < 160 for character in value
+    ):
+        raise ValueError(
+            f"{name} must be a non-blank exact string without control characters"
+        )
     return value
 
 
