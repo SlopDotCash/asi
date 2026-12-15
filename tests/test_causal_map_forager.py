@@ -3093,3 +3093,17 @@ def test_causal_map_forager_config_accepts_all_numpy_integer_families() -> None:
         dtype_type = np.dtype(code).type
         cfg = CausalMapForagerConfig(initial_retry_delay=dtype_type(1))
         assert cfg.initial_retry_delay == 1
+
+
+def test_config_refuses_huge_int_scalars_as_value_error() -> None:
+    huge = 10**400
+    for kwargs in (
+        {"optimistic_unknown_reward": huge},
+        {"distance_cost": huge},
+        {"visit_penalty": huge},
+        {"exploration_probability": huge},
+        {"respawn_safety_quantile": huge},
+    ):
+        with pytest.raises(ValueError):
+            CausalMapForagerConfig(**kwargs)
+    assert CausalMapForagerConfig(distance_cost=1).distance_cost == 1.0
