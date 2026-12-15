@@ -212,3 +212,23 @@ def test_lock_and_fetcher_are_bounded_and_parse_as_python310() -> None:
     assert "_MAX_EXPANDED_BYTES = 64 * 1024 * 1024" in fetch
     assert "member.isdir() or member.isreg()" in fetch
     assert "SOURCE_ARCHIVE_SHA256" in fetch
+
+
+def test_fetcher_rejects_unknown_arguments_before_downloading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "external_runtime_fetcher_test", ROOT / "fetch_source.py"
+    )
+    assert spec is not None and spec.loader is not None
+    fetcher = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fetcher)
+    downloads: list[None] = []
+    monkeypatch.setattr(fetcher, "_download", lambda: downloads.append(None))
+    with pytest.raises(SystemExit) as help_exit:
+        fetcher.main(["--help"])
+    assert help_exit.value.code == 0
+    with pytest.raises(SystemExit) as bogus_exit:
+        fetcher.main(["--bogus"])
+    assert bogus_exit.value.code == 2
+    assert downloads == []
