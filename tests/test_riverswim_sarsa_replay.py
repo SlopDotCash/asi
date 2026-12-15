@@ -323,3 +323,15 @@ def test_invalid_record_boundaries_fail_closed(
     record[field] = value
     with pytest.raises(ValueError):
         _checker().check_record(record)
+
+
+@pytest.mark.parametrize("level", ["record", "environment", "snapshot"])
+def test_unknown_fields_fail_closed(record: dict[str, Any], level: str) -> None:
+    if level == "record":
+        record["promoted"] = True
+    elif level == "environment":
+        record["environment"]["seed"] = 123
+    else:
+        record["snapshots"][0]["verified"] = True
+    with pytest.raises(ValueError, match="unsupported .* fields"):
+        _checker().check_record(record)
