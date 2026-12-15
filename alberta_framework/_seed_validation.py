@@ -24,6 +24,8 @@ def require_jax_seed(value: object, *, name: str = "seed") -> int:
     """Return one exact built-in integer in JAX's scalar-key seed domain."""
 
     _require_exact_str("name", name)
+    if not name.strip():
+        raise ValueError("name must be a non-empty exact string")
     if type(value) is not int:
         raise ValueError(
             f"{name} must be a built-in integer in [0, {JAX_KEY_SEED_MAX}] "
