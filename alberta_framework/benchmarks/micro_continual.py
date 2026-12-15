@@ -1805,37 +1805,93 @@ def _atomic_replace_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _add_stream_arguments(parser: argparse.ArgumentParser) -> None:
     defaults = MicroStreamConfig()
-    parser.add_argument("--n-regimes", type=int, default=defaults.n_regimes)
-    parser.add_argument("--regime-length", type=int, default=defaults.regime_length)
-    parser.add_argument("--dim", type=int, default=defaults.dim)
-    parser.add_argument("--n-classes", type=int, default=defaults.n_classes)
-    parser.add_argument("--n-components", type=int, default=defaults.n_components)
     parser.add_argument(
-        "--spectrum-decades", type=float, default=defaults.spectrum_decades
+        "--n-regimes", type=int, default=defaults.n_regimes,
+        action=_SingleValueAction,
     )
     parser.add_argument(
-        "--mean-separation", type=float, default=defaults.mean_separation
+        "--regime-length", type=int, default=defaults.regime_length,
+        action=_SingleValueAction,
+    )
+    parser.add_argument("--dim", type=int, default=defaults.dim, action=_SingleValueAction)
+    parser.add_argument(
+        "--n-classes", type=int, default=defaults.n_classes,
+        action=_SingleValueAction,
     )
     parser.add_argument(
-        "--component-scale", type=float, default=defaults.component_scale
+        "--n-components", type=int, default=defaults.n_components,
+        action=_SingleValueAction,
     )
     parser.add_argument(
-        "--component-sparsity", type=int, default=defaults.component_sparsity
+        "--spectrum-decades", type=float, default=defaults.spectrum_decades,
+        action=_SingleValueAction,
     )
     parser.add_argument(
-        "--class-sparsity", type=float, default=defaults.class_sparsity
+        "--mean-separation", type=float, default=defaults.mean_separation,
+        action=_SingleValueAction,
     )
-    parser.add_argument("--noise-scale", type=float, default=defaults.noise_scale)
-    parser.add_argument("--offset-scale", type=float, default=defaults.offset_scale)
-    parser.add_argument("--scale-min", type=float, default=defaults.scale_shift_min)
-    parser.add_argument("--scale-max", type=float, default=defaults.scale_shift_max)
     parser.add_argument(
-        "--recurrence-pool", type=int, default=defaults.recurrence_pool
+        "--component-scale", type=float, default=defaults.component_scale,
+        action=_SingleValueAction,
     )
-    parser.add_argument("--hidden1", type=int, default=75)
-    parser.add_argument("--hidden2", type=int, default=38)
+    parser.add_argument(
+        "--component-sparsity", type=int, default=defaults.component_sparsity,
+        action=_SingleValueAction,
+    )
+    parser.add_argument(
+        "--class-sparsity", type=float, default=defaults.class_sparsity,
+        action=_SingleValueAction,
+    )
+    parser.add_argument(
+        "--noise-scale", type=float, default=defaults.noise_scale,
+        action=_SingleValueAction,
+    )
+    parser.add_argument(
+        "--offset-scale", type=float, default=defaults.offset_scale,
+        action=_SingleValueAction,
+    )
+    parser.add_argument(
+        "--scale-min", type=float, default=defaults.scale_shift_min,
+        action=_SingleValueAction,
+    )
+    parser.add_argument(
+        "--scale-max", type=float, default=defaults.scale_shift_max,
+        action=_SingleValueAction,
+    )
+    parser.add_argument(
+        "--recurrence-pool", type=int, default=defaults.recurrence_pool,
+        action=_SingleValueAction,
+    )
+    parser.add_argument("--hidden1", type=int, default=75, action=_SingleValueAction)
+    parser.add_argument("--hidden2", type=int, default=38, action=_SingleValueAction)
 
 
 def _config_from_args(args: argparse.Namespace) -> MicroStreamConfig:
@@ -1923,22 +1979,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     run_p = sub.add_parser("run", help="run one (family, arm, seed) shard")
-    run_p.add_argument("--family", required=True, choices=FAMILIES)
-    run_p.add_argument("--arm", required=True, choices=sorted(MICRO_ARM_REGISTRY))
-    run_p.add_argument("--seed", type=int, required=True)
-    run_p.add_argument("--out", type=Path, required=True)
+    run_p.add_argument("--family", required=True, choices=FAMILIES, action=_SingleValueAction)
+    run_p.add_argument(
+        "--arm", required=True, choices=sorted(MICRO_ARM_REGISTRY),
+        action=_SingleValueAction,
+    )
+    run_p.add_argument("--seed", type=int, required=True, action=_SingleValueAction)
+    run_p.add_argument("--out", type=Path, required=True, action=_SingleValueAction)
     _add_stream_arguments(run_p)
 
     ladder_p = sub.add_parser(
         "ladder", help="run the method ladder, merge, and validate the proxy"
     )
-    ladder_p.add_argument("--family", required=True, choices=FAMILIES)
-    ladder_p.add_argument("--seeds", type=int, nargs="+", required=True)
+    ladder_p.add_argument("--family", required=True, choices=FAMILIES, action=_SingleValueAction)
+    ladder_p.add_argument("--seeds", type=int, nargs="+", required=True, action=_SingleValueAction)
     ladder_p.add_argument(
-        "--arms", nargs="+", choices=sorted(MICRO_ARM_REGISTRY), default=list(LADDER_ARMS)
+        "--arms", nargs="+", choices=sorted(MICRO_ARM_REGISTRY), default=list(LADDER_ARMS),
+        action=_SingleValueAction,
     )
-    ladder_p.add_argument("--out", type=Path, required=True)
-    ladder_p.add_argument("--bayes-samples", type=int, default=200_000)
+    ladder_p.add_argument("--out", type=Path, required=True, action=_SingleValueAction)
+    ladder_p.add_argument("--bayes-samples", type=int, default=200_000, action=_SingleValueAction)
     _add_stream_arguments(ladder_p)
 
     args = parser.parse_args(argv)
