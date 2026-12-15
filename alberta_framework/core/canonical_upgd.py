@@ -1204,6 +1204,14 @@ def _require_exact_str_strict(name: object, value: object) -> str:
         raise ValueError("name must be an exact string")
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("name must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{name} must be valid UTF-8") from error
     return value
 
 
