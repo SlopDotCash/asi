@@ -395,6 +395,8 @@ class ForagerMatrixVariant:
     config: ForagerVariantConfig
 
     def __post_init__(self) -> None:
+        if type(self.kind) is not str or not self.kind.strip():
+            raise ForagerMatrixManifestError("kind must be a non-empty string")
         if type(self.selection_group) is not str or not self.selection_group:
             raise ForagerMatrixManifestError("selection_group must be a non-empty string")
 
