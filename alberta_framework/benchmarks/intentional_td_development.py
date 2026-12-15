@@ -196,6 +196,8 @@ def main() -> None:
     parser.add_argument("--plan", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.plan and args.output is not None:
+        parser.error("--plan and --output are mutually exclusive")
     plan = development_plan()
     if args.plan:
         print(json.dumps(plan, indent=2))
