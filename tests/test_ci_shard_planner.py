@@ -66,3 +66,18 @@ def test_matrix_expands_the_same_plan_over_each_python_version() -> None:
         ("3.13", 2),
     ]
     assert json.loads(matrix["include"][0]["files_json"]) == ["tests/test_a.py"]
+
+
+def test_balancing_rejects_non_exact_integer_limits_and_counts() -> None:
+    planner = _load_planner()
+    counts = {"tests/test_a.py": 2, "tests/test_b.py": 1}
+
+    # A float limit at or above the file count used to be silently accepted
+    # (min() hid it), True collapsed to one shard, and float/bool counts
+    # leaked into the matrix node_count instead of failing closed.
+    for bad_limit in (2.0, 2.5, True, "2"):
+        with pytest.raises(ValueError, match="positive exact integer"):
+            planner.balanced_file_shards(counts, bad_limit)
+    for bad_count in (1.5, True, "3"):
+        with pytest.raises(ValueError, match="positive exact integer counts"):
+            planner.balanced_file_shards({"tests/test_a.py": bad_count}, 1)
