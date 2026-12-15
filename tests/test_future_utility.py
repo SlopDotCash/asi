@@ -207,6 +207,21 @@ def test_trace_decay_from_half_life_rejects_host_identities(value: object) -> No
         trace_decay_from_half_life(value)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("compiled", [False, True])
+def test_trace_decay_from_half_life_device_infinity_is_not_unit_decay(
+    compiled: bool,
+) -> None:
+    fn = jax.jit(trace_decay_from_half_life) if compiled else trace_decay_from_half_life
+    decay = fn(jnp.asarray(jnp.inf, dtype=jnp.float32))
+    assert bool(jnp.isnan(decay))
+    assert float(decay) != 1.0
+
+
+def test_trace_decay_from_half_life_rejects_non_scalar_array() -> None:
+    with pytest.raises(ValueError, match="half_life must be a scalar"):
+        trace_decay_from_half_life(jnp.array([1.0, 2.0], dtype=jnp.float32))
+
+
 def test_future_utility_normalization_is_finite_and_causal() -> None:
     signal = jnp.array([1.0, 4.0], dtype=jnp.float32)
     ages = jnp.array([0, 9], dtype=jnp.int32)
