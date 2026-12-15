@@ -41,7 +41,7 @@ import chex
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
-from jaxtyping import Float
+from jaxtyping import Float, Int
 
 from alberta_framework.core._float32_scalars import validated_float32_scalar
 from alberta_framework.core.optimizers import (
@@ -281,7 +281,7 @@ class AdamState:
     v: Float[Array, " feature_dim"]
     bias_m: Float[Array, ""]
     bias_v: Float[Array, ""]
-    t: Float[Array, ""]
+    t: Int[Array, ""]
     step_size: Float[Array, ""]
     beta1: Float[Array, ""]
     beta2: Float[Array, ""]
@@ -308,7 +308,7 @@ class AdamParamState:
 
     m: Array
     v: Array
-    t: Float[Array, ""]
+    t: Int[Array, ""]
     step_size: Float[Array, ""]
     beta1: Float[Array, ""]
     beta2: Float[Array, ""]
@@ -561,6 +561,20 @@ class AdaGain(Optimizer[Any]):
 # =============================================================================
 
 
+def _adam_next_t(t: Array) -> Array:
+    """Advance the Adam step counter without float32 or int32 wraparound.
+
+    The counter used to be float32, which cannot represent 2**24 + 1:
+    at ``t == 2**24`` the increment rounded back to ``t`` and bias
+    correction froze forever while the moment EMAs kept evolving.
+    An int32 counter counts exactly to saturation instead.  Casting
+    here also migrates a legacy float32 counter in place.
+    """
+
+    counter = jnp.asarray(t, dtype=jnp.int32)
+    return jnp.minimum(jnp.maximum(counter, 0), _INT32_MAX - 1) + 1
+
+
 def _adam_weighted_square(configured_scale: float, scale: Array, value: Array) -> Array:
     """Apply the EMA weight before squaring when a finite square overflows.
 
@@ -713,7 +727,7 @@ class Adam(Optimizer[Any]):
             v=jnp.zeros(feature_dim, dtype=jnp.float32),
             bias_m=jnp.array(0.0, dtype=jnp.float32),
             bias_v=jnp.array(0.0, dtype=jnp.float32),
-            t=jnp.array(0.0, dtype=jnp.float32),
+            t=jnp.array(0, dtype=jnp.int32),
             step_size=jnp.array(self._step_size, dtype=jnp.float32),
             beta1=jnp.array(self._beta1, dtype=jnp.float32),
             beta2=jnp.array(self._beta2, dtype=jnp.float32),
@@ -733,7 +747,7 @@ class Adam(Optimizer[Any]):
         return AdamParamState(
             m=jnp.zeros(shape, dtype=jnp.float32),
             v=jnp.zeros(shape, dtype=jnp.float32),
-            t=jnp.array(0.0, dtype=jnp.float32),
+            t=jnp.array(0, dtype=jnp.int32),
             step_size=jnp.array(self._step_size, dtype=jnp.float32),
             beta1=jnp.array(self._beta1, dtype=jnp.float32),
             beta2=jnp.array(self._beta2, dtype=jnp.float32),
@@ -821,7 +835,7 @@ class Adam(Optimizer[Any]):
         else:
             g = gradient
 
-        new_t = state.t + 1.0
+        new_t = _adam_next_t(state.t)
         new_m = _skip_zero_scale(self._beta1, state.beta1, state.m) + (
             1.0 - state.beta1
         ) * g
@@ -907,7 +921,7 @@ class Adam(Optimizer[Any]):
         g = -error_scalar * observation
         g_b = -error_scalar
 
-        new_t = state.t + 1.0
+        new_t = _adam_next_t(state.t)
         new_m = _skip_zero_scale(self._beta1, state.beta1, state.m) + (
             1.0 - state.beta1
         ) * g
