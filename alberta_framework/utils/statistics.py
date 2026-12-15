@@ -46,6 +46,10 @@ _BOOTSTRAP_DRAW_CHUNK_ELEMS = 1_000_000
 def _require_exact_str(name: str, value: object) -> str:
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{name} must be valid UTF-8") from error
     return value
 
 
