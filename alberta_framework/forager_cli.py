@@ -298,6 +298,32 @@ def _protocol_evaluation_seeds(protocol: Any) -> tuple[int, ...]:
     return tuple(range(start, start + count))
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -313,8 +339,9 @@ def _parser() -> argparse.ArgumentParser:
         "--preset",
         choices=("field_of_view", "relearning", "unending"),
         default="relearning",
+        action=_SingleValueAction,
     )
-    parser.add_argument("--aperture-size", type=int, default=9)
+    parser.add_argument("--aperture-size", type=int, default=9, action=_SingleValueAction)
     parser.add_argument(
         "--agent",
         action="append",
@@ -325,16 +352,16 @@ def _parser() -> argparse.ArgumentParser:
             "learned world-model planner; default: alberta and random."
         ),
     )
-    parser.add_argument("--steps", type=int)
-    parser.add_argument("--seeds", type=_parse_ints)
+    parser.add_argument("--steps", type=int, action=_SingleValueAction)
+    parser.add_argument("--seeds", type=_parse_ints, action=_SingleValueAction)
     parser.add_argument(
         "--paper-protocol",
         action="store_true",
         help="Use the paper horizon and 30 evaluation seeds unless overridden.",
     )
-    parser.add_argument("--record-every", type=int, default=1_000)
-    parser.add_argument("--final-window", type=int)
-    parser.add_argument("--jax-chunk-size", type=int, default=10_000)
+    parser.add_argument("--record-every", type=int, default=1_000, action=_SingleValueAction)
+    parser.add_argument("--final-window", type=int, action=_SingleValueAction)
+    parser.add_argument("--jax-chunk-size", type=int, default=10_000, action=_SingleValueAction)
     parser.add_argument(
         "--alberta-seed-mode",
         choices=("vmap", "strict", "sequential"),
@@ -343,55 +370,62 @@ def _parser() -> argparse.ArgumentParser:
             "Multi-seed Alberta execution: batched throughput, independent "
             "lax.map lanes, or legacy per-seed compilation."
         ),
+        action=_SingleValueAction,
     )
-    parser.add_argument("--hidden-sizes", type=_parse_ints, default=(64, 64))
+    parser.add_argument("--hidden-sizes", type=_parse_ints, default=(64, 64), action=_SingleValueAction)
     parser.add_argument(
         "--actor-hidden-sizes",
         type=_parse_ints,
         help="Override --hidden-sizes for the actor only.",
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--critic-hidden-sizes",
         type=_parse_ints,
         help="Override --hidden-sizes for the critic only.",
+        action=_SingleValueAction,
     )
-    parser.add_argument("--gamma", type=float, default=0.99)
-    parser.add_argument("--actor-lambda", type=float, default=0.0)
-    parser.add_argument("--critic-lambda", type=float, default=0.0)
-    parser.add_argument("--temperature", type=float, default=1.0)
-    parser.add_argument("--actor-epsilon", type=float, default=0.1)
-    parser.add_argument("--actor-step-size", type=float, default=1e-3)
-    parser.add_argument("--critic-step-size", type=float, default=1e-3)
-    parser.add_argument("--meta-step-size", type=float, default=1e-3)
-    parser.add_argument("--autostep-tau", type=float, default=10_000.0)
-    parser.add_argument("--sparsity", type=float, default=0.5)
-    parser.add_argument("--bounder-kappa", type=float, default=0.5)
+    parser.add_argument("--gamma", type=float, default=0.99, action=_SingleValueAction)
+    parser.add_argument("--actor-lambda", type=float, default=0.0, action=_SingleValueAction)
+    parser.add_argument("--critic-lambda", type=float, default=0.0, action=_SingleValueAction)
+    parser.add_argument("--temperature", type=float, default=1.0, action=_SingleValueAction)
+    parser.add_argument("--actor-epsilon", type=float, default=0.1, action=_SingleValueAction)
+    parser.add_argument("--actor-step-size", type=float, default=1e-3, action=_SingleValueAction)
+    parser.add_argument("--critic-step-size", type=float, default=1e-3, action=_SingleValueAction)
+    parser.add_argument("--meta-step-size", type=float, default=1e-3, action=_SingleValueAction)
+    parser.add_argument("--autostep-tau", type=float, default=10_000.0, action=_SingleValueAction)
+    parser.add_argument("--sparsity", type=float, default=0.5, action=_SingleValueAction)
+    parser.add_argument("--bounder-kappa", type=float, default=0.5, action=_SingleValueAction)
     parser.add_argument(
         "--td-error-normalizer-decay",
         type=float,
         default=0.99,
+        action=_SingleValueAction,
     )
-    parser.add_argument("--td-error-clip", type=float, default=10.0)
+    parser.add_argument("--td-error-clip", type=float, default=10.0, action=_SingleValueAction)
     parser.add_argument(
         "--actor-gradient-clip-norm",
         type=float,
         default=1.0,
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--recurrent-hidden-size",
         type=int,
         default=0,
         help="Append a seed-fixed echo-state GRU of this width; zero disables it.",
+        action=_SingleValueAction,
     )
-    parser.add_argument("--recurrent-input-scale", type=float, default=1.0)
-    parser.add_argument("--recurrent-scale", type=float, default=0.9)
-    parser.add_argument("--recurrent-update-bias", type=float, default=-1.0)
+    parser.add_argument("--recurrent-input-scale", type=float, default=1.0, action=_SingleValueAction)
+    parser.add_argument("--recurrent-scale", type=float, default=0.9, action=_SingleValueAction)
+    parser.add_argument("--recurrent-update-bias", type=float, default=-1.0, action=_SingleValueAction)
     parser.add_argument(
         "--reward-trace-decays",
         type=_parse_floats,
         default=(0.9, 0.99, 0.999),
+        action=_SingleValueAction,
     )
-    parser.add_argument("--freeze-after-steps", type=int)
+    parser.add_argument("--freeze-after-steps", type=int, action=_SingleValueAction)
     parser.add_argument(
         "--no-channel-means",
         "--no-channel-counts",
@@ -423,11 +457,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--reference-source-commit",
         help="Full source commit; required with protocol attestation.",
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--reference-source-repository",
         choices=(FORAGAX_AGENTS_URL, FORAGER_FOV_AGENTS_URL),
         help="Official source repository; required with protocol attestation.",
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--reference-config",
@@ -440,6 +476,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--reference-config-path",
         help="Config path fallback, valid only when importing one method name.",
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--reference-privileged",
@@ -469,10 +506,11 @@ def _parser() -> argparse.ArgumentParser:
             "mean_ewm_reward",
             "fov_last_10pct_ema_auc",
         ),
+        action=_SingleValueAction,
     )
-    parser.add_argument("--bootstrap-resamples", type=int, default=10_000)
-    parser.add_argument("--bootstrap-seed", type=int, default=0)
-    parser.add_argument("--output", type=Path)
+    parser.add_argument("--bootstrap-resamples", type=int, default=10_000, action=_SingleValueAction)
+    parser.add_argument("--bootstrap-seed", type=int, default=0, action=_SingleValueAction)
+    parser.add_argument("--output", type=Path, action=_SingleValueAction)
     parser.add_argument("--list-paper-baselines", action="store_true")
     parser.add_argument("--protocol-only", action="store_true")
     parser.add_argument("--allow-nonstandard-foragax-version", action="store_true")
