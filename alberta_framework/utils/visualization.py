@@ -702,6 +702,7 @@ def save_figure(
         raise ValueError("formats must be a non-empty exact list of format names")
     if any(type(fmt) is not str for fmt in formats):
         raise ValueError("formats must contain exact format-name strings")
+    formats = [fmt.lower().lstrip(".") for fmt in formats]
     if len(set(formats)) != len(formats):
         raise ValueError("formats must not contain duplicate format names")
     if type(dpi) is not int or dpi <= 0:
