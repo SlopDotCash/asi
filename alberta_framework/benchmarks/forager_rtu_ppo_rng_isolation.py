@@ -92,6 +92,10 @@ class SourceReplacement:
     def __post_init__(self) -> None:
         if type(self.replacement_id) is not str or not self.replacement_id:
             raise RTUPPORngIsolationError("replacement_id must be a non-empty string")
+        try:
+            self.replacement_id.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise RTUPPORngIsolationError("replacement_id must be valid UTF-8") from error
         if type(self.before) is not bytes or not self.before:
             raise RTUPPORngIsolationError("before must be non-empty bytes")
         if type(self.after) is not bytes or not self.after:
