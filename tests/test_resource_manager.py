@@ -1095,3 +1095,84 @@ def test_hedge_regret_bound_avoids_intermediate_overflow_and_underflow() -> None
         learning_rate=rate,
         loss_bound=math.ldexp(1.0, -1048),
     ) == expected
+
+
+def test_generator_exp3_uses_selected_probability_below_one_ppm() -> None:
+    manager = GeneratorMetaResourceManager(
+        policy_names=("safe", "residual"),
+        op_ids=(0, 1),
+        parent_modes=(0, 0),
+        replacement_multipliers=(1.0, 1.0),
+        promotion_margin_multipliers=(1.0, 1.0),
+        candidate_min_age_multipliers=(1.0, 1.0),
+        imprint_scales=(0.0, 0.0),
+        learning_rate=0.5,
+        discount=1.0,
+        exploration=0.0,
+        advantage_clip=10.0,
+        update_rule="exp3",
+    )
+
+    # The documented estimator is reward / probability: 1e-8 / 1e-9 = 10,
+    # centered over two policies as [-5, +5].  Flooring the probability at
+    # 1e-6 would shrink this to [-0.005, +0.005].
+    result = manager.update(
+        manager.init(),
+        jnp.asarray([0.0, 1e-8], dtype=jnp.float32),
+        selected_action=1,
+        selected_probability=1e-9,
+    )
+    assert bool(result.update_applied)
+    np.testing.assert_allclose(
+        np.asarray(result.advantages),
+        np.asarray([-5.0, 5.0], dtype=np.float32),
+        rtol=1e-6,
+        atol=1e-6,
+    )
+
+    # A subnormal float32 probability makes the importance estimate overflow;
+    # the existing overflow-centering path plus advantage clipping must still
+    # saturate finitely instead of leaking inf/NaN.
+    overflow = manager.update(
+        manager.init(),
+        jnp.asarray([0.0, 1.0], dtype=jnp.float32),
+        selected_action=1,
+        selected_probability=1e-42,
+    )
+    assert bool(overflow.update_applied)
+    np.testing.assert_allclose(
+        np.asarray(overflow.advantages),
+        np.asarray([-10.0, 10.0], dtype=np.float32),
+        rtol=1e-6,
+        atol=1e-6,
+    )
+
+
+def test_generator_exp3_single_policy_overflowed_estimate_centers_to_zero() -> None:
+    manager = GeneratorMetaResourceManager(
+        policy_names=("only",),
+        op_ids=(0,),
+        parent_modes=(0,),
+        replacement_multipliers=(1.0,),
+        promotion_margin_multipliers=(1.0,),
+        candidate_min_age_multipliers=(1.0,),
+        imprint_scales=(0.0,),
+        learning_rate=0.5,
+        discount=1.0,
+        exploration=0.0,
+        advantage_clip=10.0,
+        update_rule="exp3",
+    )
+    result = manager.update(
+        manager.init(),
+        jnp.asarray([1.0], dtype=jnp.float32),
+        selected_action=0,
+        selected_probability=1e-42,
+    )
+    assert bool(result.update_applied)
+    np.testing.assert_allclose(
+        np.asarray(result.advantages),
+        np.asarray([0.0], dtype=np.float32),
+        rtol=1e-6,
+        atol=1e-6,
+    )
