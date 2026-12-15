@@ -67,7 +67,13 @@ class WorldModelSmokeArm:
     def __post_init__(self) -> None:
         for name in ("arm_id", "metric_space"):
             value = getattr(self, name)
-            if type(value) is not str or not value or len(value.encode("utf-8")) > 96:
+            if type(value) is not str or not value:
+                raise ValueError(f"{name} must be a bounded exact string")
+            try:
+                encoded = value.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError(f"{name} must be valid UTF-8") from error
+            if len(encoded) > 96:
                 raise ValueError(f"{name} must be a bounded exact string")
         if type(self.prequential_losses) is not tuple or not self.prequential_losses:
             raise ValueError("prequential_losses must be a non-empty exact tuple")
