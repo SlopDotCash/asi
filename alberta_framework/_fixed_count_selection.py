@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from numbers import Integral
 from typing import Final
 
 import jax
@@ -38,8 +39,9 @@ def stable_smallest_mask(scores: Array, count: int) -> Array:
     public stream constructors impose their stricter positive-count contract.
     """
 
-    if type(count) is not int or count < 0:
+    if isinstance(count, bool) or not isinstance(count, Integral) or count < 0:
         raise ValueError("count must be a built-in integer within the candidate axis")
+    count = int(count)
     score_type = type(scores)
     if not (
         issubclass(score_type, jax.Array)
