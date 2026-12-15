@@ -10,6 +10,7 @@ import chex
 import jax
 import jax.numpy as jnp
 import jax.random as jr
+import pytest
 
 from alberta_framework.core.oak import OaKAgent, OaKConfig
 from alberta_framework.core.options import (
@@ -618,3 +619,36 @@ def test_new_dispatch_surface_is_public_without_changing_state_tree_shape() -> N
     state = _primitive_owned_state(agent)
     result = replace_dispatched_primitive_action(state, OBS, jnp.int32(1))
     assert jax.tree_util.tree_structure(result.state) == jax.tree_util.tree_structure(state)
+
+
+def test_keyboard_action_rejects_primitive_count_disagreeing_with_q_values() -> None:
+    from alberta_framework.core.oak import keyboard_action
+
+    agent = OaKAgent(OaKConfig(stomp=_config()))
+    state = agent.init(jr.key(29))
+    chord = jnp.ones((2,), dtype=jnp.float32)
+
+    # The configured Q-values cover two primitive actions. A count of one
+    # used to broadcast the Gumbel noise and restrict exploration to
+    # action 0; larger counts broadcast or fail with a shape error from
+    # inside the noise addition instead of a clear contract error.
+    for count in (1, 3):
+        with pytest.raises(ValueError, match="n_primitive_actions"):
+            keyboard_action(
+                state.stomp_state,
+                OBS,
+                chord,
+                jr.key(0),
+                epsilon=0.0,
+                n_primitive_actions=count,
+            )
+
+    action, _ = keyboard_action(
+        state.stomp_state,
+        OBS,
+        chord,
+        jr.key(0),
+        epsilon=0.0,
+        n_primitive_actions=2,
+    )
+    assert int(action) in (0, 1)
