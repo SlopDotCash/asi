@@ -125,6 +125,20 @@ class ArmResult:
             for value in self.task_returns + self.final_action_values
         ):
             raise ValueError("metrics must be finite exact floats")
+        # -0.0 compares equal to 0.0 (so the deterministic-replay equality in
+        # validate_result cannot tell them apart) but serializes as "-0.0",
+        # minting a second receipt identity for the same metrics.  Store the
+        # canonical zero spelling.
+        object.__setattr__(
+            self,
+            "task_returns",
+            tuple(0.0 if value == 0.0 else value for value in self.task_returns),
+        )
+        object.__setattr__(
+            self,
+            "final_action_values",
+            tuple(0.0 if value == 0.0 else value for value in self.final_action_values),
+        )
         expected = self.arm_id != "privileged_task_control"
         if type(self.candidate_eligible) is not bool or self.candidate_eligible != expected:
             raise ValueError("privileged control must be excluded")
