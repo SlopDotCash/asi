@@ -171,40 +171,59 @@ def main(
 
     thresholds = IAAcceptanceThresholds()
     seeds = PROMOTED_EVIDENCE_SEEDS
-    if report is None:
-        evidence_report = run_continual_ia_benchmark(
-            seeds=seeds,
-            thresholds=thresholds,
-        )
-    else:
-        if report.aggregate.seeds != seeds:
-            _emit(
-                {
-                    "accepted": False,
-                    "errors": ["injected report seeds do not match the requested schedule"],
-                    "valid": False,
-                }
+    try:
+        if report is None:
+            evidence_report = run_continual_ia_benchmark(
+                seeds=seeds,
+                thresholds=thresholds,
             )
-            return 2
-        if report.thresholds != thresholds:
-            _emit(
-                {
-                    "accepted": False,
-                    "errors": ["injected report thresholds are not the frozen v1 thresholds"],
-                    "valid": False,
-                }
-            )
-            return 2
-        evidence_report = report
+        else:
+            if report.aggregate.seeds != seeds:
+                _emit(
+                    {
+                        "accepted": False,
+                        "errors": [
+                            "injected report seeds do not match the requested schedule"
+                        ],
+                        "valid": False,
+                    }
+                )
+                return 2
+            if report.thresholds != thresholds:
+                _emit(
+                    {
+                        "accepted": False,
+                        "errors": [
+                            "injected report thresholds are not the frozen v1 thresholds"
+                        ],
+                        "valid": False,
+                    }
+                )
+                return 2
+            evidence_report = report
 
-    artifact = build_ia_consumed_seed_replay(evidence_report)
-    validation = validate_ia_evidence_artifact(artifact)
-    if not validation.valid:
+        artifact = build_ia_consumed_seed_replay(evidence_report)
+        validation = validate_ia_evidence_artifact(artifact)
+        if not validation.valid:
+            _emit(
+                {
+                    "accepted": False,
+                    "artifact": str(args.output),
+                    "errors": list(validation.errors),
+                    "valid": False,
+                }
+            )
+            return 2
+        # Serialize before creating anything: a serialization failure must
+        # not leave an empty output file that the no-overwrite rule then
+        # refuses on every retry.
+        payload = ia_artifact_json(artifact)
+    except (OSError, RuntimeError, ValueError) as error:
         _emit(
             {
                 "accepted": False,
                 "artifact": str(args.output),
-                "errors": list(validation.errors),
+                "errors": [str(error)],
                 "valid": False,
             }
         )
@@ -212,7 +231,7 @@ def main(
     try:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with output_path.open("x", encoding="utf-8") as handle:
-            handle.write(ia_artifact_json(artifact))
+            handle.write(payload)
     except OSError as error:
         _emit(
             {
