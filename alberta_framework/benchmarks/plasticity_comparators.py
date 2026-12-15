@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from collections.abc import Mapping
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Final, Literal, cast
 
@@ -730,10 +731,25 @@ def noise_curvature_critical_step_size(
     )
     inflation = _probability("volatility_inflation", volatility_inflation)
     margin = _probability("safety_margin", safety_margin, include_one=False)
-    combined_variance = sampling_variance + inflation * gradient_mean * curvature_variance
-    if combined_variance == 0.0:
+    # Evaluate the rational bound exactly: in float64 the numerator can
+    # overflow to inf (raising for a finite bound) and the combined
+    # variance can overflow to inf or underflow to zero (silently
+    # returning 0.0 or the no-noise inf for a finite bound).
+    combined_variance = (
+        Fraction(sampling_variance)
+        + Fraction(inflation) * Fraction(gradient_mean) * Fraction(curvature_variance)
+    )
+    if combined_variance == 0:
         return math.inf
-    result = (1.0 - margin) * batch_size * gradient_mean / combined_variance
+    exact_result = (
+        (1 - Fraction(margin)) * batch_size * Fraction(gradient_mean) / combined_variance
+    )
+    try:
+        result = float(exact_result)
+    except OverflowError as error:
+        raise ValueError(
+            "critical step size overflowed its finite scalar domain"
+        ) from error
     if not math.isfinite(result):
         raise ValueError("critical step size overflowed its finite scalar domain")
     return result
