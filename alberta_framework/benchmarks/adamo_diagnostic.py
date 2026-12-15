@@ -293,9 +293,15 @@ def _finite(value: object, name: str, *, minimum: float = 0.0) -> float:
     if type(value) not in (int, float):
         raise ValueError(f"{name} must be a finite built-in number >= {minimum}")
     numeric = cast(int | float, value)
-    if not math.isfinite(numeric) or numeric < minimum:
+    try:
+        converted = float(numeric)
+    except OverflowError as error:
+        raise ValueError(
+            f"{name} must be a finite built-in number >= {minimum}"
+        ) from error
+    if not math.isfinite(converted) or converted < minimum:
         raise ValueError(f"{name} must be a finite built-in number >= {minimum}")
-    return float(numeric)
+    return converted
 
 
 def _digest(value: object, name: str) -> str:
