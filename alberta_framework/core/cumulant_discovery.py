@@ -359,7 +359,16 @@ class CumulantDiscovery:
         """
         state = self._require_state_contract(state)
         observation = self._require_observation("observation", observation)
-        return state.projections @ observation
+        values = state.projections @ observation
+        # Fail closed like step(): a non-finite observation/projection or an
+        # overflowing dot product must not publish inf/NaN cumulants into a
+        # downstream Horde.
+        valid = (
+            jnp.all(jnp.isfinite(state.projections))
+            & jnp.all(jnp.isfinite(observation))
+            & jnp.all(jnp.isfinite(values))
+        )
+        return jnp.where(valid, values, jnp.zeros_like(values))
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def step(
