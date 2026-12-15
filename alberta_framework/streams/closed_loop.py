@@ -120,6 +120,38 @@ def _riverswim_persistent_resources(n_states: int) -> dict[str, int]:
     }
 
 
+def _require_binary_action(action: object) -> Array:
+    """Return a scalar int32 action in ``{0, 1}`` without silently remapping it.
+
+    Both micro-MDPs document a two-action contract, but ``step`` used to
+    narrow-then-clip whatever it was given: action ``2`` executed as action
+    ``1``, ``-5`` as ``0``, ``0.9`` as ``0`` and ``True`` as ``1``, so a
+    learner emitting an out-of-contract action was scored on a different
+    action than the one it chose. Concrete actions are now validated on the
+    host. A traced action (``jax.jit``/``lax.scan``) cannot be inspected
+    without breaking compilation, so it keeps the previous clip as a
+    device-side guard; traced callers remain responsible for emitting
+    in-contract actions, exactly as the docstrings state.
+    """
+
+    if isinstance(action, jax.core.Tracer):
+        return jnp.clip(jnp.asarray(action, dtype=jnp.int32), 0, 1)
+    if type(action) in _ACTUAL_INT_TYPES:
+        value = operator.index(cast(SupportsIndex, action))
+        if value not in (0, 1):
+            raise ValueError("action must be 0 or 1")
+        return jnp.asarray(value, dtype=jnp.int32)
+    try:
+        array = jnp.asarray(action)
+    except (TypeError, ValueError) as error:
+        raise ValueError("action must be a scalar integer array or int in {0, 1}") from error
+    if array.shape != () or not jnp.issubdtype(array.dtype, jnp.integer):
+        raise ValueError("action must be a scalar integer array or int in {0, 1}")
+    if int(array) not in (0, 1):
+        raise ValueError("action must be 0 or 1")
+    return array.astype(jnp.int32)
+
+
 def _saturating_step_count(step_count: Array) -> Array:
     counter = jnp.asarray(step_count, dtype=jnp.int32)
     maximum = jnp.asarray(_INT32_MAX, dtype=jnp.int32)
@@ -570,7 +602,7 @@ class SwitchingTwoStateMDP:
         _validate_state_contract(
             "state", state, expected_type=SwitchingTwoStateState
         )
-        action_index = jnp.clip(jnp.asarray(action, dtype=jnp.int32), 0, _TWO_STATE_ACTIONS - 1)
+        action_index = _require_binary_action(action)
         phase = self.phase_id(state)
         reward = self._payoffs[phase, state.state_index, action_index]
         new_state = SwitchingTwoStateState(
@@ -889,7 +921,7 @@ class RiverSwimMDP:
 
         _validate_state_contract("state", state, expected_type=RiverSwimState)
         key = _require_typed_threefry_key("key", key)
-        action_index = jnp.clip(jnp.asarray(action, dtype=jnp.int32), 0, 1)
+        action_index = _require_binary_action(action)
         reward = self._rewards[state.state_index, action_index]
         next_index = jr.categorical(
             key, self._transition_logits[action_index, state.state_index]
