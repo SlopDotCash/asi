@@ -26,6 +26,13 @@ from alberta_framework.steps.step2 import (
 )
 
 
+def _plain_int(value: str) -> int:
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"{value!r} is not a plain integer")
+    return int(value)
+
+
 def _print_json(payload: dict[str, object]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False))
 
@@ -33,8 +40,8 @@ def _print_json(payload: dict[str, object]) -> None:
 def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``alberta-step1-smoke``."""
     parser = argparse.ArgumentParser(description="Run a Step 1 kernel smoke test.")
-    parser.add_argument("--steps", type=int, default=256)
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--steps", type=_plain_int, default=256)
+    parser.add_argument("--seed", type=_plain_int, default=0)
     parser.add_argument(
         "--final-window",
         type=int,
@@ -80,8 +87,8 @@ def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
 def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``alberta-step2-smoke``."""
     parser = argparse.ArgumentParser(description="Run a Step 2 UPGD kernel smoke test.")
-    parser.add_argument("--steps", type=int, default=128)
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--steps", type=_plain_int, default=128)
+    parser.add_argument("--seed", type=_plain_int, default=0)
     parser.add_argument(
         "--final-window",
         type=int,
@@ -93,8 +100,8 @@ def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
         choices=("polynomial", "frequency", "compositional"),
         default="polynomial",
     )
-    parser.add_argument("--n-heads", type=int, default=3)
-    parser.add_argument("--feature-dim", type=int, default=8)
+    parser.add_argument("--n-heads", type=_plain_int, default=3)
+    parser.add_argument("--feature-dim", type=_plain_int, default=8)
     args = parser.parse_args(argv)
     result = run_step2_smoke(
         Step2KernelConfig(
