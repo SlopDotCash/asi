@@ -31,11 +31,17 @@ from alberta_framework.evaluation.continual_ia_artifact import (
 pytestmark = pytest.mark.unit
 
 _CONFIG = ContinualIAConfig(num_steps=8, phase_length=4, recovery_window=2)
+# A one-step recovery window makes the exact recovery length 1 for _ONES,
+# so a bool alias (True) can genuinely be exercised; with window 2 the
+# exact length is 2 and bool(value) never introduces a bool.
+_CONFIG_WINDOW_ONE = ContinualIAConfig(num_steps=8, phase_length=4, recovery_window=1)
 _ACTIONS = [0, 1, 1, 0, 0, 1, 1, 0]
 _LOCATION = "test.conditions.partner_alone"
 
 
-def _condition_payload(rewards: list[float]) -> dict[str, object]:
+def _condition_payload(
+    rewards: list[float], config: ContinualIAConfig = _CONFIG
+) -> dict[str, object]:
     reward_array = np.asarray(rewards, dtype=np.float64)
     return {
         "primitive_records": {
@@ -49,10 +55,10 @@ def _condition_payload(rewards: list[float]) -> dict[str, object]:
         "summary": {
             "mean_reward": float(np.mean(reward_array)),
             "phase_mean_rewards": [
-                float(value) for value in _phase_means(reward_array, _CONFIG)
+                float(value) for value in _phase_means(reward_array, config)
             ],
             "recovery_lengths": [
-                int(value) for value in _recovery_lengths(reward_array, _CONFIG)
+                int(value) for value in _recovery_lengths(reward_array, config)
             ],
             "nominal_recommendation_decisions": 0,
             "nominal_accepted_recommendations": 0,
@@ -61,19 +67,21 @@ def _condition_payload(rewards: list[float]) -> dict[str, object]:
             "changed_action_intervention_rate": 0.0,
             "executed_action_credit_mismatches": 0,
             "controller_budget": _budget_payload(
-                condition_controller_budgets(_CONFIG)["partner_alone"]
+                condition_controller_budgets(config)["partner_alone"]
             ),
         },
     }
 
 
-def _summary_errors(payload: dict[str, object]) -> list[str]:
+def _summary_errors(
+    payload: dict[str, object], config: ContinualIAConfig = _CONFIG
+) -> list[str]:
     errors: list[str] = []
     result = _parse_condition(
         payload,
         seed=30,
         condition="partner_alone",
-        config=_CONFIG,
+        config=config,
         location=_LOCATION,
         errors=errors,
     )
@@ -123,14 +131,23 @@ def test_recovery_length_type_aliases_are_refused() -> None:
         "recovery_lengths" in error for error in _summary_errors(float_alias)
     )
 
-    bool_alias = copy.deepcopy(payload)
+    # The window-2 exact length above is [2], which no bool aliases, so
+    # exercise the bool case under a one-step recovery window whose exact
+    # recovery length for _ONES is [1].
+    window_one_payload = _condition_payload(_ONES, _CONFIG_WINDOW_ONE)
+    assert _summary_errors(window_one_payload, _CONFIG_WINDOW_ONE) == []
+    window_one_summary = window_one_payload["summary"]
+    assert isinstance(window_one_summary, dict)
+    assert window_one_summary["recovery_lengths"] == [1]
+
+    bool_alias = copy.deepcopy(window_one_payload)
     bool_summary = bool_alias["summary"]
     assert isinstance(bool_summary, dict)
-    bool_summary["recovery_lengths"] = [
-        bool(value) if value in (0, 1) else value for value in exact
-    ]
+    bool_summary["recovery_lengths"] = [True]
+    assert [type(value) for value in bool_summary["recovery_lengths"]] == [bool]
     assert any(
-        "recovery_lengths" in error for error in _summary_errors(bool_alias)
+        "recovery_lengths" in error
+        for error in _summary_errors(bool_alias, _CONFIG_WINDOW_ONE)
     )
 
 
