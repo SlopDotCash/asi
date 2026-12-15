@@ -149,3 +149,28 @@ def test_write_site_never_overwrites_a_concurrently_created_path(
             evaluation_wall_seconds=0.0,
         )
     assert path.read_bytes() == sentinel
+
+
+def test_pinned_canonical_path_is_anchored_to_repository_not_cwd(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # DEFAULT_OUTPUT used to be the relative outputs/ftl_decision/... path,
+    # resolved against the caller's cwd: from another directory the real
+    # pinned artifact was not recognised as pinned, and a new file at that
+    # relative path under the cwd was refused in its place.
+    pinned = _REPOSITORY_ROOT / "outputs/ftl_decision/evidence.v1.json"
+    assert ftl_decision_cli.DEFAULT_OUTPUT == pinned
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        ftl_decision_cli,
+        "run_ftl_decision_fidelity_evaluation",
+        _forbidden_run,
+    )
+
+    status = ftl_decision_cli.main(["--output", str(pinned)])
+    emitted = json.loads(capsys.readouterr().out)
+
+    assert status == 2
+    assert "pinned canonical artifact path" in emitted["errors"][0]
