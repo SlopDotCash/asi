@@ -89,6 +89,10 @@ def _require_finite_real(value: Any, path: str) -> float:
     number = float(cast("int | float", value))
     if not math.isfinite(number):
         raise ForagerMatchedCandidateUniverseError(f"{path} must be a finite number")
+    if number == 0.0 and math.copysign(1.0, number) < 0.0:
+        raise ForagerMatchedCandidateUniverseError(
+            f"{path} must not be negative zero"
+        )
     return number
 
 
@@ -1460,6 +1464,10 @@ def _parse_finite_json_float(token: str) -> float:
     if not math.isfinite(value):
         raise ForagerMatchedCandidateUniverseError(
             f"non-finite JSON number is forbidden: {token}"
+        )
+    if value == 0.0 and math.copysign(1.0, value) < 0.0:
+        raise ForagerMatchedCandidateUniverseError(
+            f"negative-zero JSON number is forbidden: {token}"
         )
     return value
 
