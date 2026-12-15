@@ -22,7 +22,7 @@ _MAX_PLAN_UTF8_BYTES = 8192
 
 
 def _bounded_exact_string(value: object, *, name: str, maximum_bytes: int) -> str:
-    if type(value) is not str or not value:
+    if type(value) is not str or not value.strip():
         raise ValueError(f"{name} must be a non-empty exact string")
     try:
         encoded = value.encode("utf-8", errors="strict")
