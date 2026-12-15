@@ -182,6 +182,10 @@ class ScreenError(RuntimeError):
 def _require_string(value: Any, label: str) -> str:
     if type(value) is not str or not value:
         raise ScreenError(f"{label} must be a non-empty string")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ScreenError(f"{label} must be valid UTF-8") from error
     return value
 
 
