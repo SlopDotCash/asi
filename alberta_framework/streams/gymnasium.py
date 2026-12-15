@@ -1076,7 +1076,7 @@ def make_gymnasium_stream(
     Returns:
         GymnasiumStream wrapping the environment
     """
-    if type(env_id) is not str or not env_id:
+    if type(env_id) is not str or not env_id.strip():
         raise ValueError("env_id must be a non-empty exact string")
     mode = _require_mode(mode)
     include_action_in_features = _require_exact_bool(
