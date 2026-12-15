@@ -476,7 +476,10 @@ def _run_arm(config: TeLAPASmokeConfig, seed: int, arm: Arm) -> dict[str, Any]:
                 retrieved = None
                 if arm == "diverse_archive":
                     query = tuple(float(value) for value in descriptor)
-                    archive_queries += len(archive.entries)
+                    # retrieve_nearest scans every retained entry, and the
+                    # diverse-mode add() below scans them all again for its
+                    # nearest/threshold check; charge both scans.
+                    archive_queries += 2 * len(archive.entries)
                     retrieved = archive.retrieve_nearest(query)
                 archive = archive.add(
                     PolicyEntry(
