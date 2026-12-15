@@ -145,3 +145,10 @@ def test_replay_never_exceeds_the_reported_capacity(capacity: int) -> None:
     assert max(peaks) == min(capacity, 3)
     for arm in result.arms[:2]:
         assert arm.receipt.peak_replay_bytes == max(peaks) * 8
+
+
+@pytest.mark.parametrize("seed", [float(FROZEN_SEEDS[0]), True])
+def test_result_rejects_non_integer_seed_spelling(seed: object) -> None:
+    result = run_development_lane(seed=FROZEN_SEEDS[0], steps_per_task=1)
+    with pytest.raises(ValueError, match="seed must be an exact integer"):
+        dataclasses.replace(result, seed=seed)  # type: ignore[arg-type]
