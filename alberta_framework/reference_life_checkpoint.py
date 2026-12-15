@@ -133,6 +133,14 @@ def _require_keys(value: Any, expected: set[str], *, path: str) -> dict[str, Any
 def _require_str(value: Any, *, path: str) -> str:
     if type(value) is not str:
         _fail(f"{path} must be a string")
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        _fail("path must be valid UTF-8")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        _fail(f"{path} must be valid UTF-8")
     return value
 
 
