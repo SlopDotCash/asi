@@ -22,8 +22,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import sys
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -64,15 +64,22 @@ def _resolved_new_output(path: Path) -> Path:
 
 def _atomic_create_text(path: Path, contents: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-        text=True,
-    )
-    temporary = Path(temporary_name)
+    # Stage beside the destination with the process umask applied to a
+    # 0o666 create mode, like an ordinary new file. ``tempfile.mkstemp``
+    # always creates its file 0o600, which would silently make the
+    # published evidence artifact owner-only under a permissive umask.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    while True:
+        temporary = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
+        try:
+            descriptor = os.open(temporary, flags, 0o666)
+        except FileExistsError:
+            continue
+        break
+    open_descriptor: int | None = descriptor
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            open_descriptor = None
             handle.write(contents)
             handle.flush()
             os.fsync(handle.fileno())
@@ -83,6 +90,8 @@ def _atomic_create_text(path: Path, contents: str) -> None:
                 f"refusing to overwrite concurrently created output path: {path}"
             ) from error
     finally:
+        if open_descriptor is not None:
+            os.close(open_descriptor)
         temporary.unlink(missing_ok=True)
 
 
