@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 
 import chex
 import jax
@@ -297,6 +298,59 @@ class TestSentinel:
                 fixed_mask=mask,
                 sentinel="0.0",  # type: ignore[arg-type]
             )
+
+    @pytest.mark.parametrize(
+        "sentinel",
+        [
+            1e-50,
+            -1e-50,
+            Fraction(1, 1 << 150),
+            Fraction(-1, 1 << 200),
+        ],
+    )
+    def test_rejects_nonzero_sentinel_narrowing_to_float32_zero(
+        self, sentinel: object
+    ) -> None:
+        """A nonzero sentinel must not execute as the default zero fill.
+
+        ``step`` casts the sentinel to float32, so magnitudes at or below
+        the ``2**-150`` midpoint under the smallest float32 subnormal
+        narrow to signed zero; the ``Fraction`` case sits exactly on that
+        ties-to-even midpoint.
+        """
+        inner = RandomWalkStream(feature_dim=4, drift_rate=0.0)
+        mask = jnp.array([True, False, True, False])
+        with pytest.raises(ValueError, match="narrows to float32 zero"):
+            PartialObservationWrapper(
+                inner,
+                mode=MaskMode.FIXED,
+                fixed_mask=mask,
+                sentinel=sentinel,  # type: ignore[arg-type]
+            )
+
+    @pytest.mark.parametrize(
+        ("sentinel", "expected"),
+        [
+            (0.0, 0.0),
+            (2.0**-149, 2.0**-149),
+            (Fraction(3, 1 << 151), 2.0**-149),
+        ],
+    )
+    def test_accepts_zero_and_nearest_nonzero_sentinel(
+        self, sentinel: object, expected: float
+    ) -> None:
+        """Exact zero and the smallest surviving float32 sentinel stay legal."""
+        inner = RandomWalkStream(feature_dim=4, drift_rate=0.0, noise_std=0.0)
+        mask = jnp.array([True, False, True, False])
+        wrapper = PartialObservationWrapper(
+            inner,
+            mode=MaskMode.FIXED,
+            fixed_mask=mask,
+            sentinel=sentinel,  # type: ignore[arg-type]
+        )
+        timestep, _ = wrapper.step(wrapper.init(jr.key(0)), jnp.array(0))
+        assert float(timestep.observation[1]) == expected
+        assert float(timestep.observation[3]) == expected
 
 
 class TestStepContracts:
