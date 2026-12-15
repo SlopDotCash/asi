@@ -28,7 +28,9 @@ def finite_real(name: str, value: object) -> float:
     numeric = float(cast("int | float", value))
     if not math.isfinite(numeric):
         raise ValueError(f"{name} must be a finite real number")
-    return numeric
+    # Canonicalize negative zero: -0.0 == 0.0 but serializes as "-0.0", so
+    # one measured zero would otherwise mint two recorded identities.
+    return 0.0 if numeric == 0.0 else numeric
 
 
 def nonnegative_finite_real(name: str, value: object) -> float:
