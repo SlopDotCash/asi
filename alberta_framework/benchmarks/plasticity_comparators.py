@@ -46,7 +46,7 @@ class ComparatorProtocol:
     def __post_init__(self) -> None:
         for field in ("name", "paper", "adaptation", "mechanism_off"):
             value = getattr(self, field)
-            if type(value) is not str or not value:
+            if type(value) is not str or not value.strip():
                 raise ValueError(f"{field} must be an exact non-empty string")
             try:
                 encoded = value.encode("utf-8")
