@@ -155,3 +155,31 @@ def test_main_passes_explicit_final_window_to_config() -> None:
     assert "_explicit_int_or_default(" in source
     assert "args.final_window, protocol.final_window_steps" in source
     assert "args.final_window or protocol.final_window_steps" not in source
+
+
+def test_git_provenance_reports_unknown_dirty_when_git_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed git probe must not attest a clean tree (dirty=False)."""
+    monkeypatch.setattr(
+        forager_cli.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=128, stdout=""),
+    )
+    provenance = forager_cli._git_provenance()
+    assert provenance["commit"] is None
+    assert provenance["dirty"] is None
+    assert provenance["status"] == []
+    assert provenance["diff_sha256"] is None
+
+
+def test_git_provenance_reports_unknown_dirty_when_git_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing_git(*args: object, **kwargs: object) -> object:
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(forager_cli.subprocess, "run", missing_git)
+    provenance = forager_cli._git_provenance()
+    assert provenance["dirty"] is None
+    assert provenance["commit"] is None
