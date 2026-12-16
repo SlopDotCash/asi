@@ -795,6 +795,7 @@ def validate_security_rollout(
         raise ValueError("security rollout steps must be an exact list or tuple")
     if type(schema) is not SecurityFeatureSchema:
         raise ValueError("schema must be an exact SecurityFeatureSchema")
+    previous: SecurityRolloutStep | None = None
     for idx, step in enumerate(steps):
         if type(step) is not SecurityRolloutStep:
             raise ValueError(f"invalid rollout step {idx}: wrong record type")
@@ -804,6 +805,21 @@ def validate_security_rollout(
             schema.validate_observation(validated.next_state)
         except ValueError as exc:
             raise ValueError(f"invalid rollout step {idx}: {exc}") from exc
+        # A rollout is one trajectory: unless the previous transition ended
+        # the episode, this step must start where that transition landed.
+        # Otherwise disconnected transitions validate as a single rollout
+        # and any return/continuity accounting over them is meaningless.
+        if (
+            previous is not None
+            and not previous.terminated
+            and not previous.truncated
+            and validated.state != previous.next_state
+        ):
+            raise ValueError(
+                f"invalid rollout step {idx}: state does not continue "
+                "the previous step's next_state"
+            )
+        previous = validated
 
 
 @dataclasses.dataclass(frozen=True)
