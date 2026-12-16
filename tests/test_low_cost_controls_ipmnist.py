@@ -271,3 +271,11 @@ def test_model_queries_bill_the_post_task_diagnostic_forward() -> None:
 
     steps = profile.n_tasks * profile.examples_per_task
     assert result.model_queries == 2 * steps + profile.n_tasks
+
+
+def test_located_official_repository_cannot_drift() -> None:
+    entry = LowCostCatalogEntry(
+        smooth_leaky_official_repository="https://example.invalid/not-the-located-code"
+    )
+    with pytest.raises(ValueError, match="identity drift"):
+        entry.validate()
