@@ -310,6 +310,11 @@ class FeatureMemoryBudget:
                     maximum=2**31 - 1,
                 ),
             )
+        # Each capacity fitting signed int32 does not bound the derived
+        # accounting this record exists to report: the pair total and the
+        # per-head output-weight totals must stay in the same domain.
+        if self.total_pair_slots > 2**31 - 1 or self.total_output_weight_slots > 2**31 - 1:
+            raise ValueError("derived memory budget slots must fit signed int32")
 
     @property
     def total_pair_slots(self) -> int:
