@@ -226,7 +226,13 @@ def validate_noise_curvature_development_result(payload: object) -> dict[str, ob
     seed = _int(outer["seed"], context="seed")
     if seed not in DEVELOPMENT_SEEDS:
         raise ValueError("seed must belong to the frozen development seed set")
-    if outer["development_seed_protocol"] != list(DEVELOPMENT_SEEDS):
+    seed_protocol = outer["development_seed_protocol"]
+    if (
+        type(seed_protocol) is not list
+        or len(seed_protocol) != len(DEVELOPMENT_SEEDS)
+        or any(type(value) is not int for value in seed_protocol)
+        or tuple(seed_protocol) != DEVELOPMENT_SEEDS
+    ):
         raise ValueError("development_seed_protocol must match the frozen seed set")
     n_tasks = _int(outer["n_tasks"], context="n_tasks", positive=True)
     task_length = _int(outer["task_length"], context="task_length", positive=True)
@@ -357,6 +363,7 @@ def validate_noise_curvature_development_result(payload: object) -> dict[str, ob
     return {
         **dict(outer),
         "seed": seed,
+        "development_seed_protocol": list(DEVELOPMENT_SEEDS),
         "n_tasks": n_tasks,
         "task_length": task_length,
         "input_dim": input_dim,
