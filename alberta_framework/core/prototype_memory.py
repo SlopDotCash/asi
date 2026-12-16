@@ -515,10 +515,14 @@ class PrototypeMemoryLearner:
         class_last_update = state.last_update[head]
         min_count = jnp.min(class_counts)
         tied = class_counts == min_count
+        # Widen to uint32 before masking: a least-used slot whose
+        # last_update has saturated at int32 max must not tie with the
+        # non-candidate sentinel, or argmin can recycle a more-used
+        # earlier slot instead of the least-used one.
         oldest_among_tied = jnp.where(
             tied,
-            class_last_update,
-            jnp.array(2_147_483_647, dtype=class_last_update.dtype),
+            class_last_update.astype(jnp.uint32),
+            jnp.asarray(2**32 - 1, dtype=jnp.uint32),
         )
         return jnp.argmin(oldest_among_tied)
 
