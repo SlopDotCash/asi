@@ -739,6 +739,21 @@ def build_ceiling_summary(ceiling_dir: Path, confirm_dir: Path) -> dict[str, Any
     return report
 
 
+_PLAIN_FLOAT = re.compile(
+    r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+)
+
+
+def _plain_float(value: str) -> float:
+    """Parse only a plain finite decimal float spelling."""
+    if _PLAIN_FLOAT.fullmatch(value) is None:
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    return result
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -747,7 +762,7 @@ def _parser() -> argparse.ArgumentParser:
     frontier.add_argument("--confirm-dir", type=Path, required=True)
     frontier.add_argument("--base", default=DEFAULT_BASE)
     frontier.add_argument("--arms", nargs="+", default=list(DEFAULT_ARMS))
-    frontier.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
+    frontier.add_argument("--threshold", type=_plain_float, default=DEFAULT_THRESHOLD)
     ceiling = subparsers.add_parser("ceiling", help="recompute the ceiling summary")
     ceiling.add_argument("--ceiling-dir", type=Path, required=True)
     ceiling.add_argument("--confirm-dir", type=Path, required=True)
