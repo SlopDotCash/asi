@@ -1677,6 +1677,14 @@ def _print_json(value: object) -> None:
     print(json.dumps(value, allow_nan=False, ensure_ascii=True, indent=2, sort_keys=True))
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1692,7 +1700,7 @@ def _parser() -> argparse.ArgumentParser:
     shard_parser.add_argument("--stage", choices=STAGE_ROSTER, required=True)
     shard_parser.add_argument("--plan", type=Path)
     shard_parser.add_argument("--arm", choices=ARM_ROSTER, required=True)
-    shard_parser.add_argument("--seed", choices=ALL_SEEDS, type=int, required=True)
+    shard_parser.add_argument("--seed", choices=ALL_SEEDS, type=_plain_int, required=True)
     shard_parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
     shard_parser.add_argument("--cheap-aggregate", type=Path)
     shard_parser.add_argument("--output", type=Path)
