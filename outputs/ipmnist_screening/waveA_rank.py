@@ -1,5 +1,6 @@
 """Rank wave-A update-rule arms vs the sigma0_ndecay099 champion (dev lane)."""
 
+import argparse
 import glob
 import json
 
@@ -15,6 +16,7 @@ def acc(path: str) -> float:
 
 
 def main() -> None:
+    argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args()
     base = {s: acc(f"{ROOT}/shards/{CHAMPION}_seed{s}.json") for s in (0, 1, 2)}
     out = {
         "evidence_class": "development_screening_diagnostic",
