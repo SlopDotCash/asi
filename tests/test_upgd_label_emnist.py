@@ -1073,6 +1073,175 @@ class TestPlanShardFloatAliasIntake:
 
 
 @pytest.mark.unit
+class TestPlanShardExactIdentityLeaves:
+    """Claimed plan/shard identity leaves must match their pinned values exactly.
+
+    ``schema_version`` was compared with plain ``!= 1`` (crediting ``True``
+    and ``1.0``), the evidence policy and the shard config with plain dict
+    ``!=`` (crediting ``0`` for ``False``, ``1`` for ``True``, and ``400.0``
+    for ``400``), the derived ``n_steps`` leaf with plain ``!=`` (crediting
+    ``24.0``), and ``matches_selected_publication_configuration`` was only
+    type-checked, never recomputed from the config it describes.
+    """
+
+    def _write_plan(self, tmp_path, mutate):
+        from alberta_framework.benchmarks.upgd_ipmnist import atomic_write_new_json
+
+        payload = build_plan_payload(TINY, [0, 1], DATASET_META)
+        mutate(payload)
+        payload["plan_sha256"] = upgd_label_emnist.canonical_json_sha256(
+            payload["plan"]
+        )
+        path = tmp_path / "plan.json"
+        atomic_write_new_json(path, payload)
+        return path
+
+    def _write_shard(self, tmp_path, mutate, config=TINY):
+        from alberta_framework.benchmarks.upgd_ipmnist import atomic_write_new_json
+
+        plan = build_plan_payload(config, [0, 1], DATASET_META)
+        x, y = _tiny_data()
+        result = run_label_emnist(x, y, "adamw", seeds=[0], config=config)
+        payload = partial_payload(result, plan["plan_sha256"])
+        mutate(payload)
+        path = tmp_path / "shard.json"
+        atomic_write_new_json(path, payload)
+        return plan, path
+
+    def test_exact_json_equal_bounds_its_own_recursion(self):
+        # The helper refuses nesting past the JSON depth cap itself,
+        # so its safety does not rest on every caller having bounded
+        # the claimed payload first.
+        equal = upgd_label_emnist._exact_json_equal
+        deep_claimed: object = {"leaf": 1}
+        deep_expected: object = {"leaf": 1}
+        for _ in range(upgd_label_emnist._MAX_JSON_NESTING_DEPTH + 5):
+            deep_claimed = {"a": deep_claimed}
+            deep_expected = {"a": deep_expected}
+        assert equal(deep_claimed, deep_expected) is False
+        shallow = {"a": {"b": [1, 2.0, "x", True, None]}}
+        assert equal(shallow, {"a": {"b": [1, 2.0, "x", True, None]}}) is True
+
+    def test_exact_json_equal_fails_closed_on_non_json_expected(self):
+        # A future non-JSON expected type must not fall back to ==,
+        # whose aliasing (1 == True, 0.0 == -0.0) is what this gate
+        # refuses for JSON leaves.
+        equal = upgd_label_emnist._exact_json_equal
+        assert equal({1, 2}, {1, 2}) is False
+        assert equal(1, True) is False
+        assert equal(-0.0, 0.0) is False
+
+    @pytest.mark.parametrize("respelled", [True, 1.0])
+    def test_plan_rejects_respelled_schema_version(self, tmp_path, respelled):
+        path = self._write_plan(
+            tmp_path, lambda payload: payload.update(schema_version=respelled)
+        )
+        with pytest.raises(ValueError, match="is not a"):
+            load_plan(path)
+
+    @pytest.mark.parametrize(
+        "field,respelled",
+        [
+            ("scientific_promotion_allowed", 0),
+            ("scientific_promotion_allowed", 0.0),
+            ("development_only", 1),
+            ("execution_attestation", -0.0),
+        ],
+    )
+    def test_plan_rejects_respelled_evidence_policy(
+        self, tmp_path, field, respelled
+    ):
+        def mutate(payload):
+            payload["evidence_policy"] = dict(
+                payload["evidence_policy"], **{field: respelled}
+            )
+
+        path = self._write_plan(tmp_path, mutate)
+        with pytest.raises(ValueError, match="nonpromoting"):
+            load_plan(path)
+
+    def test_plan_rejects_float_n_steps(self, tmp_path):
+        def mutate(payload):
+            assert payload["plan"]["config"]["n_steps"] == TINY.n_steps
+            payload["plan"]["config"]["n_steps"] = float(TINY.n_steps)
+
+        path = self._write_plan(tmp_path, mutate)
+        with pytest.raises(ValueError, match="n_steps is inconsistent"):
+            load_plan(path)
+
+    def test_plan_rejects_false_publication_configuration_claim(self, tmp_path):
+        def mutate(payload):
+            assert (
+                payload["plan"]["matches_selected_publication_configuration"]
+                is False
+            )
+            payload["plan"]["matches_selected_publication_configuration"] = True
+
+        path = self._write_plan(tmp_path, mutate)
+        with pytest.raises(
+            ValueError, match="matches_selected_publication_configuration"
+        ):
+            load_plan(path)
+
+    def test_plan_accepts_genuine_publication_configuration_claim(self, tmp_path):
+        from alberta_framework.benchmarks.upgd_ipmnist import atomic_write_new_json
+
+        payload = build_plan_payload(LabelEMNISTConfig(), [0], DATASET_META)
+        assert (
+            payload["plan"]["matches_selected_publication_configuration"] is True
+        )
+        path = tmp_path / "plan.json"
+        atomic_write_new_json(path, payload)
+        loaded = load_plan(path)
+        assert (
+            loaded["plan"]["matches_selected_publication_configuration"] is True
+        )
+
+    @pytest.mark.parametrize("respelled", [True, 1.0])
+    def test_shard_rejects_respelled_schema_version(self, tmp_path, respelled):
+        plan, path = self._write_shard(
+            tmp_path, lambda payload: payload.update(schema_version=respelled)
+        )
+        with pytest.raises(ValueError, match="is not a"):
+            merge_partials(plan, [path], allow_incomplete=True)
+
+    def test_shard_rejects_respelled_evidence_policy(self, tmp_path):
+        def mutate(payload):
+            payload["evidence_policy"] = dict(
+                payload["evidence_policy"], scientific_promotion_allowed=0
+            )
+
+        plan, path = self._write_shard(tmp_path, mutate)
+        with pytest.raises(ValueError, match="nonpromoting"):
+            merge_partials(plan, [path], allow_incomplete=True)
+
+    def test_shard_rejects_float_respelled_config(self, tmp_path):
+        def mutate(payload):
+            payload["config"] = dict(payload["config"], n_tasks=float(TINY.n_tasks))
+
+        plan, path = self._write_shard(tmp_path, mutate)
+        with pytest.raises(ValueError, match="config differs from the plan"):
+            merge_partials(plan, [path], allow_incomplete=True)
+
+    def test_shard_rejects_bool_respelled_config(self, tmp_path):
+        single_task = LabelEMNISTConfig(
+            n_tasks=1, task_length=8, input_dim=6, hidden1=8, hidden2=4, n_classes=5
+        )
+
+        def mutate(payload):
+            payload["config"] = dict(payload["config"], n_tasks=True)
+
+        plan, path = self._write_shard(tmp_path, mutate, config=single_task)
+        with pytest.raises(ValueError, match="config differs from the plan"):
+            merge_partials(plan, [path], allow_incomplete=True)
+
+    def test_shard_still_accepts_exact_identity_leaves(self, tmp_path):
+        plan, path = self._write_shard(tmp_path, lambda payload: None)
+        _, coverage = merge_partials(plan, [path], allow_incomplete=True)
+        assert coverage["merged_shard_count"] == 1
+
+
+@pytest.mark.unit
 class TestPlanBodyAndShardMetricStrictness:
     """Malformed plans and shards must fail closed through ``ValueError``.
 

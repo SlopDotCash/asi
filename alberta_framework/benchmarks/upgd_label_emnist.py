@@ -1185,6 +1185,53 @@ def _strict_json_object(path: Path) -> dict[str, Any]:
     return payload
 
 
+def _exact_json_equal(claimed: object, expected: object, _depth: int = 0) -> bool:
+    """Type-exact JSON equality for claimed identity leaves.
+
+    Plain ``==`` credits respelled numerics (``400.0 == 400``, ``True == 1``,
+    ``0 == False``, ``-0.0 == 0.0``), so a claimed config or evidence-policy
+    leaf could pass its identity gate under a different spelling than the
+    pinned value. Require the exact JSON type at every leaf, with floats
+    compared by ``hex()`` so the sign of zero is part of the identity.
+
+    Recursion is bounded here, not only by callers: nesting past
+    ``_MAX_JSON_NESTING_DEPTH`` is refused outright, and a non-JSON
+    ``expected`` type fails closed instead of falling back to ``==``,
+    whose aliasing is exactly what this gate exists to refuse.
+    """
+    if _depth > _MAX_JSON_NESTING_DEPTH:
+        return False
+    if isinstance(expected, Mapping):
+        return (
+            type(claimed) is dict
+            and set(claimed) == set(expected)
+            and all(
+                _exact_json_equal(claimed[key], expected[key], _depth + 1)
+                for key in expected
+            )
+        )
+    if isinstance(expected, (list, tuple)):
+        return (
+            type(claimed) is list
+            and len(claimed) == len(expected)
+            and all(
+                _exact_json_equal(claimed_item, expected_item, _depth + 1)
+                for claimed_item, expected_item in zip(claimed, expected, strict=True)
+            )
+        )
+    if type(expected) is bool:
+        return claimed is expected
+    if type(expected) is int:
+        return type(claimed) is int and claimed == expected
+    if type(expected) is float:
+        return type(claimed) is float and claimed.hex() == expected.hex()
+    if type(expected) is str:
+        return type(claimed) is str and claimed == expected
+    if expected is None:
+        return claimed is None
+    return False
+
+
 def _validated_float_hyperparameters(
     value: object, learner: str, *, context: str
 ) -> dict[str, float]:
@@ -1232,9 +1279,14 @@ _PLAN_BODY_FIELDS = frozenset(
 def load_plan(path: Path) -> dict[str, Any]:
     """Load and structurally validate a v1 plan file."""
     payload = _strict_json_object(path)
-    if payload.get("schema") != PLAN_SCHEMA or payload.get("schema_version") != 1:
+    schema_version = payload.get("schema_version")
+    if (
+        payload.get("schema") != PLAN_SCHEMA
+        or type(schema_version) is not int
+        or schema_version != 1
+    ):
         raise ValueError(f"{path} is not a {PLAN_SCHEMA} payload")
-    if payload.get("evidence_policy") != NONPROMOTING_POLICY:
+    if not _exact_json_equal(payload.get("evidence_policy"), NONPROMOTING_POLICY):
         raise ValueError(f"{path}: evidence policy must remain permanently nonpromoting")
     body = payload.get("plan")
     if not isinstance(body, dict):
@@ -1257,7 +1309,7 @@ def load_plan(path: Path) -> dict[str, Any]:
     n_steps = config_payload.pop("n_steps", None)
     _require_exact_config_fields(config_payload, context=f"{path}: config")
     config = LabelEMNISTConfig(**config_payload)
-    if n_steps != config.n_steps:
+    if type(n_steps) is not int or n_steps != config.n_steps:
         raise ValueError(f"{path}: plan n_steps is inconsistent with config")
     learner_ids = body.get("learner_ids")
     if (
@@ -1302,6 +1354,13 @@ def load_plan(path: Path) -> dict[str, Any]:
         raise ValueError(
             f"{path}: matches_selected_publication_configuration must be a boolean"
         )
+    if body.get("matches_selected_publication_configuration") is not (
+        config.matches_selected_publication_configuration
+    ):
+        raise ValueError(
+            f"{path}: matches_selected_publication_configuration is "
+            "inconsistent with config"
+        )
     for fieldname in ("deviations", "notes"):
         if type(body.get(fieldname)) is not list:
             raise ValueError(f"{path}: plan {fieldname} must be a list")
@@ -1336,9 +1395,14 @@ def partial_payload(
 
 def _validated_partial(path: Path, plan: dict[str, Any]) -> dict[str, Any]:
     payload = _strict_json_object(path)
-    if payload.get("schema") != PARTIAL_SCHEMA or payload.get("schema_version") != 1:
+    schema_version = payload.get("schema_version")
+    if (
+        payload.get("schema") != PARTIAL_SCHEMA
+        or type(schema_version) is not int
+        or schema_version != 1
+    ):
         raise ValueError(f"{path} is not a {PARTIAL_SCHEMA} payload")
-    if payload.get("evidence_policy") != NONPROMOTING_POLICY:
+    if not _exact_json_equal(payload.get("evidence_policy"), NONPROMOTING_POLICY):
         raise ValueError(f"{path}: evidence policy must remain permanently nonpromoting")
     body = plan["plan"]
     if payload.get("plan_sha256") != plan["plan_sha256"]:
@@ -1366,7 +1430,7 @@ def _validated_partial(path: Path, plan: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{path}: seed_id '{host_s}' is not planned")
         raise ValueError(f"{path}: seed_id is not planned")
     plan_config = {k: v for k, v in body["config"].items() if k != "n_steps"}
-    if payload.get("config") != plan_config:
+    if not _exact_json_equal(payload.get("config"), plan_config):
         raise ValueError(f"{path}: config differs from the plan")
     n_tasks = plan_config["n_tasks"]
     for field, (lower, upper) in {
