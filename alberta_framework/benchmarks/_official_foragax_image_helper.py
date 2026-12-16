@@ -54,6 +54,14 @@ def _require_exact_str(name: object, value: object) -> str:
         raise ImageHelperError("name must be an exact string")
     if type(value) is not str:
         raise ImageHelperError(f"{name} must be an exact string")
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ImageHelperError("name must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ImageHelperError(f"{name} must be valid UTF-8") from error
     return value
 
 
