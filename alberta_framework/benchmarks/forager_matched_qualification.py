@@ -542,6 +542,8 @@ def _parse_finite_json_float(value: str) -> float:
     parsed = float(value)
     if not math.isfinite(parsed):
         raise ForagerMatchedQualificationError(f"non-finite JSON number {value!r}")
+    if parsed == 0.0 and math.copysign(1.0, parsed) < 0.0:
+        raise ForagerMatchedQualificationError(f"negative zero JSON number {value!r}")
     return parsed
 
 
@@ -566,6 +568,10 @@ def _plain_json(value: Any, path: str = "value") -> Any:
         if not math.isfinite(value):
             raise ForagerMatchedQualificationError(
                 f"{path} contains a non-finite JSON number"
+            )
+        if value == 0.0 and math.copysign(1.0, value) < 0.0:
+            raise ForagerMatchedQualificationError(
+                f"{path} contains negative zero"
             )
         return value
     if value is None or type(value) is str or type(value) is bool or type(value) is int:
