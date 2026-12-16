@@ -764,7 +764,15 @@ def _validate_activation_feature_result(
         raise ValueError("paper_metric_reported must remain false")
     if type(root["seed"]) is not int or root["seed"] not in checked_seeds:
         raise ValueError("seed must belong to the frozen development seed set")
-    if root["development_seed_protocol"] != list(checked_seeds):
+    claimed_protocol = root["development_seed_protocol"]
+    if (
+        type(claimed_protocol) is not list
+        or len(claimed_protocol) != len(checked_seeds)
+        or any(
+            type(seed) is not int or seed != expected
+            for seed, expected in zip(claimed_protocol, checked_seeds, strict=True)
+        )
+    ):
         raise ValueError("development_seed_protocol must match the frozen seed set")
     if type(root["outcome"]) is not str or root["outcome"] not in DEVELOPMENT_OUTCOMES:
         raise ValueError("outcome must be supported, rejected, or inconclusive")
@@ -841,6 +849,8 @@ def _validate_activation_feature_result(
     for name, value in metrics.items():
         if type(value) is not float or not math.isfinite(value):
             raise ValueError(f"metric {name} must be an exact finite float")
+        if value == 0.0 and math.copysign(1.0, value) < 0.0:
+            raise ValueError(f"metric {name} must not be negative zero")
     for name in ("asi_whole_stream_mean_accuracy", "asi_whole_stream_mean_plasticity"):
         if not 0.0 <= cast(float, metrics[name]) <= 1.0:
             raise ValueError(f"metric {name} must lie in [0, 1]")
@@ -852,7 +862,12 @@ def _validate_activation_feature_result(
             if value is not True:
                 raise ValueError("timing_is_telemetry_only must be true")
         elif name == "timing_seconds":
-            if type(value) is not float or not math.isfinite(value) or value < 0:
+            if (
+                type(value) is not float
+                or not math.isfinite(value)
+                or value < 0
+                or (value == 0.0 and math.copysign(1.0, value) < 0.0)
+            ):
                 raise ValueError("timing_seconds must be an exact nonnegative finite float")
         elif type(value) is not int or not 0 <= value <= 2**63 - 1:
             raise ValueError(f"{name} must be an exact bounded nonnegative integer")
