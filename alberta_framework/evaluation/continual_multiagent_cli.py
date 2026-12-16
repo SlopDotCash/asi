@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import sys
 from collections.abc import Sequence
 from dataclasses import replace
@@ -62,6 +64,21 @@ def _resolved_new_output(path: Path) -> Path:
     return resolved
 
 
+_PLAIN_FLOAT = re.compile(
+    r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+)
+
+
+def _plain_float(value: str) -> float:
+    """Parse only a plain finite decimal float spelling."""
+    if _PLAIN_FLOAT.fullmatch(value) is None:
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    return result
+
+
 def _parser() -> argparse.ArgumentParser:
     defaults = AcceptanceThresholds()
     parser = argparse.ArgumentParser(
@@ -89,12 +106,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--bootstrap-seed", type=int, default=2_026_073_000)
     parser.add_argument(
         "--minimum-reward-uplift-over-frozen",
-        type=float,
+        type=_plain_float,
         default=defaults.minimum_reward_uplift_over_frozen,
     )
     parser.add_argument(
         "--minimum-coadaptation-uplift",
-        type=float,
+        type=_plain_float,
         default=defaults.minimum_partner_uplift,
         help=(
             "minimum paired joint-adaptive minus learner-only reward; this "
@@ -103,37 +120,37 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--minimum-recurrent-a-probe-reward",
-        type=float,
+        type=_plain_float,
         default=defaults.minimum_recurrent_a_probe_reward,
     )
     parser.add_argument(
         "--maximum-mean-forgetting",
-        type=float,
+        type=_plain_float,
         default=defaults.maximum_mean_forgetting,
     )
     parser.add_argument(
         "--maximum-interference-forgetting",
-        type=float,
+        type=_plain_float,
         default=defaults.maximum_interference_forgetting,
     )
     parser.add_argument(
         "--minimum-recurrence-recovery-fraction",
-        type=float,
+        type=_plain_float,
         default=defaults.minimum_recurrence_recovery_fraction,
     )
     parser.add_argument(
         "--maximum-mean-recurrence-recovery-steps",
-        type=float,
+        type=_plain_float,
         default=defaults.maximum_mean_recurrence_recovery_steps,
     )
     parser.add_argument(
         "--maximum-mean-stability-gap",
-        type=float,
+        type=_plain_float,
         default=defaults.maximum_mean_stability_gap,
     )
     parser.add_argument(
         "--maximum-update-latency-ms",
-        type=float,
+        type=_plain_float,
         default=defaults.maximum_update_latency_ms,
     )
     return parser
