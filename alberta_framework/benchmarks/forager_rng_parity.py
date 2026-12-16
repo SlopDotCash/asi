@@ -2326,6 +2326,14 @@ def validate_collector_result(
     )
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def _parse_actions_argument(value: str) -> tuple[int, ...]:
     if type(value) is not str or not value or value.strip() != value:
         raise argparse.ArgumentTypeError("actions must be a comma-separated list")
@@ -2351,7 +2359,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
             "one fixed action sequence. Output is hash-only content identity."
         )
     )
-    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--seed", type=_plain_int, required=True)
     parser.add_argument(
         "--actions",
         type=_parse_actions_argument,
