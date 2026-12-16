@@ -446,7 +446,12 @@ def _strict_string(value: object, *, name: str) -> str:
         encoded = value.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise ValueError(f"{name} must be valid UTF-8") from exc
-    if not encoded or len(encoded) > _MAX_STRING_BYTES or "\x00" in value:
+    if (
+        not encoded
+        or len(encoded) > _MAX_STRING_BYTES
+        or value != value.strip()
+        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in value)
+    ):
         raise ValueError(f"{name} must be a bounded non-empty string")
     return value
 
