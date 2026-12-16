@@ -11,6 +11,20 @@ import argparse
 from pathlib import Path
 
 
+def _plain_int(value: str) -> int:
+    """Argparse type: plain signed decimal digits only.
+
+    ``int()`` also accepts ``1_0``, ``+5``, surrounding whitespace, and
+    non-ASCII digits, so a mistyped ``--steps 10_0`` silently qualified
+    a different run instead of refusing the command line.
+    """
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(
+            f"expected plain decimal digits, got {value!r}")
+    return int(value)
+
+
 def build_parser(
     *,
     base_image_default: str,
@@ -68,12 +82,12 @@ def build_parser(
     launch.add_argument("--entrypoint", required=True)
     launch.add_argument("--config", required=True)
     launch.add_argument("--index", required=True)
-    launch.add_argument("--max-steps", type=int)
+    launch.add_argument("--max-steps", type=_plain_int)
     launch.add_argument("--gpu", action="store_true")
     launch.add_argument("--driver-host-path")
     launch.add_argument("--driver-container-path")
     launch.add_argument("--device-path", action="append")
-    launch.add_argument("--device-index", action="append", type=int)
+    launch.add_argument("--device-index", action="append", type=_plain_int)
     launch.add_argument("--cuda-wheel-library-path", action="append")
     launch.add_argument("--driver-user-library-path", action="append")
     launch.add_argument("--docker", type=Path, default=Path("/usr/bin/docker"))
@@ -83,8 +97,8 @@ def build_parser(
     qualify.add_argument("--backend", choices=("cpu", "gpu"), required=True)
     qualify.add_argument("--image-id", required=True)
     qualify.add_argument("--runtime-profile-id", required=True)
-    qualify.add_argument("--effective-seed", type=int, required=True)
-    qualify.add_argument("--steps", type=int, required=True)
+    qualify.add_argument("--effective-seed", type=_plain_int, required=True)
+    qualify.add_argument("--steps", type=_plain_int, required=True)
     qualify.add_argument("--config-sha256", required=True)
     qualify.add_argument("--source-archive-sha256", required=True)
     qualify.add_argument("--workload-identity", type=Path, required=True)
