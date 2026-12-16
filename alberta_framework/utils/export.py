@@ -59,6 +59,10 @@ _LATEX_METHOD_NAME_ESCAPES = str.maketrans(
 
 def _require_path(value: object, *, name: str = "path") -> Path:
     if type(value) is str:
+        # Path("") is Path("."), so a blank filepath/output_dir silently
+        # meant the caller's current directory instead of no path at all.
+        if not value:
+            raise ValueError(f"{name} must not be empty")
         return Path(value)
     if type(value) in _PATH_TYPES:
         return Path(cast(Path, value))
