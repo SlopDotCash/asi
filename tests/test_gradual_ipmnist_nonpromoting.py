@@ -61,6 +61,87 @@ def test_gradual_report_is_strict_derived_and_nonpromoting() -> None:
         validate_gradual_input_development_report(forged, x, y)
 
 
+def _resign(report: dict[str, Any]) -> dict[str, Any]:
+    import hashlib
+
+    unsigned = {key: value for key, value in report.items() if key != "result_sha256"}
+    report["result_sha256"] = hashlib.sha256(
+        gradual_report._canonical_bytes(unsigned)
+    ).hexdigest()
+    return report
+
+
+def _tiny_report() -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    x, y, plan = _tiny()
+    run = run_gradual_input_pair(
+        x,
+        y,
+        learner_name="adamw_control",
+        seed=19,
+        config=plan.config,
+        transition_steps=1,
+    )
+    return x, y, cast(dict[str, Any], build_gradual_input_development_report(plan, (run,), x, y))
+
+
+def test_gradual_report_rejects_respelled_record_seed() -> None:
+    x, y, report = _tiny_report()
+    forged = copy.deepcopy(report)
+    forged["records"][0]["seed"] = 19.0
+    _resign(forged)
+    with pytest.raises(ValueError, match="record ordering"):
+        validate_gradual_input_development_report(forged, x, y)
+
+
+def test_gradual_report_rejects_negative_zero_loss_sum() -> None:
+    x, y, report = _tiny_report()
+    forged = copy.deepcopy(report)
+    metrics = forged["records"][0]["arms"][0]["metrics"]
+    metrics["loss_sum"] = -0.0
+    metrics["mean_loss"] = -0.0
+    _resign(forged)
+    with pytest.raises(ValueError, match="metric numerators"):
+        validate_gradual_input_development_report(forged, x, y)
+
+
+def test_gradual_report_rejects_negative_zero_accuracy() -> None:
+    import math
+
+    x, y, report = _tiny_report()
+
+    def zeroed(accuracy: float) -> dict[str, Any]:
+        forged = copy.deepcopy(report)
+        record = forged["records"][0]
+        metrics = record["arms"][0]["metrics"]
+        metrics["correct"] = 0
+        metrics["online_accuracy"] = accuracy
+        metrics["loss_sum"] = 0.0
+        metrics["mean_loss"] = 0.0
+        accuracies = [
+            arm["metrics"]["correct"] / 4 for arm in record["arms"]
+        ]
+        delta = accuracies[1] - accuracies[0]
+        record["comparison"] = {
+            "metric": "online_accuracy",
+            "higher_is_better": True,
+            "candidate_minus_control": delta,
+            "outcome": "improved" if delta > 0.0 else "worse" if delta < 0.0 else "tied",
+        }
+        aggregate = forged["aggregate"]
+        aggregate["paired_accuracy_delta_mean"] = float(delta)
+        aggregate["paired_accuracy_delta_stderr"] = 0.0
+        aggregate["outcome"] = record["comparison"]["outcome"]
+        summary = aggregate["arms"][0]
+        summary["online_accuracy_mean"] = float(accuracies[0])
+        summary["online_accuracy_stderr"] = 0.0
+        assert math.copysign(1.0, summary["online_accuracy_mean"]) > 0.0
+        return _resign(forged)
+
+    validate_gradual_input_development_report(zeroed(0.0), x, y)
+    with pytest.raises(ValueError, match="derived"):
+        validate_gradual_input_development_report(zeroed(-0.0), x, y)
+
+
 def test_gradual_report_revalidates_mutated_run_receipts() -> None:
     x, y, plan = _tiny()
     run = run_gradual_input_pair(
