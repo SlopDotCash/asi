@@ -137,6 +137,7 @@ def _require_unit_interval(name: str, value: object) -> float:
         or numerator > denominator
         or narrowed < 0.0
         or not narrowed <= 1.0
+        or (numerator == 0 and math.copysign(1.0, narrowed) < 0.0)
     ):
         raise ValueError(f"{name} must be in [0, 1], got invalid value")
     return canonical_float32_storage(real, narrowed)
@@ -158,7 +159,12 @@ def _require_half_open_unit_interval(name: str, value: object) -> float:
 
 def _require_nonnegative_real(name: str, value: object) -> float:
     real, numerator, _, narrowed = finite_real_and_float32(name, value)
-    if real < 0.0 or numerator < 0 or narrowed < 0.0:
+    if (
+        real < 0.0
+        or numerator < 0
+        or narrowed < 0.0
+        or (numerator == 0 and math.copysign(1.0, narrowed) < 0.0)
+    ):
         raise ValueError(f"{name} must be non-negative, got invalid value")
     return canonical_float32_storage(real, narrowed)
 
