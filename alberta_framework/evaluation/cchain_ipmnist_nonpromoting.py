@@ -134,7 +134,11 @@ _FLOAT32_MAX = 3.4028234663852886e38
 
 
 def _object(value: object, keys: frozenset[str], *, context: str) -> Mapping[str, Any]:
-    if type(value) is not dict or frozenset(value) != keys:
+    if (
+        type(value) is not dict
+        or any(type(key) is not str for key in value)
+        or frozenset(value) != keys
+    ):
         raise ValueError(f"{context} must be an exact object with keys {sorted(keys)}")
     return cast(Mapping[str, Any], value)
 

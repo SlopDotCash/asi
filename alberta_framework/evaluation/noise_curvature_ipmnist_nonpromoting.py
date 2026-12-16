@@ -123,7 +123,7 @@ def matched_arm_names() -> tuple[str, ...]:
 def _object(value: object, keys: frozenset[str], *, context: str) -> Mapping[str, Any]:
     if type(value) is not dict:
         raise ValueError(f"{context} must be an exact object")
-    if set(value) != keys:
+    if any(type(key) is not str for key in value) or set(value) != keys:
         raise ValueError(f"{context} keys must be exactly {sorted(keys)}")
     return cast(Mapping[str, Any], value)
 

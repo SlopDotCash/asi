@@ -86,7 +86,7 @@ def registered_bounded_elastic_hyperparameters(arm: str) -> dict[str, float]:
 def _object(value: object, keys: frozenset[str], *, context: str) -> Mapping[str, Any]:
     if type(value) is not dict:
         raise ValueError(f"{context} must be an exact object")
-    if set(value) != keys:
+    if any(type(key) is not str for key in value) or set(value) != keys:
         raise ValueError(f"{context} keys must be exactly {sorted(keys)}")
     return cast(Mapping[str, Any], value)
 
@@ -219,7 +219,7 @@ def validate_bounded_elastic_development_result(payload: object) -> dict[str, ob
         ("paper_revision", PAPER_REVISION),
         ("paper_source_sha256", PAPER_SOURCE_SHA256),
     ):
-        if outer[key] != expected:
+        if type(outer[key]) is not str or outer[key] != expected:
             raise ValueError(f"{key} does not match the registered protocol")
     arm = outer["arm"]
     if type(arm) is not str or arm not in _ARMS:
@@ -324,6 +324,10 @@ def validate_bounded_elastic_development_result(payload: object) -> dict[str, ob
         raise ValueError("scientific_promotion_allowed must permanently remain False")
     return {
         **dict(outer),
+        "schema": RESULT_SCHEMA,
+        "comparison_id": COMPARISON_ID,
+        "paper_revision": PAPER_REVISION,
+        "paper_source_sha256": PAPER_SOURCE_SHA256,
         "seed": seed,
         **dimensions,
         "observations": observations,

@@ -395,3 +395,36 @@ def test_host_boundaries_reject_bool_subclasses_and_oversized_payloads() -> None
                 n_classes=2,
             ),
         )
+
+
+def test_receipt_refuses_respelled_object_keys() -> None:
+    result = ScreeningRunResult(
+        config_name="noise_curvature_combined",
+        base_learner="adamw",
+        hyperparameters=dict(screening_spec("noise_curvature_combined").hyperparameters),
+        seed=1,
+        config=IPMNISTConfig(
+            n_tasks=1, task_length=40, input_dim=4, hidden1=3, hidden2=2, n_classes=2
+        ),
+        per_task_accuracy=np.asarray([0.5], dtype=np.float64),
+        per_task_loss=np.asarray([1.0], dtype=np.float64),
+        per_task_plasticity=np.asarray([0.1], dtype=np.float64),
+        wall_clock_seconds=1.0,
+        noise_mode="step",
+        noise_pool_steps=None,
+    )
+    payload = noise_curvature_development_result_payload(result, outcome="rejected")
+
+    class HostileStr(str):
+        pass
+
+    hostile_keys = {HostileStr(key): value for key, value in payload.items()}
+    with pytest.raises(ValueError, match="keys must be exactly"):
+        validate_noise_curvature_development_result(hostile_keys)
+
+    hp = payload["hyperparameters"]
+    assert isinstance(hp, dict)
+    hostile_hp = copy.deepcopy(payload)
+    hostile_hp["hyperparameters"] = {HostileStr(key): value for key, value in hp.items()}
+    with pytest.raises(ValueError, match="keys must be exactly"):
+        validate_noise_curvature_development_result(hostile_hp)
