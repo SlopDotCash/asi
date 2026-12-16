@@ -671,3 +671,47 @@ def test_nonpromoting_receipt_binds_stored_shards_and_summary() -> None:
             "average_plasticity_mean",
         ):
             assert artifact_summary[field] == receipt_summary[field]
+
+
+def test_partials_reject_int_spelled_zero_hyperparameters(tmp_path: Path) -> None:
+    paths = _write_shards(tmp_path)
+    adamw = next(path for path in paths if path.name == "adamw_seed0.json")
+    payload = json.loads(adamw.read_text(encoding="utf-8"))
+    payload["hyperparameters"]["beta1"] = 0
+    payload["hyperparameters"]["weight_decay"] = 0
+    adamw.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+    validation = validate_upgd_ipmnist_partials(paths, expected_seeds=(0, 1))
+    assert not validation.valid
+    assert any("hyperparameters.beta1" in error for error in validation.errors)
+    assert any("hyperparameters.weight_decay" in error for error in validation.errors)
+
+
+def test_v2_artifact_rejects_respelled_recomputed_leaves(tmp_path: Path) -> None:
+    paths = _write_v2_shards(tmp_path)
+    artifact_path = _write_v2_artifact(tmp_path, paths)
+    genuine = json.loads(artifact_path.read_text(encoding="utf-8"))
+    assert validate_upgd_ipmnist_v2_artifact(artifact_path, paths).valid
+
+    def respelled(mutate) -> None:
+        artifact = json.loads(json.dumps(genuine))
+        mutate(artifact)
+        artifact_path.write_text(json.dumps(artifact, sort_keys=True), encoding="utf-8")
+        assert not validate_upgd_ipmnist_v2_artifact(artifact_path, paths).valid
+
+    respelled(lambda a: a["study_design"].update(published_seed_count=20.0))
+    respelled(
+        lambda a: a["study_design"]["exact_seed_ids_by_learner"].update(
+            adamw=[0, 1.0]
+        )
+    )
+    respelled(
+        lambda a: a["partial_manifest"][0].update(
+            size_bytes=float(a["partial_manifest"][0]["size_bytes"])
+        )
+    )
+    respelled(lambda a: a["protocol"].update(n_steps=float(a["protocol"]["n_steps"])))
+    respelled(lambda a: a["protocol"].update(n_tasks=200.0))
+    respelled(lambda a: a["partial_manifest"][0].update(seed_id=0.0))
+    respelled(
+        lambda a: a["study_design"]["exact_seed_count_by_learner"].update(adamw=2.0)
+    )
