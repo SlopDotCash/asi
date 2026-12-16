@@ -465,7 +465,10 @@ def catalog_payload() -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Inspect the blocked CORA qualification catalog")
+    parser = argparse.ArgumentParser(
+        description="Inspect the blocked CORA qualification catalog",
+        allow_abbrev=False,
+    )
     parser.add_argument("--catalog", action="store_true")
     args = parser.parse_args(argv)
     if not args.catalog:
