@@ -426,11 +426,14 @@ def _summary_quantile(sorted_values: NDArray[np.float64], quantile: float) -> fl
     if weight == 0.0:
         return lower
     upper = float(sorted_values[index + 1])
-    if (lower >= 0.0) == (upper >= 0.0):
-        # Same-sign differences fit even when adding the endpoints would not.
-        return lower + (upper - lower) * weight
-    # Opposite-sign subtraction may overflow; weighted terms cannot do so.
-    return (1.0 - weight) * lower + weight * upper
+    # Interpolate exactly: float arithmetic can flush a subnormal midpoint
+    # (e.g. between the two smallest subnormals) to the wrong neighbor.
+    # The exact result lies between the endpoints, so it cannot overflow.
+    exact_weight = Fraction.from_float(weight)
+    return float(
+        Fraction.from_float(lower) * (1 - exact_weight)
+        + Fraction.from_float(upper) * exact_weight
+    )
 
 
 def compute_statistics(
