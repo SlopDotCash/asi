@@ -54,3 +54,24 @@ def test_nested_list_metric_array_is_value_error_not_attribute_error() -> None:
     )
     with pytest.raises(ValueError, match="seed-by-step matrix"):
         _pair(record)
+
+def test_string_metric_matrix_is_value_error_not_type_error() -> None:
+    record = AggregatedResults(
+        config_name="a",
+        seeds=[0, 1],
+        metric_arrays={"squared_error": np.array([["a"], ["b"]])},  # type: ignore[dict-item]
+        summary={},
+    )
+    with pytest.raises(ValueError, match="seed-by-step matrix"):
+        _pair(record)
+
+
+def test_bool_metric_matrix_is_rejected_not_read_as_samples() -> None:
+    record = AggregatedResults(
+        config_name="a",
+        seeds=[0, 1],
+        metric_arrays={"squared_error": np.array([[True], [False]])},  # type: ignore[dict-item]
+        summary={},
+    )
+    with pytest.raises(ValueError, match="seed-by-step matrix"):
+        _pair(record)

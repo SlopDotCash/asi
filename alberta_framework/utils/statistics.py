@@ -1327,6 +1327,11 @@ def pairwise_comparisons(
                 f"AggregatedResults '{name}' metric '{metric}' must be a "
                 f"seed-by-step matrix, got {type(arr).__name__}"
             )
+        if arr.dtype.kind not in "fiu":
+            raise ValueError(
+                f"AggregatedResults '{name}' metric '{metric}' must be a "
+                f"seed-by-step matrix of real numbers, got dtype {arr.dtype}"
+            )
         if arr.ndim != 2:
             raise ValueError(
                 f"AggregatedResults '{name}' metric '{metric}' must be a "
