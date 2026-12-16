@@ -104,6 +104,16 @@ def build_legacy_rule_discovery_summary(
 ) -> dict[str, Any]:
     """Reconstruct the exact legacy v1 payload for compatibility checks."""
     seeds = require_unique_jax_seeds(seeds)
+    if seeds != (0, 1, 2):
+        # The verdict strings below are the historical screen's own numbers
+        # (e.g. "below bar (0.78372)"), not values derived from the inputs.
+        # Attaching them to a summary built from any other seed set would
+        # publish a self-contradicting payload, so fail closed instead.
+        raise ValueError(
+            "rule-discovery summary verdicts are the historical seeds "
+            "(0, 1, 2) screen's; refusing to attach them to seeds "
+            f"{seeds}"
+        )
     screen: dict[str, Any] = {}
     screen_config: dict[str, Any] | None = None
     for name in SCREEN_ARMS:
