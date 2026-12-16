@@ -73,6 +73,9 @@ def _payload() -> dict[str, object]:
         (None, "arm_id", " candidate "),
         ("protocol", "checkpoint", "checkpoint-0042\n"),
         ("protocol", "task", "\tipmnist-permutation-3"),
+        (None, "comparison_id", "or\u0085dev-001"),
+        (None, "arm_id", "candidate\u009fv2"),
+        ("protocol", "checkpoint", "checkpoint\x7f0042"),
     ],
 )
 def test_blank_padded_or_control_identity_is_refused(
