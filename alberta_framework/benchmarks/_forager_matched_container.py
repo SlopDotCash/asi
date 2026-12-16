@@ -860,6 +860,14 @@ def _score(args: argparse.Namespace) -> None:
     )
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--contract", required=True)
@@ -874,8 +882,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--configuration-sha256", required=True)
     run.add_argument("--invocation-style", required=True)
     run.add_argument("--result-root", required=True)
-    run.add_argument("--seed", type=int, required=True)
-    run.add_argument("--horizon", type=int, required=True)
+    run.add_argument("--seed", type=_plain_int, required=True)
+    run.add_argument("--horizon", type=_plain_int, required=True)
     score = subparsers.add_parser("score", allow_abbrev=False)
     score.add_argument("--python", required=True)
     score.add_argument("--raw-archive", required=True)
@@ -883,8 +891,8 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--scorer", required=True)
     score.add_argument("--scorer-sha256", required=True)
     score.add_argument("--result-root", required=True)
-    score.add_argument("--seed", type=int, required=True)
-    score.add_argument("--horizon", type=int, required=True)
+    score.add_argument("--seed", type=_plain_int, required=True)
+    score.add_argument("--horizon", type=_plain_int, required=True)
     return parser
 
 
