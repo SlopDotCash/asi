@@ -1513,9 +1513,17 @@ def build_artifact(
 # =============================================================================
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise ValueError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def _cmd_plan(args: argparse.Namespace) -> None:
     config = LabelEMNISTConfig(n_tasks=args.n_tasks, task_length=args.task_length)
-    raw_seeds = [int(part) for part in args.seed_list.split(",") if part.strip()]
+    raw_seeds = [_plain_int(part) for part in args.seed_list.split(",") if part]
     seeds = require_unique_jax_seeds(raw_seeds, name="seed IDs")
     data_home = args.data_home if args.data_home is not None else default_openml_data_home()
     _, _, meta = load_emnist_balanced_train(data_home)
@@ -1596,8 +1604,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     plan_parser.add_argument("--seed-list", required=True,
                              help="explicit comma-separated sorted unique seeds")
     plan_parser.add_argument("--learners", default="upgd_w,adamw")
-    plan_parser.add_argument("--n-tasks", type=int, default=400)
-    plan_parser.add_argument("--task-length", type=int, default=2500)
+    plan_parser.add_argument("--n-tasks", type=_plain_int, default=400)
+    plan_parser.add_argument("--task-length", type=_plain_int, default=2500)
     plan_parser.add_argument("--data-home", type=Path, default=None)
     plan_parser.add_argument("--note", action="append", default=[])
     plan_parser.set_defaults(func=_cmd_plan)
@@ -1605,10 +1613,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     shard_parser = sub.add_parser("shard", help="run exactly one planned learner x seed")
     shard_parser.add_argument("--plan", type=Path, required=True)
     shard_parser.add_argument("--learner-id", required=True)
-    shard_parser.add_argument("--seed-id", type=int, required=True)
+    shard_parser.add_argument("--seed-id", type=_plain_int, required=True)
     shard_parser.add_argument("--partial-out", type=Path, required=True)
     shard_parser.add_argument("--data-home", type=Path, default=None)
-    shard_parser.add_argument("--progress-every", type=int, default=10)
+    shard_parser.add_argument("--progress-every", type=_plain_int, default=10)
     shard_parser.set_defaults(func=_cmd_shard)
 
     merge_parser = sub.add_parser("merge", help="merge planned shards into an artifact")
