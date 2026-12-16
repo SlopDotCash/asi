@@ -397,6 +397,8 @@ class ForagerMatrixVariant:
     def __post_init__(self) -> None:
         if type(self.selection_group) is not str or not self.selection_group:
             raise ForagerMatrixManifestError("selection_group must be a non-empty string")
+        if type(self.kind) is str and "(" in self.kind:
+            raise ForagerMatrixManifestError("kind must not contain a parenthesis")
 
     def to_dict(self) -> dict[str, Any]:
         """Return the normalized full variant descriptor."""
