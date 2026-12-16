@@ -110,4 +110,9 @@ def require_json_text_nesting(
                 raise ValueError(f"{name} exceeds the JSON nesting limit")
         elif character in "]}":
             depth -= 1
+            if depth < 0:
+                # Closing brackets before any opener must not offset later
+                # nesting: "]][[[...]]" would otherwise scan as shallow
+                # while the bracket depth after the prefix exceeds the cap.
+                raise ValueError(f"{name} has unbalanced JSON brackets")
     return text
