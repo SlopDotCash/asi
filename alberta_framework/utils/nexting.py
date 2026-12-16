@@ -282,6 +282,17 @@ def _validate_rmse_inputs(
             f"(got predictions.shape={pred_arr.shape}, "
             f"forward_returns.shape={ret_arr.shape})"
         )
+    # The RMSE companions score the same protocol trajectories the return
+    # builders cap: T steps at H horizons. Without the same ceilings the
+    # running variant's per-window scan is quadratic in an unbounded T
+    # (window_size may equal T), so reject oversized shapes before any
+    # reduction, exactly as forward_view_returns rejects T > 10_000.
+    if pred_arr.shape[0] > _NEXTING_MAX_STEPS or pred_arr.shape[1] > _NEXTING_MAX_HORIZONS:
+        raise ValueError(
+            "predictions and forward_returns shape (T, H) must fit the nexting "
+            f"protocol ceilings T <= {_NEXTING_MAX_STEPS} and "
+            f"H <= {_NEXTING_MAX_HORIZONS} (got shape={pred_arr.shape})"
+        )
     for name, arr in (("predictions", pred_arr), ("forward_returns", ret_arr)):
         if jnp.issubdtype(arr.dtype, jnp.bool_):
             raise ValueError(f"{name} must not be boolean")
@@ -455,8 +466,9 @@ def per_horizon_rmse(
 
     Raises:
         ValueError: If the arrays do not have identical nonempty ``(T, H)``
-            shapes, or if ``burn_in`` is not an exact built-in ``int`` in
-            ``[0, T)``.
+            shapes within the nexting protocol ceilings (``T <= 10_000``,
+            ``H <= 16``), or if ``burn_in`` is not an exact built-in ``int``
+            in ``[0, T)``.
     """
     if type(burn_in) is not int:
         raise ValueError("burn_in must be a built-in int")
@@ -527,8 +539,9 @@ def per_horizon_running_rmse(
 
     Raises:
         ValueError: If the arrays do not have identical nonempty ``(T, H)``
-            shapes, or if ``window_size`` is not an exact built-in ``int`` in
-            ``[1, T]``.
+            shapes within the nexting protocol ceilings (``T <= 10_000``,
+            ``H <= 16``), or if ``window_size`` is not an exact built-in
+            ``int`` in ``[1, T]``.
     """
     if type(window_size) is not int:
         raise ValueError("window_size must be a built-in int")
