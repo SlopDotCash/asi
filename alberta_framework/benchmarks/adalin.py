@@ -736,6 +736,10 @@ def _require_builtin_json(value: object, *, depth: int = 0) -> None:
         for key, item in dict.items(mapping):
             if type(key) is not str:
                 raise ValueError("result keys must be exact strings")
+            try:
+                key.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError("result keys must be valid UTF-8") from error
             _require_builtin_json(item, depth=depth + 1)
         return
     if actual_type is list:
@@ -744,6 +748,12 @@ def _require_builtin_json(value: object, *, depth: int = 0) -> None:
             raise ValueError("result list exceeds the validation limit")
         for item in list.__iter__(sequence):
             _require_builtin_json(item, depth=depth + 1)
+        return
+    if actual_type is str:
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError("result strings must be valid UTF-8") from error
         return
     if actual_type not in {str, int, float, bool, type(None)}:
         raise ValueError("result must contain only exact JSON builtin values")
