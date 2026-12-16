@@ -85,10 +85,18 @@ def _append_line(path: Path, line: str) -> None:
         handle.write(line + "\n")
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nodeids", type=Path, required=True)
-    parser.add_argument("--shards", type=int, required=True)
+    parser.add_argument("--shards", type=_plain_int, required=True)
     parser.add_argument("--python-version", action="append", required=True)
     parser.add_argument("--label", required=True)
     return parser
