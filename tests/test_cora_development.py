@@ -158,3 +158,18 @@ def test_live_replay_stays_within_its_reported_capacity(capacity: int) -> None:
         sys.settrace(previous)
     assert max(peaks) == min(capacity, 12)
     assert result.arms[0].receipt.peak_replay_bytes == max(peaks) * 8
+
+
+@pytest.mark.parametrize("receipt", [None, {}, "receipt"])
+def test_arm_result_requires_exact_receipt_at_construction(receipt: object) -> None:
+    result = run_cora_development(seed=FROZEN_SEEDS[0], steps_per_task=1)
+    with pytest.raises(ValueError, match="exact ResourceReceipt"):
+        dataclasses.replace(result.arms[0], receipt=receipt)  # type: ignore[arg-type]
+
+
+def test_arm_result_revalidates_nested_receipt_at_construction() -> None:
+    result = run_cora_development(seed=FROZEN_SEEDS[0], steps_per_task=1)
+    receipt = dataclasses.replace(result.arms[0].receipt)
+    object.__setattr__(receipt, "model_queries", 0)
+    with pytest.raises(ValueError, match="positive"):
+        dataclasses.replace(result.arms[0], receipt=receipt)
