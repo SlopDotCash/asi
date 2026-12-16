@@ -182,6 +182,17 @@ def _strings(value: object, *, context: str) -> tuple[str, ...]:
     return result
 
 
+def _seed_protocol(value: object) -> list[int]:
+    if (
+        type(value) is not list
+        or len(value) != len(DEVELOPMENT_SEEDS)
+        or any(type(item) is not int for item in value)
+        or tuple(value) != DEVELOPMENT_SEEDS
+    ):
+        raise ValueError("development_seed_protocol must match the frozen seed set")
+    return list(DEVELOPMENT_SEEDS)
+
+
 def _checked_product(*factors: int, context: str) -> int:
     product = 1
     for factor in factors:
@@ -264,8 +275,7 @@ def validate_cchain_development_result(payload: object) -> dict[str, object]:
     seed = _int(outer["seed"], context="seed")
     if seed not in DEVELOPMENT_SEEDS:
         raise ValueError("seed must belong to the frozen development seed set")
-    if outer["development_seed_protocol"] != list(DEVELOPMENT_SEEDS):
-        raise ValueError("development_seed_protocol must match the frozen seed set")
+    seed_protocol = _seed_protocol(outer["development_seed_protocol"])
     n_tasks = _int(outer["n_tasks"], context="n_tasks", minimum=1)
     task_length = _int(outer["task_length"], context="task_length", minimum=1)
     input_dim = _int(outer["input_dim"], context="input_dim", minimum=1)
@@ -400,6 +410,7 @@ def validate_cchain_development_result(payload: object) -> dict[str, object]:
         **dict(outer),
         "comparability_gaps": list(gaps),
         "seed": seed,
+        "development_seed_protocol": seed_protocol,
         "n_tasks": n_tasks,
         "task_length": task_length,
         "input_dim": input_dim,

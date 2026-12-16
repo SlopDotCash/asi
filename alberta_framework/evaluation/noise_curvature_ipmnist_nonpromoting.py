@@ -163,6 +163,17 @@ def _strings(value: object, *, context: str) -> tuple[str, ...]:
     return resolved
 
 
+def _seed_protocol(value: object) -> list[int]:
+    if (
+        type(value) is not list
+        or len(value) != len(DEVELOPMENT_SEEDS)
+        or any(type(item) is not int for item in value)
+        or tuple(value) != DEVELOPMENT_SEEDS
+    ):
+        raise ValueError("development_seed_protocol must match the frozen seed set")
+    return list(DEVELOPMENT_SEEDS)
+
+
 def _checked_product(context: str, left: int, right: int) -> int:
     if left > _INT32_MAX // right:
         raise ValueError(f"{context} exceeds signed int32")
@@ -226,8 +237,7 @@ def validate_noise_curvature_development_result(payload: object) -> dict[str, ob
     seed = _int(outer["seed"], context="seed")
     if seed not in DEVELOPMENT_SEEDS:
         raise ValueError("seed must belong to the frozen development seed set")
-    if outer["development_seed_protocol"] != list(DEVELOPMENT_SEEDS):
-        raise ValueError("development_seed_protocol must match the frozen seed set")
+    seed_protocol = _seed_protocol(outer["development_seed_protocol"])
     n_tasks = _int(outer["n_tasks"], context="n_tasks", positive=True)
     task_length = _int(outer["task_length"], context="task_length", positive=True)
     input_dim = _int(outer["input_dim"], context="input_dim", positive=True)
@@ -357,6 +367,7 @@ def validate_noise_curvature_development_result(payload: object) -> dict[str, ob
     return {
         **dict(outer),
         "seed": seed,
+        "development_seed_protocol": seed_protocol,
         "n_tasks": n_tasks,
         "task_length": task_length,
         "input_dim": input_dim,

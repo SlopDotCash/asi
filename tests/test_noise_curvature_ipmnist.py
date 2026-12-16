@@ -395,3 +395,36 @@ def test_host_boundaries_reject_bool_subclasses_and_oversized_payloads() -> None
                 n_classes=2,
             ),
         )
+
+
+def test_receipt_rejects_respelled_seed_protocol() -> None:
+    result = ScreeningRunResult(
+        config_name="noise_curvature_combined",
+        base_learner="adamw",
+        hyperparameters=dict(screening_spec("noise_curvature_combined").hyperparameters),
+        seed=1,
+        config=IPMNISTConfig(
+            n_tasks=1, task_length=40, input_dim=4, hidden1=3, hidden2=2, n_classes=2
+        ),
+        per_task_accuracy=np.asarray([0.5], dtype=np.float64),
+        per_task_loss=np.asarray([1.0], dtype=np.float64),
+        per_task_plasticity=np.asarray([0.1], dtype=np.float64),
+        wall_clock_seconds=1.0,
+        noise_mode="step",
+        noise_pool_steps=None,
+    )
+    payload = noise_curvature_development_result_payload(result, outcome="rejected")
+    validated = validate_noise_curvature_development_result(copy.deepcopy(payload))
+    assert validated["development_seed_protocol"] == [0, 1, 2, 3, 4]
+
+    for respelled in (
+        [0.0, 1.0, 2.0, 3.0, 4.0],
+        [False, True, 2, 3, 4],
+        [0, 1.0, 2, 3, 4],
+        [-0.0, 1, 2, 3, 4],
+        (0, 1, 2, 3, 4),
+    ):
+        forged = copy.deepcopy(payload)
+        forged["development_seed_protocol"] = respelled
+        with pytest.raises(ValueError, match="development_seed_protocol"):
+            validate_noise_curvature_development_result(forged)
