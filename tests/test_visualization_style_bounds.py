@@ -29,6 +29,8 @@ def isolated_publication_style(monkeypatch: pytest.MonkeyPatch) -> Iterator[None
     [
         ({"figure_width": 1e308}, "figure_width"),
         ({"figure_width": 0.01}, "figure_width"),
+        # Auto-derived height (width * 0.8) below the minimum.
+        ({"figure_width": 0.1}, "figure_height"),
         ({"figure_height": 1e308}, "figure_height"),
         ({"font_size": 1e308}, "font_size"),
         ({"font_size": 0.1}, "font_size"),
@@ -57,3 +59,10 @@ def test_set_publication_style_accepts_defaults_and_poster_sizes() -> None:
     assert plt.rcParams["font.size"] == 24
     assert plt.rcParams["xtick.labelsize"] == 23
     assert list(plt.rcParams["figure.figsize"]) == pytest.approx([48, 36])
+
+def test_set_publication_style_accepts_width_whose_derived_height_meets_minimum() -> None:
+    visualization.set_publication_style(figure_width=0.125)
+    assert list(plt.rcParams["figure.figsize"]) == pytest.approx([0.125, 0.1])
+
+    visualization.set_publication_style(figure_width=1)
+    assert list(plt.rcParams["figure.figsize"]) == pytest.approx([1, 0.8])

@@ -132,6 +132,15 @@ def set_publication_style(
             _STYLE_FIGURE_DIMENSION_MIN,
             _STYLE_FIGURE_DIMENSION_MAX,
         )
+    else:
+        # The auto-derived height must satisfy the same bound as an
+        # explicit one, and be checked before any style state mutates.
+        figure_height = _require_bounded_positive(
+            "figure_height",
+            figure_width * 0.8,
+            _STYLE_FIGURE_DIMENSION_MIN,
+            _STYLE_FIGURE_DIMENSION_MAX,
+        )
 
     try:
         import matplotlib.pyplot as plt
@@ -142,10 +151,7 @@ def set_publication_style(
     _current_style["font_size"] = font_size_value
     _current_style["figure_width"] = figure_width
     _current_style["use_latex"] = use_latex
-    if figure_height is not None:
-        _current_style["figure_height"] = figure_height
-    else:
-        _current_style["figure_height"] = figure_width * 0.8
+    _current_style["figure_height"] = figure_height
 
     # Try to use the requested style, fall back to default if not available
     try:
