@@ -67,6 +67,7 @@ import math
 import operator
 import os
 import platform
+import re
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -1805,6 +1806,21 @@ def _atomic_replace_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+_PLAIN_FLOAT = re.compile(
+    r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+)
+
+
+def _plain_float(value: str) -> float:
+    """Parse only a plain finite decimal float spelling."""
+    if _PLAIN_FLOAT.fullmatch(value) is None:
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    return result
+
+
 def _add_stream_arguments(parser: argparse.ArgumentParser) -> None:
     defaults = MicroStreamConfig()
     parser.add_argument("--n-regimes", type=int, default=defaults.n_regimes)
@@ -1813,24 +1829,24 @@ def _add_stream_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--n-classes", type=int, default=defaults.n_classes)
     parser.add_argument("--n-components", type=int, default=defaults.n_components)
     parser.add_argument(
-        "--spectrum-decades", type=float, default=defaults.spectrum_decades
+        "--spectrum-decades", type=_plain_float, default=defaults.spectrum_decades
     )
     parser.add_argument(
-        "--mean-separation", type=float, default=defaults.mean_separation
+        "--mean-separation", type=_plain_float, default=defaults.mean_separation
     )
     parser.add_argument(
-        "--component-scale", type=float, default=defaults.component_scale
+        "--component-scale", type=_plain_float, default=defaults.component_scale
     )
     parser.add_argument(
         "--component-sparsity", type=int, default=defaults.component_sparsity
     )
     parser.add_argument(
-        "--class-sparsity", type=float, default=defaults.class_sparsity
+        "--class-sparsity", type=_plain_float, default=defaults.class_sparsity
     )
-    parser.add_argument("--noise-scale", type=float, default=defaults.noise_scale)
-    parser.add_argument("--offset-scale", type=float, default=defaults.offset_scale)
-    parser.add_argument("--scale-min", type=float, default=defaults.scale_shift_min)
-    parser.add_argument("--scale-max", type=float, default=defaults.scale_shift_max)
+    parser.add_argument("--noise-scale", type=_plain_float, default=defaults.noise_scale)
+    parser.add_argument("--offset-scale", type=_plain_float, default=defaults.offset_scale)
+    parser.add_argument("--scale-min", type=_plain_float, default=defaults.scale_shift_min)
+    parser.add_argument("--scale-max", type=_plain_float, default=defaults.scale_shift_max)
     parser.add_argument(
         "--recurrence-pool", type=int, default=defaults.recurrence_pool
     )
