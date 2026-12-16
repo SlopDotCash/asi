@@ -428,6 +428,16 @@ class RecurringTwoAgentWorld:
             raise ValueError("2 * context_length must fit in signed schedule telemetry")
         if type(nuisance_dim) is bool or type(nuisance_dim) is not int or nuisance_dim < 0:
             raise ValueError("nuisance_dim must be non-negative")
+        # State nuisance is (2, nuisance_dim) float32 and each observation is
+        # (2, BASE_OBSERVATION_DIM + nuisance_dim) float32; both byte counts
+        # are reported through signed-int32 accounting (see
+        # RecurringTwoAgentResourceBudget), so refuse dimensions whose
+        # observation bytes alone would leave that domain instead of
+        # accepting a world that cannot be accounted or allocated.
+        if nuisance_dim > _INT32_MAX // 8 - BASE_OBSERVATION_DIM:
+            raise ValueError(
+                "nuisance_dim must keep state and observation bytes within signed int32"
+            )
         for name, value in (
             ("nuisance_scale", nuisance_scale),
             ("world_limit", world_limit),
