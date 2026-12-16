@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -323,3 +324,17 @@ def test_invalid_record_boundaries_fail_closed(
     record[field] = value
     with pytest.raises(ValueError):
         _checker().check_record(record)
+
+
+def test_cli_refuses_a_fifo_record_instead_of_blocking(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO creation is unavailable on this platform")
+    path = tmp_path / "record.json"
+    os.mkfifo(path)
+    assert _checker().main([str(path)]) == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "regular file" in output.err
