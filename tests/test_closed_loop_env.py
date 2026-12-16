@@ -926,6 +926,33 @@ def test_closed_loop_step_counts_saturate_eager_and_outer_jit() -> None:
     assert int(advanced.step_count) == _INT32_MAX
 
 
+def test_switching_phase_keeps_alternating_past_step_count_saturation() -> None:
+    """Saturating the lifetime counter must not pin the payoff schedule."""
+    env = SwitchingTwoStateMDP(SwitchingTwoStateConfig(phase_length=1))
+    state = SwitchingTwoStateState(
+        state_index=jnp.asarray(0, dtype=jnp.int32),
+        step_count=jnp.asarray(_INT32_MAX - 2, dtype=jnp.int32),
+    )
+    phases = []
+    for _ in range(5):
+        phases.append(int(env.phase_id(state)))
+        state = env.step(state, jnp.asarray(1), jr.key(0))[2]
+    assert phases == [PHASE_B, PHASE_A, PHASE_B, PHASE_A, PHASE_B]
+    assert int(state.step_count) == _INT32_MAX
+
+    saturated = SwitchingTwoStateState(
+        state_index=jnp.asarray(0, dtype=jnp.int32),
+        step_count=jnp.asarray(_INT32_MAX, dtype=jnp.int32),
+        phase_index=jnp.asarray(PHASE_B, dtype=jnp.int32),
+        steps_in_phase=jnp.asarray(0, dtype=jnp.int32),
+    )
+    stepped = jax.jit(lambda s: env.step(s, jnp.asarray(1), jr.key(0))[2])(
+        saturated
+    )
+    assert int(env.phase_id(stepped)) == PHASE_A
+    assert int(stepped.step_count) == _INT32_MAX
+
+
 @pytest.mark.parametrize(
     "invalid_key",
     (
