@@ -211,4 +211,5 @@ def test_lock_and_fetcher_are_bounded_and_parse_as_python310() -> None:
     assert "_MAX_ARCHIVE_BYTES = 32 * 1024 * 1024" in fetch
     assert "_MAX_EXPANDED_BYTES = 64 * 1024 * 1024" in fetch
     assert "member.isdir() or member.isreg()" in fetch
+    assert 'filter="data"' in fetch
     assert "SOURCE_ARCHIVE_SHA256" in fetch
