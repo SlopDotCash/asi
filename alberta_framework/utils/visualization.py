@@ -597,11 +597,20 @@ def create_comparison_figure(
         )
         axes[0, 1].set_title("Final Performance")
 
-        # Bottom-left: Step-size evolution (if available)
-        has_step_sizes = any(step_size_metric in agg.metric_arrays for agg in results.values())
-        if has_step_sizes:
+        # Bottom-left: Step-size evolution (if available). The panel plots
+        # only the methods that recorded the metric, so name any method it
+        # omits: a partial panel must not read as a complete comparison.
+        missing_step_sizes = [
+            name
+            for name, agg in results.items()
+            if step_size_metric not in agg.metric_arrays
+        ]
+        if len(missing_step_sizes) < len(results):
             plot_step_size_evolution(results, metric=step_size_metric, ax=axes[1, 0])
-            axes[1, 0].set_title("Step-Size Evolution")
+            title = "Step-Size Evolution"
+            if missing_step_sizes:
+                title += f" (missing: {', '.join(missing_step_sizes)})"
+            axes[1, 0].set_title(title)
         else:
             axes[1, 0].text(
                 0.5,

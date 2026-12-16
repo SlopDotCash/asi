@@ -241,3 +241,32 @@ def test_hyperparameter_heatmap_scales_mean_for_large_finite_cells() -> None:
         assert colors == ["black", "black", "black", "white"]
     finally:
         plt.close(fig)
+
+
+def test_comparison_figure_names_methods_missing_step_size_data() -> None:
+    with_step_sizes = _make_aggregated(
+        "with_step_sizes",
+        np.ones((2, 4), dtype=np.float64),
+        mean_step_size=np.full((2, 4), 0.01, dtype=np.float64),
+    )
+    without_step_sizes = _make_aggregated(
+        "without_step_sizes",
+        np.ones((2, 4), dtype=np.float64),
+    )
+    fig = visualization.create_comparison_figure(
+        {"with_step_sizes": with_step_sizes, "without_step_sizes": without_step_sizes}
+    )
+    try:
+        step_size_ax = next(
+            ax for ax in fig.axes if ax.get_title().startswith("Step-Size Evolution")
+        )
+        # The panel can only plot the method that recorded step sizes; the
+        # omitted method must be named instead of silently dropped from the
+        # comparison.
+        assert step_size_ax.get_title() == (
+            "Step-Size Evolution (missing: without_step_sizes)"
+        )
+        legend_labels = [text.get_text() for text in step_size_ax.get_legend().get_texts()]
+        assert legend_labels == ["with_step_sizes"]
+    finally:
+        plt.close(fig)
