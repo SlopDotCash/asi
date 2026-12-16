@@ -7,6 +7,7 @@ Modes:
   --winners-only  newline-separated arm names whose paired 60-task delta > 0.002
   --json          machine-readable ranked results
 """
+import argparse
 import glob
 import json
 import statistics
@@ -81,14 +82,27 @@ def build() -> dict:
     }
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    # Membership tests on sys.argv silently ignored every other token:
+    # a typo such as --winner-only fell through to the human table, and
+    # --json together with --winners-only silently dropped the JSON
+    # request. Parse strictly so an unrecognised or conflicting mode is
+    # a usage error instead of a different report than the one asked for.
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--winners-only", action="store_true",
+                       help="newline-separated arm names whose paired "
+                            "60-task delta > 0.002")
+    modes.add_argument("--json", action="store_true",
+                       help="machine-readable ranked results")
+    args = parser.parse_args(argv)
     data = build()
-    if "--winners-only" in sys.argv:
+    if args.winners_only:
         for row in data["results"]:
             if row.get("confirmation_candidate"):
                 print(row["config_name"])
         return
-    if "--json" in sys.argv:
+    if args.json:
         json.dump(data, sys.stdout, indent=1, sort_keys=True)
         print()
         return
