@@ -1490,6 +1490,14 @@ def _write_cli_error(
     sys.stderr.buffer.write(campaign.canonical_json_bytes(payload) + b"\n")
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def _cli(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     subparsers = parser.add_subparsers(dest="operation", required=True)
@@ -1502,7 +1510,7 @@ def _cli(argv: Sequence[str]) -> int:
         if operation in {"prepare", "run"}:
             _add_mutation_arguments(command)
         if operation == "run":
-            command.add_argument("--max-cells", type=int)
+            command.add_argument("--max-cells", type=_plain_int)
     arguments = parser.parse_args(argv)
     if arguments.operation == "load":
         bundle = load_completed_sealed_evaluation_campaign_content(
