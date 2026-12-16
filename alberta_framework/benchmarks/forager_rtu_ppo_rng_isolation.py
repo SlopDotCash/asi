@@ -78,6 +78,15 @@ def _require_exact_str(name: object, value: object) -> str:
         raise RTUPPORngIsolationError("name must be an exact string")
     if type(value) is not str:
         raise RTUPPORngIsolationError(f"{name} must be an exact string")
+    if type(name) is str:
+        try:
+            name.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise RTUPPORngIsolationError("name must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise RTUPPORngIsolationError(f"{name} must be valid UTF-8") from error
     return value
 
 
