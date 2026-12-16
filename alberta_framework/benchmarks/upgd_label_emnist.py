@@ -1397,6 +1397,17 @@ def _validated_partial(path: Path, plan: dict[str, Any]) -> dict[str, Any]:
     if abs(mean_accuracy - average_online_accuracy) > 1e-5:
         raise ValueError(f"{path}: average_online_accuracy does not match per-task mean")
     payload["average_online_accuracy"] = average_online_accuracy
+    # Gate the shard's wall clock at intake like every other consumed field:
+    # merge_partials sums the raw value, so an ungated negative could hide
+    # inside a positive total, a bool would credit as one second, and a
+    # missing/string/huge-int value would escape as KeyError/TypeError/
+    # OverflowError instead of failing closed with ValueError.
+    wall_clock_seconds = _require_finite_real(
+        "wall_clock_seconds", payload.get("wall_clock_seconds")
+    )
+    if wall_clock_seconds < 0.0:
+        raise ValueError(f"{path}: wall_clock_seconds must be non-negative")
+    payload["wall_clock_seconds"] = wall_clock_seconds + 0.0
     return payload
 
 
