@@ -39,6 +39,15 @@ def _emit_error(error: OSError) -> None:
     sys.stderr.write(f"error: {error}\n")
 
 
+def _nonempty_path(value: str) -> Path:
+    # Path("") is Path("."), so a blank --root would silently validate the
+    # caller's cwd instead of the repository, and a blank --output would
+    # be reported as an existing path. Refuse the blank spelling itself.
+    if not value:
+        raise argparse.ArgumentTypeError("path must not be empty")
+    return Path(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -46,10 +55,10 @@ def _parser() -> argparse.ArgumentParser:
             "valid-rejection, not-run, invalid, and nonpromoting evidence."
         )
     )
-    parser.add_argument("--root", type=Path, default=REPO_ROOT)
+    parser.add_argument("--root", type=_nonempty_path, default=REPO_ROOT)
     parser.add_argument(
         "--output",
-        type=Path,
+        type=_nonempty_path,
         help=(
             "optionally write the versioned JSON manifest to a new path as well as "
             f"printing it; {DEFAULT_OUTPUT} and existing paths are never overwritten"
