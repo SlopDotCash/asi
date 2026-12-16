@@ -10,6 +10,10 @@ import pytest
 from alberta_framework.benchmarks.forager_matched_qualification import (
     ForagerMatchedQualificationError,
     ProbeInvocation,
+    _canonical_json_bytes,
+    _decode_json,
+    _parse_finite_json_float,
+    _plain_json,
 )
 
 
@@ -91,3 +95,29 @@ def test_probe_invocation_rejects_nonhex_sha256(field: str) -> None:
     inv = _make_probe_invocation()
     with pytest.raises(ForagerMatchedQualificationError, match=f"{field} must be"):
         replace(inv, **{field: "z" * 64})
+
+
+def test_plain_json_refuses_negative_zero() -> None:
+    with pytest.raises(ForagerMatchedQualificationError, match="negative zero"):
+        _plain_json(-0.0)
+    with pytest.raises(ForagerMatchedQualificationError, match="negative zero"):
+        _plain_json({"a": [1, -0.0]})
+    assert _plain_json(0.0) == 0.0
+    assert _plain_json({"a": [1, 0.0]}) == {"a": [1, 0.0]}
+
+
+def test_canonical_json_refuses_negative_zero_identity() -> None:
+    with pytest.raises(ForagerMatchedQualificationError, match="negative zero"):
+        _canonical_json_bytes({"m": -0.0})
+    assert _canonical_json_bytes({"m": 0.0}) == b'{"m":0.0}'
+
+
+def test_parse_and_decode_refuse_negative_zero() -> None:
+    for text in ("-0.0", "-0e5", "-0E-3"):
+        with pytest.raises(ForagerMatchedQualificationError, match="negative zero"):
+            _parse_finite_json_float(text)
+    assert _parse_finite_json_float("0.0") == 0.0
+    assert _parse_finite_json_float("1.5") == 1.5
+    with pytest.raises(ForagerMatchedQualificationError, match="negative zero"):
+        _decode_json(b'{"m":-0.0}', "probe")
+    assert _decode_json(b'{"m":0.0}', "probe") == {"m": 0.0}
