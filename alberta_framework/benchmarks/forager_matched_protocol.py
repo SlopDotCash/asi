@@ -1073,6 +1073,8 @@ def _parse_json_float(token: str) -> float:
         raise ForagerMatchedProtocolError(f"invalid JSON number {token!r}") from exc
     if not math.isfinite(value):
         raise ForagerMatchedProtocolError(f"non-finite JSON number {token!r} is forbidden")
+    if value == 0.0 and math.copysign(1.0, value) < 0.0:
+        raise ForagerMatchedProtocolError(f"negative-zero JSON number {token!r} is forbidden")
     return value
 
 
@@ -1109,6 +1111,8 @@ def _validate_json_complexity(value: Any) -> None:
         elif isinstance(item, float):
             if not math.isfinite(item):
                 raise ForagerMatchedProtocolError("non-finite JSON numbers are forbidden")
+            if item == 0.0 and math.copysign(1.0, item) < 0.0:
+                raise ForagerMatchedProtocolError("negative-zero JSON numbers are forbidden")
         elif item is not None and type(item) not in (bool, int, float, str, dict, list):
             raise ForagerMatchedProtocolError(
                 f"protocol contains a non-JSON value of type {type(item).__name__}"
@@ -1240,7 +1244,12 @@ def _require_probability(value: Any, path: str) -> float:
 
 
 def _require_nonnegative_float(value: Any, path: str) -> float:
-    if type(value) is not float or not math.isfinite(value) or value < 0.0:
+    if (
+        type(value) is not float
+        or not math.isfinite(value)
+        or value < 0.0
+        or (value == 0.0 and math.copysign(1.0, value) < 0.0)
+    ):
         raise ForagerMatchedProtocolError(f"{path} must be a finite nonnegative JSON float")
     return value
 
@@ -1416,7 +1425,9 @@ def _parse_transform(value: Any, path: str) -> AllowedTransform:
             normalized = float(raw_value)
         except (OverflowError, ValueError) as exc:
             raise ForagerMatchedProtocolError(f"{path}.value must be a finite number") from exc
-        if not math.isfinite(normalized):
+        if not math.isfinite(normalized) or (
+            normalized == 0.0 and math.copysign(1.0, normalized) < 0.0
+        ):
             raise ForagerMatchedProtocolError(f"{path}.value must be a finite number")
     elif value_type == "boolean":
         normalized = _require_bool(raw_value, f"{path}.value")
@@ -2952,7 +2963,20 @@ def parse_forager_matched_selection_result(value: Any) -> ForagerMatchedSelectio
     )
 
 
+def _refuse_negative_zero(value: Any) -> None:
+    pending: list[Any] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Mapping):
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+        elif type(item) is float and item == 0.0 and math.copysign(1.0, item) < 0.0:
+            raise ForagerMatchedProtocolError("negative-zero JSON numbers are forbidden")
+
+
 def _canonical_plain_json_bytes(value: Mapping[str, Any]) -> bytes:
+    _refuse_negative_zero(value)
     try:
         return json.dumps(
             value,
