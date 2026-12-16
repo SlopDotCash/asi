@@ -1020,14 +1020,21 @@ def validate_matched_activation_feature_campaign_results(
     )
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arm", required=True, choices=tuple(ACTIVATION_FEATURE_SPECS))
-    parser.add_argument("--seed", required=True, type=int, choices=DEVELOPMENT_SEEDS)
+    parser.add_argument("--seed", required=True, type=_plain_int, choices=DEVELOPMENT_SEEDS)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
-    parser.add_argument("--tasks", type=int, default=200)
-    parser.add_argument("--task-length", type=int, default=5_000)
+    parser.add_argument("--tasks", type=_plain_int, default=200)
+    parser.add_argument("--task-length", type=_plain_int, default=5_000)
     return parser
 
 
