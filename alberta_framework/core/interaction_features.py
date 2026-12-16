@@ -75,7 +75,13 @@ def _exact_json_equal(left: object, right: object) -> bool:
             _exact_json_equal(item, other) for item, other in zip(left, right)
         )
     if isinstance(left, (str, int, float, bool)) or left is None:
-        return type(left) is type(right) and left == right
+        if type(left) is not type(right):
+            return False
+        if type(left) is float:
+            # -0.0 == 0.0 in Python, but they are distinct JSON tokens; an
+            # exact integrity comparison must not alias an edited sign.
+            return left == right and math.copysign(1.0, left) == math.copysign(1.0, right)
+        return left == right
     return False
 
 
