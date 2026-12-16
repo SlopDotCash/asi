@@ -212,3 +212,21 @@ def test_lock_and_fetcher_are_bounded_and_parse_as_python310() -> None:
     assert "_MAX_EXPANDED_BYTES = 64 * 1024 * 1024" in fetch
     assert "member.isdir() or member.isreg()" in fetch
     assert "SOURCE_ARCHIVE_SHA256" in fetch
+
+
+def test_verifier_refuses_a_fifo_or_oversized_plan_without_loading_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    verifier = _module()
+    monkeypatch.setattr(verifier, "QUALIFICATION_ROOT", tmp_path)
+    plan_path = tmp_path / "qualification-plan.json"
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(plan_path)
+        with pytest.raises(ValueError, match="regular file"):
+            verifier._load_plan()
+        plan_path.unlink()
+    plan_path.write_bytes(b"x" * (verifier.MAX_PLAN_BYTES + 1))
+    with pytest.raises(ValueError, match="byte limit"):
+        verifier._load_plan()
