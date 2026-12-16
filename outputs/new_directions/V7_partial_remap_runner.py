@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -142,14 +144,35 @@ def run_arm(
     }
 
 
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
+_PLAIN_FLOAT = re.compile(r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _plain_float(value):
+    """Parse only a plain finite decimal float spelling."""
+    if _PLAIN_FLOAT.fullmatch(value) is None:
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    return result
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--n-tasks", type=int, default=60)
-    ap.add_argument("--task-length", type=int, default=5000)
-    ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    ap.add_argument("--n-tasks", type=_plain_int, default=60)
+    ap.add_argument("--task-length", type=_plain_int, default=5000)
+    ap.add_argument("--seeds", type=_plain_int, nargs="+", default=[0, 1, 2])
     ap.add_argument(
-        "--levels", type=float, nargs="+", default=[0.0, 0.62, 0.79, 0.90, 1.0]
+        "--levels", type=_plain_float, nargs="+", default=[0.0, 0.62, 0.79, 0.90, 1.0]
     )
     ap.add_argument("--data-home", type=Path, default=None)
     args = ap.parse_args()
