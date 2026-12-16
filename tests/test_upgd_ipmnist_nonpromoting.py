@@ -671,3 +671,67 @@ def test_nonpromoting_receipt_binds_stored_shards_and_summary() -> None:
             "average_plasticity_mean",
         ):
             assert artifact_summary[field] == receipt_summary[field]
+
+
+@pytest.mark.unit
+def test_v1_artifact_rejects_respelled_recomputed_leaves(tmp_path: Path) -> None:
+    paths = _write_shards(tmp_path)
+    artifact_path = _write_artifact(tmp_path, paths)
+    genuine = json.loads(artifact_path.read_text(encoding="utf-8"))
+    assert validate_upgd_ipmnist_artifact(artifact_path, paths, expected_seeds=(0, 1)).valid
+
+    def respelled(mutate) -> None:
+        artifact = json.loads(json.dumps(genuine))
+        mutate(artifact)
+        artifact_path.write_text(json.dumps(artifact, sort_keys=True), encoding="utf-8")
+        assert not validate_upgd_ipmnist_artifact(
+            artifact_path, paths, expected_seeds=(0, 1)
+        ).valid
+
+    respelled(lambda a: a["protocol"].update(n_tasks=200.0))
+    respelled(lambda a: a["protocol"].update(n_steps=float(a["protocol"]["n_steps"])))
+    respelled(lambda a: a["protocol"].update(is_protocol_exact=1))
+    respelled(lambda a: a["learners"]["upgd_w"].update(n_seeds=2.0))
+    respelled(lambda a: a["learners"]["adamw"].update(seeds=[0.0, 1.0]))
+    respelled(
+        lambda a: a["learners"]["upgd_w"].update(
+            wall_clock_seconds=int(a["learners"]["upgd_w"]["wall_clock_seconds"])
+        )
+    )
+    respelled(
+        lambda a: a["comparison"].update(
+            upgd_w_beats_adamw=int(a["comparison"]["upgd_w_beats_adamw"])
+        )
+    )
+    respelled(
+        lambda a: a["comparison"]["learners"]["adamw"].update(
+            reproduction_gap_flagged=int(
+                a["comparison"]["learners"]["adamw"]["reproduction_gap_flagged"]
+            )
+        )
+    )
+    respelled(lambda a: a["comparison"]["reference"].update(n_seeds=20.0))
+    respelled(lambda a: a.update(created_unix=int(a["created_unix"])))
+
+
+@pytest.mark.unit
+def test_partials_reject_respelled_numeric_leaves(tmp_path: Path) -> None:
+    paths = _write_shards(tmp_path)
+    assert validate_upgd_ipmnist_partials(paths, expected_seeds=(0, 1)).valid
+    shard = next(path for path in paths if path.name == "upgd_w_seed0.json")
+    genuine = json.loads(shard.read_text(encoding="utf-8"))
+
+    def respelled(mutate, fragment: str) -> None:
+        payload = json.loads(json.dumps(genuine))
+        mutate(payload)
+        shard.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+        validation = validate_upgd_ipmnist_partials(paths, expected_seeds=(0, 1))
+        assert not validation.valid
+        assert any(fragment in error for error in validation.errors)
+
+    respelled(lambda p: p["per_task_accuracy"][0].__setitem__(0, 1), "per_task_accuracy")
+    respelled(lambda p: p["per_task_loss"][0].__setitem__(0, 1), "per_task_loss")
+    respelled(
+        lambda p: p["per_task_plasticity"][0].__setitem__(0, -0.0), "canonical zero"
+    )
+    respelled(lambda p: p.update(wall_clock_seconds=1000), "wall_clock_seconds")

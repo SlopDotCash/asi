@@ -342,6 +342,21 @@ def _finite_number(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _matches_recorded(actual: object, expected: object) -> bool:
+    """Canonical-JSON equality: respelled numeric leaves do not match.
+
+    Plain ``==`` credits ``200.0`` for the recorded count ``200``, ``1``
+    for the recorded boolean ``True``, and ``-0.0`` for ``0.0``; the
+    canonical encodings of those leaves differ from the producer's.
+    """
+    try:
+        return json.dumps(
+            actual, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ) == json.dumps(expected, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+
+
 def _numeric_matrix(
     value: object,
     *,
@@ -363,11 +378,16 @@ def _numeric_matrix(
             return None
         numeric_row: list[float] = []
         for item in row:
-            number = _finite_number(item)
-            if number is None:
+            # The producer records float leaves (``tolist()`` on float64
+            # rows); an int leaf or a negative-zero leaf is a respelling
+            # whose canonical bytes differ from the recorded measurement.
+            if type(item) is not float or not math.isfinite(item):
                 errors.append(f"{field} must contain only finite JSON numbers")
                 return None
-            numeric_row.append(number)
+            if item == 0.0 and math.copysign(1.0, item) < 0.0:
+                errors.append(f"{field} entries must use canonical zero")
+                return None
+            numeric_row.append(item)
         rows.append(numeric_row)
     matrix = np.asarray(rows, dtype=np.float64)
     lower_ok = matrix >= lower if lower_inclusive else matrix > lower
@@ -471,7 +491,8 @@ def _parse_partial(path: Path, errors: list[str]) -> _Shard | None:
         if not bool(np.all(np.abs(counts - np.rint(counts)) <= 3.1e-4)):
             errors.append(f"{path}: per_task_accuracy is not on the 1/5000 count lattice")
 
-    wall_clock = _finite_number(payload.get("wall_clock_seconds"))
+    raw_wall_clock = payload.get("wall_clock_seconds")
+    wall_clock = _finite_number(raw_wall_clock) if type(raw_wall_clock) is float else None
     if wall_clock is None or wall_clock <= 0.0:
         errors.append(f"{path}: wall_clock_seconds must be finite and positive")
 
@@ -632,10 +653,11 @@ def _validate_artifact_payload(
         artifact.get("schema_version") != UPGD_IPMNIST_ARTIFACT_SCHEMA_VERSION
     ):
         errors.append("artifact schema_version must be integer 1")
-    created = _finite_number(artifact.get("created_unix"))
+    raw_created = artifact.get("created_unix")
+    created = _finite_number(raw_created) if type(raw_created) is float else None
     if created is None or created < MIN_CREATED_UNIX:
         errors.append("artifact created_unix predates the recorded run")
-    if artifact.get("protocol") != _EXPECTED_PROTOCOL:
+    if not _matches_recorded(artifact.get("protocol"), _EXPECTED_PROTOCOL):
         errors.append("artifact protocol payload does not match the immutable v1 record")
 
     provenance = artifact.get("provenance")
@@ -652,10 +674,10 @@ def _validate_artifact_payload(
             errors.append("artifact deviations do not match the recorded protocol")
 
     expected_summaries = _expected_summaries(shards)
-    if artifact.get("learners") != expected_summaries:
+    if not _matches_recorded(artifact.get("learners"), expected_summaries):
         errors.append("artifact learner summaries do not recompute exactly from shards")
     expected_comparison = _expected_comparison(expected_summaries)
-    if artifact.get("comparison") != expected_comparison:
+    if not _matches_recorded(artifact.get("comparison"), expected_comparison):
         errors.append("artifact comparison does not recompute exactly from shards")
     if artifact.get("environment") != _EXPECTED_ENVIRONMENT:
         errors.append("artifact merge environment does not match the audited environment")
