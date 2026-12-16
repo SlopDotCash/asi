@@ -48,3 +48,21 @@ def test_smoke_entrypoint_refuses_nonfinite_result(
     with pytest.raises(ValueError):
         entrypoint([])
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("entrypoint", "argv"),
+    [
+        (cli.step1_smoke_main, ["--step", "5"]),
+        (cli.step1_smoke_main, ["--see", "2"]),
+        (cli.step2_smoke_main, ["--n-head", "2"]),
+        (cli.step2_smoke_main, ["--feature-di", "4"]),
+    ],
+)
+def test_smoke_entrypoint_refuses_abbreviated_long_options(
+    entrypoint: Callable[[list[str]], int],
+    argv: list[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        entrypoint(argv)
+    assert excinfo.value.code == 2
