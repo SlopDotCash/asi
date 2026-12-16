@@ -16,6 +16,8 @@ import pytest
 from alberta_framework.benchmarks.forager_matched_executor import (
     ForagerMatchedExecutorError,
     _decode_mapping,
+    _integer,
+    _object,
     _safe_relative,
     _string,
     canonical_json_bytes,
@@ -88,3 +90,21 @@ def test_genuine_strings_and_inventory_unchanged(tmp_path: Path) -> None:
     inventory = source_inventory(tmp_path)
     assert inventory["files"][0]["path"] == "a.py"
     assert canonical_json_bytes({"b": [1, 2.5], "a": "x"}) == b'{"a":"x","b":[1,2.5]}'
+
+
+def test_string_rejects_surrogate_label() -> None:
+    with pytest.raises(
+        ForagerMatchedExecutorError, match="field label must contain valid Unicode"
+    ) as caught:
+        _string("results", "result" + SURROGATE)
+    str(caught.value).encode("utf-8")
+
+
+def test_validation_helpers_reject_surrogate_labels() -> None:
+    label = "field" + SURROGATE
+    with pytest.raises(ForagerMatchedExecutorError, match="field label"):
+        _object([], label)
+    with pytest.raises(ForagerMatchedExecutorError, match="field label"):
+        _integer("1", label, minimum=0, maximum=2)
+    with pytest.raises(ForagerMatchedExecutorError, match="field label"):
+        _decode_mapping(b"{}", label)

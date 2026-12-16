@@ -1303,19 +1303,32 @@ def _thaw_mapping(value: Mapping[str, Any]) -> dict[str, Any]:
     return cast(dict[str, Any], _thaw(value))
 
 
+def _checked_label(label: str) -> str:
+    try:
+        label.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ForagerMatchedExecutorError(
+            "field label must contain valid Unicode"
+        ) from exc
+    return label
+
+
 def _object(value: Any, label: str) -> dict[str, Any]:
+    label = _checked_label(label)
     if type(value) is not dict:
         raise ForagerMatchedExecutorError(f"{label} must be an object")
     return cast(dict[str, Any], value)
 
 
 def _array(value: Any, label: str) -> list[Any]:
+    label = _checked_label(label)
     if type(value) is not list:
         raise ForagerMatchedExecutorError(f"{label} must be an array")
     return value
 
 
 def _exact_keys(value: Mapping[str, Any], expected: set[str], label: str) -> None:
+    label = _checked_label(label)
     actual = set(value)
     if actual != expected:
         raise ForagerMatchedExecutorError(
@@ -1325,6 +1338,7 @@ def _exact_keys(value: Mapping[str, Any], expected: set[str], label: str) -> Non
 
 
 def _string(value: Any, label: str, *, maximum: int = 512) -> str:
+    label = _checked_label(label)
     if type(value) is not str or not value or len(value) > maximum or "\x00" in value:
         raise ForagerMatchedExecutorError(f"{label} must be a bounded non-empty string")
     try:
@@ -1349,6 +1363,7 @@ def _sha256(value: Any, label: str) -> str:
 
 
 def _integer(value: Any, label: str, *, minimum: int, maximum: int) -> int:
+    label = _checked_label(label)
     if type(value) is not int or not minimum <= value <= maximum:
         raise ForagerMatchedExecutorError(
             f"{label} must be an integer in [{minimum}, {maximum}]"
@@ -1694,6 +1709,7 @@ def _docker_mount_path(path: Path, label: str) -> str:
 
 
 def _decode_mapping(value: Mapping[str, Any] | bytes | str, label: str) -> dict[str, Any]:
+    label = _checked_label(label)
     if isinstance(value, Mapping):
         decoded = decode_strict_json(canonical_json_bytes(dict(value)))
     elif type(value) in (bytes, str):
