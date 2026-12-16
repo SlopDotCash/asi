@@ -335,9 +335,24 @@ def _reject_constant(value: str) -> Any:
     raise ValueError(f"nonfinite JSON constant: {value}")
 
 
+
+def _require_argv(parser, argv):
+    """Refuse hostile argv containers instead of letting argparse read them.
+
+    Dict/set argv would be read by keys, a string char-split, and other
+    containers leak bare TypeErrors from argparse internals.
+    """
+    if argv is not None and (
+        type(argv) not in (list, tuple)
+        or any(type(token) is not str for token in argv)
+    ):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("record", type=Path, help="existing JSON record; opened read-only")
+    _require_argv(parser, argv)
     args = parser.parse_args(argv)
     try:
         with args.record.open("rb") as handle:
