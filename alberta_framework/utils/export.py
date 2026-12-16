@@ -122,6 +122,8 @@ def _checked_export_cells(total: int, increment: int) -> int:
 
 def _preflight_significance_results(
     significance_results: object,
+    *,
+    known_methods: object = None,
 ) -> dict[tuple[str, str], SignificanceResult]:
     if type(significance_results) is not dict:
         raise ValueError("significance_results must be an exact dictionary")
@@ -136,6 +138,12 @@ def _preflight_significance_results(
         _require_exact_str("significance method name", name_b)
         if not name_a or not name_b or name_a == name_b:
             raise ValueError("significance result method names must be distinct and non-empty")
+        if known_methods is not None:
+            for method_name in (name_a, name_b):
+                if method_name not in known_methods:
+                    raise ValueError(
+                        f"significance result method {method_name!r} is not in results"
+                    )
         unordered = frozenset((name_a, name_b))
         if unordered in seen:
             raise ValueError("significance results must not contain reverse duplicate pairs")
@@ -544,7 +552,10 @@ def generate_latex_table(
         _require_exact_str("metric_label", metric_label)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
     if significance_results is not None:
-        _preflight_significance_results(significance_results)
+        _preflight_significance_results(
+            significance_results,
+            known_methods=results if type(results) is dict else None,
+        )
     return _render_latex_table(
         results, significance_results, metric, caption, label, metric_label, lower_is_better
     )
@@ -739,7 +750,10 @@ def generate_markdown_table(
         _require_exact_str("metric_label", metric_label)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
     if significance_results is not None:
-        _preflight_significance_results(significance_results)
+        _preflight_significance_results(
+            significance_results,
+            known_methods=results if type(results) is dict else None,
+        )
     lines = []
     lines.append(f"| Method | {metric_label} (mean ± std) | Seeds |")
     lines.append("|--------|-------------------------|-------|")
@@ -821,11 +835,13 @@ def generate_significance_table(
     """
     _require_exact_str("format", format)
     _preflight_significance_results(significance_results)
+    if format not in ("latex", "markdown"):
+        raise ValueError("format must be 'latex' or 'markdown'")
+    if not significance_results:
+        raise ValueError("significance_results must be non-empty")
     if format == "latex":
         return _generate_significance_latex(significance_results)
-    if format == "markdown":
-        return _generate_significance_markdown(significance_results)
-    raise ValueError("format must be 'latex' or 'markdown'")
+    return _generate_significance_markdown(significance_results)
 
 
 def _generate_significance_latex(
@@ -904,7 +920,10 @@ def save_experiment_report(
     _require_exact_str("metric", metric)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
     if significance_results is not None:
-        _preflight_significance_results(significance_results)
+        _preflight_significance_results(
+            significance_results,
+            known_methods=results if type(results) is dict else None,
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
 
     artifacts: dict[str, Path] = {}
