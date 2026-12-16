@@ -188,6 +188,15 @@ def _exact_keys(
 def _string(value: Any, *, label: str) -> str:
     if type(value) is not str or not value:
         raise ValueError(f"{label} must be a non-empty string")
+    if type(label) is str:
+        try:
+            label.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError("label must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{label} must be valid UTF-8") from error
     return value
 
 
