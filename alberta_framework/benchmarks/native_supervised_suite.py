@@ -298,12 +298,18 @@ class ArmResult:
     def __post_init__(self) -> None:
         if type(self.arm_id) is not str or self.arm_id not in ARM_IDS:
             raise ValueError("unknown arm_id")
-        if type(self.online_accuracy) is not float or not 0.0 <= self.online_accuracy <= 1.0:
+        if (
+            type(self.online_accuracy) is not float
+            or not 0.0 <= self.online_accuracy <= 1.0
+            or math.copysign(1.0, self.online_accuracy) < 0.0
+        ):
             raise ValueError("online_accuracy must be a finite exact probability")
         if type(self.task_accuracies) is not tuple or not self.task_accuracies:
             raise ValueError("task_accuracies must be a non-empty exact tuple")
         if any(
-            type(value) is not float or not 0.0 <= value <= 1.0
+            type(value) is not float
+            or not 0.0 <= value <= 1.0
+            or math.copysign(1.0, value) < 0.0
             for value in self.task_accuracies
         ):
             raise ValueError("task accuracies must be finite exact probabilities")
