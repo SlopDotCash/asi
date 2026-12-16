@@ -229,6 +229,14 @@ class _NonFiniteJsonError(OfficialForagaxValidationError):
 def _require_string(value: Any, *, label: str) -> str:
     if type(value) is not str or not value:
         raise OfficialForagaxValidationError(f"{label} must be a non-empty string")
+    try:
+        label.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise OfficialForagaxValidationError("label must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise OfficialForagaxValidationError(f"{label} must be valid UTF-8") from error
     return value
 
 
