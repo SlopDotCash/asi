@@ -168,6 +168,22 @@ def _require_filename_component(name: str) -> str:
     return name
 
 
+def _exact_mean(values: NDArray[np.float64]) -> float:
+    """Return the correctly rounded exact mean of finite float64 samples.
+
+    Both reductions the preflight used to accept lose a small residual
+    beside cancelling large samples: the plain and max-abs-scaled means
+    of ``[1e16, 1.0, -1e16]`` are ``0.0``, not ``1/3``.  Accumulating the
+    exact binary values as a Fraction keeps that residual, so a summary
+    carrying the exact (compensated) mean is not rejected as corrupt.
+    """
+    total = sum(
+        (Fraction(*float(value).as_integer_ratio()) for value in values.flat),
+        Fraction(0),
+    )
+    return float(total / values.size)
+
+
 def _preflight_export_results(
     results: dict[str, "AggregatedResults"],
     *,
@@ -259,9 +275,13 @@ def _preflight_export_results(
             # np.mean in the last bit; both are exact reductions of this trace.
             with np.errstate(over="ignore", invalid="ignore"):
                 plain_values = np.mean(final_steps, axis=1)
+            exact_values = np.asarray(
+                [_exact_mean(row) for row in final_steps], dtype=np.float64
+            )
             if not (
                 np.array_equal(summary.values, plain_values)
                 or np.array_equal(summary.values, _scaled_mean(final_steps, axis=1))
+                or np.array_equal(summary.values, exact_values)
             ):
                 raise ValueError(
                     f"{qualified_name} values do not match the raw metric trace"
@@ -287,7 +307,14 @@ def _preflight_export_results(
                 float(_exported_number(value))
                 for value in (summary.mean, summary.std, summary.min, summary.max)
             )
-            if actual_statistics not in (expected_statistics, scaled_statistics):
+            exact_mean = _exact_mean(summary.values)
+            if not (
+                actual_statistics[0]
+                in (expected_statistics[0], scaled_statistics[0], exact_mean)
+                and actual_statistics[1]
+                in (expected_statistics[1], scaled_statistics[1])
+                and actual_statistics[2:] == expected_statistics[2:]
+            ):
                 raise ValueError(f"{qualified_name} statistics do not match values")
             export_cells = _checked_export_cells(export_cells, int(summary.values.size))
 
