@@ -36,6 +36,7 @@ The state and config records are immutable chex dataclasses.
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import operator
 from fractions import Fraction
@@ -127,13 +128,17 @@ def _saturating_step_count(step_count: Array) -> Array:
 
 
 def _validate_state_contract(
-    name: str, state: object, *, expected_type: type[object]
+    name: str,
+    state: object,
+    *,
+    expected_type: type[object],
+    extra_fields: tuple[str, ...] = (),
 ) -> None:
     """Validate the immutable public state's static JAX boundary contract."""
     if type(state) is not expected_type:
         raise TypeError(f"{name} must be an actual {expected_type.__name__}")
     record = cast(Any, state)
-    for field_name in ("state_index", "step_count"):
+    for field_name in ("state_index", "step_count", *extra_fields):
         value = jnp.asarray(getattr(record, field_name))
         if value.shape != ():
             raise ValueError(f"{name}.{field_name} must be scalar")
@@ -439,11 +444,23 @@ class SwitchingTwoStateState:
 
     Attributes:
         state_index: Current latent state in ``{0, 1}``.
-        step_count: Number of transitions taken so far; determines the phase.
+        step_count: Number of transitions taken so far. It saturates at
+            ``INT32_MAX``; before saturation it determines the phase.
+        phase_index: Bounded schedule phase (``PHASE_A`` or ``PHASE_B``) used
+            once ``step_count`` has saturated, so the payoff schedule keeps
+            alternating instead of pinning to the saturated counter's phase.
+        steps_in_phase: Bounded count of transitions already taken inside
+            ``phase_index``; only consulted after saturation.
     """
 
     state_index: Int[Array, ""]
     step_count: Int[Array, ""]
+    phase_index: Int[Array, ""] = dataclasses.field(
+        default_factory=lambda: jnp.array(PHASE_A, dtype=jnp.int32)
+    )
+    steps_in_phase: Int[Array, ""] = dataclasses.field(
+        default_factory=lambda: jnp.array(0, dtype=jnp.int32)
+    )
 
 
 class SwitchingTwoStateMDP:
@@ -522,14 +539,26 @@ class SwitchingTwoStateMDP:
 
         return self._phase_length
 
+    def _validate_switching_state(self, state: SwitchingTwoStateState) -> None:
+        _validate_state_contract(
+            "state",
+            state,
+            expected_type=SwitchingTwoStateState,
+            extra_fields=("phase_index", "steps_in_phase"),
+        )
+
     def phase_id(self, state: SwitchingTwoStateState) -> Array:
         """Return the active reward phase (``PHASE_A`` or ``PHASE_B``)."""
 
-        _validate_state_contract(
-            "state", state, expected_type=SwitchingTwoStateState
-        )
+        self._validate_switching_state(state)
         segment = jnp.floor_divide(state.step_count, self._phase_length)
-        return jnp.mod(segment, 2).astype(jnp.int32)
+        derived = jnp.mod(segment, 2)
+        # Once the lifetime counter saturates it can no longer encode the
+        # schedule, so the bounded persisted phase takes over.
+        saturated = state.step_count >= jnp.asarray(_INT32_MAX, dtype=jnp.int32)
+        return jnp.where(
+            saturated, jnp.mod(state.phase_index, 2), derived
+        ).astype(jnp.int32)
 
     def init(self, key: Array) -> SwitchingTwoStateState:
         """Create an initial state with a uniformly random latent state."""
@@ -543,9 +572,7 @@ class SwitchingTwoStateMDP:
     def observe(self, state: SwitchingTwoStateState) -> Float[Array, " feature_dim"]:
         """One-hot observation of the latent state."""
 
-        _validate_state_contract(
-            "state", state, expected_type=SwitchingTwoStateState
-        )
+        self._validate_switching_state(state)
         return jax.nn.one_hot(state.state_index, _TWO_STATE_N, dtype=jnp.float32)
 
     def step(
@@ -567,15 +594,25 @@ class SwitchingTwoStateMDP:
         """
 
         del key  # deterministic dynamics
-        _validate_state_contract(
-            "state", state, expected_type=SwitchingTwoStateState
-        )
+        self._validate_switching_state(state)
         action_index = jnp.clip(jnp.asarray(action, dtype=jnp.int32), 0, _TWO_STATE_ACTIONS - 1)
         phase = self.phase_id(state)
         reward = self._payoffs[phase, state.state_index, action_index]
+        saturated = state.step_count >= jnp.asarray(_INT32_MAX, dtype=jnp.int32)
+        steps_in_phase = jnp.where(
+            saturated,
+            jnp.mod(state.steps_in_phase, self._phase_length),
+            jnp.mod(state.step_count, self._phase_length),
+        )
+        advanced = steps_in_phase + 1
+        toggle = advanced >= self._phase_length
         new_state = SwitchingTwoStateState(
             state_index=action_index,
             step_count=_saturating_step_count(state.step_count),
+            phase_index=jnp.where(toggle, 1 - phase, phase).astype(jnp.int32),
+            steps_in_phase=jnp.where(
+                toggle, jnp.zeros_like(advanced), advanced
+            ).astype(jnp.int32),
         )
         return self.observe(new_state), reward, new_state
 
