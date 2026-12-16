@@ -37,7 +37,16 @@ from alberta_framework.evaluation.continual_ia_artifact import (
 
 # The pinned immutable promoted artifact.  Generation refuses this path (and
 # any existing file) before running; pass --output with a new path.
-DEFAULT_OUTPUT = Path("outputs/continual_ia/evidence.json")
+# Anchor the pinned path to the repository root, not to the caller's
+# working directory: a relative DEFAULT_OUTPUT resolved against the cwd,
+# so from any other directory the real pinned artifact was not
+# recognised as pinned (only the generic existing-file refusal caught
+# it, and only while it existed), while a brand-new file at that
+# relative path under the cwd was refused as if it were the promoted
+# artifact.
+DEFAULT_OUTPUT = (
+    Path(__file__).resolve().parents[2] / "outputs/continual_ia/evidence.json"
+)
 
 
 def _resolved_new_output(path: Path) -> Path:
