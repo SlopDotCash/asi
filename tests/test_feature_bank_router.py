@@ -805,3 +805,39 @@ def test_router_rejects_narrowed_int64_counters_and_sequence_descriptor_wrapping
         FeatureBankRouter(object())  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="state must be a FeatureBankRouterState"):
         router.route(object(), consumers, _NEW)  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+def test_router_resource_budget_rejects_byte_count_below_scalar_count() -> None:
+    router = _router()
+    budget = router.resource_budget(
+        router.init(_OLD),
+        _consumers(),
+        feature_axes=_feature_axes(),
+    )
+    assert budget.consumer_total_scalars == 56
+    with pytest.raises(ValueError, match="consumer_state_nbytes"):
+        dataclasses.replace(
+            budget,
+            consumer_state_nbytes=budget.consumer_total_scalars - 1,
+            total_managed_nbytes=(
+                budget.router_state_nbytes + budget.consumer_total_scalars - 1
+            ),
+        )
+    with pytest.raises(ValueError, match="consumer_state_nbytes"):
+        FeatureBankRouterResourceBudget(
+            base_feature_slots=2,
+            dynamic_feature_slots=1,
+            total_feature_slots=3,
+            descriptor_int32_scalars=2,
+            counter_int32_scalars=2,
+            router_state_scalars=4,
+            router_state_nbytes=16,
+            consumer_leaf_count=1,
+            consumer_feature_groups=0,
+            consumer_stable_prefix_scalars=0,
+            consumer_dynamic_tail_scalars=0,
+            consumer_total_scalars=0,
+            consumer_state_nbytes=1,
+            total_managed_nbytes=17,
+        )
