@@ -1060,12 +1060,14 @@ def load_recurring_two_agent_checkpoint(
     world = RecurringTwoAgentWorld.from_config(raw_config)
     template = world.init(jr.key(0, impl=_RECURRING_TWO_AGENT_PRNG_IMPLEMENTATION))
     expected_empty = _recurring_empty_leaf_indices(template)
-    if metadata.get("zero_sized_array_leaf_indices") != expected_empty:
+    if not _exact_json_equal(
+        metadata.get("zero_sized_array_leaf_indices"), expected_empty
+    ):
         raise ValueError("recurring two-agent empty-array manifest does not match")
     restored, restored_metadata = load_checkpoint(
         _recurring_checkpoint_storage_state(template), path
     )
-    if restored_metadata != metadata:
+    if not _exact_json_equal(restored_metadata, metadata):
         raise ValueError("recurring two-agent checkpoint metadata changed between reads")
     state = _restore_recurring_empty_arrays(cast(RecurringTwoAgentState, restored), template)
     world._require_state_contract(state)
