@@ -161,8 +161,18 @@ def _fail(message: str) -> NoReturn:
 def _validate_json_value(value: Any, *, path: str = "$", depth: int = 0) -> None:
     if depth > 64:
         _fail(f"{path}: JSON nesting exceeds 64 levels")
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        _fail("path must be valid UTF-8")
     value_type = type(value)
-    if value is None or value_type is str or value_type is bool or value_type is int:
+    if value is None or value_type is bool or value_type is int:
+        return
+    if value_type is str:
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            _fail(f"{path}: JSON strings must be valid UTF-8")
         return
     if type(value) is float:
         if not math.isfinite(value):
@@ -176,6 +186,10 @@ def _validate_json_value(value: Any, *, path: str = "$", depth: int = 0) -> None
         for key, item in value.items():
             if type(key) is not str:
                 _fail(f"{path}: JSON object keys must be strings")
+            try:
+                key.encode("utf-8")
+            except UnicodeEncodeError:
+                _fail(f"{path}: JSON object keys must be valid UTF-8")
             _validate_json_value(item, path=f"{path}.{key}", depth=depth + 1)
         return
     _fail(f"{path}: value is not canonical JSON")
