@@ -58,6 +58,21 @@ def _require_finite_positive(name: str, value: object) -> float:
     return number
 
 
+_STYLE_FONT_SIZE_MIN = 2.0
+_STYLE_FONT_SIZE_MAX = 200.0
+_STYLE_FIGURE_DIMENSION_MIN = 0.1
+_STYLE_FIGURE_DIMENSION_MAX = 100.0
+
+
+def _require_bounded_positive(
+    name: str, value: object, minimum: float, maximum: float
+) -> float:
+    number = _require_finite_positive(name, value)
+    if number < minimum or number > maximum:
+        raise ValueError(f"{name} must be between {minimum:g} and {maximum:g}")
+    return number
+
+
 def _require_positive_int(name: str, value: object) -> int:
     if type(value) is not int:
         raise ValueError(f"{name} must be an exact int")
@@ -100,11 +115,32 @@ def set_publication_style(
         figure_height: Default figure height (auto if None)
         style: Matplotlib style to use
     """
-    font_size_value = _require_finite_positive("font_size", font_size)
+    font_size_value = _require_bounded_positive(
+        "font_size", font_size, _STYLE_FONT_SIZE_MIN, _STYLE_FONT_SIZE_MAX
+    )
     use_latex = _require_exact_bool("use_latex", use_latex)
-    figure_width = _require_finite_positive("figure_width", figure_width)
+    figure_width = _require_bounded_positive(
+        "figure_width",
+        figure_width,
+        _STYLE_FIGURE_DIMENSION_MIN,
+        _STYLE_FIGURE_DIMENSION_MAX,
+    )
     if figure_height is not None:
-        figure_height = _require_finite_positive("figure_height", figure_height)
+        figure_height = _require_bounded_positive(
+            "figure_height",
+            figure_height,
+            _STYLE_FIGURE_DIMENSION_MIN,
+            _STYLE_FIGURE_DIMENSION_MAX,
+        )
+    else:
+        # The auto-derived height must satisfy the same bound as an
+        # explicit one, and be checked before any style state mutates.
+        figure_height = _require_bounded_positive(
+            "figure_height",
+            figure_width * 0.8,
+            _STYLE_FIGURE_DIMENSION_MIN,
+            _STYLE_FIGURE_DIMENSION_MAX,
+        )
 
     try:
         import matplotlib.pyplot as plt
@@ -115,10 +151,7 @@ def set_publication_style(
     _current_style["font_size"] = font_size_value
     _current_style["figure_width"] = figure_width
     _current_style["use_latex"] = use_latex
-    if figure_height is not None:
-        _current_style["figure_height"] = figure_height
-    else:
-        _current_style["figure_height"] = figure_width * 0.8
+    _current_style["figure_height"] = figure_height
 
     # Try to use the requested style, fall back to default if not available
     try:
