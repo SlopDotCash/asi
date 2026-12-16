@@ -5,6 +5,7 @@ including learning curves, bar plots, heatmaps, and multi-panel figures.
 """
 
 import math
+import string
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -404,6 +405,21 @@ def plot_hyperparameter_heatmap(
         Tuple of (figure, axes)
     """
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
+    if type(name_pattern) is not str:
+        raise ValueError("name_pattern must be an exact string")
+    try:
+        pattern_fields = {
+            field_name
+            for _, field_name, _, _ in string.Formatter().parse(name_pattern)
+            if field_name is not None
+        }
+    except ValueError as exc:
+        raise ValueError("name_pattern is not a valid format pattern") from exc
+    if pattern_fields != {"p1", "p2"}:
+        # A pattern naming only one axis (or an unknown field) resolves every
+        # cell along the other axis to the same configuration, silently
+        # repeating one result across the heatmap instead of measuring it.
+        raise ValueError("name_pattern must contain exactly the {p1} and {p2} fields")
     n1 = require_scan_steps(
         "param1_values length",
         _require_bounded_plot_sequence("param1_values", param1_values),
