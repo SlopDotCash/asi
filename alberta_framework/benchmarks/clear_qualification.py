@@ -185,6 +185,12 @@ class ArchiveIdentity:
     size_bytes: int
     sha256: str
 
+    def __post_init__(self) -> None:
+        _exact_str(self.role, "archive role", maximum=32)
+        _safe_relative_path(self.path)
+        _exact_int(self.size_bytes, "archive size", maximum=1 << 50)
+        _sha256(self.sha256, "archive sha256")
+
 
 @dataclass(frozen=True, slots=True)
 class ClearDatasetReceipt:
@@ -193,6 +199,49 @@ class ClearDatasetReceipt:
     archive_bytes: int
     sample_count: int
     dataset_sha256: str
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.archives) is not tuple
+            or not 1 <= len(self.archives) <= MAX_ARCHIVES
+            or any(type(archive) is not ArchiveIdentity for archive in self.archives)
+        ):
+            raise ClearQualificationError("archives must be a bounded exact tuple")
+        for archive in self.archives:
+            ArchiveIdentity.__post_init__(archive)
+        if len({archive.role for archive in self.archives}) != len(self.archives) or len(
+            {archive.path for archive in self.archives}
+        ) != len(self.archives):
+            raise ClearQualificationError("archive identities must be unique")
+        if type(self.samples_per_bucket) is not tuple or len(
+            self.samples_per_bucket
+        ) != len(BUCKETS):
+            raise ClearQualificationError("samples_per_bucket must cover every bucket")
+        for value in self.samples_per_bucket:
+            _exact_int(value, "bucket sample count", minimum=1, maximum=MAX_SAMPLES_PER_BUCKET)
+        _exact_int(
+            self.archive_bytes, "archive bytes", maximum=MAX_ARCHIVES * (1 << 50)
+        )
+        _exact_int(
+            self.sample_count,
+            "sample count",
+            maximum=MAX_SAMPLES_PER_BUCKET * len(BUCKETS),
+        )
+        _sha256(self.dataset_sha256, "dataset sha256")
+        identity = {
+            "dataset": DATASET_NAME,
+            "protocol": "streaming-near-future",
+            "buckets": BUCKETS,
+            "years": YEARS,
+            "samples_per_bucket": self.samples_per_bucket,
+            "archives": [asdict(archive) for archive in self.archives],
+        }
+        if (
+            self.archive_bytes != sum(archive.size_bytes for archive in self.archives)
+            or self.sample_count != sum(self.samples_per_bucket)
+            or self.dataset_sha256 != hashlib.sha256(_canonical(identity)).hexdigest()
+        ):
+            raise ClearQualificationError("dataset receipt does not replay")
 
 
 def _decode(raw: bytes, *, limit: int, label: str) -> Mapping[str, object]:

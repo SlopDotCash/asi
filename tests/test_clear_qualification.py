@@ -451,3 +451,18 @@ def test_decode_still_rejects_invalid_json() -> None:
     with pytest.raises(ClearQualificationError, match="not valid JSON|JSON"):
         _decode(b"{", limit=1 << 20, label="dataset manifest")
 
+
+def test_archive_and_receipt_records_validate_at_construction() -> None:
+    with pytest.raises(ClearQualificationError, match="SHA-256"):
+        ArchiveIdentity("fixture", "fixture.zip", 2, "not-a-digest")
+    with pytest.raises(ClearQualificationError, match="canonical and relative"):
+        ArchiveIdentity("fixture", "../fixture.zip", 2, "a" * 64)
+    archive = ArchiveIdentity("fixture", "fixture.zip", 2, "a" * 64)
+    with pytest.raises(ClearQualificationError, match="does not replay"):
+        ClearDatasetReceipt(
+            archives=(archive,),
+            samples_per_bucket=(1,) * 10,
+            archive_bytes=3,
+            sample_count=10,
+            dataset_sha256="b" * 64,
+        )
