@@ -236,3 +236,12 @@ def test_replay_buffer_never_exceeds_the_reported_peak() -> None:
 
     assert max(observed) == 2
     assert arm.receipt.peak_replay_bytes == max(observed) * (4 * 4 + 4)
+
+
+def test_task_batch_rejects_negative_labels_instead_of_wrapping_to_last_class() -> None:
+    with pytest.raises(ValueError, match="task labels must be non-negative"):
+        native_suite.TaskBatch(
+            task_index=0,
+            inputs=np.eye(2, dtype=np.float32),
+            labels=np.asarray((-1, 0), dtype=np.int32),
+        )
