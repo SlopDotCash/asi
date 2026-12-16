@@ -18,6 +18,7 @@ from alberta_framework._scan_resources import (
 )
 from alberta_framework.utils.export import (
     _exported_number,
+    _preflight_significance_results,
     _significance_star_count,
 )
 
@@ -307,8 +308,35 @@ def plot_final_performance_bars(
         100,
         metric,
     )
-    means = [results[name].summary[metric].mean for name in names]
-    stds = [results[name].summary[metric].std for name in names]
+    try:
+        means = [
+            float(_exported_number(results[name].summary[metric].mean))
+            for name in names
+        ]
+        stds = [
+            float(_exported_number(results[name].summary[metric].std))
+            for name in names
+        ]
+    except ValueError as exc:
+        raise ValueError(
+            f"plot_final_performance_bars requires canonical numeric metric "
+            f"means and stds: {exc}"
+        ) from exc
+    if show_significance and significance_results:
+        _preflight_significance_results(significance_results)
+        unknown = sorted(
+            {
+                method
+                for pair in significance_results
+                for method in pair
+                if method not in results
+            }
+        )
+        if unknown:
+            raise ValueError(
+                "significance results reference methods not in results: "
+                + ", ".join(unknown)
+            )
     means_arr = np.asarray(means, dtype=np.float64)
     stds_arr = np.asarray(stds, dtype=np.float64)
     if (
