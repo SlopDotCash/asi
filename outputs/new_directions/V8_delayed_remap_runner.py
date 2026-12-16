@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -183,15 +185,45 @@ def run_arm(
     }
 
 
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
+_PLAIN_FLOAT = re.compile(r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _plain_float(value):
+    """Parse only a plain finite decimal float spelling."""
+    if _PLAIN_FLOAT.fullmatch(value) is None:
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    return result
+
+
+def _plain_onset(value):
+    """Parse one plain ``onset:accuracy`` pair, e.g. ``200:0.619``."""
+    parts = value.split(":")
+    if len(parts) != 2:
+        raise argparse.ArgumentTypeError(
+            f"invalid onset pair (want onset:accuracy): {value!r}")
+    return (_plain_int(parts[0]), _plain_float(parts[1]))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--n-tasks", type=int, default=60)
-    ap.add_argument("--task-length", type=int, default=5000)
-    ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    ap.add_argument("--n-tasks", type=_plain_int, default=60)
+    ap.add_argument("--task-length", type=_plain_int, default=5000)
+    ap.add_argument("--seeds", type=_plain_int, nargs="+", default=[0, 1, 2])
     ap.add_argument(
-        "--onsets", type=str, nargs="+",
-        default=["200:0.619", "500:0.785", "2000:0.840"],
+        "--onsets", type=_plain_onset, nargs="+",
+        default=[(200, 0.619), (500, 0.785), (2000, 0.840)],
         help="onset_step:identification_accuracy pairs from V1's measurements",
     )
     ap.add_argument("--data-home", type=Path, default=None)
@@ -219,9 +251,7 @@ def main() -> int:
         specs: list[tuple[str, np.ndarray, int]] = [
             ("control", true_perms, 0)
         ]
-        for pair in args.onsets:
-            onset_str, acc_str = pair.split(":")
-            onset, p = int(onset_str), float(acc_str)
+        for onset, p in args.onsets:
             rng = np.random.default_rng(
                 np.random.SeedSequence([seed, int(round(p * 1000)), onset])
             )
@@ -253,7 +283,7 @@ def main() -> int:
         "n_relevant_pixels": int(relevant.sum()),
         "protocol": {"n_tasks": args.n_tasks, "task_length": args.task_length},
         "seeds": args.seeds,
-        "onsets": args.onsets,
+        "onsets": [f"{onset}:{p}" for onset, p in args.onsets],
         "results": results,
     }
     args.out.write_text(json.dumps(payload, indent=1, sort_keys=True) + "\n")
