@@ -98,9 +98,19 @@ def _configure_logging() -> None:
     LOGGER.propagate = False
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def _parse_ints(value: str) -> tuple[int, ...]:
     try:
-        values = tuple(int(item.strip()) for item in value.split(",") if item.strip())
+        values = tuple(_plain_int(item.strip()) for item in value.split(",") if item.strip())
+    except argparse.ArgumentTypeError:
+        raise
     except ValueError as exc:
         raise argparse.ArgumentTypeError("expected comma-separated integers") from exc
     if not values:
@@ -127,7 +137,9 @@ def _parse_reference(value: str) -> tuple[str, int, Path]:
             "expected NAME:SEED:PATH, for example RTU-PPO:0:results/data/0.npz"
         )
     try:
-        seed = int(parts[1])
+        seed = _plain_int(parts[1])
+    except argparse.ArgumentTypeError:
+        raise
     except ValueError as exc:
         raise argparse.ArgumentTypeError("reference seed must be an integer") from exc
     return parts[0].strip(), seed, Path(parts[2])
@@ -314,7 +326,7 @@ def _parser() -> argparse.ArgumentParser:
         choices=("field_of_view", "relearning", "unending"),
         default="relearning",
     )
-    parser.add_argument("--aperture-size", type=int, default=9)
+    parser.add_argument("--aperture-size", type=_plain_int, default=9)
     parser.add_argument(
         "--agent",
         action="append",
@@ -325,16 +337,16 @@ def _parser() -> argparse.ArgumentParser:
             "learned world-model planner; default: alberta and random."
         ),
     )
-    parser.add_argument("--steps", type=int)
+    parser.add_argument("--steps", type=_plain_int)
     parser.add_argument("--seeds", type=_parse_ints)
     parser.add_argument(
         "--paper-protocol",
         action="store_true",
         help="Use the paper horizon and 30 evaluation seeds unless overridden.",
     )
-    parser.add_argument("--record-every", type=int, default=1_000)
-    parser.add_argument("--final-window", type=int)
-    parser.add_argument("--jax-chunk-size", type=int, default=10_000)
+    parser.add_argument("--record-every", type=_plain_int, default=1_000)
+    parser.add_argument("--final-window", type=_plain_int)
+    parser.add_argument("--jax-chunk-size", type=_plain_int, default=10_000)
     parser.add_argument(
         "--alberta-seed-mode",
         choices=("vmap", "strict", "sequential"),
@@ -379,7 +391,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--recurrent-hidden-size",
-        type=int,
+        type=_plain_int,
         default=0,
         help="Append a seed-fixed echo-state GRU of this width; zero disables it.",
     )
@@ -391,7 +403,7 @@ def _parser() -> argparse.ArgumentParser:
         type=_parse_floats,
         default=(0.9, 0.99, 0.999),
     )
-    parser.add_argument("--freeze-after-steps", type=int)
+    parser.add_argument("--freeze-after-steps", type=_plain_int)
     parser.add_argument(
         "--no-channel-means",
         "--no-channel-counts",
@@ -470,8 +482,8 @@ def _parser() -> argparse.ArgumentParser:
             "fov_last_10pct_ema_auc",
         ),
     )
-    parser.add_argument("--bootstrap-resamples", type=int, default=10_000)
-    parser.add_argument("--bootstrap-seed", type=int, default=0)
+    parser.add_argument("--bootstrap-resamples", type=_plain_int, default=10_000)
+    parser.add_argument("--bootstrap-seed", type=_plain_int, default=0)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--list-paper-baselines", action="store_true")
     parser.add_argument("--protocol-only", action="store_true")
