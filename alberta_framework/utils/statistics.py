@@ -18,6 +18,7 @@ from alberta_framework._scan_resources import (
     require_parallel_count,
     require_step_units,
 )
+from alberta_framework._seed_validation import require_unique_jax_seeds
 from alberta_framework.core._float32_scalars import validated_float32_scalar
 
 if TYPE_CHECKING:
@@ -1290,8 +1291,9 @@ def pairwise_comparisons(
         ValueError: If ``alpha`` is not a finite probability strictly between
             0 and 1, ``test`` or ``correction`` is unknown (even when fewer than
             two methods leave nothing to compare), ``window`` is not positive, a
-            metric has no steps, seed identities are duplicated, seeds do not match
-            metric rows, seeds
+            metric has no steps, a metric array is not a seed-by-step matrix,
+            seed identities are duplicated or outside the canonical JAX seed
+            domain, seeds do not match metric rows, seeds
             differ between methods used by a paired test, or ``window`` exceeds
             the shortest trace while trace lengths differ between methods.
             Paired rows are aligned by seed identity; Mann-Whitney samples
@@ -1313,19 +1315,25 @@ def pairwise_comparisons(
 
     # Extract final values for each method
     metric_arrays: dict[str, NDArray[np.float64]] = {}
-    seeds_by_name: dict[str, list[int]] = {}
+    seeds_by_name: dict[str, tuple[int, ...]] = {}
     for name, agg in results.items():
         if not isinstance(agg, AggregatedResults):
             raise TypeError(f"Expected AggregatedResults, got {type(agg)}")
         arr = agg.metric_arrays[metric]
         _require_exact_str("name", name)
-        if len(set(agg.seeds)) != len(agg.seeds):
-            raise ValueError(f"AggregatedResults '{name}' contains duplicate seeds")
-        _require_exact_str("name", name)
         _require_exact_str("metric", metric)
-        if len(agg.seeds) != arr.shape[0]:
+        if arr.ndim != 2:
             raise ValueError(
-                f"AggregatedResults '{name}' seed count ({len(agg.seeds)}) does not match "
+                f"AggregatedResults '{name}' metric '{metric}' must be a "
+                f"seed-by-step matrix, got shape {arr.shape}"
+            )
+        seeds = require_unique_jax_seeds(
+            agg.seeds,
+            name=f"AggregatedResults '{name}' seeds",
+        )
+        if len(seeds) != arr.shape[0]:
+            raise ValueError(
+                f"AggregatedResults '{name}' seed count ({len(seeds)}) does not match "
                 f"metric rows ({arr.shape[0]}) for '{metric}'"
             )
         _require_exact_str("name", name)
@@ -1336,7 +1344,7 @@ def pairwise_comparisons(
                 f"for '{metric}'"
             )
         metric_arrays[name] = arr
-        seeds_by_name[name] = agg.seeds
+        seeds_by_name[name] = seeds
 
     if n < 2:
         return {}
