@@ -204,11 +204,24 @@ def state_persistent_bytes(state: AdamOState) -> int:
         state.beta2,
         state.eps,
     )
-    total = 0
     for leaf in leaves:
         actual_type = type(leaf)
         if not issubclass(actual_type, jax.Array):
             raise ValueError("state must contain exact JAX arrays")
+    scalar_leaves = (state.t, state.step_size, state.beta1, state.beta2, state.eps)
+    if (
+        state.m.size < 1
+        or not jnp.issubdtype(state.m.dtype, jnp.floating)
+        or state.v.shape != state.m.shape
+        or state.v.dtype != state.m.dtype
+        or any(leaf.shape != () or leaf.dtype != state.m.dtype for leaf in scalar_leaves)
+    ):
+        raise ValueError(
+            "state leaves must share one floating dtype, matching moment "
+            "shapes, and scalar hyperparameters"
+        )
+    total = 0
+    for leaf in leaves:
         size = int(leaf.nbytes)
         if size > _MAX_WORKING_BYTES - total:
             raise ValueError("AdamO state exceeds 256 MiB")

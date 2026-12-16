@@ -340,3 +340,16 @@ def test_large_isometry_scale_checks_final_step_range(compiled, offset):
     else:
         assert bool(result.update_applied)
         np.testing.assert_allclose(result.isometry_step, expected, rtol=2e-6, atol=0)
+
+
+def test_state_persistent_bytes_rejects_malformed_state_leaves() -> None:
+    state = AdamO().init_for_shape((3, 5))
+    assert state_persistent_bytes(state) == (2 * 15 + 5) * 4
+    malformed = (
+        state.replace(v=jnp.zeros((3, 4), dtype=jnp.float32)),
+        state.replace(t=jnp.zeros((2,), dtype=jnp.float32)),
+        state.replace(eps=jnp.zeros((), dtype=jnp.int32)),
+    )
+    for corrupt in malformed:
+        with pytest.raises(ValueError, match="state leaves"):
+            state_persistent_bytes(corrupt)
