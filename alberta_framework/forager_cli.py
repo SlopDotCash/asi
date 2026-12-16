@@ -22,6 +22,7 @@ import logging
 import math
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -98,6 +99,21 @@ def _configure_logging() -> None:
     LOGGER.propagate = False
 
 
+_PLAIN_FLOAT = re.compile(
+    r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+)
+
+
+def _plain_float(value: str) -> float:
+    """Parse only a plain finite decimal float spelling."""
+    if _PLAIN_FLOAT.fullmatch(value) is None:
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise argparse.ArgumentTypeError(f"invalid plain float value: {value!r}")
+    return result
+
+
 def _parse_ints(value: str) -> tuple[int, ...]:
     try:
         values = tuple(int(item.strip()) for item in value.split(",") if item.strip())
@@ -112,8 +128,12 @@ def _parse_ints(value: str) -> tuple[int, ...]:
 
 def _parse_floats(value: str) -> tuple[float, ...]:
     try:
-        values = tuple(float(item.strip()) for item in value.split(",") if item.strip())
-    except ValueError as exc:
+        values = tuple(
+            _plain_float(item.strip())
+            for item in value.split(",")
+            if item.strip()
+        )
+    except (ValueError, argparse.ArgumentTypeError) as exc:
         raise argparse.ArgumentTypeError("expected comma-separated numbers") from exc
     if not values:
         raise argparse.ArgumentTypeError("at least one number is required")
@@ -355,26 +375,26 @@ def _parser() -> argparse.ArgumentParser:
         type=_parse_ints,
         help="Override --hidden-sizes for the critic only.",
     )
-    parser.add_argument("--gamma", type=float, default=0.99)
-    parser.add_argument("--actor-lambda", type=float, default=0.0)
-    parser.add_argument("--critic-lambda", type=float, default=0.0)
-    parser.add_argument("--temperature", type=float, default=1.0)
-    parser.add_argument("--actor-epsilon", type=float, default=0.1)
-    parser.add_argument("--actor-step-size", type=float, default=1e-3)
-    parser.add_argument("--critic-step-size", type=float, default=1e-3)
-    parser.add_argument("--meta-step-size", type=float, default=1e-3)
-    parser.add_argument("--autostep-tau", type=float, default=10_000.0)
-    parser.add_argument("--sparsity", type=float, default=0.5)
-    parser.add_argument("--bounder-kappa", type=float, default=0.5)
+    parser.add_argument("--gamma", type=_plain_float, default=0.99)
+    parser.add_argument("--actor-lambda", type=_plain_float, default=0.0)
+    parser.add_argument("--critic-lambda", type=_plain_float, default=0.0)
+    parser.add_argument("--temperature", type=_plain_float, default=1.0)
+    parser.add_argument("--actor-epsilon", type=_plain_float, default=0.1)
+    parser.add_argument("--actor-step-size", type=_plain_float, default=1e-3)
+    parser.add_argument("--critic-step-size", type=_plain_float, default=1e-3)
+    parser.add_argument("--meta-step-size", type=_plain_float, default=1e-3)
+    parser.add_argument("--autostep-tau", type=_plain_float, default=10_000.0)
+    parser.add_argument("--sparsity", type=_plain_float, default=0.5)
+    parser.add_argument("--bounder-kappa", type=_plain_float, default=0.5)
     parser.add_argument(
         "--td-error-normalizer-decay",
-        type=float,
+        type=_plain_float,
         default=0.99,
     )
-    parser.add_argument("--td-error-clip", type=float, default=10.0)
+    parser.add_argument("--td-error-clip", type=_plain_float, default=10.0)
     parser.add_argument(
         "--actor-gradient-clip-norm",
-        type=float,
+        type=_plain_float,
         default=1.0,
     )
     parser.add_argument(
@@ -383,9 +403,9 @@ def _parser() -> argparse.ArgumentParser:
         default=0,
         help="Append a seed-fixed echo-state GRU of this width; zero disables it.",
     )
-    parser.add_argument("--recurrent-input-scale", type=float, default=1.0)
-    parser.add_argument("--recurrent-scale", type=float, default=0.9)
-    parser.add_argument("--recurrent-update-bias", type=float, default=-1.0)
+    parser.add_argument("--recurrent-input-scale", type=_plain_float, default=1.0)
+    parser.add_argument("--recurrent-scale", type=_plain_float, default=0.9)
+    parser.add_argument("--recurrent-update-bias", type=_plain_float, default=-1.0)
     parser.add_argument(
         "--reward-trace-decays",
         type=_parse_floats,
