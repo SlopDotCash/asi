@@ -444,3 +444,32 @@ def test_result_receipt_carries_exact_correct_counts_from_float32_task_means() -
     )
     with pytest.raises(ValueError, match="float32 mean of correct flags"):
         l2er_development_result_payload(off_lattice, outcome="inconclusive")
+
+def test_receipt_refuses_negative_zero_spelled_leaves() -> None:
+    payload = l2er_development_result_payload(
+        _result("l2er_mechanism_off"), outcome="inconclusive"
+    )
+    validate_l2er_development_result(deepcopy(payload))
+
+    for field in ("weight_decay", "er_step_size", "er_enabled"):
+        forged = deepcopy(payload)
+        hyperparameters = forged["hyperparameters"]
+        assert isinstance(hyperparameters, dict)
+        hyperparameters[field] = -0.0
+        with pytest.raises(ValueError, match="canonical"):
+            validate_l2er_development_result(forged)
+
+    for field in ("mean_online_accuracy", "mean_loss", "mean_plasticity"):
+        forged = deepcopy(payload)
+        metrics = forged["metrics"]
+        assert isinstance(metrics, dict)
+        metrics[field] = -0.0
+        with pytest.raises(ValueError, match="canonical"):
+            validate_l2er_development_result(forged)
+
+    forged = deepcopy(payload)
+    resources = forged["resources"]
+    assert isinstance(resources, dict)
+    resources["timing_seconds"] = -0.0
+    with pytest.raises(ValueError, match="canonical"):
+        validate_l2er_development_result(forged)

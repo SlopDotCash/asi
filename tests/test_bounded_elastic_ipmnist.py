@@ -267,3 +267,32 @@ def test_protocol_fails_closed_on_missing_official_code_and_records_adaptation()
     assert any("exactly one least-active unit" in difference for difference in differences)
     assert BOUNDED_ELASTIC_PROTOCOL["development_only"] is True
     assert BOUNDED_ELASTIC_PROTOCOL["scientific_promotion_allowed"] is False
+
+def test_receipt_refuses_negative_zero_spelled_leaves() -> None:
+    payload = bounded_elastic_development_result_payload(
+        _result("bounded_structure_off"), outcome="inconclusive"
+    )
+    validate_bounded_elastic_development_result(deepcopy(payload))
+
+    for field in ("growth_enabled", "pruning_enabled"):
+        forged = deepcopy(payload)
+        hyperparameters = forged["hyperparameters"]
+        assert isinstance(hyperparameters, dict)
+        hyperparameters[field] = -0.0
+        with pytest.raises(ValueError, match="canonical"):
+            validate_bounded_elastic_development_result(forged)
+
+    for field in ("mean_online_accuracy", "mean_loss", "mean_plasticity"):
+        forged = deepcopy(payload)
+        metrics = forged["metrics"]
+        assert isinstance(metrics, dict)
+        metrics[field] = -0.0
+        with pytest.raises(ValueError, match="canonical"):
+            validate_bounded_elastic_development_result(forged)
+
+    forged = deepcopy(payload)
+    resources = forged["resources"]
+    assert isinstance(resources, dict)
+    resources["timing_seconds"] = -0.0
+    with pytest.raises(ValueError, match="canonical"):
+        validate_bounded_elastic_development_result(forged)

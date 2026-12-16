@@ -160,6 +160,8 @@ def _float(
         raise ValueError(
             f"{context} must be an exact finite float in [{minimum}, {maximum}]"
         )
+    if minimum >= 0.0 and value == 0.0 and math.copysign(1.0, value) < 0.0:
+        raise ValueError(f"{context} must use the canonical +0.0 spelling")
     return value
 
 

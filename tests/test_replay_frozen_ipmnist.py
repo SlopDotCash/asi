@@ -386,3 +386,36 @@ def test_prol_sequential_updates_match_differentiated_loss(compiled: bool) -> No
             )
         assert int(result.update_count) == index
         state = result
+
+def test_receipt_refuses_negative_zero_spelled_leaves() -> None:
+    x, y = _data()
+    payload = replay_frozen_development_result_payload(
+        run_screening_config(
+            x, y, screening_spec("replay_context_mechanism_off"), 7, _config()
+        ),
+        outcome="inconclusive",
+    )
+    validate_replay_frozen_result(copy.deepcopy(payload))
+
+    for field in ("replay_weight", "context_weight"):
+        forged = copy.deepcopy(payload)
+        hyperparameters = forged["hyperparameters"]
+        assert isinstance(hyperparameters, dict)
+        hyperparameters[field] = -0.0
+        with pytest.raises(ValueError, match="canonical"):
+            validate_replay_frozen_result(forged)
+
+    for field in ("mean_online_accuracy", "mean_loss", "mean_plasticity"):
+        forged = copy.deepcopy(payload)
+        metrics = forged["metrics"]
+        assert isinstance(metrics, dict)
+        metrics[field] = -0.0
+        with pytest.raises(ValueError, match="canonical"):
+            validate_replay_frozen_result(forged)
+
+    forged = copy.deepcopy(payload)
+    resources = forged["resources"]
+    assert isinstance(resources, dict)
+    resources["timing_seconds"] = -0.0
+    with pytest.raises(ValueError, match="canonical"):
+        validate_replay_frozen_result(forged)

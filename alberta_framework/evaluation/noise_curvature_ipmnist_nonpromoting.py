@@ -138,6 +138,8 @@ def _int(value: object, *, context: str, positive: bool = False) -> int:
 def _float(value: object, *, context: str, nonnegative: bool = False, unit: bool = False) -> float:
     if type(value) is not float or not math.isfinite(value):
         raise ValueError(f"{context} must be an exact finite float")
+    if (nonnegative or unit) and value == 0.0 and math.copysign(1.0, value) < 0.0:
+        raise ValueError(f"{context} must use the canonical +0.0 spelling")
     if nonnegative and value < 0.0:
         raise ValueError(f"{context} must be nonnegative")
     if unit and not 0.0 <= value <= 1.0:
