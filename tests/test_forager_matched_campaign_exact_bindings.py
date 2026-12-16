@@ -15,13 +15,16 @@ from typing import Any
 
 import pytest
 
+from alberta_framework.benchmarks import forager_matched_campaign as campaign
 from alberta_framework.benchmarks.forager_matched_campaign import (
     MATCHED_ATTEMPT_FAILURE_SCHEMA_VERSION,
     ForagerMatchedCampaignError,
+    _completion_pointer,
     _completion_summary,
     _exactly_equal_json,
     _expect_artifact,
     _publish_json_pair,
+    _scan_cell,
     _validate_completion_summary_common,
     _validate_failures,
     _validate_open_completion_summary,
@@ -199,3 +202,78 @@ def test_validate_failures_refuses_respelled_record(
     attempt = _write_failure_attempt(tmp_path, _failure_payload(**overrides))
     with pytest.raises(ForagerMatchedCampaignError, match="closure drifted"):
         _validate_failures(attempt, "cand_1", 100)
+
+def _write_completed_cell(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pointer_overrides: dict[str, Any] | None = None,
+) -> Any:
+    """One completed attempt whose raw binding and bundle validate, with
+    the completion pointer written genuine or respelled.  The binding
+    and bundle validators are stubbed: this pins the pointer compare in
+    ``_scan_cell``, not their own checks."""
+    context = _fake_context()
+    context.root = tmp_path
+    attempt = tmp_path / "runs" / "cand_1" / "seed-100" / "attempt-000001"
+    attempt.mkdir(parents=True)
+    (attempt / "raw-output.tar").write_bytes(b"raw")
+    _publish_json_pair(attempt / "raw-binding.json", {"binding": 1})
+    _publish_json_pair(attempt / "bundle.json", {"bundle": 1})
+    artifact = campaign.executor.SeedExecutionArtifacts(
+        candidate_id="cand_1",
+        seed=100,
+        score=0.5,
+        live_runtime_identity_sha256="f" * 64,
+        raw_artifact={},
+        trace_artifact={},
+        scoring_record={},
+    )
+    monkeypatch.setattr(
+        campaign,
+        "_validate_raw_binding",
+        lambda *args, **kwargs: ({"binding": 1}, "a" * 64),
+    )
+    monkeypatch.setattr(
+        campaign,
+        "_validate_bundle",
+        lambda *args, **kwargs: (artifact, "b" * 64),
+    )
+    pointer = _completion_pointer(context, "cand_1", 100, attempt, "a" * 64, "b" * 64)
+    completion = tmp_path / "completions" / "cand_1" / "seed-100.json"
+    completion.parent.mkdir(parents=True)
+    if pointer_overrides is None:
+        _publish_json_pair(completion, pointer)
+    else:
+        raw = canonical_json_bytes({**pointer, **pointer_overrides})
+        digest = hashlib.sha256(raw).hexdigest()
+        completion.write_bytes(raw)
+        completion.with_name(completion.name + ".sha256").write_bytes(
+            f"{digest}\n".encode("ascii")
+        )
+    return context
+
+
+def test_scan_cell_accepts_genuine_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = _write_completed_cell(tmp_path, monkeypatch)
+    scan = _scan_cell(context, "cand_1", 100)
+    assert scan.pointer_present
+    assert scan.completed_attempt is not None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"seed": 100.0},
+        {"promotion_authorized": 0},
+        {"external_verification_required": 1},
+    ],
+)
+def test_scan_cell_refuses_respelled_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overrides: dict[str, Any]
+) -> None:
+    context = _write_completed_cell(tmp_path, monkeypatch, overrides)
+    with pytest.raises(ForagerMatchedCampaignError, match="cell completion pointer drifted"):
+        _scan_cell(context, "cand_1", 100)
+
