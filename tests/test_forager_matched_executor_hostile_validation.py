@@ -11,6 +11,12 @@ from alberta_framework.benchmarks.forager_matched_executor import (
     LiveRuntimeIdentity,
     PreparedCandidate,
     SeedExecutionArtifacts,
+    canonical_json_bytes,
+    decode_strict_json,
+)
+from alberta_framework.benchmarks.forager_matched_executor import (
+    _parse_float,
+    _validate_complexity,
 )
 
 
@@ -106,3 +112,36 @@ def test_seed_execution_artifacts_reject_bool_seed_and_score(
 ) -> None:
     with pytest.raises(ForagerMatchedExecutorError, match=field):
         _legal_seed_artifacts(**{field: value})
+
+
+def test_parse_and_decode_refuse_negative_zero() -> None:
+    for text in ("-0.0", "-0e5", "-0E-3"):
+        with pytest.raises(ForagerMatchedExecutorError, match="negative-zero"):
+            _parse_float(text)
+    assert _parse_float("0.0") == 0.0
+    assert _parse_float("1.5") == 1.5
+    with pytest.raises(ForagerMatchedExecutorError, match="negative-zero"):
+        decode_strict_json(b'{"m":-0.0}')
+    assert decode_strict_json(b'{"m":0.0}') == {"m": 0.0}
+
+
+def test_complexity_refuses_negative_zero() -> None:
+    with pytest.raises(ForagerMatchedExecutorError, match="negative-zero"):
+        _validate_complexity({"m": [-0.0]})
+    _validate_complexity({"m": [0.0]})
+
+
+def test_canonical_json_refuses_negative_zero_identity() -> None:
+    with pytest.raises(ForagerMatchedExecutorError, match="negative-zero"):
+        canonical_json_bytes({"m": -0.0})
+    with pytest.raises(ForagerMatchedExecutorError, match="negative-zero"):
+        canonical_json_bytes({"m": {"n": [-0.0]}})
+    assert canonical_json_bytes({"m": 0.0}) == b'{"m":0.0}'
+    assert canonical_json_bytes({"m": 1.5}) == b'{"m":1.5}'
+
+
+def test_seed_artifacts_refuse_negative_zero_score() -> None:
+    with pytest.raises(ForagerMatchedExecutorError, match="score"):
+        _legal_seed_artifacts(score=-0.0)
+    assert _legal_seed_artifacts(score=0.0).score == 0.0
+    assert _legal_seed_artifacts(score=0.0).to_dict()["score_hex"] == (0.0).hex()
