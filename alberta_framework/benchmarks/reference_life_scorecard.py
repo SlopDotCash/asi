@@ -3705,6 +3705,14 @@ def _print_json(value: Any) -> None:
     )
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -3723,7 +3731,7 @@ def _parser() -> argparse.ArgumentParser:
     shard_parser.add_argument("--plan", type=Path)
     shard_parser.add_argument("--environment", choices=ENVIRONMENT_ROSTER, required=True)
     shard_parser.add_argument("--arm", choices=ARM_ROSTER, required=True)
-    shard_parser.add_argument("--seed", type=int, choices=SEED_ROSTER, required=True)
+    shard_parser.add_argument("--seed", type=_plain_int, choices=SEED_ROSTER, required=True)
     shard_parser.add_argument("--output", type=Path, required=True)
 
     summarize_parser = subparsers.add_parser(
