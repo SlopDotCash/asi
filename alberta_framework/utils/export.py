@@ -828,6 +828,15 @@ def generate_significance_table(
     raise ValueError("format must be 'latex' or 'markdown'")
 
 
+def _format_p_value(p_value: float, *, latex: bool) -> str:
+    """Four-decimal p-value that never rounds to an impossible 0.0000/1.0000."""
+    if p_value < 0.0001:
+        return r"$<$0.0001" if latex else "<0.0001"
+    if p_value > 0.9999:
+        return r"$>$0.9999" if latex else ">0.9999"
+    return f"{p_value:.4f}"
+
+
 def _generate_significance_latex(
     significance_results: dict[tuple[str, str], "SignificanceResult"],
 ) -> str:
@@ -847,7 +856,7 @@ def _generate_significance_latex(
         escaped_b = _escape_latex_method_name(name_b)
         lines.append(
             rf"{escaped_a} & {escaped_b} & {result.statistic:.3f} & "
-            rf"{result.p_value:.4f} & {result.effect_size:.3f} & {sig_str} \\"
+            rf"{_format_p_value(result.p_value, latex=True)} & {result.effect_size:.3f} & {sig_str} \\"
         )
 
     lines.append(r"\bottomrule")
@@ -871,7 +880,7 @@ def _generate_significance_markdown(
         escaped_b = _escape_markdown_method_name(name_b)
         lines.append(
             f"| {escaped_a} | {escaped_b} | {result.statistic:.3f} | "
-            f"{result.p_value:.4f} | {result.effect_size:.3f} | {sig_str} |"
+            f"{_format_p_value(result.p_value, latex=False)} | {result.effect_size:.3f} | {sig_str} |"
         )
 
     return "\n".join(lines)
