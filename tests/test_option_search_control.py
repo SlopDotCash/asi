@@ -1060,6 +1060,46 @@ def test_float32_model_delta_keeps_finite_cancelled_row_near_float32_max() -> No
     )
 
 
+def test_float32_model_delta_keeps_cancellation_when_products_overflow() -> None:
+    """Finite rows stay finite when individual products overflow float32.
+
+    The exact row deltas are 2e38 and 0, but forming each product first
+    gives inf - finite and inf - inf, so the candidate was rejected as
+    nonfinite even though every weight and observation value is finite.
+    """
+    from alberta_framework.core.option_search_control import _float32_model_delta
+
+    weights = jnp.array(
+        [
+            [2.0e38, -1.0e38],
+            [2.0e38, -2.0e38],
+        ],
+        dtype=jnp.float32,
+    )
+    observation = jnp.array([2.0, 2.0], dtype=jnp.float32)
+
+    delta = _float32_model_delta(weights, observation)
+
+    np.testing.assert_array_equal(
+        np.asarray(delta),
+        np.array([2.0e38, 0.0], dtype=np.float32),
+    )
+
+    # A zero weight paired with a huge observation must not set the
+    # alignment scale and flush the small real term to zero.
+    tiny = jnp.ldexp(jnp.asarray(1.0, dtype=jnp.float32), -100)
+    zero_row = jnp.array([[0.0, 1.0]], dtype=jnp.float32) * tiny
+    huge_observation = jnp.array(
+        [jnp.finfo(jnp.float32).max, 1.0],
+        dtype=jnp.float32,
+    )
+
+    np.testing.assert_array_equal(
+        np.asarray(_float32_model_delta(zero_row, huge_observation)),
+        np.array([tiny], dtype=np.float32),
+    )
+
+
 def test_apply_preserves_base_learner_host_clocks() -> None:
     """Eager OptionSearchControl.apply preserves Python float host clocks across fori_loop."""
     agent = STOMPAgent(_stomp_config())
