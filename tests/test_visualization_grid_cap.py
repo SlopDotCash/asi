@@ -63,6 +63,19 @@ def test_heatmap_rejects_empty_axis_before_matplotlib() -> None:
         )
 
 
+@pytest.mark.parametrize("name_pattern", ["{p1}", "{p2}", "{p1}_{p3}", "fixed"])
+def test_heatmap_rejects_name_pattern_without_both_axes(name_pattern: str) -> None:
+    with pytest.raises(ValueError, match="name_pattern"):
+        plot_hyperparameter_heatmap(
+            {},
+            param1_name="a",
+            param1_values=[0],
+            param2_name="b",
+            param2_values=[0],
+            name_pattern=name_pattern,
+        )
+
+
 def test_learning_curves_reject_oversized_window() -> None:
     with pytest.raises(ValueError, match="window_size"):
         plot_learning_curves({}, window_size=_VIS_GRID_MAX + 1)
