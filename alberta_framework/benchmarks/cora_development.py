@@ -154,6 +154,9 @@ class ArmResult:
         expected = self.arm_id != "task_id_q_control"
         if type(self.candidate_eligible) is not bool or self.candidate_eligible != expected:
             raise ValueError("task-ID control must be excluded from candidates")
+        if type(self.receipt) is not ResourceReceipt:
+            raise ValueError("receipt must be an exact ResourceReceipt")
+        ResourceReceipt.__post_init__(self.receipt)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
