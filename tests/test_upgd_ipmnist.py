@@ -1396,6 +1396,111 @@ class TestPartialMerge:
         with pytest.raises(ValueError, match="complete learner configuration"):
             merge_partial_results([path])
 
+    def test_merge_rejects_respelled_schema_version_and_policy_booleans(
+        self, tmp_path
+    ) -> None:
+        """Respellings the producer never emits must not alias the v2 contract.
+
+        ``partial_payload`` writes ``schema_version`` as the int ``2`` and the
+        evidence policy with real booleans; plain ``==`` credited ``2.0`` and
+        ``1``/``0`` spellings of those leaves.
+        """
+        data_x, data_y = _synthetic_dataset(6, N_TRAIN, TINY.input_dim, TINY.n_classes)
+        shard = run_ipmnist(data_x, data_y, "adamw", seeds=(0,), config=TINY)
+        mutations = [
+            (
+                "schema_version",
+                lambda p: p.__setitem__("schema_version", 2.0),
+                "schema_version must be 2",
+            ),
+            (
+                "development_only",
+                lambda p: p["evidence_policy"].__setitem__("development_only", 1),
+                "evidence policy",
+            ),
+            (
+                "promotion",
+                lambda p: p["evidence_policy"].__setitem__(
+                    "scientific_promotion_allowed", 0
+                ),
+                "evidence policy",
+            ),
+            (
+                "attestation",
+                lambda p: p["evidence_policy"].__setitem__("execution_attestation", 0),
+                "evidence policy",
+            ),
+        ]
+        for label, mutate, match in mutations:
+            payload = partial_payload(shard)
+            mutate(payload)
+            path = tmp_path / f"respelled-{label}.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with pytest.raises(ValueError, match=match):
+                merge_partial_results([path])
+
+    def test_merge_rejects_respelled_matrix_leaves(self, tmp_path) -> None:
+        """Matrix leaves are producer float64/float32 ``tolist()`` floats.
+
+        Converting through ``np.asarray(dtype=float64)`` credited int, bool,
+        and string spellings of those leaves, and ``-0.0`` leaves pass the
+        range gates; all must be refused before conversion.
+        """
+        data_x, data_y = _synthetic_dataset(6, N_TRAIN, TINY.input_dim, TINY.n_classes)
+        shard = run_ipmnist(data_x, data_y, "adamw", seeds=(0,), config=TINY)
+        mutations = [
+            ("accuracy-int", lambda p: p["per_task_accuracy"][0].__setitem__(0, 1)),
+            ("accuracy-bool", lambda p: p["per_task_accuracy"][0].__setitem__(0, True)),
+            (
+                "accuracy-string",
+                lambda p: p["per_task_accuracy"][0].__setitem__(0, "0.5"),
+            ),
+            ("loss-int", lambda p: p["per_task_loss"][0].__setitem__(0, 2)),
+            ("loss-bool", lambda p: p["per_task_loss"][0].__setitem__(0, True)),
+            (
+                "plasticity-negzero",
+                lambda p: p["per_task_plasticity"][0].__setitem__(0, -0.0),
+            ),
+            (
+                "plasticity-bool",
+                lambda p: p["per_task_plasticity"][0].__setitem__(0, False),
+            ),
+        ]
+        for label, mutate in mutations:
+            payload = partial_payload(shard)
+            mutate(payload)
+            path = tmp_path / f"respelled-{label}.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with pytest.raises(ValueError, match="exact float leaves"):
+                merge_partial_results([path])
+
+    def test_merge_rejects_negative_zero_hyperparameter_mix(self, tmp_path) -> None:
+        """Shards must record one hyperparameter spelling, not merely equal values.
+
+        A ``-0.0`` beta1 passes the per-shard serialized-JSON gate (the
+        resolver stores float ``-0.0`` as-is), so plain cross-shard ``!=``
+        credited it as agreeing with a ``0.0`` shard. Same-spelling shards
+        still merge.
+        """
+        data_x, data_y = _synthetic_dataset(6, N_TRAIN, TINY.input_dim, TINY.n_classes)
+        shard_a = run_ipmnist(data_x, data_y, "adamw", seeds=(0,), config=TINY)
+        shard_b = run_ipmnist(data_x, data_y, "adamw", seeds=(1,), config=TINY)
+        path_a = tmp_path / "a.json"
+        path_b = tmp_path / "b.json"
+
+        payload_a = partial_payload(shard_a)
+        payload_a["hyperparameters"]["beta1"] = -0.0
+        path_a.write_text(json.dumps(payload_a), encoding="utf-8")
+        path_b.write_text(json.dumps(partial_payload(shard_b)), encoding="utf-8")
+        with pytest.raises(ValueError, match="disagree on hyperparameters"):
+            merge_partial_results([path_a, path_b])
+
+        payload_b = partial_payload(shard_b)
+        payload_b["hyperparameters"]["beta1"] = -0.0
+        path_b.write_text(json.dumps(payload_b), encoding="utf-8")
+        merged = merge_partial_results([path_a, path_b])
+        assert merged["adamw"].seeds == (0, 1)
+
     def test_v2_partial_is_single_seed_and_recursively_omits_legacy_marker(
         self, tmp_path, debug_run
     ):

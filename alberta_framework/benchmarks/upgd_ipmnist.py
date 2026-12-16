@@ -1624,6 +1624,53 @@ def _v2_partial_manifest(paths: Sequence[Path]) -> list[dict[str, object]]:
     return sorted(entries, key=identity)
 
 
+def _matches_recorded(value: object, recorded: object) -> bool:
+    """Canonical-JSON equality against a recorded payload.
+
+    Plain ``==`` credits respelled leaves (``1`` for ``True``, ``-0.0`` for
+    ``0.0``); the shard producer only ever emits the recorded spellings, so
+    equality is decided on the canonical serialized form instead.
+    """
+    try:
+        serialized = json.dumps(
+            value, allow_nan=False, separators=(",", ":"), sort_keys=True
+        )
+        serialized_recorded = json.dumps(
+            recorded, allow_nan=False, separators=(",", ":"), sort_keys=True
+        )
+    except (TypeError, ValueError):
+        return False
+    return serialized == serialized_recorded
+
+
+def _exact_float_matrix(
+    value: object, *, path: Path, field: str, expected_shape: tuple[int, int]
+) -> np.ndarray:
+    """Return a shard matrix only when every leaf is an exact producer float.
+
+    Shards serialize float32/float64 ``tolist()`` output, so each leaf is a
+    finite built-in ``float`` in canonical-zero spelling. Converting with
+    ``np.asarray(dtype=float64)`` first would credit int, bool, and string
+    respellings of those leaves, and ``-0.0`` leaves pass the range gates.
+    """
+    rows, columns = expected_shape
+    if type(value) is not list or len(value) != rows:
+        raise ValueError(f"{path}: {field} must have finite shape {expected_shape}")
+    for row in value:
+        if type(row) is not list or len(row) != columns:
+            raise ValueError(f"{path}: {field} must have finite shape {expected_shape}")
+        for leaf in row:
+            if (
+                type(leaf) is not float
+                or not math.isfinite(leaf)
+                or (leaf == 0.0 and math.copysign(1.0, leaf) < 0.0)
+            ):
+                raise ValueError(
+                    f"{path}: {field} must contain only exact float leaves"
+                )
+    return np.asarray(value, dtype=np.float64)
+
+
 def _validated_partial_payload(
     path: Path, *, schema: str, seed_field: str
 ) -> dict[str, Any]:
@@ -1634,9 +1681,10 @@ def _validated_partial_payload(
     if payload.get("schema") != schema:
         raise ValueError(f"{path} is not a {schema} payload")
     if schema == PARTIAL_SCHEMA:
-        if payload.get("schema_version") != 2:
+        schema_version = payload.get("schema_version")
+        if type(schema_version) is not int or schema_version != 2:
             raise ValueError(f"{path}: schema_version must be 2")
-        if payload.get("evidence_policy") != NONPROMOTING_POLICY:
+        if not _matches_recorded(payload.get("evidence_policy"), NONPROMOTING_POLICY):
             raise ValueError(f"{path}: evidence policy must remain permanently nonpromoting")
         if payload.get("deviations") != list(PROTOCOL_DEVIATIONS):
             raise ValueError(f"{path}: structured deviations do not match the v2 contract")
@@ -1710,12 +1758,9 @@ def _validated_partial_payload(
         "per_task_plasticity": (0.0, 1.0, True),
     }
     for field, (lower, upper, inclusive) in matrix_bounds.items():
-        try:
-            matrix = np.asarray(payload.get(field), dtype=np.float64)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"{path}: {field} must be a numeric matrix") from exc
-        if matrix.shape != expected_shape or not bool(np.all(np.isfinite(matrix))):
-            raise ValueError(f"{path}: {field} must have finite shape {expected_shape}")
+        matrix = _exact_float_matrix(
+            payload.get(field), path=path, field=field, expected_shape=expected_shape
+        )
         lower_ok = matrix >= lower if inclusive else matrix > lower
         if not bool(np.all(lower_ok)) or (upper is not None and not bool(np.all(matrix <= upper))):
             raise ValueError(f"{path}: {field} values are outside the allowed range")
@@ -1750,7 +1795,9 @@ def _merge_partial_results(
         for shard in shards[1:]:
             if shard["config"] != reference["config"]:
                 raise ValueError(f"{learner}: shards disagree on config")
-            if shard["hyperparameters"] != reference["hyperparameters"]:
+            if not _matches_recorded(
+                shard["hyperparameters"], reference["hyperparameters"]
+            ):
                 raise ValueError(f"{learner}: shards disagree on hyperparameters")
         rows: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = []
         for shard in shards:
