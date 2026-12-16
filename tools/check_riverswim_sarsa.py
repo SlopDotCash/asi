@@ -15,6 +15,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import stat
 import sys
 from pathlib import Path
 from typing import Any, cast
@@ -340,7 +342,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("record", type=Path, help="existing JSON record; opened read-only")
     args = parser.parse_args(argv)
     try:
-        with args.record.open("rb") as handle:
+        # A FIFO/device at the record path would block open/read forever
+        # (or read as an empty record) instead of failing the check.
+        # Open non-blocking and require a regular file on the descriptor
+        # itself, so the path cannot be swapped between stat and read;
+        # a symlink to a regular record still works.
+        descriptor = os.open(
+            args.record, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        )
+        try:
+            _require(
+                stat.S_ISREG(os.fstat(descriptor).st_mode),
+                "record must be a regular file",
+            )
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with os.fdopen(descriptor, "rb") as handle:
             raw = handle.read(MAX_INPUT_BYTES + 1)
         _require(len(raw) <= MAX_INPUT_BYTES, "record exceeds input byte limit")
         record = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
