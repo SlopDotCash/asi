@@ -3514,6 +3514,15 @@ def _add_binding_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--data-home", type=Path, required=True)
 
 
+
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -3551,7 +3560,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_protocol_root_arguments(run_shard)
     run_shard.add_argument("--stage", required=True)
     run_shard.add_argument("--config-name", required=True)
-    run_shard.add_argument("--seed", type=int, required=True)
+    run_shard.add_argument("--seed", type=_plain_int, required=True)
     run_shard.set_defaults(handler=_run_shard_command)
 
     validate = subparsers.add_parser(
