@@ -138,3 +138,13 @@ def test_valid_bounds_and_domain_pass() -> None:
     with pytest.raises(ValueError, match="must be"):
         validated_float32_scalar("x", 0.0, positive=True)
     assert validated_float32_scalar("x", 0.1, positive=True) == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize(
+    "name", ["", " ", "\n", "x\ny", "x\x7fy", "x\ud800y"]
+)
+def test_rejects_blank_or_control_character_name(name: str) -> None:
+    with pytest.raises(ValueError, match="exact string"):
+        validated_float32_scalar(name, 1.0)
+    with pytest.raises(ValueError, match="exact string"):
+        validated_float32_scalar_with_ratio(name, 1.0)

@@ -64,8 +64,17 @@ def _validate_policy(
     upper_inclusive: object,
 ) -> tuple[str, bool, _Bound | None, _Bound | None, bool]:
     """Validate trusted policy metadata before it can run formatting or comparison hooks."""
-    if type(name) is not str:
-        raise ValueError("name must be an exact string")
+    if (
+        type(name) is not str
+        or not name.strip()
+        or any(
+            ord(char) < 32 or 127 <= ord(char) < 160 or 0xD800 <= ord(char) <= 0xDFFF
+            for char in name
+        )
+    ):
+        raise ValueError(
+            "name must be a non-empty exact string without control characters"
+        )
     if type(positive) is not bool:
         raise ValueError("positive must be an exact bool; built-in bool required")
     if type(upper_inclusive) is not bool:
