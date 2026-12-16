@@ -734,7 +734,11 @@ class SeedExecutionArtifacts:
 
         _identifier(self.candidate_id, "candidate_id")
         _integer(self.seed, "seed", minimum=0, maximum=2**31 - 1)
-        if type(self.score) is not float or not math.isfinite(self.score):
+        if (
+            type(self.score) is not float
+            or not math.isfinite(self.score)
+            or (self.score == 0.0 and math.copysign(1.0, self.score) < 0.0)
+        ):
             raise ForagerMatchedExecutorError("score must be a finite built-in float")
         _sha256(self.live_runtime_identity_sha256, "live_runtime_identity_sha256")
         for name in ("raw_artifact", "trace_artifact", "scoring_record"):
@@ -1194,6 +1198,8 @@ def _parse_float(value: str) -> float:
     parsed = float(value)
     if not math.isfinite(parsed):
         raise ForagerMatchedExecutorError(f"non-finite JSON number {value!r} is forbidden")
+    if parsed == 0.0 and math.copysign(1.0, parsed) < 0.0:
+        raise ForagerMatchedExecutorError(f"negative-zero JSON number {value!r} is forbidden")
     return parsed
 
 
@@ -1211,6 +1217,8 @@ def _validate_complexity(value: Any) -> None:
             stack.extend((item, depth + 1) for item in current.values())
         elif type(current) is list:
             stack.extend((item, depth + 1) for item in current)
+        elif type(current) is float and current == 0.0 and math.copysign(1.0, current) < 0.0:
+            raise ForagerMatchedExecutorError("negative-zero JSON numbers are forbidden")
 
 
 def decode_strict_json(value: bytes | str) -> Any:
@@ -1243,8 +1251,21 @@ def decode_strict_json(value: bytes | str) -> Any:
     return result
 
 
+def _refuse_negative_zero(value: Any) -> None:
+    pending: list[Any] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Mapping):
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+        elif type(item) is float and item == 0.0 and math.copysign(1.0, item) < 0.0:
+            raise ForagerMatchedExecutorError("negative-zero JSON numbers are forbidden")
+
+
 def canonical_json_bytes(value: Mapping[str, Any]) -> bytes:
     """Return compact canonical ASCII JSON without a trailing newline."""
+    _refuse_negative_zero(value)
     try:
         return json.dumps(
             _thaw(value),
@@ -3668,7 +3689,14 @@ def _parse_scorer_output(
         "fov_last_10pct_ema_auc",
         "reward_sum_float64",
     ):
-        if type(record[name]) is not float or not math.isfinite(cast(float, record[name])):
+        if (
+            type(record[name]) is not float
+            or not math.isfinite(cast(float, record[name]))
+            or (
+                cast(float, record[name]) == 0.0
+                and math.copysign(1.0, cast(float, record[name])) < 0.0
+            )
+        ):
             raise ForagerMatchedExecutorError(
                 f"qualified scorer {name} must be a finite built-in float"
             )
@@ -3911,7 +3939,11 @@ def parse_seed_artifact_bundle(
         score = float.fromhex(score_text)
     except (OverflowError, ValueError) as exc:
         raise ForagerMatchedExecutorError("seed artifact score is not hexadecimal float") from exc
-    if not math.isfinite(score) or score.hex() != score_text:
+    if (
+        not math.isfinite(score)
+        or score.hex() != score_text
+        or (score == 0.0 and math.copysign(1.0, score) < 0.0)
+    ):
         raise ForagerMatchedExecutorError("seed artifact score is not canonical finite float")
     live_digest = _sha256(
         payload["live_runtime_identity_sha256"],
