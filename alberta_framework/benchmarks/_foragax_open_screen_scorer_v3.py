@@ -153,6 +153,8 @@ def _load_reward_archive(
 
 def score_rewards(rewards: np.ndarray, horizon: int) -> dict[str, Any]:
     """Compute the frozen scorer with bit-identical arithmetic."""
+    if type(horizon) is not int or horizon < 1:
+        raise ValueError("horizon must be a positive built-in integer")
     if rewards.shape != (horizon,):
         raise ValueError(f"raw reward array must have exact shape ({horizon},)")
     if rewards.dtype.kind not in {"i", "u", "f"}:
@@ -213,6 +215,8 @@ def score_archives(
     seeds: list[int],
     horizon: int,
 ) -> dict[str, Any]:
+    if type(horizon) is not int or horizon < 1:
+        raise ValueError("horizon must be a positive built-in integer")
     root = payload_root.resolve(strict=True)
     relative_root = _relative(result_root)
     records: list[dict[str, Any]] = []
