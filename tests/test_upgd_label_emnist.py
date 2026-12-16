@@ -1108,6 +1108,29 @@ class TestPlanShardExactIdentityLeaves:
         atomic_write_new_json(path, payload)
         return plan, path
 
+    def test_exact_json_equal_bounds_its_own_recursion(self):
+        # The helper refuses nesting past the JSON depth cap itself,
+        # so its safety does not rest on every caller having bounded
+        # the claimed payload first.
+        equal = upgd_label_emnist._exact_json_equal
+        deep_claimed: object = {"leaf": 1}
+        deep_expected: object = {"leaf": 1}
+        for _ in range(upgd_label_emnist._MAX_JSON_NESTING_DEPTH + 5):
+            deep_claimed = {"a": deep_claimed}
+            deep_expected = {"a": deep_expected}
+        assert equal(deep_claimed, deep_expected) is False
+        shallow = {"a": {"b": [1, 2.0, "x", True, None]}}
+        assert equal(shallow, {"a": {"b": [1, 2.0, "x", True, None]}}) is True
+
+    def test_exact_json_equal_fails_closed_on_non_json_expected(self):
+        # A future non-JSON expected type must not fall back to ==,
+        # whose aliasing (1 == True, 0.0 == -0.0) is what this gate
+        # refuses for JSON leaves.
+        equal = upgd_label_emnist._exact_json_equal
+        assert equal({1, 2}, {1, 2}) is False
+        assert equal(1, True) is False
+        assert equal(-0.0, 0.0) is False
+
     @pytest.mark.parametrize("respelled", [True, 1.0])
     def test_plan_rejects_respelled_schema_version(self, tmp_path, respelled):
         path = self._write_plan(

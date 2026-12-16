@@ -1185,7 +1185,7 @@ def _strict_json_object(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _exact_json_equal(claimed: object, expected: object) -> bool:
+def _exact_json_equal(claimed: object, expected: object, _depth: int = 0) -> bool:
     """Type-exact JSON equality for claimed identity leaves.
 
     Plain ``==`` credits respelled numerics (``400.0 == 400``, ``True == 1``,
@@ -1193,13 +1193,21 @@ def _exact_json_equal(claimed: object, expected: object) -> bool:
     leaf could pass its identity gate under a different spelling than the
     pinned value. Require the exact JSON type at every leaf, with floats
     compared by ``hex()`` so the sign of zero is part of the identity.
+
+    Recursion is bounded here, not only by callers: nesting past
+    ``_MAX_JSON_NESTING_DEPTH`` is refused outright, and a non-JSON
+    ``expected`` type fails closed instead of falling back to ``==``,
+    whose aliasing is exactly what this gate exists to refuse.
     """
+    if _depth > _MAX_JSON_NESTING_DEPTH:
+        return False
     if isinstance(expected, Mapping):
         return (
             type(claimed) is dict
             and set(claimed) == set(expected)
             and all(
-                _exact_json_equal(claimed[key], expected[key]) for key in expected
+                _exact_json_equal(claimed[key], expected[key], _depth + 1)
+                for key in expected
             )
         )
     if isinstance(expected, (list, tuple)):
@@ -1207,7 +1215,7 @@ def _exact_json_equal(claimed: object, expected: object) -> bool:
             type(claimed) is list
             and len(claimed) == len(expected)
             and all(
-                _exact_json_equal(claimed_item, expected_item)
+                _exact_json_equal(claimed_item, expected_item, _depth + 1)
                 for claimed_item, expected_item in zip(claimed, expected, strict=True)
             )
         )
@@ -1221,7 +1229,7 @@ def _exact_json_equal(claimed: object, expected: object) -> bool:
         return type(claimed) is str and claimed == expected
     if expected is None:
         return claimed is None
-    return type(claimed) is type(expected) and claimed == expected
+    return False
 
 
 def _validated_float_hyperparameters(
