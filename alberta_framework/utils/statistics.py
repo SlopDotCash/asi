@@ -1322,6 +1322,11 @@ def pairwise_comparisons(
         arr = agg.metric_arrays[metric]
         _require_exact_str("name", name)
         _require_exact_str("metric", metric)
+        if not isinstance(arr, np.ndarray):
+            raise ValueError(
+                f"AggregatedResults '{name}' metric '{metric}' must be a "
+                f"seed-by-step matrix, got {type(arr).__name__}"
+            )
         if arr.ndim != 2:
             raise ValueError(
                 f"AggregatedResults '{name}' metric '{metric}' must be a "

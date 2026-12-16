@@ -44,3 +44,13 @@ def test_noncanonical_seed_identities_rejected(seeds: object) -> None:
 def test_canonical_record_control_still_compares() -> None:
     result = _pair(_aggregate("a", [0, 1], [[1.0], [2.0]]))
     assert set(result) == {("a", "b")}
+
+def test_nested_list_metric_array_is_value_error_not_attribute_error() -> None:
+    record = AggregatedResults(
+        config_name="a",
+        seeds=[0, 1],
+        metric_arrays={"squared_error": [[1.0], [2.0]]},  # type: ignore[dict-item]
+        summary={},
+    )
+    with pytest.raises(ValueError, match="seed-by-step matrix"):
+        _pair(record)

@@ -1407,7 +1407,7 @@ class TestPairwiseComparisons:
         malformed = _make_seeded_aggregated("malformed", [0, 0, 1], [0.0, 1.0, 2.0])
         valid = _make_seeded_aggregated("valid", [10, 11, 12], [3.0, 4.0, 5.0])
 
-        with pytest.raises(ValueError, match="duplicate seeds"):
+        with pytest.raises(ValueError, match="unique seeds"):
             pairwise_comparisons({"malformed": malformed, "valid": valid}, test="mann_whitney")
 
     def test_seed_count_must_match_metric_rows(self) -> None:
