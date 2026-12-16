@@ -64,7 +64,7 @@ def _extract() -> None:
             expanded_bytes += member.size
             if expanded_bytes > _MAX_EXPANDED_BYTES:
                 raise ValueError("source archive exceeds its expanded byte limit")
-        archive.extractall("/opt")
+        archive.extractall("/opt", filter="data")
     if not SOURCE_DIRECTORY.is_dir():
         raise ValueError("source archive did not create the exact pinned root")
 
