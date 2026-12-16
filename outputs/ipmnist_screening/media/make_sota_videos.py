@@ -17,6 +17,7 @@ hard-coded except labels. Rendering requires matplotlib + ffmpeg.
 
 from __future__ import annotations
 
+import argparse
 import glob
 import json
 from pathlib import Path
@@ -172,6 +173,7 @@ def render_cascade() -> None:
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args()
     MEDIA.mkdir(exist_ok=True)
     render_race()
     render_cascade()
