@@ -459,12 +459,17 @@ def _reject_duplicate_keys(
 
 
 def load_ia_evidence_artifact(path: Path) -> dict[str, object]:
-    parsed = json.loads(
-        path.read_text(encoding="utf-8"),
-        parse_constant=_reject_nonstandard_constant,
-        parse_float=_parse_finite_json_float,
-        object_pairs_hook=_reject_duplicate_keys,
-    )
+    try:
+        parsed = json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=_reject_nonstandard_constant,
+            parse_float=_parse_finite_json_float,
+            object_pairs_hook=_reject_duplicate_keys,
+        )
+    except RecursionError as exc:
+        raise ValueError(
+            "IA evidence artifact exceeds the JSON nesting limit"
+        ) from exc
     if not isinstance(parsed, dict):
         raise ValueError("IA evidence artifact must be a JSON object")
     return parsed
