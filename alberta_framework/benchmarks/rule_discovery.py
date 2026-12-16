@@ -1584,23 +1584,30 @@ def run_search(
     return payload
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI: ``search`` runs the discovery loop and writes one result JSON."""
     parser = argparse.ArgumentParser(description="update-rule discovery search")
     sub = parser.add_subparsers(dest="command", required=True)
     search_p = sub.add_parser("search", help="run random + evolutionary search")
     search_p.add_argument("--out", type=Path, required=True)
-    search_p.add_argument("--n-random", type=int, default=3072)
-    search_p.add_argument("--population", type=int, default=256)
-    search_p.add_argument("--generations", type=int, default=12)
-    search_p.add_argument("--elite", type=int, default=32)
-    search_p.add_argument("--eval-seeds", type=int, nargs="+", default=[0, 1])
+    search_p.add_argument("--n-random", type=_plain_int, default=3072)
+    search_p.add_argument("--population", type=_plain_int, default=256)
+    search_p.add_argument("--generations", type=_plain_int, default=12)
+    search_p.add_argument("--elite", type=_plain_int, default=32)
+    search_p.add_argument("--eval-seeds", type=_plain_int, nargs="+", default=[0, 1])
     search_p.add_argument(
-        "--holdout-seeds", type=int, nargs="+", default=[101, 102, 103]
+        "--holdout-seeds", type=_plain_int, nargs="+", default=[101, 102, 103]
     )
-    search_p.add_argument("--top-k", type=int, default=12)
-    search_p.add_argument("--batch-size", type=int, default=256)
-    search_p.add_argument("--search-seed", type=int, default=0)
+    search_p.add_argument("--top-k", type=_plain_int, default=12)
+    search_p.add_argument("--batch-size", type=_plain_int, default=256)
+    search_p.add_argument("--search-seed", type=_plain_int, default=0)
     search_p.add_argument(
         "--suite", choices=("digits", "gauss"), default="digits",
         help=(
@@ -1611,14 +1618,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     search_p.add_argument("--tasks", nargs="+", default=None)
     search_p.add_argument("--holdout-tasks", nargs="+", default=None)
     search_p.add_argument(
-        "--micro-n-tasks", type=int, default=None,
+        "--micro-n-tasks", type=_plain_int, default=None,
         help=(
             "override every micro task's n_tasks/n_regimes (gauss-lane "
             "budget knob per SUITE.md; smoke-only on the digits lane)"
         ),
     )
     search_p.add_argument(
-        "--micro-task-length", type=int, default=None,
+        "--micro-task-length", type=_plain_int, default=None,
         help="override every micro task's task/regime length (smoke runs only)",
     )
     args = parser.parse_args(argv)
