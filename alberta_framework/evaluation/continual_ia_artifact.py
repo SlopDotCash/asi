@@ -534,14 +534,59 @@ def _number(value: object) -> float | None:
     return numeric if np.isfinite(numeric) else None
 
 
-def _numbers_match(first: object, second: object) -> bool:
-    left = _number(first)
-    right = _number(second)
+def _floats_match_exactly(first: object, second: object) -> bool:
+    """Return exact float identity, including the sign of zero.
+
+    Derived summary floats are recomputed from the same float64 primitives
+    the producer serialized (JSON float round-trips are exact), so a claimed
+    leaf is genuine only when it is the identical float value. A tolerance
+    compare would credit forged leaves that merely sit near the recompute,
+    and plain equality credits the -0.0/+0.0 respelling.
+    """
+
     return (
-        left is not None
-        and right is not None
-        and bool(np.isclose(left, right, rtol=0.0, atol=1e-12))
+        type(first) is float
+        and type(second) is float
+        and math.isfinite(first)
+        and math.isfinite(second)
+        and first == second
+        and math.copysign(1.0, first) == math.copysign(1.0, second)
     )
+
+
+def _numbers_match(first: object, second: object) -> bool:
+    return _floats_match_exactly(first, second)
+
+
+def _exact_same(actual: object, expected: object) -> bool:
+    """Return type-exact deep equality for recomputed payload subtrees."""
+
+    if type(expected) is dict:
+        return (
+            type(actual) is dict
+            and set(actual) == set(expected)
+            and all(_exact_same(actual[key], expected[key]) for key in expected)
+        )
+    if type(expected) is list:
+        return (
+            type(actual) is list
+            and len(actual) == len(expected)
+            and all(
+                _exact_same(item, wanted)
+                for item, wanted in zip(actual, expected, strict=True)
+            )
+        )
+    if type(expected) is float:
+        return _floats_match_exactly(actual, expected)
+    if type(expected) is bool:
+        return type(actual) is bool and actual is expected
+    if type(expected) is int:
+        return type(actual) is int and actual == expected
+    if type(expected) is str:
+        return type(actual) is str and actual == expected
+    if expected is None:
+        return actual is None
+    return type(actual) is type(expected) and actual == expected
 
 
 def _numeric_vector(
@@ -729,11 +774,18 @@ def _compare_claimed_summary(
         "executed_action_credit_mismatches": (result.executed_action_credit_mismatches),
     }
     for field_name, expected in integer_expected.items():
-        if summary.get(field_name) != expected:
+        claimed = summary.get(field_name)
+        if type(claimed) is not int or claimed != expected:
             errors.append(f"{location}.{field_name} is inconsistent with primitives")
-    if summary.get("phase_mean_rewards") != [float(value) for value in result.phase_mean_rewards]:
+    if not _exact_same(
+        summary.get("phase_mean_rewards"),
+        [float(value) for value in result.phase_mean_rewards],
+    ):
         errors.append(f"{location}.phase_mean_rewards is inconsistent")
-    if summary.get("recovery_lengths") != [int(value) for value in result.recovery_lengths]:
+    if not _exact_same(
+        summary.get("recovery_lengths"),
+        [int(value) for value in result.recovery_lengths],
+    ):
         errors.append(f"{location}.recovery_lengths is inconsistent")
 
 
@@ -1141,7 +1193,7 @@ def _validate_ia_evidence_artifact(
         }:
             errors.append("content keys do not match the v1 schema")
         expected_protocol = _protocol_payload(consumed_seed_replay=is_replay)
-        if content.get("protocol") != expected_protocol:
+        if not _exact_same(content.get("protocol"), expected_protocol):
             errors.append("content.protocol is not canonical for the declared schema")
         config = _parse_config(content.get("configuration"), errors)
         thresholds = _parse_thresholds(content.get("thresholds"), errors)
@@ -1166,9 +1218,13 @@ def _validate_ia_evidence_artifact(
                     thresholds,
                 )
                 expected_acceptance = recomputed_acceptance.passed
-                if content.get("aggregate") != _aggregate_payload(recomputed_aggregate):
+                if not _exact_same(
+                    content.get("aggregate"), _aggregate_payload(recomputed_aggregate)
+                ):
                     errors.append("content.aggregate is inconsistent with primitive seed evidence")
-                if content.get("acceptance") != _acceptance_payload(recomputed_acceptance):
+                if not _exact_same(
+                    content.get("acceptance"), _acceptance_payload(recomputed_acceptance)
+                ):
                     errors.append("content.acceptance is inconsistent with recomputed evidence")
 
     if digest is not None:
