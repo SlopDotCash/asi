@@ -645,6 +645,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     reference_names = {name for name, _seed, _path in args.reference_npz}
+    reference_keys = [(name, seed) for name, seed, _path in args.reference_npz]
+    if len(set(reference_keys)) != len(reference_keys):
+        duplicates = sorted(
+            {key for key in reference_keys if reference_keys.count(key) > 1}
+        )
+        parser.error(
+            "duplicate --reference-npz entries for (name, seed): "
+            + ", ".join(f"{name}:{seed}" for name, seed in duplicates)
+        )
     privileged_reference_names = set(args.privileged_references)
     unknown_privileged_references = privileged_reference_names - reference_names
     if unknown_privileged_references:
