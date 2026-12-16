@@ -394,13 +394,28 @@ def _float32_model_delta(weights: Array, observation: Array) -> Array:
     stays bit for bit.
     """
 
-    products = weights * observation
-    max_abs = jnp.max(jnp.abs(products), axis=-1, keepdims=True)
-    # Scale by a power of two. Dividing by max_abs compiles to a reciprocal
-    # multiply, and the reciprocal of a value above 2**126 flushes to zero.
-    _, exponent = jnp.frexp(max_abs)
-    scaled_sum = jnp.sum(jnp.ldexp(products, -exponent), axis=-1)
-    stable = jnp.ldexp(scaled_sum, jnp.reshape(exponent, (-1,)))
+    # Form each product in mantissa/exponent space instead of multiplying
+    # first: finite weights and observations can have individual products
+    # that overflow float32 (inf - inf) even when their cancelling row sum
+    # is finite. Mantissa products lie in [0, 1), so aligning them by their
+    # exact product exponents cannot overflow. Zero products are masked out
+    # of the alignment scale so a zero weight paired with a huge observation
+    # cannot flush a small real term to zero.
+    weight_mantissa, weight_exponent = jnp.frexp(weights)
+    observation_mantissa, observation_exponent = jnp.frexp(observation)
+    mantissa_products = weight_mantissa * observation_mantissa
+    product_exponents = weight_exponent + observation_exponent
+    aligned_exponents = jnp.where(
+        mantissa_products != 0.0,
+        product_exponents,
+        -1_000_000,
+    )
+    max_exponent = jnp.max(aligned_exponents, axis=-1, keepdims=True)
+    scaled_sum = jnp.sum(
+        jnp.ldexp(mantissa_products, aligned_exponents - max_exponent),
+        axis=-1,
+    )
+    stable = jnp.ldexp(scaled_sum, jnp.reshape(max_exponent, (-1,)))
     direct = weights @ observation
     gap = jnp.abs(direct - stable)
     limit = jnp.maximum(jnp.abs(stable), jnp.asarray(1.0, dtype=jnp.float32))
