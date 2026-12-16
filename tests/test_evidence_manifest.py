@@ -429,3 +429,39 @@ def test_evidence_status_entrypoint_is_packaged() -> None:
         scripts["alberta-evidence-status"]
         == "alberta_framework.evaluation.evidence_manifest_cli:main"
     )
+
+
+@pytest.mark.unit
+def test_respelled_configuration_leaf_is_not_the_frozen_configuration(
+    tmp_path: Path,
+) -> None:
+    genuine_spec = _spec("genuine", accepted=True)
+    float_spec = _spec("float_respell", accepted=True)
+    bool_spec = replace(
+        _spec("bool_respell", accepted=True),
+        configuration={"steps": 10, "learning_rate": 0.1, "use_bias": True},
+    )
+    _write_artifact(tmp_path, genuine_spec)
+    _write_artifact(
+        tmp_path,
+        float_spec,
+        configuration={"steps": 10.0, "learning_rate": 0.1},
+    )
+    _write_artifact(
+        tmp_path,
+        bool_spec,
+        configuration={"steps": 10, "learning_rate": 0.1, "use_bias": 1},
+    )
+
+    manifest = build_evidence_manifest(
+        tmp_path,
+        specs=(genuine_spec, float_spec, bool_spec),
+    )
+
+    records = _claims(manifest)
+    assert records["genuine"]["status"] == "accepted"
+    for name in ("float_respell", "bool_respell"):
+        assert records[name]["status"] != "accepted"
+        assert "registered frozen configuration" in " ".join(
+            cast(list[str], records[name]["errors"])
+        )

@@ -1146,6 +1146,42 @@ def _validate_spec(spec: EvidenceSpec) -> None:
         raise ValueError(f"{spec.name}: required environment fields must be non-empty and unique")
 
 
+def _exact_json_equal(observed: object, frozen: object) -> bool:
+    """Compare one artifact value to its frozen contract value exactly.
+
+    Plain ``==`` credits respelled leaves as the frozen value: ``1``
+    equals ``1.0`` and ``True``, and ``-0.0`` equals ``0.0``, so an
+    artifact whose protocol, configuration, thresholds, or seed roles
+    merely respell a frozen numeric leaf would bind to the contract
+    as if it carried the registered value. The contract side is
+    already restricted to exact JSON values; the artifact side must
+    match type-for-type, with negative zero distinct from zero.
+    """
+
+    if type(observed) is not type(frozen):
+        return False
+    if isinstance(frozen, dict):
+        observed_mapping = cast(dict[object, object], observed)
+        frozen_mapping = cast(dict[object, object], frozen)
+        return observed_mapping.keys() == frozen_mapping.keys() and all(
+            _exact_json_equal(observed_mapping[key], frozen_mapping[key])
+            for key in frozen_mapping
+        )
+    if isinstance(frozen, list):
+        observed_items = cast(list[object], observed)
+        frozen_items = cast(list[object], frozen)
+        return len(observed_items) == len(frozen_items) and all(
+            _exact_json_equal(item, frozen_item)
+            for item, frozen_item in zip(observed_items, frozen_items, strict=True)
+        )
+    if isinstance(frozen, float):
+        observed_float = cast(float, observed)
+        return observed_float == frozen and math.copysign(
+            1.0, observed_float
+        ) == math.copysign(1.0, frozen)
+    return observed == frozen
+
+
 def _contract_errors(
     artifact: Mapping[str, object],
     spec: EvidenceSpec,
@@ -1167,20 +1203,20 @@ def _contract_errors(
         return errors, scientific, environment, artifact_source
 
     observed_protocol = scientific.get("protocol")
-    if observed_protocol != spec.protocol:
+    if not _exact_json_equal(observed_protocol, spec.protocol):
         errors.append("artifact protocol does not match the registered frozen protocol")
-    if scientific.get("configuration") != spec.configuration:
+    if not _exact_json_equal(scientific.get("configuration"), spec.configuration):
         errors.append("artifact configuration does not match the registered frozen configuration")
     observed_thresholds = scientific.get("thresholds")
     if observed_thresholds is None:
         observed_thresholds = scientific.get("criteria")
-    if observed_thresholds != spec.thresholds:
+    if not _exact_json_equal(observed_thresholds, spec.thresholds):
         errors.append("artifact thresholds do not match the registered frozen thresholds")
 
     if isinstance(observed_protocol, Mapping):
-        if observed_protocol.get("seed_roles") != spec.seeds:
+        if not _exact_json_equal(observed_protocol.get("seed_roles"), spec.seeds):
             errors.append("artifact seeds do not match the registered frozen seed roles")
-        if _artifact_limitations(observed_protocol) != spec.limitations:
+        if not _exact_json_equal(_artifact_limitations(observed_protocol), spec.limitations):
             errors.append("artifact limitations do not match the registered claim limitations")
 
     candidate_source = scientific.get("source_provenance")
