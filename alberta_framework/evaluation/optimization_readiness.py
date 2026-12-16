@@ -732,19 +732,28 @@ def validate_development_result(payload: object) -> DevelopmentResultReceipt:
     )
     if future_gain > 1.0:
         raise ValueError("future_relative_loss_reduction cannot exceed one")
+    optimization_readiness = _strict_finite_float(
+        metric_payload["optimization_readiness"],
+        name="optimization_readiness",
+        nonnegative=True,
+    )
+    gradient_norm = _strict_finite_float(
+        metric_payload["gradient_norm"], name="gradient_norm", nonnegative=True
+    )
+    # Both readiness forms are proportional to the squared gradient norm
+    # (strength, and strength times reliability), so a zero gradient norm
+    # can only ever report zero readiness.
+    if gradient_norm == 0.0 and optimization_readiness > 0.0:
+        raise ValueError(
+            "optimization_readiness must be zero when gradient_norm is zero"
+        )
     return DevelopmentResultReceipt(
         comparison_id=comparison_id,
         arm_id=arm_id,
         protocol=protocol,
         resources=resources,
-        optimization_readiness=_strict_finite_float(
-            metric_payload["optimization_readiness"],
-            name="optimization_readiness",
-            nonnegative=True,
-        ),
-        gradient_norm=_strict_finite_float(
-            metric_payload["gradient_norm"], name="gradient_norm", nonnegative=True
-        ),
+        optimization_readiness=optimization_readiness,
+        gradient_norm=gradient_norm,
         representation_energy_rank_0_99=representation_rank,
         curvature_energy_rank_0_99=curvature_rank,
         parameter_norm=_strict_finite_float(
