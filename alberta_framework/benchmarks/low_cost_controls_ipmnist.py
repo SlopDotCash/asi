@@ -243,6 +243,7 @@ class LowCostCatalogEntry:
             (self.aid_paper_identity, AID_PAPER_IDENTITY),
             (self.deep_fourier_paper_revision, DEEP_FOURIER_PAPER_REVISION),
             (self.deep_fourier_paper_identity, DEEP_FOURIER_PAPER_IDENTITY),
+            (self.smooth_leaky_official_repository, SMOOTH_LEAKY_OFFICIAL_REPOSITORY),
             (self.asi_dependency_commit, DEPENDENCY_COMMIT),
         )
         for value, expected in identities:
