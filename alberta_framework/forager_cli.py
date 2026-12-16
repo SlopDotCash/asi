@@ -99,8 +99,15 @@ def _configure_logging() -> None:
 
 
 def _parse_ints(value: str) -> tuple[int, ...]:
+    # An empty entry (`1,,2`, a trailing comma) is a typo, not an entry
+    # to drop silently: dropping it ran a seed/layer schedule the user
+    # did not write.
+    if any(not item.strip() for item in value.split(",")):
+        raise argparse.ArgumentTypeError(
+            "expected comma-separated integers without empty entries"
+        )
     try:
-        values = tuple(int(item.strip()) for item in value.split(",") if item.strip())
+        values = tuple(int(item.strip()) for item in value.split(","))
     except ValueError as exc:
         raise argparse.ArgumentTypeError("expected comma-separated integers") from exc
     if not values:
@@ -111,8 +118,12 @@ def _parse_ints(value: str) -> tuple[int, ...]:
 
 
 def _parse_floats(value: str) -> tuple[float, ...]:
+    if any(not item.strip() for item in value.split(",")):
+        raise argparse.ArgumentTypeError(
+            "expected comma-separated numbers without empty entries"
+        )
     try:
-        values = tuple(float(item.strip()) for item in value.split(",") if item.strip())
+        values = tuple(float(item.strip()) for item in value.split(","))
     except ValueError as exc:
         raise argparse.ArgumentTypeError("expected comma-separated numbers") from exc
     if not values:
