@@ -23,7 +23,23 @@ def _result(**overrides: object) -> SignificanceResult:
 
 
 @pytest.mark.parametrize("field", ["test_name", "method_a", "method_b"])
-@pytest.mark.parametrize("value", ["", " ", "\t", " \u00a0 ", "a\nb", "a\x00b", "a\x7fb"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        " ",
+        "\t",
+        " \u00a0 ",
+        "a\nb",
+        "a\x00b",
+        "a\x7fb",
+        "a\u0085b",
+        "a\u2028b",
+        "a\u2029b",
+        "\u200b",
+        "a\u200bb",
+    ],
+)
 def test_significance_result_refuses_blank_or_control_names(
     field: str, value: str
 ) -> None:
