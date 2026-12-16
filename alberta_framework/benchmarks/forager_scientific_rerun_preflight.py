@@ -118,6 +118,12 @@ class PinnedIdentityRecord:
     def __post_init__(self) -> None:
         if type(self.path) is not str or not self.path:
             raise ForagerScientificRerunPreflightError("record path must be an exact string")
+        try:
+            self.path.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerScientificRerunPreflightError(
+                "record path must be valid UTF-8"
+            ) from error
         _require_digest(self.sha256, "record sha256", prefix=False)
         _require_int(self.size_bytes, "record size", 1, _MAX_RECORD_BYTES)
         _require_int(
@@ -166,6 +172,12 @@ class LocalImageInspection:
             )
         if type(self.detail) is not str or not self.detail or len(self.detail) > 1_024:
             raise ForagerScientificRerunPreflightError("invalid local inspection detail")
+        try:
+            self.detail.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerScientificRerunPreflightError(
+                "local inspection detail must be valid UTF-8"
+            ) from error
         if (self.status == "exact_present") != (self.observed_image_id == REQUIRED_IMAGE_ID):
             raise ForagerScientificRerunPreflightError(
                 "exact_present must bind the required Docker image ID"
