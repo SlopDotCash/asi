@@ -216,10 +216,21 @@ class TransferArmReceipt:
         _exact_int(self.seed, name="seed", minimum=0, maximum=2**32 - 1)
         for name in ("return_sum", "late_return_sum"):
             value = getattr(self, name)
-            if type(value) is not float or not math.isfinite(value):
-                raise ValueError(f"{name} must be an exact finite float")
+            if (
+                type(value) is not float
+                or not math.isfinite(value)
+                or (value == 0.0 and math.copysign(1.0, value) < 0.0)
+            ):
+                raise ValueError(
+                    f"{name} must be an exact finite float with canonical +0.0"
+                )
         loss = self.mean_prediction_loss
-        if loss is not None and (type(loss) is not float or not math.isfinite(loss) or loss < 0):
+        if loss is not None and (
+            type(loss) is not float
+            or not math.isfinite(loss)
+            or loss < 0
+            or (loss == 0.0 and math.copysign(1.0, loss) < 0.0)
+        ):
             raise ValueError("mean_prediction_loss must be finite and nonnegative or None")
         for name in ("action_sha256", "reward_sha256"):
             value = getattr(self, name)
