@@ -344,6 +344,23 @@ def _canonical_sha256(value: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
 
 
+def _exactly_equal_json(left: Any, right: Any) -> bool:
+    """Return whether two JSON values are identical, not merely ``==``-equal.
+
+    Plain equality admits respelled leaves (``True == 1``, ``1.0 == 1``,
+    ``0 == False``), so a persisted record could drift from the rebuilt or
+    required value it claims to bind while still passing its compare.
+    Comparing canonical encodings keeps every leaf's exact JSON identity,
+    mirroring the raw-binding check in ``_validate_raw_binding``.
+    """
+    try:
+        return canonical_json_bytes({"value": left}) == canonical_json_bytes(
+            {"value": right}
+        )
+    except ForagerMatchedCampaignError:
+        return False
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -1122,7 +1139,7 @@ def _expect_artifact(
         name,
         repair_missing_sidecar=repair_missing_sidecar,
     )
-    if payload != _plain(expected):
+    if canonical_json_bytes(payload) != canonical_json_bytes(expected):
         raise ForagerMatchedCampaignError(f"persisted {name} differs from rebuilt inputs")
     return digest
 
@@ -1504,7 +1521,10 @@ def _validate_failures(
             "failure_ordinal": ordinal,
             "promotion_authorized": False,
         }
-        if any(payload.get(key) != value for key, value in required.items()):
+        if any(
+            not _exactly_equal_json(payload.get(key), value)
+            for key, value in required.items()
+        ):
             raise ForagerMatchedCampaignError("attempt failure record closure drifted")
         if set(payload) != {
             *required,
@@ -1686,7 +1706,7 @@ def _scan_cell(
             binding_sha,
             bundle_sha,
         )
-        if pointer != expected_pointer:
+        if canonical_json_bytes(pointer) != canonical_json_bytes(expected_pointer):
             raise ForagerMatchedCampaignError("cell completion pointer drifted")
         return _CellScan(
             artifact,
@@ -2122,7 +2142,11 @@ def _validate_completion_summary_common(
         "external_verification_required": True,
         "host_reward_array_access": "forbidden_not_performed",
     }
-    drifted = [name for name, expected in required.items() if summary.get(name) != expected]
+    drifted = [
+        name
+        for name, expected in required.items()
+        if not _exactly_equal_json(summary.get(name), expected)
+    ]
     if drifted:
         raise ForagerMatchedCampaignError(
             "completion summary violates common closure/authority invariants: "
@@ -2146,7 +2170,7 @@ def _validate_open_completion_summary(
     )
     campaign_summary = _plain(summary)
     expected = _completion_summary(context, receipt_index, score_evidence, request)
-    if campaign_summary != expected:
+    if canonical_json_bytes(campaign_summary) != canonical_json_bytes(expected):
         raise ForagerMatchedCampaignError(
             "open completion summary differs from its exact v2 schema"
         )
