@@ -606,3 +606,21 @@ def test_eager_jit_and_scan_are_exact_rng_free_and_nonmutating() -> None:
         eager_outputs.action, jnp.asarray([1, 2, -1], dtype=jnp.int32)
     )
     _assert_trees_equal(state, before)
+
+
+@pytest.mark.parametrize("action_mass", [(-5.0, 1.0, 1.0), (-1.0, 2.0, 1.0)])
+def test_invalid_action_mass_reports_zero_total(
+    action_mass: tuple[float, float, float],
+) -> None:
+    memory = ExperientialMemory(_memory_config())
+    policy = ExperientialMemoryPolicy(memory)
+    state = _write(memory, memory.init(), _entry(41, action_mass=action_mass))
+
+    proposal = _propose(policy, state)
+
+    assert bool(proposal.retrieval.accepted)
+    assert not bool(proposal.action_mass_valid)
+    assert not bool(proposal.available)
+    assert float(proposal.total_action_mass) == 0.0
+    assert not bool(np.signbit(np.asarray(proposal.total_action_mass)))
+    assert float(proposal.selected_action_mass) == 0.0
