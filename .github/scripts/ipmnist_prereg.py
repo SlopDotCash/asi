@@ -1496,8 +1496,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+
+def _require_argv(parser, argv):
+    """Refuse hostile argv containers instead of letting argparse read them.
+
+    Dict/set argv would be read by keys, a string char-split, and other
+    containers leak bare TypeErrors from argparse internals.
+    """
+    if argv is not None and (
+        type(argv) not in (list, tuple)
+        or any(type(token) is not str for token in argv)
+    ):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    _require_argv(parser, argv)
+    args = parser.parse_args(argv)
     handler = cast(Any, args.handler)
     return int(handler(args))
 
