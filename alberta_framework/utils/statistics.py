@@ -6,6 +6,7 @@ effect sizes, and multiple comparison corrections.
 
 import math
 import operator
+import unicodedata
 from collections.abc import Iterable, Mapping
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, SupportsIndex, cast
@@ -146,7 +147,8 @@ class SignificanceResult(_SignificanceResultTuple):
             ("method_b", checked_method_b),
         ):
             if not checked_name.strip() or any(
-                ord(character) < 32 or ord(character) == 127
+                unicodedata.category(character).startswith("C")
+                or unicodedata.category(character) in {"Zl", "Zp"}
                 for character in checked_name
             ):
                 raise ValueError(
