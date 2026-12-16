@@ -1544,6 +1544,13 @@ def _print_json(value: object) -> None:
     print(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False))
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="permanently nonpromoting bounded BiMU matched campaign"
@@ -1557,7 +1564,7 @@ def _parser() -> argparse.ArgumentParser:
     shard = subparsers.add_parser("run-shard")
     shard.add_argument("--root", type=Path, required=True)
     shard.add_argument("--arm", choices=_ARMS, required=True)
-    shard.add_argument("--seed", choices=FROZEN_BIMU_MATCHED_PLAN.seeds, required=True, type=int)
+    shard.add_argument("--seed", choices=FROZEN_BIMU_MATCHED_PLAN.seeds, required=True, type=_plain_int)
     shard.add_argument("--data-home", type=Path)
     return parser
 
