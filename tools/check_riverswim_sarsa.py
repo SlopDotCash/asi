@@ -199,8 +199,17 @@ def check_record(record: dict[str, Any]) -> dict[str, Any]:
     _integer(config["observation_dim"], "config observation_dim", lower=n_states, upper=n_states)
     state = _integer(env.get("initial_state"), "initial_state", lower=0, upper=n_states - 1)
     _integer(config["epsilon_decay_steps"], "config epsilon_decay_steps", lower=0, upper=2**31 - 1)
-    for name in ("epsilon_start", "epsilon_end", "leaky_relu_slope"):
-        _number(config[name], f"config {name}", lower=0, upper=1)
+    epsilon_start = _number(config["epsilon_start"], "config epsilon_start", lower=0, upper=1)
+    epsilon_end = _number(config["epsilon_end"], "config epsilon_end", lower=0, upper=1)
+    # The config producer (DiscountedSARSAReferenceConfig) refuses
+    # epsilon_end above epsilon_start: exploration only decays. A record
+    # carrying the reverse could not have been written by that config,
+    # so the consistency check must not certify it.
+    _require(
+        epsilon_end <= epsilon_start,
+        "config epsilon_end must not exceed epsilon_start",
+    )
+    _number(config["leaky_relu_slope"], "config leaky_relu_slope", lower=0, upper=1)
     _number(config["sparsity"], "config sparsity", lower=0, upper=0)
     alpha = np.float32(_number(config["step_size"], "config step_size", lower=0, upper=1))
     gamma = np.float32(_number(config["gamma"], "config gamma", lower=0, upper=1))
