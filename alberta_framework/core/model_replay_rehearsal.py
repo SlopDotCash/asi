@@ -1303,7 +1303,7 @@ def load_model_replay_rehearsal_checkpoint(
         raise ValueError("model replay rehearsal checkpoint metadata changed between reads")
     state = cast(ModelReplayRehearsalState, restored)
     composer.validate_state(state)
-    if composer.resource_budget(state).to_config() != expected_budget:
+    if not _exact_json_equal(composer.resource_budget(state).to_config(), expected_budget):
         raise ValueError("restored model replay rehearsal allocation is invalid")
     return composer, state
 

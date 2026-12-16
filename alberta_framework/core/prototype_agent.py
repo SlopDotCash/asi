@@ -49,6 +49,7 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int, UInt
 
+from alberta_framework._strict_json import _exact_json_equal
 from alberta_framework.core._float32_scalars import validated_float32_scalar
 from alberta_framework.core.checkpoints import (
     load_checkpoint,
@@ -8178,7 +8179,7 @@ def load_prototype_checkpoint(
         raise ValueError("prototype checkpoint config digest does not match")
 
     agent = PrototypeAgent.from_config(config)
-    if agent.to_config() != config:
+    if not _exact_json_equal(agent.to_config(), config):
         raise ValueError("prototype checkpoint agent_config is not canonical")
     if (
         agent.config.prototype_feature_lifecycle is not None
@@ -8201,7 +8202,7 @@ def load_prototype_checkpoint(
     template = agent.init(key)
     if schema == PROTOTYPE_CHECKPOINT_SCHEMA:
         restored, restored_metadata = load_checkpoint(template, path)
-        if restored_metadata != metadata:
+        if not _exact_json_equal(restored_metadata, metadata):
             raise ValueError("prototype checkpoint metadata changed between reads")
         restored_state = cast(PrototypeAgentState, restored)
         if not bool(agent._checkpoint_state_valid(restored_state)):
@@ -8211,7 +8212,7 @@ def load_prototype_checkpoint(
     if schema == _PROTOTYPE_CHECKPOINT_SCHEMA_V2:
         if agent.config.world_model_ensemble is None:
             restored, restored_metadata = load_checkpoint(template, path)
-            if restored_metadata != metadata:
+            if not _exact_json_equal(restored_metadata, metadata):
                 raise ValueError("prototype checkpoint metadata changed between reads")
             restored_state = cast(PrototypeAgentState, restored)
             if not bool(agent._checkpoint_state_valid(restored_state)):
@@ -8232,7 +8233,7 @@ def load_prototype_checkpoint(
         )
         legacy_template = template.replace(world_model_state=legacy_world_template)
         restored, restored_metadata = load_checkpoint(legacy_template, path)
-        if restored_metadata != metadata:
+        if not _exact_json_equal(restored_metadata, metadata):
             raise ValueError("prototype checkpoint metadata changed between reads")
         restored_state = cast(PrototypeAgentState, restored)
         legacy_world = cast(_WorldModelEnsembleStateV1, restored_state.world_model_state)
@@ -8280,7 +8281,7 @@ def load_prototype_checkpoint(
         step_count=template.step_count,
     )
     restored_v1, restored_metadata = load_checkpoint(v1_template, path)
-    if restored_metadata != metadata:
+    if not _exact_json_equal(restored_metadata, metadata):
         raise ValueError("prototype checkpoint metadata changed between reads")
     old_state = cast(_PrototypeAgentStateV1, restored_v1)
     representation = old_state.oak_state.stomp_state.base_last_obs
