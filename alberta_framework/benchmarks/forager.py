@@ -634,6 +634,11 @@ class ForagerFeatureConfig:
             for decay in self.reward_trace_decays
         ):
             raise ValueError("reward_trace_decays must lie in [0, 1)")
+        narrowed_decays = [
+            np.float32(decay).tobytes() for decay in self.reward_trace_decays
+        ]
+        if len(set(narrowed_decays)) != len(narrowed_decays):
+            raise ValueError("reward_trace_decays must be unique in float32")
         if (
             type(self.reward_scale) not in (int, float)
             or not math.isfinite(self.reward_scale)
