@@ -733,16 +733,17 @@ def _reward_metrics(
         fov_ema_samples.extend(float(value) for value in fov_ema_values[fov_sample_mask])
 
         combined = np.concatenate((reward_tail, chunk))
-        prefix = np.concatenate(
-            (np.zeros((1,), dtype=np.float64), np.cumsum(combined, dtype=np.float64))
-        )
         active = stop - start
         while target_index < len(targets) and targets[target_index] <= completed + active:
             step_number = targets[target_index]
             local_count = step_number - completed
             combined_end = reward_tail.size + local_count
             combined_start = max(0, combined_end - final_window)
-            window_sum = prefix[combined_end] - prefix[combined_start]
+            # Sum the window directly with compensation: differencing a
+            # float64 prefix sum cancels small rewards beside a large
+            # earlier one (rewards [1e16, 1, 1] gave a final-window curve
+            # value of 0.0 instead of 1.0).
+            window_sum = math.fsum(combined[combined_start:combined_end])
             window_count = combined_end - combined_start
             curve_steps.append(step_number)
             curve_ewm.append(float(ewm_values[local_count - 1]))
