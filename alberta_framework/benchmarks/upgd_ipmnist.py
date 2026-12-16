@@ -1791,6 +1791,14 @@ def merge_legacy_v1_partial_results(paths: Sequence[Path]) -> dict[str, IPMNISTR
     return _merge_partial_results(paths, schema=PARTIAL_SCHEMA_V1, seed_field="seeds")
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def main_v2_compat(argv: Sequence[str] | None = None) -> None:
     """Historical development-v2 shard and merge CLI.
 
@@ -1802,12 +1810,12 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--learners", default="upgd_w,adamw",
                         help="comma-separated subset of: upgd_w, adamw")
-    parser.add_argument("--seeds", type=int, default=10, help="number of seeds")
-    parser.add_argument("--seed-start", type=int, default=0, help="first seed value")
+    parser.add_argument("--seeds", type=_plain_int, default=10, help="number of seeds")
+    parser.add_argument("--seed-start", type=_plain_int, default=0, help="first seed value")
     parser.add_argument("--seed-list", default=None,
                         help="explicit comma-separated seeds (overrides --seeds/--seed-start)")
-    parser.add_argument("--n-tasks", type=int, default=200)
-    parser.add_argument("--task-length", type=int, default=5000)
+    parser.add_argument("--n-tasks", type=_plain_int, default=200)
+    parser.add_argument("--task-length", type=_plain_int, default=5000)
     parser.add_argument("--data-home", type=Path, default=None,
                         help="fetch_openml data_home (defaults to the step2 cache when present)")
     parser.add_argument("--output", type=Path,
@@ -1816,7 +1824,7 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
                         help="write a mergeable per-seed shard JSON here instead of an artifact")
     parser.add_argument("--merge-partials", type=Path, nargs="+", default=None,
                         help="skip running; merge strict v2 shard JSONs into --output")
-    parser.add_argument("--progress-every", type=int, default=10)
+    parser.add_argument("--progress-every", type=_plain_int, default=10)
     parser.add_argument("--note", action="append", default=[],
                         help="free-form provenance note recorded in the artifact")
     args = parser.parse_args(argv)
@@ -1856,7 +1864,10 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
             raise SystemExit(f"unknown learner '{host_name2}'")
 
     if args.seed_list is not None:
-        raw_seeds = [int(part) for part in args.seed_list.split(",") if part.strip()]
+        try:
+            raw_seeds = [_plain_int(part) for part in args.seed_list.split(",") if part]
+        except argparse.ArgumentTypeError as error:
+            parser.error(f"--seed-list: {error}")
     else:
         raw_seeds = list(range(args.seed_start, args.seed_start + args.seeds))
     seeds = require_unique_jax_seeds(raw_seeds, name="seeds")
