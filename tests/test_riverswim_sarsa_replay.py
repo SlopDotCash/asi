@@ -193,6 +193,20 @@ def test_unsupported_config_fails_closed(record: dict[str, Any], change: dict[st
         _checker().check_record(record)
 
 
+def test_epsilon_end_above_start_fails_closed(record: dict[str, Any]) -> None:
+    # DiscountedSARSAReferenceConfig refuses epsilon_end > epsilon_start,
+    # so such a record cannot come from the config it claims.
+    record["config"]["epsilon_start"] = 0.02
+    record["config"]["epsilon_end"] = 0.5
+    with pytest.raises(ValueError, match="epsilon_end"):
+        _checker().check_record(record)
+
+
+def test_equal_epsilon_bounds_still_check(record: dict[str, Any]) -> None:
+    record["config"]["epsilon_start"] = record["config"]["epsilon_end"]
+    assert _checker().check_record(record)["events_checked"] == 5
+
+
 def test_current_config_declares_initial_q_value(record: dict[str, Any]) -> None:
     # The checker must accept what the current control config serializes.
     assert "initial_q_value" in record["config"]
