@@ -39,6 +39,7 @@ import dataclasses
 import functools
 import hashlib
 import json
+import math
 import operator
 from collections.abc import Mapping
 from fractions import Fraction
@@ -2102,6 +2103,10 @@ def _exact_json_equal(left: object, right: object) -> bool:
             _exact_json_equal(item, other)
             for item, other in zip(left, right_list, strict=True)
         )
+    if type(left) is float:
+        # -0.0 == 0.0 in Python, but they are distinct JSON tokens; an exact
+        # integrity comparison must not treat an edited sign as identical.
+        return left == right and math.copysign(1.0, left) == math.copysign(1.0, right)
     return left == right
 
 
