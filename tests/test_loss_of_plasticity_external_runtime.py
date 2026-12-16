@@ -178,4 +178,5 @@ def test_runtime_scripts_parse_as_python38_and_fetch_is_bounded() -> None:
     assert "_MAX_ARCHIVE_BYTES = 16 * 1024 * 1024" in fetch
     assert "_MAX_EXPANDED_BYTES = 64 * 1024 * 1024" in fetch
     assert "member.isdir() or member.isreg()" in fetch
+    assert 'filter="data"' in fetch
     assert "SOURCE_ARCHIVE_SHA256" in fetch
