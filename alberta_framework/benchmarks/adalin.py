@@ -758,6 +758,35 @@ def _exact_finite_number(value: object, name: str) -> float:
     return result
 
 
+def _producer_float(value: object, name: str) -> float:
+    """Read one metric leaf the producer emits as a JSON float, never an int."""
+    if type(value) is not float or not math.isfinite(value):
+        raise ValueError(f"{name} must be a producer float")
+    return value
+
+
+def _exact_float_equal(actual: float, expected: float) -> bool:
+    """Bit-exact float equality, including the sign of zero."""
+    return actual == expected and math.copysign(1.0, actual) == math.copysign(1.0, expected)
+
+
+def _producer_count(value: object, total: int, name: str) -> int:
+    """Recover the producer's exact correct-count for one accuracy leaf.
+
+    The producer derives each task accuracy as ``correct / total`` over
+    integers and emits it as a float, so a genuine leaf is exactly one
+    count ratio. The recovered count must reproduce the leaf bit-exactly;
+    anything else (an int spelling, -0.0, an off-grid float) is refused.
+    """
+    resolved = _producer_float(value, name)
+    if resolved < 0.0 or resolved > 1.0:
+        raise ValueError(f"{name} must lie in [0, 1]")
+    count = round(resolved * total)
+    if count < 0 or count > total or not _exact_float_equal(resolved, count / total):
+        raise ValueError(f"{name} is not a producer count accuracy")
+    return count
+
+
 def _require_keys(mapping: dict[str, object], keys: set[str], name: str) -> None:
     if set(dict.keys(mapping)) != keys:
         raise ValueError(f"{name} fields do not match the schema")
@@ -963,26 +992,37 @@ def validate_adalin_result(value: object) -> None:
         or len(tested) != config.tasks
     ):
         raise ValueError("task metrics must be exact lists covering every task")
-    for name, series in (("online", online), ("test", tested)):
-        for item in cast(list[object], series):
-            resolved = _exact_finite_number(item, f"{name} metric")
-            if resolved < 0 or resolved > 1:
-                raise ValueError(f"{name} metrics must lie in [0, 1]")
-    if not math.isclose(
-        _exact_finite_number(
-            metrics["asi_whole_stream_preupdate_online_accuracy"], "whole-stream metric"
-        ),
-        float(np.mean(cast(list[float], online))),
-        rel_tol=0,
-        abs_tol=1e-15,
-    ):
+    # The producer derives every task accuracy as an integer correct-count
+    # over its task total (examples_per_task online, test_examples for the
+    # paper test), the whole-stream accuracy as total correct over total
+    # observations, and the paper mean as float(np.mean(task_test)). Each
+    # recompute below repeats the producer's exact expression over the
+    # recovered counts, so the bindings are bit-exact: a within-tolerance
+    # forgery, an int spelling, or a -0.0 leaf is refused instead of
+    # validating as a second spelling of the same result. (The former
+    # np.mean recompute of the whole-stream metric differed from the
+    # producer's count ratio by up to ~2e-16, which is why it needed a
+    # tolerance; the count recompute needs none.)
+    online_counts = [
+        _producer_count(item, config.examples_per_task, "online metric")
+        for item in cast(list[object], online)
+    ]
+    tested_counts = [
+        _producer_count(item, cast(int, dataset["test_examples"]), "test metric")
+        for item in cast(list[object], tested)
+    ]
+    whole_stream = _producer_float(
+        metrics["asi_whole_stream_preupdate_online_accuracy"], "whole-stream metric"
+    )
+    if not _exact_float_equal(whole_stream, sum(online_counts) / observations):
         raise ValueError("whole-stream metric disagrees with task metrics")
-    if not math.isclose(
-        _exact_finite_number(metrics["paper_current_task_test_accuracy_mean"], "paper metric"),
-        float(np.mean(cast(list[float], tested))),
-        rel_tol=0,
-        abs_tol=1e-15,
-    ):
+    paper_mean = _producer_float(
+        metrics["paper_current_task_test_accuracy_mean"], "paper metric"
+    )
+    tested_values = [
+        count / cast(int, dataset["test_examples"]) for count in tested_counts
+    ]
+    if not _exact_float_equal(paper_mean, float(np.mean(tested_values))):
         raise ValueError("paper test metric disagrees with task metrics")
     comparison = _exact_dict(result["comparison"], "comparison")
     _require_keys(
