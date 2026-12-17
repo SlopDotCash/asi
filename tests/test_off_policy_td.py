@@ -1728,3 +1728,50 @@ def test_gradient_td_scales_td_error_by_step_size_before_trace_product() -> None
         jnp.full_like(initial.weights, 1e15),
     )
 
+
+@pytest.mark.parametrize(
+    "learner_type",
+    [OffPolicyTDLinearLearner, ETDLinearLearner, GradientTDLinearLearner],
+)
+def test_finite_squared_td_metric_overflow_does_not_reject_update(
+    learner_type,
+) -> None:
+    # alpha * td_error == 1e-10, so the proposed state is comfortably finite;
+    # only the diagnostic td_error**2 == 1e40 leaves the float32 domain.
+    learner = learner_type(step_size=1e-30, trace_decay=0.0)
+    state = learner.init(1)
+    result = learner.update(
+        state,
+        jnp.ones(1, dtype=jnp.float32),
+        jnp.asarray(1e20, dtype=jnp.float32),
+        jnp.zeros(1, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    chex.assert_trees_all_close(
+        result.td_error, jnp.asarray(1e20, dtype=jnp.float32)
+    )
+    chex.assert_trees_all_equal(
+        result.metrics[0],
+        jnp.asarray(jnp.finfo(jnp.float32).max, dtype=jnp.float32),
+    )
+    assert bool(jnp.all(jnp.isfinite(result.metrics)))
+
+
+def test_ordinary_squared_td_metric_is_unchanged() -> None:
+    learner = OffPolicyTDLinearLearner(step_size=0.1, trace_decay=0.0)
+    state = learner.init(1)
+    result = learner.update(
+        state,
+        jnp.ones(1, dtype=jnp.float32),
+        jnp.asarray(2.0, dtype=jnp.float32),
+        jnp.zeros(1, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_trees_all_equal(
+        result.metrics[0], jnp.asarray(4.0, dtype=jnp.float32)
+    )
