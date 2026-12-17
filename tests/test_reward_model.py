@@ -241,6 +241,43 @@ def test_rls_reward_model_rejects_subnormal_ridge_before_covariance_init() -> No
     assert int(result.state.step_count) == 1
 
 
+def test_rls_reward_model_rejects_forgetting_that_overflows_initial_covariance() -> None:
+    """An accepted forgetting/ridge pair must survive one unexcited update.
+
+    With the default ridge the initial covariance diagonal is ``0.1``; a
+    subnormal forgetting factor makes ``0.1 / forgetting`` overflow float32,
+    so every zero-feature update was atomically rejected and ``step_count``
+    could never advance.
+    """
+    subnormal = float(np.nextafter(np.float32(0), np.float32(1)))
+    tiny = float(np.finfo(np.float32).tiny)
+
+    with pytest.raises(ValueError, match="forgetting is too small for ridge"):
+        RLSRewardModelConfig(feature_dim=1, forgetting=subnormal)
+    with pytest.raises(ValueError, match="forgetting is too small for ridge"):
+        RLSRewardModelConfig(feature_dim=1, forgetting=tiny, ridge=tiny)
+
+    # A huge ridge keeps the same subnormal forgetting factor usable:
+    # ``(1 / float32_max) / 2**-149 == 2**21`` exactly.
+    model = RLSRewardModel(
+        RLSRewardModelConfig(
+            feature_dim=1,
+            forgetting=subnormal,
+            ridge=float(np.finfo(np.float32).max),
+        )
+    )
+    result = model.update(
+        model.init(),
+        jnp.zeros((1,), dtype=jnp.float32),
+        jnp.array(0.0, dtype=jnp.float32),
+    )
+
+    assert bool(result.update_applied)
+    assert int(result.state.step_count) == 1
+    chex.assert_tree_all_finite(result.state.covariance)
+    assert float(result.state.covariance[0, 0]) == float(2**21)
+
+
 def test_rls_reward_model_canonicalizes_numpy_scalars() -> None:
     model = RLSRewardModel(
         RLSRewardModelConfig(
