@@ -268,17 +268,32 @@ class CumulantDiscovery:
         vector_shape = (self._n_candidates,)
         for name in ("projections", "weights"):
             leaf = getattr(canonical, name)
-            if leaf.shape != matrix_shape or leaf.dtype != jnp.float32:
+            # A non-array leaf (list, None, a hostile shape property) has no
+            # readable shape/dtype; that is the same contract violation as a
+            # wrong shape and must raise ValueError, not AttributeError.
+            try:
+                shape, dtype = leaf.shape, leaf.dtype
+            except Exception:
+                shape, dtype = None, None
+            if shape != matrix_shape or dtype != jnp.float32:
                 raise ValueError(
                     f"state.{name} must have shape {matrix_shape} and dtype float32"
                 )
         for name in ("biases", "utility"):
             leaf = getattr(canonical, name)
-            if leaf.shape != vector_shape or leaf.dtype != jnp.float32:
+            try:
+                shape, dtype = leaf.shape, leaf.dtype
+            except Exception:
+                shape, dtype = None, None
+            if shape != vector_shape or dtype != jnp.float32:
                 raise ValueError(
                     f"state.{name} must have shape {vector_shape} and dtype float32"
                 )
-        if canonical.ages.shape != vector_shape or canonical.ages.dtype != jnp.int32:
+        try:
+            ages_shape, ages_dtype = canonical.ages.shape, canonical.ages.dtype
+        except Exception:
+            ages_shape, ages_dtype = None, None
+        if ages_shape != vector_shape or ages_dtype != jnp.int32:
             raise ValueError(
                 f"state.ages must have shape {vector_shape} and dtype int32"
             )
