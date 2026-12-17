@@ -508,8 +508,18 @@ class OutOfClassPolynomialStream:
         stable = _finite_frequency_component_sum(
             jnp.concatenate([triple_terms, linear_terms], axis=-1)
         )
+        # A nonzero subnormal triple has lost mantissa bits before the
+        # task weight scales it back to a normal-sized term; the direct
+        # dot carries that quantization error, so prefer the stable sum.
+        min_normal = jnp.asarray(jnp.finfo(triples.dtype).tiny, dtype=triples.dtype)
+        quantized_triple = jnp.any(
+            (triples != 0.0)
+            & (jnp.abs(triples) < min_normal)
+            & (jnp.abs(triple_terms) >= min_normal),
+            axis=-1,
+        )
         target = jnp.where(
-            jnp.isfinite(stable) & ~jnp.isfinite(direct),
+            jnp.isfinite(stable) & (~jnp.isfinite(direct) | quantized_triple),
             stable,
             direct,
         )
@@ -532,7 +542,9 @@ def _weighted_triple_product(
     right: Array,
 ) -> Array:
     """Compute ``weight * (left * middle * right)`` without intermediate overflow."""
-    direct = weight * (left * middle * right)
+    pair = left * middle
+    triple = pair * right
+    direct = weight * triple
     w_m, w_e = jnp.frexp(weight)
     l_m, l_e = jnp.frexp(left)
     m_m, m_e = jnp.frexp(middle)
@@ -541,7 +553,19 @@ def _weighted_triple_product(
         w_m * l_m * m_m * r_m,
         w_e + l_e + m_e + r_e,
     )
-    use_stable = jnp.isfinite(stable) & ~jnp.isfinite(direct)
+    # A nonzero subnormal pair/triple intermediate has already lost
+    # mantissa bits to the subnormal spacing; a large weight (or right
+    # factor) scales that quantization error into a normal-sized term, so
+    # rescale from the factors instead. (Exact-zero underflow is the
+    # separate ``direct == 0.0`` case.)
+    min_normal = jnp.asarray(jnp.finfo(direct.dtype).tiny, dtype=direct.dtype)
+    subnormal_intermediate = (
+        ((pair != 0.0) & (jnp.abs(pair) < min_normal))
+        | ((triple != 0.0) & (jnp.abs(triple) < min_normal))
+    )
+    use_stable = jnp.isfinite(stable) & (
+        ~jnp.isfinite(direct) | subnormal_intermediate
+    )
     return jnp.where(use_stable, stable, direct)
 
 
