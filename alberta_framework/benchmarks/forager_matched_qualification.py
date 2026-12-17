@@ -5100,7 +5100,7 @@ def load_matched_current_qualification_bundle(
         archive_sha, archive_size = _sha256_file(archive_path)
         if (
             archive_sha != archive_record["sha256"]
-            or archive_size != archive_record["size_bytes"]
+            or not _json_exact_equal(archive_record["size_bytes"], archive_size)
             or archive_sha != binding.archive_sha256
         ):
             raise ForagerMatchedQualificationError("source archive binding drifted")
@@ -5351,7 +5351,7 @@ def load_matched_current_qualification_bundle(
             candidate,
             invocation_index[candidate_id],
         )
-        if loaded_receipt != expected_receipt:
+        if not _json_exact_equal(loaded_receipt, expected_receipt):
             raise ForagerMatchedQualificationError("capability receipt closure drifted")
         assets[candidate_id] = executor.CandidateExecutionAssets(
             candidate_id=candidate_id,
