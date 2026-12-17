@@ -156,6 +156,9 @@ def forward_view_returns(
     _require_leading_length(
         "cumulants", cumulants, ndim=1, maximum=_NEXTING_MAX_STEPS
     )
+    # The host validator above accepts concrete sequences (list/tuple) as well
+    # as arrays; materialize before dereferencing dtype/astype below.
+    cumulants = jnp.asarray(cumulants)
     # Promote to a floating computation dtype so an integer/boolean cumulant
     # series does not truncate gamma (``asarray(0.9, int32) == 0``) or the
     # terminal value, which would collapse the bootstrap and degenerate the
