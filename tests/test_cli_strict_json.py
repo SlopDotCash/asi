@@ -60,6 +60,12 @@ def test_smoke_entrypoint_refuses_nonfinite_result(
         ["--feature-dim", "-1"],
         ["--feature-dim", str(1 << 31)],
         ["--feature-dim", "2"],
+        ["--steps", "0"],
+        ["--steps", "20000"],
+        ["--seed", "-1"],
+        ["--seed", str(1 << 32)],
+        ["--final-window", "0"],
+        ["--steps", "4", "--final-window", "32"],
     ],
 )
 def test_step2_smoke_refuses_out_of_domain_shape_options_as_usage_error(
