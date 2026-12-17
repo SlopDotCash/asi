@@ -11,7 +11,9 @@ import jax.random as jr
 import numpy as np
 import pytest
 
+from alberta_framework.core.behavior_model import BehaviorModel, BehaviorModelConfig
 from alberta_framework.core.dreaming import (
+    BehaviorModelDreamPolicy,
     DreamBehaviorModelPrediction,
     DreamingConfig,
     DreamRolloutConfig,
@@ -894,3 +896,20 @@ def test_sarsa_items_keep_terminal_rows_before_a_rejected_row(
         jnp.array([1.0, 0.0], dtype=jnp.float32),
     )
     chex.assert_trees_all_close(items.discounts, jnp.zeros((2,), dtype=jnp.float32))
+
+
+def test_dream_policy_action_probability_matches_sampled_distribution() -> None:
+    # Same impossible-floor regime as the behavior-model regression:
+    # min_probability * n_actions = 1.2 >= 1 samples from [0.5, 0.5], so
+    # the reported probability/log-probability must describe 0.5, not 0.6.
+    model = BehaviorModel(BehaviorModelConfig(n_actions=2, min_probability=0.6))
+    state = model.init(feature_dim=2, key=jr.key(0))
+    prediction = BehaviorModelDreamPolicy(model).sample_action(
+        state, jnp.ones(2, dtype=jnp.float32), jr.key(1)
+    )
+    chex.assert_trees_all_close(
+        prediction.action_probability, jnp.array(0.5, dtype=jnp.float32)
+    )
+    chex.assert_trees_all_close(
+        prediction.log_probability, jnp.log(jnp.array(0.5, dtype=jnp.float32))
+    )
