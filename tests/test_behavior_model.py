@@ -1491,3 +1491,22 @@ def test_clipped_importance_ratios_rejects_mismatched_leading_shapes() -> None:
             jnp.array([[0.4, 0.6], [0.5, 0.5]], dtype=jnp.float32),
             jnp.array(0, dtype=jnp.int32),
         )
+
+
+def test_sample_action_probability_matches_sampled_distribution_above_floor() -> None:
+    # min_probability * n_actions = 1.2 >= 1, so floor-and-renormalize
+    # falls back to the uniform distribution [0.5, 0.5]. The reported
+    # action probability must be the sampled entry (0.5), not the
+    # impossible per-action floor (0.6) applied a second time.
+    model = BehaviorModel(BehaviorModelConfig(n_actions=2, min_probability=0.6))
+    state = model.init(feature_dim=2, key=jax.random.key(0))
+    sample = model.sample_action(state, jnp.ones(2, dtype=jnp.float32))
+    chex.assert_trees_all_close(
+        sample.probabilities, jnp.array([0.5, 0.5], dtype=jnp.float32)
+    )
+    chex.assert_trees_all_close(
+        sample.action_probability, sample.probabilities[sample.action]
+    )
+    chex.assert_trees_all_close(
+        sample.log_likelihood, jnp.log(jnp.array(0.5, dtype=jnp.float32))
+    )
