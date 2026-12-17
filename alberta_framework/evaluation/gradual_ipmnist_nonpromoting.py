@@ -183,12 +183,13 @@ def _source_identity() -> dict[str, str]:
 
 
 def _text(value: object, *, name: str) -> str:
-    if (
-        type(value) is not str
-        or not value
-        or len(value) > _MAX_TEXT_BYTES
-        or len(value.encode("utf-8")) > _MAX_TEXT_BYTES
-    ):
+    if type(value) is not str or not value or len(value) > _MAX_TEXT_BYTES:
+        raise ValueError(f"{name} must be bounded non-empty text")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{name} must be valid UTF-8") from error
+    if len(encoded) > _MAX_TEXT_BYTES:
         raise ValueError(f"{name} must be bounded non-empty text")
     return value
 
