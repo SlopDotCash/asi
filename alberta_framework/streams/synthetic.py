@@ -104,9 +104,9 @@ def _cyclic_persistent_bytes(feature_dim: int, num_configurations: int) -> int:
     return 4 * (feature_dim * num_configurations + 3)
 
 
-def _scale_stream_persistent_bytes(feature_dim: int) -> int:
+def _scale_stream_persistent_bytes(feature_dim: int, fixed_scalars: int = 3) -> int:
     """Named persist already counted inside ``_require_float32_resource``."""
-    return 4 * (2 * feature_dim + 3)
+    return 4 * (2 * feature_dim + fixed_scalars)
 
 
 def _synthetic_step_result_extras_bytes(feature_dim: int) -> int:
@@ -1227,13 +1227,17 @@ class DynamicScaleShiftState:
         key: JAX random key for generating randomness
         true_weights: Current true target weights
         current_scales: Current per-feature scaling factors
-        step_count: Number of steps taken
+        step_count: Number of steps taken (saturating lifetime counter)
+        scale_phase: Bounded schedule phase within the scale interval
+        weight_phase: Bounded schedule phase within the weight interval
     """
 
     key: PRNGKeyArray
     true_weights: Float[Array, " feature_dim"]
     current_scales: Float[Array, " feature_dim"]
     step_count: Int[Array, ""]
+    scale_phase: Int[Array, ""]
+    weight_phase: Int[Array, ""]
 
 
 class DynamicScaleShiftStream:
@@ -1279,11 +1283,11 @@ class DynamicScaleShiftStream:
         _require_float32_resource(
             "DynamicScaleShiftStream state",
             vector_scalars=2 * self._feature_dim,
-            fixed_scalars=3,
+            fixed_scalars=5,
         )
         _preflight_synthetic_step_working_set(
             "DynamicScaleShiftStream",
-            _scale_stream_persistent_bytes(self._feature_dim),
+            _scale_stream_persistent_bytes(self._feature_dim, fixed_scalars=5),
             self._feature_dim,
         )
         self._scale_change_interval = _require_positive_int(
@@ -1331,6 +1335,8 @@ class DynamicScaleShiftStream:
             true_weights=weights,
             current_scales=scales,
             step_count=jnp.array(0, dtype=jnp.int32),
+            scale_phase=jnp.array(0, dtype=jnp.int32),
+            weight_phase=jnp.array(0, dtype=jnp.int32),
         )
 
     def step(
@@ -1348,9 +1354,24 @@ class DynamicScaleShiftStream:
         del idx  # unused
         key, k_weights, k_scales, k_x, k_noise = jr.split(state.key, 5)
 
-        should_change_scales = (state.step_count > 0) & (
-            state.step_count % self._scale_change_interval == 0
+        # Derive each schedule phase from the lifetime counter while it
+        # still counts; once it saturates at int32 max, the persisted
+        # bounded phases are the only thing that can keep both change
+        # schedules moving (a saturated counter would otherwise pin
+        # ``step_count % interval`` forever: changing every step when the
+        # interval divides int32 max, and never again otherwise).
+        saturated = state.step_count >= _INT32_MAX
+        scale_phase = jnp.where(
+            saturated,
+            jnp.mod(state.scale_phase, self._scale_change_interval),
+            state.step_count % self._scale_change_interval,
         )
+        weight_phase = jnp.where(
+            saturated,
+            jnp.mod(state.weight_phase, self._weight_change_interval),
+            state.step_count % self._weight_change_interval,
+        )
+        should_change_scales = (state.step_count > 0) & (scale_phase == 0)
         new_log_scales = jr.uniform(
             k_scales,
             (self._feature_dim,),
@@ -1364,9 +1385,7 @@ class DynamicScaleShiftStream:
         )
         new_scales = jnp.where(should_change_scales, new_random_scales, state.current_scales)
 
-        should_change_weights = (state.step_count > 0) & (
-            state.step_count % self._weight_change_interval == 0
-        )
+        should_change_weights = (state.step_count > 0) & (weight_phase == 0)
         new_random_weights = jr.normal(k_weights, (self._feature_dim,), dtype=jnp.float32)
         new_weights = jnp.where(should_change_weights, new_random_weights, state.true_weights)
 
@@ -1384,6 +1403,8 @@ class DynamicScaleShiftStream:
             true_weights=new_weights,
             current_scales=new_scales,
             step_count=_saturating_int32_counter_increment(state.step_count),
+            scale_phase=jnp.mod(scale_phase + 1, self._scale_change_interval),
+            weight_phase=jnp.mod(weight_phase + 1, self._weight_change_interval),
         )
         return timestep, new_state
 
