@@ -179,6 +179,16 @@ def _canonical_json(value: Mapping[str, Any]) -> str:
         raise ValueError("reference-life configuration exceeds the JSON nesting limit") from exc
     except (TypeError, ValueError) as exc:
         raise ValueError("reference-life configuration must be canonical finite JSON") from exc
+    try:
+        json.dumps(
+            value,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("reference-life configuration must be valid UTF-8") from exc
     decoded = _load_config_json(encoded, name="reference-life configuration")
     if not isinstance(decoded, dict):
         raise ValueError("reference-life configuration must be a JSON object")
