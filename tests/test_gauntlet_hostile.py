@@ -6,6 +6,7 @@ import pytest
 
 from alberta_framework.streams.gauntlet import (
     GauntletConfig,
+    GauntletStream,
     LifetimeGauntletStream,
 )
 
@@ -213,3 +214,28 @@ def test_lifetime_gauntlet_from_config_rejects_invalid_scale_period_type() -> No
         LifetimeGauntletStream.from_config({**valid, "scale_cycle_period": True})
     with pytest.raises(ValueError, match="scale_cycle_period must be an exact integer"):
         LifetimeGauntletStream.from_config({**valid, "scale_cycle_period": 3.0})
+
+
+def test_gauntlet_nonlinear_segment_survives_a_large_feature_std() -> None:
+    """Segment 7 stays a unit-variance target at feature_std=1e20.
+
+    ``feature_std**2`` overflows float32, so the direct coefficient
+    denominator is ``inf`` and every nonlinear coefficient collapses to
+    zero; the input pair products overflow float32 as well.  The true
+    coefficients are representable subnormals and the target is finite.
+    """
+    import jax.numpy as jnp
+    import jax.random as jr
+
+    stream = GauntletStream(
+        GauntletConfig(segment_length=1, feature_std=1.0e20, noise_std=0.0)
+    )
+    state = stream.init(jr.key(0))
+    assert bool(jnp.all(jnp.isfinite(state.nl_coeffs)))
+    assert bool(jnp.any(state.nl_coeffs != 0.0))
+    nonlinear_state = state.replace(  # type: ignore[attr-defined]
+        step_count=jnp.array(7, dtype=jnp.int32)
+    )
+    timestep, _new_state = stream.step(nonlinear_state, jnp.array(7, dtype=jnp.int32))
+    assert bool(jnp.all(jnp.isfinite(timestep.observation)))
+    assert bool(jnp.all(jnp.isfinite(timestep.target)))
