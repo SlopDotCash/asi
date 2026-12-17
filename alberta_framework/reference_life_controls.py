@@ -258,6 +258,25 @@ def _require_oracle_config_json(raw: object) -> str:
         raise ValueError(
             "oracle environment config exceeds the JSON nesting limit"
         ) from exc
+    try:
+        decoded = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        return raw
+    stack: list[object] = [decoded]
+    while stack:
+        item = stack.pop()
+        if type(item) is str:
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError(
+                    "oracle environment config strings must be valid UTF-8"
+                ) from error
+        elif type(item) is dict:
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif type(item) is list:
+            stack.extend(item)
     return raw
 
 
