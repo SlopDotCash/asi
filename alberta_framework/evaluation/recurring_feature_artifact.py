@@ -925,6 +925,19 @@ def _finite_number(value: object) -> float | None:
     return numeric if math.isfinite(numeric) else None
 
 
+def _is_negative_zero(value: float) -> bool:
+    """Return whether ``value`` is the negative-zero spelling of ``0.0``.
+
+    Producer NMSE is a ratio of squared-error means (``_nmse`` in
+    ``recurring_feature_gate``), so genuine zero NMSE is always ``+0.0``.
+    ``-0.0`` compares equal to ``0.0`` and passes every non-negativity
+    check, yet canonical JSON keeps the spellings distinct, so a rehashed
+    ``-0.0`` seed NMSE would mint a second digest for identical evidence.
+    """
+
+    return value == 0.0 and math.copysign(1.0, value) < 0.0
+
+
 def _validate_source_provenance(
     provenance: Mapping[str, object],
     errors: list[str],
@@ -1005,7 +1018,7 @@ def _nmse_values(
             errors.append(f"{name}[{index}].final_heldout_nmse keys are not A/B/C/D")
         for task in TASK_NAMES:
             value = _finite_number(raw_nmse.get(task))
-            if value is None or value < 0.0:
+            if value is None or value < 0.0 or _is_negative_zero(value):
                 errors.append(f"{name}[{index}] has invalid {task} NMSE")
             else:
                 nmse_values[task].append(value)
@@ -1215,7 +1228,7 @@ def _recomputed_aggregate(
                     ):
                         errors.append(f"{phase_location}.occurrence is inconsistent")
                     phase_nmse = _finite_number(raw_phase.get("prequential_nmse"))
-                    if phase_nmse is None or phase_nmse < 0.0:
+                    if phase_nmse is None or phase_nmse < 0.0 or _is_negative_zero(phase_nmse):
                         errors.append(f"{phase_location}.prequential_nmse is invalid")
                     recovery_step = raw_phase.get("recovery_steps")
                     recovery_valid = _valid_optional_recovery_step(
