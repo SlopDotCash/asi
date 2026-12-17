@@ -540,10 +540,15 @@ class BehaviorModelDreamPolicy:
             min_probability=self._model.config.min_probability,
         )
         action = jr.categorical(key, jnp.log(probabilities)).astype(jnp.int32)
+        # ``probabilities`` is already floored and renormalized, so report
+        # the sampled entry itself. Re-applying the floor overstates it
+        # when ``min_probability * n_actions >= 1`` forces the uniform
+        # fallback below the floor (e.g. 0.6 with two actions samples from
+        # [0.5, 0.5] but would report 0.6).
         action_prob = selected_action_probabilities(
             probabilities,
             action,
-            min_probability=self._model.config.min_probability,
+            min_probability=0.0,
         )
         return DreamBehaviorModelPrediction(
             action=action,
