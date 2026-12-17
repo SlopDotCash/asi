@@ -68,6 +68,14 @@ class PolicyEntry:
             raise ValueError("latent values must be finite floats")
         if type(self.score) is not float or not math.isfinite(self.score):
             raise ValueError("score must be a finite float")
+        # -0.0 compares and hashes equal to 0.0 but serializes and reprs
+        # differently, so two archives that differ only in a zero sign would
+        # not be byte-identical records. Store the canonical zero.
+        object.__setattr__(
+            self, "latent", tuple(0.0 if value == 0.0 else value for value in self.latent)
+        )
+        if self.score == 0.0:
+            object.__setattr__(self, "score", 0.0)
 
     @property
     def persistent_bytes(self) -> int:
@@ -102,6 +110,8 @@ class BoundedPolicyArchive:
             or self.min_latent_distance < 0.0
         ):
             raise ValueError("min_latent_distance must be a finite non-negative float")
+        if self.min_latent_distance == 0.0:
+            object.__setattr__(self, "min_latent_distance", 0.0)
         if type(self.mode) is not str or self.mode not in {
             "diverse_archive",
             "one_model",
