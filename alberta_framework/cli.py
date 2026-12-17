@@ -29,6 +29,32 @@ from alberta_framework.steps.step2 import (
 def _print_json(payload: dict[str, object]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False))
 
+_INT32_MAX = (1 << 31) - 1
+_JAX_SEED_MAX = (1 << 32) - 1
+
+
+def _validate_smoke_args(
+    parser: argparse.ArgumentParser,
+    *,
+    steps: int,
+    seed: int,
+    final_window: int | None,
+) -> None:
+    """Refuse out-of-domain smoke options as a usage error, not a traceback.
+
+    The runners require ``1 <= steps <= int32 max``, a uint32 ``seed`` and
+    ``1 <= final_window <= steps`` (see ``run_step1_smoke``); without this
+    gate ``--steps 0`` or ``--seed -1`` reached the runner and crashed with
+    an uncaught ``ValueError`` instead of argparse's exit-2 usage error.
+    """
+
+    if not 1 <= steps <= _INT32_MAX:
+        parser.error(f"--steps must be in [1, {_INT32_MAX}]")
+    if not 0 <= seed <= _JAX_SEED_MAX:
+        parser.error(f"--seed must be in [0, {_JAX_SEED_MAX}]")
+    if final_window is not None and not 1 <= final_window <= steps:
+        parser.error("--final-window must be in [1, --steps]")
+
 
 def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``alberta-step1-smoke``."""
@@ -61,6 +87,7 @@ def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
         default="ema",
     )
     args = parser.parse_args(argv)
+    _validate_smoke_args(parser, steps=args.steps, seed=args.seed, final_window=args.final_window)
     result = run_step1_smoke(
         Step1KernelConfig(
             optimizer=cast(Step1OptimizerName, args.optimizer),
@@ -96,6 +123,7 @@ def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--n-heads", type=int, default=3)
     parser.add_argument("--feature-dim", type=int, default=8)
     args = parser.parse_args(argv)
+    _validate_smoke_args(parser, steps=args.steps, seed=args.seed, final_window=args.final_window)
     result = run_step2_smoke(
         Step2KernelConfig(
             stream=cast(Step2StreamName, args.stream),
