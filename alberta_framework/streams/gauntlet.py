@@ -92,6 +92,31 @@ def _skip_zero_scale(scale: Array | float, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _nonlinear_target(coeffs: Array, left: Array, right: Array) -> Array:
+    """Sum ``coeffs * left * right`` without forming an overflowing product.
+
+    At a large ``feature_std`` the coefficients are subnormal float32 values
+    and each input pair product overflows float32, so the direct dot product
+    returns ``inf``/``NaN`` for a unit-variance nonlinear target.  Forming
+    each term in exponent space keeps the representable total finite.
+    """
+    coeff_mantissa, coeff_exponent = jnp.frexp(coeffs)
+    left_mantissa, left_exponent = jnp.frexp(left)
+    right_mantissa, right_exponent = jnp.frexp(right)
+    terms = jnp.where(
+        coeffs == 0.0,
+        jnp.zeros_like(coeffs),
+        jnp.ldexp(
+            coeff_mantissa * left_mantissa * right_mantissa,
+            coeff_exponent + left_exponent + right_exponent,
+        ),
+    )
+    direct = jnp.sum(terms)
+    exponent = jnp.frexp(jnp.max(jnp.abs(terms)))[1]
+    stable = jnp.ldexp(jnp.sum(jnp.ldexp(terms, -exponent)), exponent)
+    return jnp.where(jnp.isfinite(stable) & ~jnp.isfinite(direct), stable, direct)
+
+
 LIFETIME_GAUNTLET_CONFIG_SCHEMA = "alberta.lifetime-gauntlet-config.v2"
 LIFETIME_GAUNTLET_STATE_SCHEMA = "alberta.lifetime-gauntlet-state.v2"
 LIFETIME_GAUNTLET_CHECKPOINT_SCHEMA = "alberta.lifetime-gauntlet-checkpoint.v2"
@@ -459,7 +484,17 @@ class GauntletStream:
         n_pairs = cfg.relevant_dim // 2
         nl_raw = jr.normal(k_nl, (n_pairs,), dtype=jnp.float32)
         # Unit signal variance: for x ~ N(0, s^2), Var(x_i * x_j) = s^4.
-        nl_coeffs = nl_raw / (jnp.sqrt(jnp.sum(nl_raw**2)) * cfg.feature_std**2 + 1e-8)
+        if cfg.feature_std > 1.0e19:
+            # feature_std**2 overflows float32, so the direct denominator is
+            # inf and every coefficient collapses to zero even though the
+            # true coefficients are representable subnormals.  Divide in
+            # exponent space instead (the 1e-8 guard is negligible here).
+            norm = jnp.sqrt(jnp.sum(nl_raw**2))
+            unit = jnp.where(norm > 0.0, nl_raw / jnp.where(norm > 0.0, norm, 1.0), nl_raw)
+            mantissa, exponent = math.frexp(float(cfg.feature_std))
+            nl_coeffs = jnp.ldexp(unit / (mantissa * mantissa), -2 * exponent)
+        else:
+            nl_coeffs = nl_raw / (jnp.sqrt(jnp.sum(nl_raw**2)) * cfg.feature_std**2 + 1e-8)
         return GauntletState(
             key=key,
             step_count=jnp.array(0, dtype=jnp.int32),
@@ -534,7 +569,7 @@ class GauntletStream:
         # Nonlinear target G: normalized sum of products of relevant pairs.
         x_even = x[0 : cfg.relevant_dim : 2]
         x_odd = x[1 : cfg.relevant_dim : 2]
-        y_nl = jnp.dot(state.nl_coeffs, x_even * x_odd)
+        y_nl = _nonlinear_target(state.nl_coeffs, x_even, x_odd)
 
         noise = cfg.noise_std * jr.normal(k_noise, (), dtype=jnp.float32)
         target = jnp.where(seg == 7, y_nl, y_lin) + noise
