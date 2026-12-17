@@ -760,8 +760,30 @@ def two_class_bayes_accuracy(mu0: Array, mu1: Array, dim_sigma: Array) -> float:
     class means — the closed-form cross-check for the Monte-Carlo reference
     (applies to ``n_components=1`` geometries).
     """
-    whitened = (jnp.asarray(mu0) - jnp.asarray(mu1)) / jnp.asarray(dim_sigma)
-    delta = float(jnp.sqrt(jnp.sum(whitened * whitened)))
+    mu0_arr = jnp.asarray(mu0)
+    mu1_arr = jnp.asarray(mu1)
+    sigma_arr = jnp.asarray(dim_sigma)
+    # Form each whitened difference with its exponent factored out, as in
+    # bayes_predict: the direct difference overflows for opposite-extreme
+    # means even when the Mahalanobis distance is small (mu = +/-3e38 with
+    # sigma = 3e38 has delta == 2, not inf), and the direct squared sum
+    # overflows/underflows at both ends of the float32 range.
+    magnitude = jnp.maximum(jnp.abs(mu0_arr), jnp.abs(mu1_arr))
+    _, magnitude_exponent = jnp.frexp(magnitude)
+    scaled_delta = jnp.ldexp(mu0_arr, -magnitude_exponent) - jnp.ldexp(
+        mu1_arr, -magnitude_exponent
+    )
+    sigma_mantissa, sigma_exponent = jnp.frexp(sigma_arr)
+    mantissa, local_exponent = jnp.frexp(scaled_delta / sigma_mantissa)
+    exponent = magnitude_exponent + local_exponent - sigma_exponent
+    max_exponent = jnp.max(
+        jnp.where(mantissa != 0.0, exponent, -_INT32_MAX - 1)
+    )
+    max_exponent = jnp.where(jnp.any(mantissa != 0.0), max_exponent, 0)
+    scaled_sum = jnp.sum(
+        jnp.square(jnp.ldexp(mantissa, exponent - max_exponent))
+    )
+    delta = float(jnp.ldexp(jnp.sqrt(scaled_sum), max_exponent))
     return 0.5 * (1.0 + math.erf(delta / (2.0 * math.sqrt(2.0))))
 
 

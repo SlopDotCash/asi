@@ -746,6 +746,23 @@ class TestBayesReference:
         scaled = two_class_bayes_accuracy(3.0 * mu0, 3.0 * mu1, 3.0 * sigma)
         assert scaled == pytest.approx(base, abs=1e-6)
 
+    def test_two_class_extreme_scale_invariance(self):
+        # Opposite-extreme means overflow the direct difference even though
+        # delta == 2 exactly; the closed form must stay Phi(1), not 1.0.
+        expected = 0.5 * (1.0 + math.erf(1.0 / math.sqrt(2.0)))
+        huge = two_class_bayes_accuracy(
+            jnp.asarray([3.0e38], dtype=jnp.float32),
+            jnp.asarray([-3.0e38], dtype=jnp.float32),
+            jnp.asarray([3.0e38], dtype=jnp.float32),
+        )
+        tiny = two_class_bayes_accuracy(
+            jnp.asarray([2.0**-100], dtype=jnp.float32),
+            jnp.asarray([-(2.0**-100)], dtype=jnp.float32),
+            jnp.asarray([2.0**-100], dtype=jnp.float32),
+        )
+        assert huge == pytest.approx(expected, abs=1e-6)
+        assert tiny == pytest.approx(expected, abs=1e-6)
+
     def test_mc_reference_matches_two_class_closed_form(self):
         # n_components=1 restores unimodal clusters, where the closed form holds
         config = tiny("input_permutation", n_classes=2, dim=8, n_components=1)
