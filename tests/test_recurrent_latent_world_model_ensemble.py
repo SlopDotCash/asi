@@ -1260,6 +1260,27 @@ def test_static_shape_and_dtype_contracts_fail_before_compiled_execution() -> No
         model.update(state, decision, bad_record)
 
 
+@pytest.mark.skipif(
+    bool(jax.config.read("jax_enable_x64")),
+    reason="wide host dtypes are only narrowed when x64 is disabled",
+)
+def test_wide_host_input_dtypes_fail_instead_of_narrowing() -> None:
+    model = RecurrentLatentWorldModelEnsemble(_config())
+    state = model.init(jr.key(10))
+    with pytest.raises(ValueError, match="dtype"):
+        model.start(state, cast(Any, np.asarray((0.25, -0.5), dtype=np.float64)))
+    start = model.start(state, OBSERVATION)
+    # 2**32 + 1 would canonicalize to the in-range action 1 inside JIT.
+    with pytest.raises(ValueError, match="dtype"):
+        model.decide(state, start, cast(Any, np.asarray(2**32 + 1, dtype=np.int64)))
+    decision = model.decide(state, start, ACTION)
+    wide_record = cast(Any, _transition()).replace(
+        reward=np.asarray(0.5, dtype=np.float64),
+    )
+    with pytest.raises(ValueError, match="dtype"):
+        model.update(state, decision, wide_record)
+
+
 def test_transition_schema_contains_no_task_or_regime_channel() -> None:
     fields = {
         field.name for field in dataclasses.fields(cast(Any, RecurrentLatentTransitionRecord))
