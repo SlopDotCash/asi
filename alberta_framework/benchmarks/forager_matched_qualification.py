@@ -5051,7 +5051,7 @@ def load_matched_current_qualification_bundle(
         )
         if (
             _canonical_sha256(inventory) != record["inventory_sha256"]
-            or executor.source_inventory(qualification_root) != inventory
+            or not _json_exact_equal(executor.source_inventory(qualification_root), inventory)
         ):
             raise ForagerMatchedQualificationError(
                 "executor qualification root inventory drifted"
@@ -5067,7 +5067,10 @@ def load_matched_current_qualification_bundle(
         cpu_root=executor_qualifications.cpu_root,
         rng_parity_root=executor_qualifications.rng_root,
     )
-    if manifest.get("frozen_executor_qualification_artifacts") != _plain_json(frozen_artifacts):
+    if not _json_exact_equal(
+        manifest.get("frozen_executor_qualification_artifacts"),
+        _plain_json(frozen_artifacts),
+    ):
         raise ForagerMatchedQualificationError("frozen executor qualification content drifted")
 
     raw_sources = _mapping(manifest.get("sources"), "sources")
@@ -5116,7 +5119,7 @@ def load_matched_current_qualification_bundle(
         inventory = _load_canonical(inventory_path, "source inventory")
         if _canonical_sha256(inventory) != inventory_record["canonical_sha256"]:
             raise ForagerMatchedQualificationError("detailed source inventory drifted")
-        if executor.source_inventory(source_root) != inventory:
+        if not _json_exact_equal(executor.source_inventory(source_root), inventory):
             raise ForagerMatchedQualificationError("source root differs from detailed inventory")
         if executor.source_inventory_sha256(source_root) != binding.inventory_sha256:
             raise ForagerMatchedQualificationError("source normalized inventory drifted")
@@ -5301,9 +5304,9 @@ def load_matched_current_qualification_bundle(
             _mapping(probe["seed_resolution"], "seed resolution")
         ):
             raise ForagerMatchedQualificationError("effective-seed proof drifted")
-        if record["resources"] != probe["resources"]:
+        if not _json_exact_equal(record["resources"], probe["resources"]):
             raise ForagerMatchedQualificationError("candidate resource accounting drifted")
-        if record["resource_supplement"] != probe["resource_supplement"]:
+        if not _json_exact_equal(record["resource_supplement"], probe["resource_supplement"]):
             raise ForagerMatchedQualificationError(
                 "candidate supplemental resource accounting drifted"
             )
