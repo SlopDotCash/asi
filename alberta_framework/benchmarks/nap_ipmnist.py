@@ -144,7 +144,13 @@ class NaPCatalogEntry:
             "asi_dependency_commit",
         ):
             value = getattr(self, name)
-            if type(value) is not str or not value or len(value.encode()) > 1024:
+            if type(value) is not str or not value:
+                raise ValueError(f"{name} must be bounded exact text")
+            try:
+                encoded = value.encode()
+            except UnicodeEncodeError as error:
+                raise ValueError(f"{name} must be valid UTF-8") from error
+            if len(encoded) > 1024:
                 raise ValueError(f"{name} must be bounded exact text")
         if self.disclosed_baseline_revision is not None:
             raise ValueError("paper-disclosed baseline must not acquire an invented revision")
