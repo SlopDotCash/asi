@@ -386,6 +386,22 @@ def test_result_validator_enforces_receipts_nonpromotion_and_negative_retention(
     with pytest.raises(ClearQualificationError, match="reviewed protocol"):
         validate_result(json.dumps(result).encode(), expected_plan=forged_plan)
 
+    # Scalar spellings that plain dict equality aliases (0.0 == 0, 1 == True)
+    # are not the reviewed protocol, even with a self-consistent plan digest.
+    for mutate in (
+        lambda value: value["axes"][0].update(seed=0.0),
+        lambda value: (
+            value["control_config"].update(batch_size=256.0),
+            value["mechanism_off_config"].update(batch_size=256.0),
+        ),
+        lambda value: value.update(negative_retention_required=1),
+    ):
+        aliased_plan = json.loads(json.dumps(plan))
+        mutate(aliased_plan)
+        aliased_result = {**result, "plan_sha256": _plan_sha256(aliased_plan)}
+        with pytest.raises(ClearQualificationError, match="reviewed protocol"):
+            validate_result(json.dumps(aliased_result).encode(), expected_plan=aliased_plan)
+
 
 def test_result_rejects_scalar_alias_and_unbounded_payload() -> None:
     plan = _result_plan()
