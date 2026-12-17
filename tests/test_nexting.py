@@ -921,3 +921,19 @@ def test_rmse_and_running_rmse_promote_integer_dtypes_and_reject_bool_complex() 
         with pytest.raises(ValueError):
             per_horizon_running_rmse(bad, jnp.zeros((2, 1), dtype=jnp.float32), window_size=1)
 
+
+
+def test_forward_view_accepts_host_sequence_cumulants() -> None:
+    # The host validator accepts concrete sequences, so a list/tuple series
+    # must compute the same returns as the equivalent array, not crash on
+    # ``cumulants.dtype``.
+    expected = forward_view_returns(jnp.array([1.0, 2.0, 3.0]), 0.5)
+    for series in ([1.0, 2.0, 3.0], (1.0, 2.0, 3.0), [1, 2, 3]):
+        np.testing.assert_allclose(
+            np.asarray(forward_view_returns(series, 0.5)),
+            np.asarray(expected),
+        )
+    np.testing.assert_allclose(
+        np.asarray(multi_horizon_returns([1.0, 2.0, 3.0], [0.0, 0.5])),
+        np.asarray([[1.0, 2.75], [2.0, 3.5], [3.0, 3.0]]),
+    )
