@@ -131,6 +131,41 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _matvec_with_cancellation_rescue(matrix: Array, vector: Array) -> Array:
+    """Return ``matrix @ vector``, rescuing rows whose products overflow.
+
+    Finite entries can still form non-finite products: a row such as
+    ``[1e20, 1e20]`` against ``[1e20, -1e20]`` sums ``inf + -inf`` to NaN
+    even though the exact dot product is 0.  When any direct row is
+    non-finite, recompute with each row and the vector scaled by exact
+    powers of two (so every scaled product is below one in magnitude) and
+    rescale the dot products.  Rows whose direct result is already finite
+    keep it bit-for-bit, and a genuinely unrepresentable dot product still
+    rescales to infinity, preserving the caller's fail-closed hold.
+    """
+    direct = matrix @ vector
+
+    def rescue() -> Array:
+        _, row_exponent = jnp.frexp(jnp.max(jnp.abs(matrix), axis=1))
+        _, vector_exponent = jnp.frexp(jnp.max(jnp.abs(vector)))
+        scaled_matrix = jnp.ldexp(matrix, -row_exponent[:, None])
+        scaled_vector = jnp.ldexp(vector, -vector_exponent)
+        rescued = jnp.ldexp(
+            scaled_matrix @ scaled_vector,
+            row_exponent + vector_exponent,
+        )
+        return jnp.where(jnp.isfinite(direct), direct, rescued)
+
+    return cast(
+        Array,
+        jax.lax.cond(
+            jnp.any(~jnp.isfinite(direct)),
+            rescue,
+            lambda: direct,
+        ),
+    )
+
+
 # =============================================================================
 # State
 # =============================================================================
@@ -400,9 +435,20 @@ class CumulantDiscovery:
         decay = jnp.asarray(self._decay_rate, dtype=jnp.float32)
 
         # Per-candidate transition cumulant c_{t+1} and predictions.
-        cumulants = state.projections @ next_observation  # (n,)
-        v = state.weights @ observation + state.biases  # (n,)
-        v_next = state.weights @ next_observation + state.biases  # (n,)
+        # Cancelling finite products can overflow to inf + -inf = NaN in a
+        # plain matvec even when the exact dot product is small; the rescue
+        # keeps such a step committable instead of freezing the state.
+        cumulants = _matvec_with_cancellation_rescue(
+            state.projections, next_observation
+        )  # (n,)
+        v = (
+            _matvec_with_cancellation_rescue(state.weights, observation)
+            + state.biases
+        )  # (n,)
+        v_next = (
+            _matvec_with_cancellation_rescue(state.weights, next_observation)
+            + state.biases
+        )  # (n,)
 
         # Default gamma=0 still hits IEEE 0*inf when V(s') overflows.
         td = cumulants + _skip_zero_scale(gamma, v_next) - v  # (n,)
