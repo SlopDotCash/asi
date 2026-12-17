@@ -1891,6 +1891,16 @@ class RecurrentLatentWorldModelEnsemble:
 
 
 def _config_digest(config: Mapping[str, object]) -> str:
+    try:
+        json.dumps(
+            config,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("recurrent latent world model ensemble configuration must be valid UTF-8") from exc
     payload = json.dumps(
         config,
         sort_keys=True,
