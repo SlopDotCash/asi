@@ -81,7 +81,13 @@ class BenchmarkSpec:
                 raise ValueError(f"{name} must be an exact bool")
         for name in ("canonical_dataset", "native_transform"):
             value = getattr(self, name)
-            if type(value) is not str or not value or len(value.encode("utf-8")) > 256:
+            if type(value) is not str or not value:
+                raise ValueError(f"{name} must be a bounded exact string")
+            try:
+                encoded = value.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError(f"{name} must be valid UTF-8") from error
+            if len(encoded) > 256:
                 raise ValueError(f"{name} must be a bounded exact string")
         if type(self.external_parity) is not bool:
             raise ValueError("external_parity must be an exact bool")
