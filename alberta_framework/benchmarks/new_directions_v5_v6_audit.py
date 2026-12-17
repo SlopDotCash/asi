@@ -236,15 +236,31 @@ def reconstruct_v6_family_control(seed: object) -> dict[str, object]:
     }
 
 
-def _mean(values: Sequence[float]) -> float:
+def _producer_mean(values: Sequence[float]) -> float:
+    """The mean exactly as the bound producers computed it.
+
+    Every mean leaf this audit binds was emitted as ``float(np.mean(...))``
+    (the V5 runner's aggregates, the V6 runner's paired gaps, and the micro
+    summary's Bayes mean), so the recompute uses that expression itself: a
+    differently summed mean (``math.fsum`` here before) differs from the
+    producer's by ~1e-17 on the preserved V5 aggregates, which is why the
+    binding below can be exact instead of tolerant.
+    """
     if not values:
         raise ValueError("cannot average an empty sequence")
-    return math.fsum(values) / len(values)
+    import numpy as np
+
+    return float(np.mean(values))
 
 
-def _close(actual: object, expected: float, *, name: str, tolerance: float = 1e-12) -> None:
+def _exact(actual: object, expected: float, *, name: str) -> None:
+    """Bind one leaf to its recomputed producer value bit for bit.
+
+    The hex comparison also refuses a ``-0.0`` respelling of a ``0.0``
+    recompute, which plain equality (and the old 1e-12 tolerance) admits.
+    """
     value = _finite_float(actual, name=name)
-    if not math.isclose(value, expected, rel_tol=0.0, abs_tol=tolerance):
+    if value.hex() != float(expected).hex():
         raise ValueError(f"{name} does not match the independently recomputed value")
 
 
@@ -322,14 +338,14 @@ def validate_v5_raw(raw: object) -> dict[str, Any]:
                     "solver": solver,
                     "n_samples": checkpoint,
                     "n_cells": len(group),
-                    "accuracy_all_mean": _mean([cell["accuracy_all"] for cell in group]),
-                    "accuracy_relevant_var0.001_mean": _mean(
+                    "accuracy_all_mean": _producer_mean([cell["accuracy_all"] for cell in group]),
+                    "accuracy_relevant_var0.001_mean": _producer_mean(
                         [cell["accuracy_relevant_var0.001"] for cell in group]
                     ),
                     "accuracy_relevant_var0.001_min": min(
                         cell["accuracy_relevant_var0.001"] for cell in group
                     ),
-                    "accuracy_relevant_var0.01_mean": _mean(
+                    "accuracy_relevant_var0.01_mean": _producer_mean(
                         [cell["accuracy_relevant_var0.01"] for cell in group]
                     ),
                     "accuracy_relevant_var0.01_min": min(
@@ -352,7 +368,7 @@ def validate_v5_raw(raw: object) -> dict[str, Any]:
         if aggregate["n_cells"] != expected["n_cells"]:
             raise ValueError("V5 aggregate n_cells mismatch")
         for field in _V5_AGGREGATE_KEYS - {"arm", "solver", "n_samples", "n_cells"}:
-            _close(aggregate[field], cast(float, expected[field]), name=f"V5 aggregate {field}")
+            _exact(aggregate[field], cast(float, expected[field]), name=f"V5 aggregate {field}")
 
     controls = payload["controls"]
     if type(controls) is not dict or set(controls) != {"exact_statistic_oracle", "no_shift"}:
@@ -455,13 +471,13 @@ def validate_v6_raw(raw: object) -> dict[str, Any]:
         recomputed[arm] = {
             "arm": arm,
             "per_seed_gap": [round(value, 6) for value in per_seed],
-            "mean_gap": _mean(per_seed),
+            "mean_gap": _producer_mean(per_seed),
             "all_seeds_positive": all(value > 0.0 for value in per_seed),
-            "exploits_recurrence": _mean(per_seed) > 0.0 and all(
+            "exploits_recurrence": _producer_mean(per_seed) > 0.0 and all(
                 value > 0.0 for value in per_seed
             ),
-            "m1_mean": _mean(m1),
-            "m4_mean": _mean(m4),
+            "m1_mean": _producer_mean(m1),
+            "m4_mean": _producer_mean(m4),
         }
     raw_gaps = _exact_list(payload["paired_gaps"], name="V6 paired_gaps")
     if len(raw_gaps) != len(V6_ARMS):
@@ -477,7 +493,7 @@ def validate_v6_raw(raw: object) -> dict[str, Any]:
         if gap["per_seed_gap"] != expected_gap["per_seed_gap"]:
             raise ValueError("V6 per-seed gaps do not recompute")
         for field in ("mean_gap", "m1_mean", "m4_mean"):
-            _close(gap[field], expected_gap[field], name=f"V6 {field}")
+            _exact(gap[field], expected_gap[field], name=f"V6 {field}")
         for field in ("all_seeds_positive", "exploits_recurrence"):
             if gap[field] is not expected_gap[field]:
                 raise ValueError(f"V6 {field} does not recompute")
@@ -900,11 +916,16 @@ def validate_v6_amendment(root: Path, raw: object, amendment: object) -> dict[st
         sem = _finite_float(sems[index], name=f"V6 Bayes SEM[{index}]")
         if not 0.0 <= accuracy <= 1.0 or sem < 0.0:
             raise ValueError("V6 Bayes value outside its domain")
-        expected_sem = math.sqrt(accuracy * (1.0 - accuracy) / 200_000)
-        if not math.isclose(sem, expected_sem, rel_tol=0.0, abs_tol=5e-9):
+        # The retained accuracy is the producer's own float (a count over
+        # 200_000 samples, so its 6-decimal summary rounding is the same
+        # float), and the summary records the SEM rounded to 8 decimals:
+        # bind the leaf to that producer expression exactly instead of
+        # admitting any value within 5e-9 of the unrounded recompute.
+        expected_sem = round(math.sqrt(accuracy * (1.0 - accuracy) / 200_000), 8)
+        if sem.hex() != expected_sem.hex():
             raise ValueError("V6 Bayes SEM does not match the retained value")
-    mean_bayes = _mean(cast(list[float], accuracies))
-    _close(bayes["mean"], mean_bayes, name="V6 Bayes mean")
+    mean_bayes = _producer_mean(cast(list[float], accuracies))
+    _exact(bayes["mean"], mean_bayes, name="V6 Bayes mean")
     bayes_source = load_strict_json(root / subject["bayes_source"]["path"])
     retained_bayes = bayes_source.get("bayes_reference")
     if type(retained_bayes) is not dict:
@@ -960,9 +981,9 @@ def validate_v6_amendment(root: Path, raw: object, amendment: object) -> dict[st
         },
         name="V6 outcome",
     )
-    _close(outcome.get("matched_bayes_mean"), mean_bayes, name="V6 matched Bayes mean")
-    _close(outcome.get("best_m4_mean"), best_m4, name="V6 best M4 mean")
-    _close(
+    _exact(outcome.get("matched_bayes_mean"), mean_bayes, name="V6 matched Bayes mean")
+    _exact(outcome.get("best_m4_mean"), best_m4, name="V6 best M4 mean")
+    _exact(
         outcome.get("descriptive_bayes_minus_best_m4"),
         mean_bayes - best_m4,
         name="V6 descriptive headroom",
