@@ -5362,6 +5362,39 @@ def _optional_finite_number(value: Any, path: str) -> float:
     return _finite_number(value, path)
 
 
+def _producer_float(
+    value: Any, path: str, *, minimum: float | None = None
+) -> float:
+    """Read a leaf the run producer always emits as a JSON float.
+
+    An int spelling (``17`` for ``17.0``) is a respelling of the same run
+    record, not a producer value, so it is refused rather than widened.
+    Non-negative producer quantities (clock differences and throughputs)
+    also cannot be ``-0.0``.
+    """
+
+    if type(value) is not float:
+        raise ForagerMatrixStateError(f"{path} must be a finite number")
+    if not math.isfinite(value):
+        raise ForagerMatrixStateError(f"{path} must be a finite number")
+    if minimum is not None:
+        if value < minimum:
+            raise ForagerMatrixStateError(f"{path} must be at least {minimum}")
+        if value == 0.0 and math.copysign(1.0, value) < 0.0:
+            raise ForagerMatrixStateError(f"{path} must be at least {minimum}")
+    return value
+
+
+def _optional_producer_float(value: Any, path: str) -> float:
+    if value is None:
+        return math.nan
+    return _producer_float(value, path)
+
+
+def _exact_float_equal(left: float, right: float) -> bool:
+    return left == right and math.copysign(1.0, left) == math.copysign(1.0, right)
+
+
 def _result_agent_for_kind(kind: ForagerVariantKind) -> str:
     if kind == RTU_RTRL_VARIANT_KIND:
         return RTU_RTRL_RESULT_AGENT
@@ -5487,11 +5520,11 @@ def _run_from_payload(
             f"{path}.curve_steps does not match the exact metric recording schedule"
         )
     curve_ewm = tuple(
-        _finite_number(item, f"{path}.curve_ewm_reward[{index}]")
+        _producer_float(item, f"{path}.curve_ewm_reward[{index}]")
         for index, item in enumerate(curve_ewm_raw)
     )
     curve_window = tuple(
-        _finite_number(item, f"{path}.curve_window_reward[{index}]")
+        _producer_float(item, f"{path}.curve_window_reward[{index}]")
         for index, item in enumerate(curve_window_raw)
     )
 
@@ -5573,7 +5606,7 @@ def _run_from_payload(
         if runner_kind != expected_runner_kind:
             raise ForagerMatrixStateError(f"{path} causal runner kind is inconsistent")
     runner_numbers = {
-        timing_name: _finite_number(
+        timing_name: _producer_float(
             runner.get(timing_name),
             f"{path}.agent_metadata.runner.{timing_name}",
             minimum=0.0,
@@ -5597,20 +5630,21 @@ def _run_from_payload(
             f"{path} runner overall duration is shorter than its components"
         )
     execution_duration_value = runner_numbers["execution_duration_s"]
+    # The producers derive both throughputs with exactly these expressions
+    # (per-seed: steps / max(duration, 1e-12); aggregate: count * steps /
+    # max(duration, 1e-12)), so the bindings are exact, not tolerant.
     expected_per_seed_fps = steps / max(execution_duration_value, 1e-12)
-    expected_aggregate_fps = len(expected_batch_seeds) * expected_per_seed_fps
+    expected_aggregate_fps = (
+        len(expected_batch_seeds) * steps / max(execution_duration_value, 1e-12)
+    )
     if (
-        not math.isclose(
+        not _exact_float_equal(
             runner_numbers["per_seed_effective_frames_per_second"],
             expected_per_seed_fps,
-            rel_tol=1e-9,
-            abs_tol=1e-9,
         )
-        or not math.isclose(
+        or not _exact_float_equal(
             runner_numbers["aggregate_transitions_per_second"],
             expected_aggregate_fps,
-            rel_tol=1e-9,
-            abs_tol=1e-9,
         )
     ):
         raise ForagerMatrixStateError(
@@ -5618,43 +5652,36 @@ def _run_from_payload(
         )
     _assert_path_sanitized(agent_metadata, f"{path}.agent_metadata")
 
-    total_reward = _finite_number(payload["total_reward"], f"{path}.total_reward")
-    mean_reward = _finite_number(payload["mean_reward"], f"{path}.mean_reward")
-    if not math.isclose(
-        mean_reward,
-        total_reward / steps,
-        rel_tol=1e-12,
-        abs_tol=1e-12,
-    ):
+    total_reward = _producer_float(payload["total_reward"], f"{path}.total_reward")
+    mean_reward = _producer_float(payload["mean_reward"], f"{path}.mean_reward")
+    if not _exact_float_equal(mean_reward, total_reward / steps):
         raise ForagerMatrixStateError(
             f"{path}.mean_reward is inconsistent with total_reward / steps"
         )
 
-    final_window_mean_reward = _finite_number(
+    final_window_mean_reward = _producer_float(
         payload["final_window_mean_reward"],
         f"{path}.final_window_mean_reward",
     )
-    final_ewm_reward = _finite_number(
+    final_ewm_reward = _producer_float(
         payload["final_ewm_reward"],
         f"{path}.final_ewm_reward",
     )
-    mean_ewm_reward = _finite_number(
+    mean_ewm_reward = _producer_float(
         payload["mean_ewm_reward"],
         f"{path}.mean_ewm_reward",
     )
-    fov_last_10pct_ema_auc = _finite_number(
+    fov_last_10pct_ema_auc = _producer_float(
         payload["fov_last_10pct_ema_auc"],
         f"{path}.fov_last_10pct_ema_auc",
     )
-    if not math.isclose(
-        final_ewm_reward,
-        curve_ewm[-1],
-        rel_tol=1e-12,
-        abs_tol=1e-12,
-    ):
+    if not _exact_float_equal(final_ewm_reward, curve_ewm[-1]):
         raise ForagerMatrixStateError(
             f"{path}.final_ewm_reward does not match the final recorded EMA"
         )
+    # The final window mean keeps its tolerance: producers compute it with
+    # np.mean over the reward tail while the curve leaf comes from a
+    # float64 prefix-sum difference, and the two round differently.
     if not math.isclose(
         final_window_mean_reward,
         curve_window[-1],
@@ -5664,23 +5691,23 @@ def _run_from_payload(
         raise ForagerMatrixStateError(
             f"{path}.final_window_mean_reward does not match the final window curve"
         )
-    duration_s = _finite_number(
+    duration_s = _producer_float(
         payload["duration_s"],
         f"{path}.duration_s",
         minimum=0.0,
     )
-    frames_per_second = _finite_number(
+    frames_per_second = _producer_float(
         payload["frames_per_second"],
         f"{path}.frames_per_second",
         minimum=0.0,
     )
     execution_duration = runner_numbers["execution_duration_s"]
     expected_fps = steps / max(execution_duration, 1e-12)
-    if not math.isclose(frames_per_second, expected_fps, rel_tol=1e-9, abs_tol=1e-9):
+    if not _exact_float_equal(frames_per_second, expected_fps):
         raise ForagerMatrixStateError(
             f"{path}.frames_per_second is inconsistent with execution duration"
         )
-    if not math.isclose(duration_s, execution_duration, rel_tol=1e-12, abs_tol=1e-12):
+    if not _exact_float_equal(duration_s, execution_duration):
         raise ForagerMatrixStateError(
             f"{path}.duration_s is inconsistent with runner execution duration"
         )
@@ -5696,11 +5723,11 @@ def _run_from_payload(
         final_ewm_reward=final_ewm_reward,
         mean_ewm_reward=mean_ewm_reward,
         fov_last_10pct_ema_auc=fov_last_10pct_ema_auc,
-        mean_biome_regret=_optional_finite_number(
+        mean_biome_regret=_optional_producer_float(
             payload["mean_biome_regret"],
             f"{path}.mean_biome_regret",
         ),
-        final_biome_regret=_optional_finite_number(
+        final_biome_regret=_optional_producer_float(
             payload["final_biome_regret"],
             f"{path}.final_biome_regret",
         ),
