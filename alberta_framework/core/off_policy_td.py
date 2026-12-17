@@ -208,6 +208,24 @@ def _stable_rms(values: Array) -> Array:
     return scale * jnp.sqrt(jnp.mean(jnp.square(normalized)))
 
 
+def _saturated_squared_td_error(td_error: Array) -> Array:
+    """Return the squared-TD metric, saturating only finite overflow.
+
+    A finite TD error above roughly ``sqrt(float32 max)`` has a true square
+    outside the float32 metric domain.  Reporting infinity for that diagnostic
+    makes the finite-metrics gate reject an otherwise finite, correctly
+    scaled update, so saturate the metric at float32 max instead.  A
+    non-finite TD error keeps its non-finite square so the gate still fails
+    closed on genuinely invalid updates.
+    """
+    squared = td_error**2
+    return jnp.where(
+        jnp.isfinite(td_error),
+        jnp.minimum(squared, jnp.finfo(jnp.float32).max),
+        squared,
+    )
+
+
 def _require_scan_resources(num_steps: int, feature_dim: int) -> None:
     # Five inputs plus five outputs (four scalar vectors and six-column metrics),
     # with observation-width inputs and the complete three-vector carry/work set.
@@ -659,7 +677,7 @@ class OffPolicyTDLinearLearner:
             eligibility_traces=_zero_if_unused(decay, state.eligibility_traces),
             bias_eligibility_trace=_zero_if_unused(decay, state.bias_eligibility_trace),
         )
-        squared_td = td_error**2
+        squared_td = _saturated_squared_td_error(td_error)
         mean_e = jnp.mean(jnp.abs(proposed_state.eligibility_traces))
         candidate_metrics = jnp.array(
             [squared_td, td_error, rho_clipped, alpha, mean_e], dtype=jnp.float32
@@ -912,7 +930,7 @@ class ETDLinearLearner:
             follow_on_trace=_zero_if_unused(prev_gamma, state.follow_on_trace),
             previous_rho=_zero_if_unused(prev_gamma, state.previous_rho),
         )
-        squared_td = td_error**2
+        squared_td = _saturated_squared_td_error(td_error)
         mean_e = jnp.mean(jnp.abs(proposed_state.eligibility_traces))
         candidate_metrics = jnp.array(
             [squared_td, td_error, rho_s, alpha, mean_e, follow_on, emphasis],
@@ -1150,7 +1168,7 @@ class GradientTDLinearLearner:
         )
         candidate_metrics = jnp.array(
             [
-                td_error**2,
+                _saturated_squared_td_error(td_error),
                 td_error,
                 rho_clipped,
                 _stable_rms(proposed_state.weights),
