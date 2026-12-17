@@ -8063,6 +8063,16 @@ class PrototypeAgent:
 def _prototype_config_digest(config: dict[str, Any]) -> str:
     """Return a canonical SHA-256 digest for a serialized agent config."""
 
+    try:
+        json.dumps(
+            config,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("prototype configuration must be valid UTF-8") from exc
     payload = json.dumps(
         config,
         sort_keys=True,
