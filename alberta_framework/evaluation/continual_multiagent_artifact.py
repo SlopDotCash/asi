@@ -818,12 +818,25 @@ def _validate_threshold_policy(
 
 
 def _numbers_match(first: object, second: object) -> bool:
-    left = _finite_number(first)
-    right = _finite_number(second)
+    """Exact float identity for recompute bindings, including zero's sign.
+
+    Every binding this serves recomputes its expected leaf from the same
+    float64 primitives the producer serialized (JSON float round-trips are
+    exact), so a genuine claimed leaf is the identical float. The previous
+    ``atol=1e-12`` compare credited forged leaves that merely sit near the
+    recompute, and the int-accepting read credited ``1`` for ``1.0`` and
+    ``-0.0`` for ``0.0``; each respelling sits inside the digest-covered
+    ``$.content`` and would mint a second content digest for identical
+    evidence.
+    """
+
     return (
-        left is not None
-        and right is not None
-        and bool(np.isclose(left, right, rtol=0.0, atol=1e-12))
+        type(first) is float
+        and type(second) is float
+        and math.isfinite(first)
+        and math.isfinite(second)
+        and first == second
+        and math.copysign(1.0, first) == math.copysign(1.0, second)
     )
 
 
@@ -893,27 +906,41 @@ def _controller_budget(
     return parsed[0], parsed[1], parsed[2]
 
 
-def _aggregate_array_matches(actual: object, expected: np.ndarray) -> bool:
+def _exact_float_array(actual: object, expected: np.ndarray) -> bool:
+    """Bitwise float64 identity of a claimed JSON array against a recompute.
+
+    The producer writes these arrays through ``_vector``/``_matrix``, so a
+    genuine leaf is a JSON float bit-identical to the float64 recompute.
+    ``np.allclose`` at ``atol=1e-12`` credited near-miss forgeries, and the
+    int-accepting vector read credited ``1`` for ``1.0`` and ``-0.0`` for
+    ``0.0`` inside the digest-covered aggregate.
+    """
+
+    flat: list[object] = []
     if expected.ndim == 1:
-        parsed_vector = _finite_vector(
-            actual,
-            length=int(expected.shape[0]),
-            location="content.aggregate array",
-            errors=[],
-        )
-        if parsed_vector is None:
+        if type(actual) is not list or len(actual) != int(expected.shape[0]):
             return False
-        return bool(np.allclose(parsed_vector, expected, rtol=0.0, atol=1e-12))
-    parsed_matrix = _finite_matrix(
-        actual,
-        rows=int(expected.shape[0]),
-        columns=int(expected.shape[1]),
-        location="content.aggregate matrix",
-        errors=[],
+        flat = list(actual)
+    else:
+        if type(actual) is not list or len(actual) != int(expected.shape[0]):
+            return False
+        for row in actual:
+            if type(row) is not list or len(row) != int(expected.shape[1]):
+                return False
+            flat.extend(row)
+    if any(type(item) is not float or not math.isfinite(item) for item in flat):
+        return False
+    claimed = np.asarray(flat, dtype=np.float64).reshape(expected.shape)
+    return bool(
+        np.array_equal(
+            np.ascontiguousarray(claimed).view(np.int64),
+            np.ascontiguousarray(expected, dtype=np.float64).view(np.int64),
+        )
     )
-    return parsed_matrix is not None and bool(
-        np.allclose(parsed_matrix, expected, rtol=0.0, atol=1e-12)
-    )
+
+
+def _aggregate_array_matches(actual: object, expected: np.ndarray) -> bool:
+    return _exact_float_array(actual, expected)
 
 
 def _validate_interval_record(
@@ -1097,8 +1124,18 @@ def _validate_seed_and_aggregate_consistency(
                 }
                 for field_name, expected in expected_vectors.items():
                     actual = per_task_vectors[field_name]
-                    if actual is not None and not np.allclose(
-                        actual, expected, rtol=0.0, atol=1e-12
+                    # Sign-exact: these vectors recompute bit-for-bit from
+                    # the claimed probe matrix, so a tolerance compare would
+                    # credit a near-miss or -0.0 respelling of the recompute.
+                    if actual is not None and not bool(
+                        np.array_equal(
+                            np.ascontiguousarray(
+                                np.asarray(actual, dtype=np.float64)
+                            ).view(np.int64),
+                            np.ascontiguousarray(expected, dtype=np.float64).view(
+                                np.int64
+                            ),
+                        )
                     ):
                         errors.append(
                             f"{result_location}.{field_name} is inconsistent "
@@ -1483,11 +1520,20 @@ def _validate_scientific_check_bindings(
     resources = aggregate.get("resource_budget")
     aggregate_seeds = aggregate.get("seeds")
     expected_schedule = float(_same(aggregate_seeds, list(_EXPECTED_EVIDENCE_SEEDS)))
+    # The producer writes seed counts as ints in the aggregate and
+    # thresholds but as floats in the acceptance checks, so bind this one
+    # check against the float spelling of those int leaves.
+    seed_count_leaf = aggregate.get("seed_count")
+    seed_count_floor = thresholds.get("minimum_seed_count")
     expected: dict[str, tuple[object, str, object]] = {
         "seed_count": (
-            aggregate.get("seed_count"),
+            float(seed_count_leaf)
+            if type(seed_count_leaf) is int
+            else seed_count_leaf,
             ">=",
-            thresholds.get("minimum_seed_count"),
+            float(seed_count_floor)
+            if type(seed_count_floor) is int
+            else seed_count_floor,
         ),
         "evidence_seed_schedule": (expected_schedule, ">=", 1.0),
         "all_values_finite": (
