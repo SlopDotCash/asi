@@ -1618,19 +1618,19 @@ class TestShards:
         with pytest.raises(ValueError, match=fieldname):
             load_micro_shard(path)
 
-    def test_load_canonicalizes_integer_curve_entries_to_floats(self, tmp_path: Path):
+    def test_load_refuses_integer_curve_entries(self, tmp_path: Path):
+        # Integer spellings are respellings of producer floats; the shard
+        # producer only emits round(float, 8) floats, so they are refused.
         payload = micro_shard_payload(self._result())
         payload["per_regime_accuracy"] = [0] + list(payload["per_regime_accuracy"][1:])
         payload["per_regime_plasticity"] = [1] + list(payload["per_regime_plasticity"][1:])
         payload["overall_average_online_accuracy"] = sum(
             payload["per_regime_accuracy"]
         ) / len(payload["per_regime_accuracy"])
-        path = tmp_path / "ok.json"
+        path = tmp_path / "bad.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
-        loaded = load_micro_shard(path)
-        assert loaded["per_regime_accuracy"][0] == 0.0
-        assert type(loaded["per_regime_accuracy"][0]) is float
-        assert loaded["per_regime_plasticity"][0] == 1.0
+        with pytest.raises(ValueError, match="per_regime_accuracy"):
+            load_micro_shard(path)
 
     @pytest.mark.parametrize(
         ("fieldname", "bad_value"),
