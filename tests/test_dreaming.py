@@ -22,6 +22,7 @@ from alberta_framework.core.dreaming import (
     GuardedDreamer,
     ImaginedTransition,
     RecentObservationBuffer,
+    RecentObservationBufferState,
     action_features,
     dream_one_step,
     dream_rollout,
@@ -157,6 +158,65 @@ def test_recent_observation_buffer_never_retains_non_finite_anchors(
         np.asarray(following.observations),
         np.asarray([[1.0, 2.0], [4.0, 5.0]], dtype=np.float32),
     )
+
+
+def test_recent_observation_buffer_repairs_out_of_range_size_and_index() -> None:
+    """A restored size/index pair must not create or report phantom anchors."""
+    buffer = RecentObservationBuffer(capacity=2, observation_dim=2)
+    empty = buffer.init()
+
+    # An index at capacity used to drop the scatter while size still
+    # counted the observation, leaving a zero anchor to be sampled.
+    dropped = RecentObservationBufferState(
+        observations=empty.observations,
+        size=jnp.asarray(0, dtype=jnp.int32),
+        index=jnp.asarray(2, dtype=jnp.int32),
+    )
+    added = buffer.add(dropped, jnp.asarray([7.0, 8.0], dtype=jnp.float32))
+    assert int(added.size) == 1
+    assert int(added.index) == 1
+    sampled, sampled_index = buffer.sample(added, jr.key(0))
+    assert int(sampled_index) == 0
+    np.testing.assert_array_equal(
+        np.asarray(sampled), np.asarray([7.0, 8.0], dtype=np.float32)
+    )
+
+    # A negative pair canonicalizes to the empty buffer instead of
+    # wrapping the write onto the last slot.
+    negative = RecentObservationBufferState(
+        observations=empty.observations,
+        size=jnp.asarray(-5, dtype=jnp.int32),
+        index=jnp.asarray(-1, dtype=jnp.int32),
+    )
+    restarted = buffer.add(negative, jnp.asarray([9.0, 10.0], dtype=jnp.float32))
+    assert int(restarted.size) == 1
+    assert int(restarted.index) == 1
+    np.testing.assert_array_equal(
+        np.asarray(restarted.observations),
+        np.asarray([[9.0, 10.0], [0.0, 0.0]], dtype=np.float32),
+    )
+
+    # A size above capacity must never report a sampled index outside
+    # the buffer.
+    oversized = RecentObservationBufferState(
+        observations=jnp.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=jnp.float32),
+        size=jnp.asarray(99, dtype=jnp.int32),
+        index=jnp.asarray(0, dtype=jnp.int32),
+    )
+    for seed in range(32):
+        _observation, index = buffer.sample(oversized, jr.key(seed))
+        assert 0 <= int(index) < buffer.capacity
+
+    # The static state shape is part of the contract too.
+    misshapen = RecentObservationBufferState(
+        observations=jnp.zeros((3, 2), dtype=jnp.float32),
+        size=jnp.asarray(0, dtype=jnp.int32),
+        index=jnp.asarray(0, dtype=jnp.int32),
+    )
+    with pytest.raises(ValueError, match=r"state\.observations"):
+        buffer.add(misshapen, jnp.asarray([1.0, 2.0], dtype=jnp.float32))
+    with pytest.raises(ValueError, match=r"state\.observations"):
+        buffer.sample(misshapen, jr.key(0))
 
 
 def _assert_rollout_state_close(left, right) -> None:  # type: ignore[no-untyped-def]
