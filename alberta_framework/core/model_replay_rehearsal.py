@@ -569,6 +569,16 @@ def _gate_signals(signals: TypedLearningSignals, available: Array) -> TypedLearn
 
 
 def _config_digest(payload: dict[str, Any]) -> str:
+    try:
+        json.dumps(
+            payload,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("model replay rehearsal configuration must be valid UTF-8") from exc
     encoded = json.dumps(
         payload,
         allow_nan=False,
