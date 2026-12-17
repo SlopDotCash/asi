@@ -793,6 +793,27 @@ class TestBayesReference:
             np.asarray(base_predictions), np.asarray(transformed)
         )
 
+    def test_bayes_rule_separates_underflowed_squared_distances(self):
+        # Both squared distances (2**-140 and 2**-160) underflow float32 to
+        # zero, so the direct logsumexp scores tie and argmax would return
+        # class 0 even though class 1 is nearer. The log-distance ordering
+        # must still select the nearer class, in either class order, and an
+        # exact-zero distance must still beat an underflowed one.
+        sigma = jnp.ones(1, dtype=jnp.float32)
+        x = jnp.zeros((1, 1), dtype=jnp.float32)
+        far_first = jnp.asarray(
+            [[[2.0**-70]], [[2.0**-80]]], dtype=jnp.float32
+        )
+        near_first = jnp.asarray(
+            [[[2.0**-80]], [[2.0**-70]]], dtype=jnp.float32
+        )
+        exact_first = jnp.asarray(
+            [[[0.0]], [[2.0**-80]]], dtype=jnp.float32
+        )
+        assert int(bayes_predict(far_first, sigma, x)[0]) == 1
+        assert int(bayes_predict(near_first, sigma, x)[0]) == 0
+        assert int(bayes_predict(exact_first, sigma, x)[0]) == 0
+
     def test_materialized_family_composition_matches_bayes_reference(self):
         """Every consumed family stream must share the reference distribution.
 
