@@ -1607,9 +1607,23 @@ def _validate_canonical_result_shape(value: object) -> None:
             node_count += len(mapping)  # Object member names are JSON string nodes.
             if node_count > _MAX_CANONICAL_RESULT_NODES:
                 raise MatchedStatisticsError("result JSON contains too many nodes")
+            for key in mapping:
+                try:
+                    key.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise MatchedStatisticsError(
+                        "result JSON strings must be valid UTF-8"
+                    ) from exc
             pending.extend((item, depth + 1) for item in mapping.values())
         elif type(node) is list:
             pending.extend((item, depth + 1) for item in cast(list[object], node))
+        elif type(node) is str:
+            try:
+                node.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise MatchedStatisticsError(
+                    "result JSON strings must be valid UTF-8"
+                ) from exc
         if node_count + len(pending) > _MAX_CANONICAL_RESULT_NODES:
             raise MatchedStatisticsError("result JSON contains too many nodes")
 
