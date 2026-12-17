@@ -1231,6 +1231,31 @@ _MICRO_SHARD_FIELDS = frozenset(
 )
 
 
+def _producer_curve_float(value: object, context: str) -> float:
+    """Return one shard curve entry only in its producer float spelling."""
+    if type(value) is not float or not math.isfinite(value):
+        raise ValueError(f"{context} must be a finite producer float")
+    if value == 0.0 and math.copysign(1.0, value) < 0.0:
+        raise ValueError(f"{context} must not be negative zero")
+    return value
+
+
+def _accuracy_count_candidates(entry: float, regime_length: int) -> list[int]:
+    """Return every correct-count whose producer rounding reproduces ``entry``.
+
+    Per-step accuracy is a float32 0.0/1.0 indicator, so a regime's producer
+    value is the float64 quotient ``count / regime_length`` (the float64 mean
+    of 0/1 values: every partial sum is an exact integer below 2**53, leaving
+    one correctly rounded division).  The shard stores ``round(value, 8)``.
+    """
+    center = entry * regime_length
+    return [
+        count
+        for count in range(math.floor(center) - 1, math.ceil(center) + 2)
+        if 0 <= count <= regime_length and round(count / regime_length, 8) == entry
+    ]
+
+
 def _validated_curve(
     value: object,
     *,
@@ -1238,16 +1263,39 @@ def _validated_curve(
     lower: float,
     upper: float | None,
     context: str,
+    producer_spelling: bool = False,
+    regime_length: int = 0,
+    count_grid: bool = False,
 ) -> list[float]:
-    """Return one per-regime curve as exact finite floats inside its metric domain."""
+    """Return one per-regime curve as exact finite floats inside its metric domain.
+
+    With ``producer_spelling`` (shard loads), each entry must also keep the
+    spelling the shard producer emits: a finite float (never an int spelling
+    or -0.0) rounded to 8 decimals, and on the producer count grid for
+    accuracy curves.  In-memory callers keep the plain finite-real check.
+    """
     if not isinstance(value, list) or len(value) != n_regimes:
         raise ValueError(f"{context} must be a list of {n_regimes} finite real numbers")
     curve: list[float] = []
     for index, entry in enumerate(value):
-        number = _require_finite_real(entry, f"{context}[{index}]")
+        if producer_spelling:
+            number = _producer_curve_float(entry, f"{context}[{index}]")
+        else:
+            number = _require_finite_real(entry, f"{context}[{index}]")
         if number < lower or (upper is not None and number > upper):
             domain = f"[{lower}, {upper}]" if upper is not None else f">= {lower}"
             raise ValueError(f"{context}[{index}] must lie in {domain}, got {number!r}")
+        if producer_spelling:
+            if count_grid:
+                if not _accuracy_count_candidates(number, regime_length):
+                    raise ValueError(
+                        f"{context}[{index}] is not a producer count ratio "
+                        "rounded to 8 decimals"
+                    )
+            elif round(number, 8) != number:
+                raise ValueError(
+                    f"{context}[{index}] is not rounded to 8 decimals"
+                )
         curve.append(number)
     return curve
 
@@ -1324,6 +1372,9 @@ def load_micro_shard(path: Path | str) -> dict[str, Any]:
             lower=lower,
             upper=upper,
             context=f"{path}: {fieldname}",
+            producer_spelling=True,
+            regime_length=config.regime_length,
+            count_grid=fieldname == "per_regime_accuracy",
         )
     payload["wall_clock_seconds"] = _validated_wall_clock_seconds(
         payload.get("wall_clock_seconds"), path
@@ -1337,16 +1388,43 @@ def load_micro_shard(path: Path | str) -> dict[str, Any]:
         NONPROMOTING_POLICY
     ):
         raise ValueError(f"{path}: evidence_policy mismatch")
-    overall = _require_finite_real(
+    overall = _producer_curve_float(
         payload["overall_average_online_accuracy"],
         f"{path}: overall_average_online_accuracy",
     )
-    if not 0.0 <= overall <= 1.0 or not math.isclose(
-        overall,
-        sum(payload["per_regime_accuracy"]) / config.n_regimes,
-        rel_tol=0.0,
-        abs_tol=1e-7,
-    ):
+    candidate_counts = [
+        _accuracy_count_candidates(entry, config.regime_length)
+        for entry in payload["per_regime_accuracy"]
+    ]
+    if all(len(candidates) == 1 for candidates in candidate_counts):
+        expected_overall = float(
+            np.asarray(
+                [
+                    candidates[0] / config.regime_length
+                    for candidates in candidate_counts
+                ],
+                dtype=np.float64,
+            ).mean()
+        )
+        overall_matches = overall == expected_overall
+    else:
+        # Only reachable when regime_length > 1e8 (adjacent count ratios
+        # round to the same 8-decimal entry): bind the overall to the exact
+        # interval of producer means instead of one recompute.
+        lower_mean = float(
+            np.asarray(
+                [min(candidates) / config.regime_length for candidates in candidate_counts],
+                dtype=np.float64,
+            ).mean()
+        )
+        upper_mean = float(
+            np.asarray(
+                [max(candidates) / config.regime_length for candidates in candidate_counts],
+                dtype=np.float64,
+            ).mean()
+        )
+        overall_matches = lower_mean <= overall <= upper_mean
+    if not 0.0 <= overall <= 1.0 or not overall_matches:
         raise ValueError(f"{path}: overall_average_online_accuracy does not match curve")
     payload["overall_average_online_accuracy"] = overall
     created_unix = _require_finite_real(payload["created_unix"], f"{path}: created_unix")
