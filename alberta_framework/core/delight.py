@@ -122,18 +122,25 @@ def _copy_mapping(payload: object, *, name: str) -> dict[str, object]:
     # it, and would materialize however many entries it chose to yield.
     # Both schemas copied here declare at most thirteen fields.
     data: dict[str, object] = {}
+
+    class _OwnError(Exception):
+        """One of this function's own validation errors, not the payload's."""
+
     try:
         for key in payload:
             if type(key) is not str:
-                raise ValueError(f"{name} payload has exact strings as keys")
+                raise _OwnError(f"{name} payload has exact strings as keys")
             if key in data:
-                raise ValueError(f"{name} payload keys must not repeat")
+                raise _OwnError(f"{name} payload keys must not repeat")
             if len(data) >= 64:
-                raise ValueError(f"{name} payload exceeds the field limit")
+                raise _OwnError(f"{name} payload exceeds the field limit")
             data[key] = payload[key]
-    except ValueError:
-        raise
+    except _OwnError as exc:
+        raise ValueError(str(exc)) from None
     except Exception as exc:
+        # Any failure to read the mapping is wrapped, ValueError included:
+        # a hostile mapping must not surface its own message as if it were
+        # one of this function's validation errors.
         raise ValueError(f"{name} payload could not be read") from exc
     return data
 

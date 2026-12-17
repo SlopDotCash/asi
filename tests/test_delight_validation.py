@@ -369,5 +369,21 @@ def test_delight_mapping_loaders_reject_repeated_keys() -> None:
 
     with pytest.raises(ValueError, match="keys must not repeat"):
         GradientJoyConfig.from_config(RepeatedKeyMapping())
+
+    class ValueErrorMapping(Mapping[str, object]):
+        """Raises ValueError while being read, spoofing a validation error."""
+
+        def __getitem__(self, key: str) -> object:
+            raise ValueError("spoofed: GradientJoyConfig type is unsupported")
+
+        def __iter__(self) -> Iterator[str]:
+            return iter(["type"])
+
+        def __len__(self) -> int:
+            return 1
+
+    with pytest.raises(ValueError, match="could not be read") as excinfo:
+        GradientJoyConfig.from_config(ValueErrorMapping())
+    assert "spoofed" not in str(excinfo.value)
     # An ordinary payload still loads.
     assert GradientJoyConfig.from_config(payload) == _grad_cfg()
