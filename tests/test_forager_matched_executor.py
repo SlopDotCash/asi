@@ -2008,6 +2008,56 @@ def test_execute_seed_keeps_raw_archive_opaque_and_emits_hash_only_artifacts(
     assert parsed == artifacts
 
 
+def test_parse_seed_artifact_bundle_refuses_respelled_sub_artifact_leaves(
+    tmp_path: Path,
+) -> None:
+    plan, artifacts = _execute_fixture(tmp_path)
+    genuine = artifacts.to_dict()
+    seed = genuine["seed"]
+    horizon = genuine["raw_artifact"]["horizon"]
+
+    def refreeze(payload: dict[str, Any]) -> dict[str, Any]:
+        payload["trace_artifact"]["raw_artifact_sha256"] = executor._canonical_sha256(
+            payload["raw_artifact"]
+        )
+        payload["scoring_record"]["raw_artifact_sha256"] = executor._canonical_sha256(
+            payload["raw_artifact"]
+        )
+        payload["scoring_record"]["reward_trace_sha256"] = executor._canonical_sha256(
+            payload["trace_artifact"]
+        )
+        payload["raw_artifact_sha256"] = executor._canonical_sha256(
+            payload["raw_artifact"]
+        )
+        payload["reward_trace_sha256"] = executor._canonical_sha256(
+            payload["trace_artifact"]
+        )
+        payload["scoring_record_sha256"] = executor._canonical_sha256(
+            payload["scoring_record"]
+        )
+        return payload
+
+    respellings = [
+        ("raw_artifact", "seed", float(seed)),
+        ("raw_artifact", "horizon", float(horizon)),
+        ("trace_artifact", "seed", float(seed)),
+        ("scoring_record", "horizon", float(horizon)),
+        ("trace_artifact", "reward_shape", [float(horizon)]),
+    ]
+    for artifact, key, value in respellings:
+        payload = copy.deepcopy(genuine)
+        payload[artifact][key] = value
+        refreeze(payload)
+        with pytest.raises(
+            executor.ForagerMatchedExecutorError,
+            match="must be an integer|reward trace shape",
+        ):
+            executor.parse_seed_artifact_bundle(payload, plan=plan)
+
+    # Genuine producer spellings still bind identically.
+    assert executor.parse_seed_artifact_bundle(genuine, plan=plan) == artifacts
+
+
 def test_score_seed_archive_resumes_after_scorer_failure_without_rerunning_candidate(
     tmp_path: Path,
 ) -> None:
