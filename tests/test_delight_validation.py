@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
 from types import MappingProxyType
 
 import numpy as np
@@ -343,3 +344,46 @@ def test_delight_min_objective_decrease_nonnegative() -> None:
     with pytest.raises(ValueError, match="must be nonnegative"):
         _grad_cfg(min_objective_decrease=-1e-8)
     _grad_cfg(min_objective_decrease=0.0)
+
+
+def test_delight_mapping_loaders_reject_repeated_keys() -> None:
+    payload = _grad_cfg().to_config()
+
+    class RepeatedKeyMapping(Mapping[str, object]):
+        """Yields one field twice, reading a different value the second time."""
+
+        def __init__(self) -> None:
+            self.reads = 0
+
+        def __getitem__(self, key: str) -> object:
+            if key == "gradient_step_size":
+                self.reads += 1
+                return 0.5 if self.reads == 1 else 9.0
+            return payload[key]
+
+        def __iter__(self) -> Iterator[str]:
+            return iter([*payload, "gradient_step_size"])
+
+        def __len__(self) -> int:
+            return len(payload) + 1
+
+    with pytest.raises(ValueError, match="keys must not repeat"):
+        GradientJoyConfig.from_config(RepeatedKeyMapping())
+
+    class ValueErrorMapping(Mapping[str, object]):
+        """Raises ValueError while being read, spoofing a validation error."""
+
+        def __getitem__(self, key: str) -> object:
+            raise ValueError("spoofed: GradientJoyConfig type is unsupported")
+
+        def __iter__(self) -> Iterator[str]:
+            return iter(["type"])
+
+        def __len__(self) -> int:
+            return 1
+
+    with pytest.raises(ValueError, match="could not be read") as excinfo:
+        GradientJoyConfig.from_config(ValueErrorMapping())
+    assert "spoofed" not in str(excinfo.value)
+    # An ordinary payload still loads.
+    assert GradientJoyConfig.from_config(payload) == _grad_cfg()
