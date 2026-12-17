@@ -396,12 +396,20 @@ def sample_floor(aggregates: list[dict[str, Any]], fingerprint: str, solver: str
     return "> 2000"
 
 
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--data-home", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
-    parser.add_argument("--boundaries", type=int, nargs="+", default=list(BOUNDARIES))
+    parser.add_argument("--seeds", type=_plain_int, nargs="+", default=list(SEEDS))
+    parser.add_argument("--boundaries", type=_plain_int, nargs="+", default=list(BOUNDARIES))
     parser.add_argument("--skip-controls", action="store_true")
     args = parser.parse_args()
 
