@@ -34,6 +34,20 @@ def _require_non_negative_int(name: str, value: object) -> int:
     return number
 
 
+def _require_unmasked_action(name: str, value: object) -> None:
+    """Reject masked (missing) actions instead of validating hidden data.
+
+    ``np.asarray`` and ``jnp.asarray`` both drop a ``MaskedArray`` mask and
+    expose the underlying data buffer, so a masked entry would otherwise be
+    validated -- and committed -- as whatever value happens to sit under the
+    mask.  An unmasked ``MaskedArray`` container carries no missing entries
+    and stays legal.
+    """
+
+    if isinstance(value, np.ma.MaskedArray) and bool(np.any(value.mask)):
+        raise ValueError(f"{name} must not contain masked (missing) action values")
+
+
 def _integer_action_code(
     action: object,
     n_actions: int,
@@ -134,6 +148,7 @@ def safe_discrete_action(
 
     n_actions = _require_non_negative_int("n_actions", n_actions)
     allow_unset = _require_exact_bool("allow_unset", allow_unset)
+    _require_unmasked_action("action", action)
     if n_actions == 0:
         return (
             jnp.asarray(0, dtype=jnp.int32),
@@ -195,6 +210,7 @@ def checked_integer_action_array(
     """
 
     n_actions = _require_non_negative_int("n_actions", n_actions)
+    _require_unmasked_action(name, actions)
     try:
         shape = tuple(actions.shape)  # type: ignore[attr-defined]
     except (AttributeError, TypeError) as error:
