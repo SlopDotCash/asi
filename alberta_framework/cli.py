@@ -27,6 +27,8 @@ from alberta_framework.steps.step2 import (
 
 
 _INT32_MAX = (1 << 31) - 1
+_UINT32_MAX = (1 << 32) - 1
+_STEP2_MAX_STEPS = 10_000
 
 
 def _print_json(payload: dict[str, object]) -> None:
@@ -99,6 +101,17 @@ def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--n-heads", type=int, default=3)
     parser.add_argument("--feature-dim", type=int, default=8)
     args = parser.parse_args(argv)
+    if not 1 <= args.steps <= _STEP2_MAX_STEPS:
+        parser.error(f"--steps must be in [1, {_STEP2_MAX_STEPS}]")
+    if not 0 <= args.seed <= _UINT32_MAX:
+        parser.error(f"--seed must be in [0, {_UINT32_MAX}]")
+    final_window = (
+        args.final_window
+        if args.final_window is not None
+        else max(1, min(32, args.steps))
+    )
+    if not 1 <= final_window <= args.steps:
+        parser.error(f"--final-window must be in [1, {args.steps}]")
     if not 1 <= args.n_heads <= _INT32_MAX:
         parser.error(f"--n-heads must be in [1, {_INT32_MAX}]")
     if not 1 <= args.feature_dim <= _INT32_MAX:
@@ -113,11 +126,7 @@ def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
         ),
         steps=args.steps,
         seed=args.seed,
-        final_window=(
-            args.final_window
-            if args.final_window is not None
-            else max(1, min(32, args.steps))
-        ),
+        final_window=final_window,
     )
     _print_json(result.to_dict())
     return 0 if result.finite else 1
