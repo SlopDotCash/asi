@@ -663,6 +663,19 @@ class PhaseOnlineSummary:
                 name="mean_post_update_one_step_plasticity",
             ),
         )
+        # The trace outcomes are binary, so the mean accuracy is exactly the
+        # correct fraction implied by the mistake count.  A summary whose
+        # fields disagree cannot have come from any trace.
+        if self.online_mistakes > self.observation_count:
+            raise ValueError("online_mistakes must not exceed observation_count")
+        expected_accuracy = (
+            self.observation_count - self.online_mistakes
+        ) / self.observation_count
+        if self.mean_pre_update_online_accuracy != expected_accuracy:
+            raise ValueError(
+                "mean_pre_update_online_accuracy must reconstruct from "
+                "online_mistakes and observation_count"
+            )
 
     def to_config(self) -> dict[str, object]:
         return dataclasses.asdict(self)
@@ -716,6 +729,12 @@ class SentinelProbeScore:
             _unit_float(self.accuracy, name="accuracy"),
         )
         _sha256(self.learner_state_sha256, name="learner_state_sha256")
+        if self.correct_count > self.sentinel_case_count:
+            raise ValueError("correct_count must not exceed sentinel_case_count")
+        if self.accuracy != self.correct_count / self.sentinel_case_count:
+            raise ValueError(
+                "accuracy must reconstruct from correct_count and sentinel_case_count"
+            )
 
     def to_config(self) -> dict[str, object]:
         return dataclasses.asdict(self)
@@ -790,6 +809,82 @@ class RecurrenceRetentionMetrics:
             "relearning_savings_mistakes",
             _signed_int(self.relearning_savings_mistakes, name="relearning_savings_mistakes"),
         )
+        # Every remaining field is derived from the accuracies, mistake
+        # counts, and window above (see _recurrence_metrics); a record whose
+        # derived fields disagree with its own inputs is not a measurement.
+        # Difference fields allow a small absolute tolerance so hand-written
+        # decimal literals (0.70 - 0.85 = -0.15000000000000002) still bind.
+        if self.revisit_exposure_index <= self.first_exposure_index:
+            raise ValueError(
+                "revisit_exposure_index must exceed first_exposure_index"
+            )
+        for mistakes_name, accuracy_name in (
+            (
+                "first_exposure_leading_mistakes",
+                "first_exposure_leading_pre_update_accuracy",
+            ),
+            (
+                "revisit_leading_mistakes",
+                "revisit_leading_pre_update_accuracy",
+            ),
+        ):
+            mistakes = getattr(self, mistakes_name)
+            if mistakes > self.relearning_window:
+                raise ValueError(f"{mistakes_name} must not exceed relearning_window")
+            expected_accuracy = (
+                self.relearning_window - mistakes
+            ) / self.relearning_window
+            if getattr(self, accuracy_name) != expected_accuracy:
+                raise ValueError(
+                    f"{accuracy_name} must reconstruct from {mistakes_name} "
+                    "and relearning_window"
+                )
+        if (
+            self.peak_before_revisit_sentinel_accuracy
+            < self.acquisition_end_sentinel_accuracy
+            or self.peak_before_revisit_sentinel_accuracy
+            < self.pre_revisit_sentinel_accuracy
+        ):
+            raise ValueError(
+                "peak_before_revisit_sentinel_accuracy must be at least the "
+                "acquisition-end and pre-revisit accuracies"
+            )
+        if self.relearning_savings_mistakes != (
+            self.first_exposure_leading_mistakes - self.revisit_leading_mistakes
+        ):
+            raise ValueError(
+                "relearning_savings_mistakes must reconstruct from the "
+                "leading-window mistake counts"
+            )
+        for name, expected in (
+            (
+                "retention_change_from_acquisition",
+                self.pre_revisit_sentinel_accuracy
+                - self.acquisition_end_sentinel_accuracy,
+            ),
+            (
+                "peak_to_revisit_forgetting",
+                max(
+                    0.0,
+                    self.peak_before_revisit_sentinel_accuracy
+                    - self.pre_revisit_sentinel_accuracy,
+                ),
+            ),
+            (
+                "revisit_recovery",
+                self.revisit_end_sentinel_accuracy
+                - self.pre_revisit_sentinel_accuracy,
+            ),
+            (
+                "relearning_savings_accuracy",
+                self.revisit_leading_pre_update_accuracy
+                - self.first_exposure_leading_pre_update_accuracy,
+            ),
+        ):
+            if not math.isclose(
+                getattr(self, name), expected, rel_tol=0.0, abs_tol=1e-12
+            ):
+                raise ValueError(f"{name} must reconstruct from its input accuracies")
 
     def to_config(self) -> dict[str, object]:
         return dataclasses.asdict(self)
