@@ -79,6 +79,18 @@ def _plain_json(value: Any) -> Any:
 
 def _canonical_json_bytes(value: Mapping[str, Any]) -> bytes:
     try:
+        json.dumps(
+            _plain_json(value),
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ForagerMatchedEvaluationCampaignError(
+            "forager matched evaluation campaign payload must be valid UTF-8"
+        ) from exc
+    try:
         return json.dumps(
             _plain_json(value),
             allow_nan=False,
