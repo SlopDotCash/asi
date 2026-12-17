@@ -185,7 +185,7 @@ def _finite_cancelling_dot(left: Array, right: Array) -> Array:
 
 
 def _finite_three_factor_product(first: Array, second: Array, third: Array) -> Array:
-    """Multiply three arrays while avoiding intermediate ``first * second`` overflow/underflow."""
+    """Multiply three arrays while avoiding intermediate ``first * second`` overflow/underflow/subnormal quantization."""
     ab = first * second
     direct = ab * third
     factors_finite = (
@@ -198,7 +198,13 @@ def _finite_three_factor_product(first: Array, second: Array, third: Array) -> A
         & (second != jnp.float32(0.0))
         & (third != jnp.float32(0.0))
     )
-    use_rescaled = factors_finite & (ab_overflowed | ab_underflowed)
+    # A nonzero subnormal ``ab`` has already lost mantissa bits to the
+    # subnormal spacing; multiplying it by a large third factor cannot
+    # recover them, so rescale before that quantization happens.
+    ab_subnormal = (ab != jnp.float32(0.0)) & (
+        jnp.abs(ab) < jnp.asarray(np.finfo(np.float32).tiny, dtype=jnp.float32)
+    )
+    use_rescaled = factors_finite & (ab_overflowed | ab_underflowed | ab_subnormal)
     safe_first = jnp.where(use_rescaled, first, jnp.float32(1.0))
     safe_second = jnp.where(use_rescaled, second, jnp.float32(1.0))
     safe_third = jnp.where(use_rescaled, third, jnp.float32(1.0))
