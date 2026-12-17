@@ -1184,3 +1184,30 @@ def test_stacked_horde_cancelling_matvec_and_negative_float64_rho_array() -> Non
         neg_underflow_rho,
     )
     chex.assert_trees_all_equal(res_rho.head_updates_applied, jnp.asarray([False, True]))
+
+
+def test_stacked_horde_three_factor_step_rescales_subnormal_intermediate() -> None:
+    """A subnormal alpha*delta intermediate must not quantize the weight step."""
+    horde = StackedLinearHorde(
+        StackedHordeConfig(
+            n_demons=1,
+            feature_dim=1,
+            gammas=(0.0,),
+            lamdas=(0.0,),
+            cumulant_indices=(0,),
+            step_size=2.0**-70,
+        )
+    )
+    # alpha * delta is (1 + 2**-12) * 2**-140, below the float32 normal
+    # range; the 2**127 trace scales it back to a normal-sized step whose
+    # 2**-12 relative term must survive.
+    res = jax.jit(horde.update)(
+        horde.init(),
+        jnp.asarray([2.0**127], dtype=jnp.float32),
+        jnp.asarray([0.0], dtype=jnp.float32),
+        jnp.asarray([(1.0 + 2.0**-12) * 2.0**-70], dtype=jnp.float32),
+    )
+    assert bool(res.update_applied)
+    assert float(res.state.weights[0, 0]) == pytest.approx(
+        (1.0 + 2.0**-12) * 2.0**-13, rel=1e-6, abs=0.0
+    )
