@@ -20,7 +20,10 @@ from dataclasses import asdict, dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePosixPath
 
-from alberta_framework._strict_json import load_strict_json_object_from_text
+from alberta_framework._strict_json import (
+    _exact_json_equal,
+    load_strict_json_object_from_text,
+)
 
 SCHEMA = "asi.clear.qualification.v1"
 PROSPECTIVE_ASSET_SCHEMA = "asi.clear100.prospective-assets.v1"
@@ -550,7 +553,15 @@ def validate_result(
         "expected CLEAR plan",
     )
     receipt = _receipt_from_plan(plan["dataset_receipt"])
-    if plan != qualification_plan(receipt):
+    # Exact-type comparison: plain dict equality aliases JSON scalar spellings
+    # (seed 0.0, batch_size 256.0, negative_retention_required 1), which would
+    # bind a result to a non-canonical plan digest as if it were the reviewed
+    # protocol.
+    try:
+        plan_matches = _exact_json_equal(plan, qualification_plan(receipt))
+    except RecursionError:
+        plan_matches = False
+    if not plan_matches:
         raise ClearQualificationError("expected plan differs from the reviewed protocol")
     budget = _object(plan["resource_budget_per_axis"], "expected resource budget")
     _keys(
