@@ -37,6 +37,38 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _trace_delta_weight(
+    step_size: Array,
+    active_errors: Array,
+    feature_values: Array,
+    count: Array,
+) -> Array:
+    """``step_size * error * feature / max(count, 1)`` without intermediate overflow.
+
+    The trace estimators formed ``step_size * error`` first, which overflows
+    float32 for a huge step size and residual paired with a tiny feature even
+    when the full quotient is representable. The resulting ``inf`` then made
+    the reduction ``inf * (trace - inf * energy) = -inf``, which the
+    non-negative clip silently turned into a zero utility with
+    ``update_applied=True``. Keep the direct product bit-for-bit when it is
+    finite and recover the rest in a mantissa/exponent domain, mirroring
+    ``normalize_future_utility_signal``.
+    """
+    divisor = jnp.maximum(count, 1.0)
+    direct = step_size * active_errors[:, None] * feature_values[None, :] / divisor
+    step_mantissa, step_exponent = jnp.frexp(step_size)
+    error_mantissa, error_exponent = jnp.frexp(active_errors[:, None])
+    feature_mantissa, feature_exponent = jnp.frexp(feature_values[None, :])
+    divisor_mantissa, divisor_exponent = jnp.frexp(divisor)
+    recovered = jnp.ldexp(
+        step_mantissa * error_mantissa * feature_mantissa / divisor_mantissa,
+        step_exponent + error_exponent + feature_exponent - divisor_exponent,
+    )
+    return jnp.where(
+        jnp.isfinite(direct) | ~jnp.isfinite(recovered), direct, recovered
+    )
+
+
 def canonical_float32_ema_decay(name: str, value: object) -> float:
     """Validate an exact EMA decay and canonicalize its float32 execution value.
 
@@ -305,11 +337,8 @@ def contribution_trace_output_loss_reduction_with_diagnostics(
         _skip_zero_scale(decay, feature_energy_trace) + feature_values**2
     )
 
-    delta_weight = (
-        step_size
-        * active_errors[:, None]
-        * feature_values[None, :]
-        / jnp.maximum(count, 1.0)
+    delta_weight = _trace_delta_weight(
+        step_size, active_errors, feature_values, count
     )
     reduction = delta_weight * (
         new_contribution_trace
@@ -448,11 +477,8 @@ def trace_output_loss_reduction_with_diagnostics(
         _skip_zero_scale(decay, feature_energy_trace) + feature_values**2
     )
 
-    delta_weight = (
-        step_size
-        * active_errors[:, None]
-        * feature_values[None, :]
-        / jnp.maximum(count, 1.0)
+    delta_weight = _trace_delta_weight(
+        step_size, active_errors, feature_values, count
     )
     recurring_error_feature = new_error_trace[:, None] * new_feature_trace[None, :]
     recurring_feature_energy = new_feature_energy_trace[None, :]
