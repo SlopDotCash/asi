@@ -3970,6 +3970,29 @@ def parse_seed_artifact_bundle(
         },
         "seed scoring record",
     )
+    # The drift compares below bind the sub-artifacts' seed/horizon
+    # leaves to the exact plan values, but plain equality would
+    # credit respelled leaves (100.0 == 100, True == 1) whose
+    # canonical digests differ from the genuine producer's. Require
+    # the exact producer types first, mirroring the scorer-record
+    # validation that emits these artifacts.
+    for label, artifact in (
+        ("seed raw artifact", raw_artifact),
+        ("seed trace artifact", trace_artifact),
+        ("seed scoring record", scoring_record),
+    ):
+        _integer(
+            artifact["seed"],
+            f"{label} seed",
+            minimum=0,
+            maximum=2**31 - 1,
+        )
+        _integer(
+            artifact["horizon"],
+            f"{label} horizon",
+            minimum=1,
+            maximum=2**31 - 1,
+        )
     raw_digest = _canonical_sha256(raw_artifact)
     trace_digest = _canonical_sha256(trace_artifact)
     scoring_digest = _canonical_sha256(scoring_record)
@@ -4030,7 +4053,13 @@ def parse_seed_artifact_bundle(
     )
     _sha256(trace_artifact["reward_trace_content_sha256"], "reward trace content digest")
     _string(trace_artifact["reward_dtype"], "reward dtype", maximum=32)
-    if trace_artifact["reward_shape"] != [plan.protocol.horizon]:
+    reward_shape = _array(trace_artifact["reward_shape"], "reward trace shape")
+    if len(reward_shape) != 1 or _integer(
+        reward_shape[0],
+        "reward trace shape[0]",
+        minimum=1,
+        maximum=2**31 - 1,
+    ) != plan.protocol.horizon:
         raise ForagerMatchedExecutorError("reward trace shape differs from exact horizon")
     if (
         payload["raw_artifact_sha256"] != raw_digest
