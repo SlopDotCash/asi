@@ -813,6 +813,27 @@ def test_normalization_rejects_mismatched_ages() -> None:
         )
 
 
+@pytest.mark.parametrize("shape", [(), (2, 2)])
+def test_utility_helpers_reject_non_rank_one_feature_vectors(
+    shape: tuple[int, ...],
+) -> None:
+    signal = jnp.ones(shape, dtype=jnp.float32)
+    ages = jnp.ones(shape, dtype=jnp.int32)
+    with pytest.raises(ValueError, match="signal must be a rank-one feature vector"):
+        normalize_future_utility_signal(
+            signal,
+            ages,
+            jnp.zeros(shape, dtype=jnp.float32),
+            0.9,
+            0.99,
+            "uncertainty",
+        )
+    with pytest.raises(
+        ValueError, match="utilities must be a rank-one feature vector"
+    ):
+        bias_correct_future_utility(signal, ages, 0.9, "age")
+
+
 @pytest.mark.parametrize("ages_shape", [(1,), (3, 1), ()])
 def test_bias_correction_rejects_age_broadcast(ages_shape: tuple[int, ...]) -> None:
     with pytest.raises(ValueError, match="ages must match utilities exactly"):
