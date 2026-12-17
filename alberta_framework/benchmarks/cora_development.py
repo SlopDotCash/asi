@@ -67,6 +67,10 @@ class CORAFamily:
         _exact_int(self.train_steps_per_task, "train_steps_per_task", 1, 100_000_000)
         if type(self.external_runtime) is not str or not self.external_runtime:
             raise ValueError("external_runtime must be a non-empty exact string")
+        try:
+            self.external_runtime.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("external_runtime must be valid UTF-8") from exc
         if type(self.ready) is not bool or self.ready:
             raise ValueError("external CORA families must remain blocked")
 
