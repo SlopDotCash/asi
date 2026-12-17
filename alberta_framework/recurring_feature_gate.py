@@ -630,6 +630,11 @@ class RecurringFeatureGateDecision:
             raise ValueError("failures must be an exact tuple")
         if any(type(item) is not str or not item for item in self.failures):
             raise ValueError("failures must contain non-empty exact strings")
+        for text in (self.summary, *self.failures):
+            try:
+                text.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError("summary and failures must be valid UTF-8") from error
         if self.accepted == bool(self.failures):
             raise ValueError("accepted must be true exactly when failures is empty")
 
