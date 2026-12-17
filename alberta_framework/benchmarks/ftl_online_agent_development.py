@@ -395,6 +395,40 @@ def validate_result(value: object) -> DevelopmentResult:
         )
         if arm.receipt.persistent_bytes != expected_bytes:
             raise ValueError("persistent-byte receipt mismatch")
+        if type(arm.receipt) is not ResourceReceipt:
+            raise ValueError("receipt must be an exact ResourceReceipt")
+        # Receipt arithmetic alone cannot bind the reported metrics: a forged
+        # result can keep every counter exact while inventing task returns and
+        # prequential errors. Replay the deterministic arm and compare the
+        # metrics (elapsed time is telemetry and excluded). Float metrics use
+        # a tolerance because JIT and eager execution can differ in the last
+        # float32 bits, as the lane's own equivalence test records.
+        expected_arm = _run_arm(
+            value.seed, value.steps_per_task, value.planning_horizon, arm.arm_id
+        )
+        if (
+            arm.candidate_eligible != expected_arm.candidate_eligible
+            or dataclasses.replace(arm.receipt, elapsed_ns=0)
+            != dataclasses.replace(expected_arm.receipt, elapsed_ns=0)
+            or len(arm.task_returns) != len(expected_arm.task_returns)
+            or len(arm.prequential_squared_errors)
+            != len(expected_arm.prequential_squared_errors)
+            or any(
+                not math.isclose(observed, expected, rel_tol=1e-6, abs_tol=1e-9)
+                for observed, expected in zip(
+                    arm.task_returns, expected_arm.task_returns, strict=True
+                )
+            )
+            or any(
+                not math.isclose(observed, expected, rel_tol=1e-6, abs_tol=1e-9)
+                for observed, expected in zip(
+                    arm.prequential_squared_errors,
+                    expected_arm.prequential_squared_errors,
+                    strict=True,
+                )
+            )
+        ):
+            raise ValueError("deterministic replay mismatch")
     return value
 
 
