@@ -1690,3 +1690,43 @@ def test_cbp_float64_inputs_under_x64_keep_float32_compute_dtype(with_normalizer
     for leaf in jax.tree.leaves(result):
         if jnp.issubdtype(leaf.dtype, jnp.floating):
             assert leaf.dtype == jnp.float32
+
+
+@pytest.mark.parametrize("disable_jit", [True, False])
+def test_utility_recovers_finite_increment_when_product_overflows(disable_jit):
+    """|a * g| can overflow float32 while (1 - decay) * |a * g| cannot.
+
+    At the largest float32 decay below one, ``1 - decay`` is 2**-24, so
+    an activation/gradient pair of 1e20 contributes ~6e32 to the utility
+    EMA even though the unweighted product 1e40 is not representable.
+    Holding the previous utility there freezes the EMA (while the age
+    still advances) for exactly the most active units. Poisoned inputs
+    and increments genuinely outside float32 still hold the previous
+    utility.
+    """
+    decay = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    cbp_state = ContinualBackpropState(  # type: ignore[call-arg]
+        utilities=(jnp.array([0.0, 1.0, 0.25, 0.5], dtype=jnp.float32),),
+        ages=(jnp.array([100, 100, 100, 100], dtype=jnp.int32),),
+        replacement_accumulators=jnp.zeros(1, dtype=jnp.float32),
+        rng_key=jr.key(0),
+    )
+    activations = (jnp.array([1e20, 1e20, jnp.inf, 3e38], dtype=jnp.float32),)
+    grads = (jnp.array([1e20, -1e20, 0.0, 3e38], dtype=jnp.float32),)
+    assert not bool(jnp.isfinite(jnp.abs(activations[0][0] * grads[0][0])))
+
+    with jax.disable_jit(disable_jit):
+        new = jax.jit(lambda s, a, g: update_utility(s, a, g, decay))(
+            cbp_state, activations, grads
+        )
+
+    expected = 2.0**-24 * float(np.float32(1e20)) ** 2
+    assert float(new.utilities[0][0]) == pytest.approx(expected, rel=1e-5)
+    assert float(new.utilities[0][1]) == pytest.approx(expected, rel=1e-5)
+    # Inf activation * silent gradient and a still-unrepresentable
+    # increment keep the previous finite utility.
+    assert float(new.utilities[0][2]) == 0.25
+    assert float(new.utilities[0][3]) == 0.5
+    np.testing.assert_array_equal(
+        np.asarray(new.ages[0]), np.array([101, 101, 101, 101], dtype=np.int32)
+    )

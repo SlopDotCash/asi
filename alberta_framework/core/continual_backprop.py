@@ -502,7 +502,27 @@ def update_utility(
             decay * cbp_state.utilities[i],
         )
         u_new = decayed + (1.0 - decay) * contribution
-        u_new = jnp.where(contribution_finite, u_new, cbp_state.utilities[i])
+        # A finite activation/gradient pair can overflow only in the
+        # unweighted product: with decay at the largest float32 below one,
+        # ``1 - decay`` is 2**-24, so |a * g| = 1e40 still contributes a
+        # representable ~6e32. Decompose both factors by exact powers of
+        # two and apply the EMA weight before rescaling, so that finite
+        # increment is not discarded with the poisoned cases above. A
+        # recovered value that is still non-finite (non-finite inputs, or
+        # an increment genuinely outside float32) keeps the previous
+        # utility, exactly as before.
+        activation_mantissa, activation_exponent = jnp.frexp(activations[i])
+        gradient_mantissa, gradient_exponent = jnp.frexp(activation_grads[i])
+        recovered_increment = jnp.ldexp(
+            (1.0 - decay) * jnp.abs(activation_mantissa * gradient_mantissa),
+            activation_exponent + gradient_exponent,
+        )
+        recovered = decayed + recovered_increment
+        u_new = jnp.where(
+            contribution_finite,
+            u_new,
+            jnp.where(jnp.isfinite(recovered), recovered, cbp_state.utilities[i]),
+        )
         new_utilities.append(u_new)
         new_ages.append(_saturating_int32_counter_increment(cbp_state.ages[i]))
 
