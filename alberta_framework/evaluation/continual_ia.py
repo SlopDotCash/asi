@@ -23,6 +23,7 @@ feature discovery, or completion of the Alberta Plan.
 from __future__ import annotations
 
 import functools
+import math
 import operator
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields
@@ -134,6 +135,32 @@ def _require_ndarray(
     if length is not None and int(value.shape[0]) != length:
         raise ValueError(f"{name} must have length {length}")
     return value
+
+
+def _same_float(left: float, right: float) -> bool:
+    """Bitwise float identity for reconstruction bindings.
+
+    Plain ``==`` treats ``-0.0`` and ``0.0`` as identical, so a respelled
+    summary would validate, be stored, and serialize to different artifact
+    payload bytes for identical evidence. Genuine producer values recompute
+    bit-for-bit from the same primitives, so sign-exact comparison refuses
+    only respellings.
+    """
+
+    return left == right and math.copysign(1.0, left) == math.copysign(1.0, right)
+
+
+def _same_float_array(left: NDArray[np.float64], right: NDArray[np.float64]) -> bool:
+    """Bitwise float64-array identity; ``np.array_equal`` is sign-blind."""
+
+    if left.shape != right.shape:
+        return False
+    return bool(
+        np.array_equal(
+            np.ascontiguousarray(left).view(np.int64),
+            np.ascontiguousarray(right).view(np.int64),
+        )
+    )
 
 
 def _snapshot_ndarray(value: NDArray[Any]) -> NDArray[Any]:
@@ -525,7 +552,7 @@ class IAConditionResult:
             raise ValueError("phase and recovery arrays do not describe one shared schedule")
         if not bool(np.all(np.isfinite(rewards))) or not bool(np.all(np.isfinite(phase_means))):
             raise ValueError("reward summaries must contain only finite values")
-        if mean_reward != float(np.mean(rewards)):
+        if not _same_float(mean_reward, float(np.mean(rewards))):
             raise ValueError("mean_reward does not match the primitive rewards")
         executed, credited, recommendations, proposals = action_arrays
         if any(array.min() < 0 or array.max() > 1 for array in (executed, credited)):
@@ -562,7 +589,7 @@ class IAConditionResult:
             raise ValueError("action-changing count does not match primitive actions")
         if self.executed_action_credit_mismatches != mismatches:
             raise ValueError("action-credit mismatch count does not match primitive actions")
-        if rate != changed / steps:
+        if not _same_float(rate, changed / steps):
             raise ValueError("changed action intervention rate does not match primitive actions")
         if not (
             self.nominal_accepted_recommendations <= self.nominal_recommendation_decisions <= steps
@@ -1383,7 +1410,7 @@ def aggregate_ia_evidence(
             ):
                 raise ValueError("accept-always must accept every decision")
         expected_phase_means = _phase_means(result.rewards, config)
-        if not np.array_equal(result.phase_mean_rewards, expected_phase_means):
+        if not _same_float_array(result.phase_mean_rewards, expected_phase_means):
             raise ValueError("phase_mean_rewards do not match rewards and config")
         expected_recoveries = _recovery_lengths(result.rewards, config)
         if not np.array_equal(result.recovery_lengths, expected_recoveries):
@@ -1452,7 +1479,7 @@ def aggregate_ia_evidence(
     observe = groups["observe_only"]
     treatment = groups["recommendation_p05"]
     observe_rewards_equal = all(
-        np.array_equal(left.rewards, right.rewards)
+        _same_float_array(left.rewards, right.rewards)
         for left, right in zip(alone, observe, strict=True)
     )
     observe_actions_equal = all(
