@@ -1252,6 +1252,43 @@ def _validated_curve(
     return curve
 
 
+def _producer_wall_clock_seconds(value: object, path: Path | str) -> float:
+    """Return one shard wall clock only in its producer spelling.
+
+    The shard producer emits ``round(result.wall_clock_seconds, 3)``: a
+    finite float on the 3-decimal grid, never an int spelling, never
+    -0.0 (the run clock is a monotonic difference), and never an
+    off-grid value such as 1.2345.  The shared finite/non-negative
+    check still runs first so its errors stay the same.
+    """
+    wall_clock_seconds = _validated_wall_clock_seconds(value, path)
+    if (
+        type(value) is not float
+        or (wall_clock_seconds == 0.0 and math.copysign(1.0, wall_clock_seconds) < 0.0)
+        or round(wall_clock_seconds, 3) != wall_clock_seconds
+    ):
+        raise ValueError(
+            f"{path}: wall_clock_seconds must be the producer float rounded to 3 decimals"
+        )
+    return wall_clock_seconds
+
+
+def _producer_created_unix(value: object, path: Path | str) -> float:
+    """Return one shard creation stamp only in its producer spelling.
+
+    The shard producer emits ``time.time()``: a finite float, never an
+    int spelling and never -0.0.
+    """
+    if (
+        type(value) is not float
+        or not math.isfinite(value)
+        or value < 0.0
+        or (value == 0.0 and math.copysign(1.0, value) < 0.0)
+    ):
+        raise ValueError(f"{path}: created_unix must be a finite, non-negative producer float")
+    return value
+
+
 def load_micro_shard(path: Path | str) -> dict[str, Any]:
     """Load and structurally validate one micro shard."""
     if type(path) is str:
@@ -1325,7 +1362,7 @@ def load_micro_shard(path: Path | str) -> dict[str, Any]:
             upper=upper,
             context=f"{path}: {fieldname}",
         )
-    payload["wall_clock_seconds"] = _validated_wall_clock_seconds(
+    payload["wall_clock_seconds"] = _producer_wall_clock_seconds(
         payload.get("wall_clock_seconds"), path
     )
     payload["seed"] = require_jax_seed(payload.get("seed"), name=f"{path}: seed")
@@ -1349,10 +1386,7 @@ def load_micro_shard(path: Path | str) -> dict[str, Any]:
     ):
         raise ValueError(f"{path}: overall_average_online_accuracy does not match curve")
     payload["overall_average_online_accuracy"] = overall
-    created_unix = _require_finite_real(payload["created_unix"], f"{path}: created_unix")
-    if created_unix < 0.0:
-        raise ValueError(f"{path}: created_unix must be nonnegative")
-    payload["created_unix"] = created_unix
+    payload["created_unix"] = _producer_created_unix(payload["created_unix"], path)
     return payload
 
 
