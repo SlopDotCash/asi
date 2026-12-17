@@ -185,3 +185,34 @@ def test_paired_cohens_d_is_scale_invariant_across_extreme_magnitudes() -> None:
             warnings.simplefilter("error")
             assert _paired_cohens_d(a * scale, b * scale) == pytest.approx(expected)
 
+
+
+def test_wilcoxon_comparison_preserves_longdouble_samples_outside_float64() -> None:
+    if np.finfo(np.longdouble).max <= np.finfo(np.float64).max:
+        pytest.skip("longdouble is not wider than float64 on this platform")
+    base_a = np.array([1.5, 1.2, 0.9, -0.4, 0.7, 1.1], dtype=np.float64)
+    base_b = np.array([-1.5, -1.2, -0.9, 0.2, -0.5, -0.8], dtype=np.float64)
+    expected = wilcoxon_comparison(base_a, base_b)
+    # Narrowing these finite samples to float64 first overflowed the huge
+    # pair to inf ("must be finite") and underflowed the tiny pair to all
+    # zero differences, which SciPy rejects.
+    for scale in (np.longdouble(10) ** 400, np.longdouble(10) ** -400):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            actual = wilcoxon_comparison(
+                base_a.astype(np.longdouble) * scale,
+                base_b.astype(np.longdouble) * scale,
+            )
+        assert actual.statistic == expected.statistic
+        assert actual.p_value == pytest.approx(expected.p_value)
+        assert actual.effect_size == pytest.approx(expected.effect_size, rel=1e-12)
+
+    # Differences below float64 eps at a unit offset are real pairs, not
+    # the identical samples float64 narrowing makes them look like.
+    offsets = np.array([1, 2, 3], dtype=np.longdouble)
+    shifted = offsets + np.longdouble(2) ** -60
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        actual = wilcoxon_comparison(shifted, offsets)
+    assert actual.statistic == 0.0
+    assert actual.p_value == pytest.approx(0.25)
