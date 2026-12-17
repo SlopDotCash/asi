@@ -2155,19 +2155,22 @@ def _reward_lattice_matches(
     if any(not math.isfinite(value) or value < 0.0 for value in values):
         return False
     positive = [value for value in values if value > 0.0]
-    tolerance = float(
-        max(1e-12, event_count * float(np.spacing(max(1.0, abs(total)))) * 4.0)
-    )
+    # The producer accumulates float32 rewards sequentially in float64
+    # (``StreamingRunSummary.observe``).  The fixed plan's reward values
+    # are float32 multiples of 2**-30 (0.0, 1.0, and float32(0.005) =
+    # 5368709 * 2**-30) and its horizons stay below 2**15 events, so each
+    # partial sum's numerator stays below 2**53: every sequential partial
+    # sum, each count product, and their sum are exact in float64.
+    # A genuine total therefore equals its count-product form bit for bit,
+    # in any event order, and the binding is exact (hex equality also
+    # refuses the -0.0 spelling no producer accumulation can emit).
     if not positive:
-        return abs(total) <= tolerance
+        return total.hex() == (0.0).hex()
     if len(positive) == 1:
         count = round(total / positive[0])
-        return 0 <= count <= event_count and math.isclose(
-            total,
-            count * positive[0],
-            rel_tol=0.0,
-            abs_tol=tolerance,
-        )
+        return 0 <= count <= event_count and total.hex() == (
+            count * positive[0]
+        ).hex()
     if len(positive) == 2:
         low, high = positive
         maximum_high = min(event_count, max(0, int(math.floor(total / high)) + 1))
@@ -2176,12 +2179,7 @@ def _reward_lattice_matches(
             low_count = round(residual / low)
             if (
                 0 <= low_count <= event_count - high_count
-                and math.isclose(
-                    total,
-                    high_count * high + low_count * low,
-                    rel_tol=0.0,
-                    abs_tol=tolerance,
-                )
+                and total.hex() == (high_count * high + low_count * low).hex()
             ):
                 return True
     return False
@@ -2361,12 +2359,10 @@ def _validate_completed_outcome(
         _require_finite_number(value, path=f"{path}.phase_reward_sums[{index}]")
         for index, value in enumerate(phase_rewards)
     ]
-    if not math.isclose(
-        math.fsum(phase_reward_values),
-        reward_sum,
-        rel_tol=0.0,
-        abs_tol=1e-9,
-    ):
+    # Phase sums and the total are sequential float64 sums of the same
+    # float32 rewards, hence exact (see _reward_lattice_matches): the
+    # correctly rounded fsum of the phases equals the total bit for bit.
+    if math.fsum(phase_reward_values).hex() != reward_sum.hex():
         raise ValueError(f"{path}.phase_reward_sums is inconsistent")
 
     window_reward_sums: list[float] = []
@@ -2597,7 +2593,9 @@ def _validate_partial_outcome(
         _require_finite_number(value, path=f"{path}.phase_reward_sums[{index}]")
         for index, value in enumerate(phase_rewards)
     ]
-    if not _numerically_equal(math.fsum(phase_reward_values), reward_sum):
+    # Exact for the same reason as the completed-outcome phase binding:
+    # both sides are exact sequential sums of float32 rewards.
+    if math.fsum(phase_reward_values).hex() != reward_sum.hex():
         raise ValueError(f"{path}.phase_reward_sums do not sum to reward_sum")
     windows = partial["windows"]
     if not isinstance(windows, Mapping):
