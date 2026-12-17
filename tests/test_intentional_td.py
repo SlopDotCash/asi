@@ -390,3 +390,27 @@ def test_extreme_finite_trace_keeps_the_factored_update(compiled):
 
     changed, _ = (jax.jit(update) if compiled else update)(weights, state)
     np.testing.assert_allclose(changed, [0.1 / 3.0, 0.0], rtol=2.0e-6, atol=0.0)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_fixed_step_control_rescales_subnormal_scale_error_intermediate(compiled):
+    # eta * td_error is (1 + 2**-11 + 2**-24) * 2**-140, a nonzero
+    # subnormal that rounds to 2**-140 at subnormal spacing, dropping the
+    # 2**-11 relative term. The 2**127 trace scales it back to a
+    # normal-sized step whose relative term must survive; this is the
+    # nonzero-subnormal counterpart of the pair-underflow-to-zero case.
+    weights = jnp.zeros(1, dtype=jnp.float32)
+    factor = (1.0 + 2.0**-12) * 2.0**-70
+    config = IntentionalTDConfig(eta=factor, lamda=0.0, enabled=False)
+    gradient = jnp.array([2.0**127], dtype=jnp.float32)
+    td_error = jnp.array(factor, dtype=jnp.float32)
+
+    def update(w, state):
+        return intentional_td_update(w, state, gradient, td_error, config)
+
+    changed, _ = (jax.jit(update) if compiled else update)(
+        weights, init_intentional_td(weights)
+    )
+    np.testing.assert_allclose(
+        changed, [(1.0 + 2.0**-11) * 2.0**-13], rtol=1e-6, atol=0.0
+    )
