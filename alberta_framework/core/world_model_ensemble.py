@@ -1988,6 +1988,16 @@ class WorldModelEnsemble:
 
 
 def _ensemble_config_digest(config: dict[str, Any]) -> str:
+    try:
+        json.dumps(
+            config,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("world model ensemble configuration must be valid UTF-8") from exc
     payload = json.dumps(
         config,
         sort_keys=True,
