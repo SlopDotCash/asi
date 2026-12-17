@@ -52,7 +52,14 @@ def canonical_sha256(value) -> str:
     ).hexdigest()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments:
+        # No arguments are defined; refuse them instead of silently
+        # dropping a mistyped flag (including --help) and rebuilding and
+        # overwriting the paired-comparison artifact anyway.
+        print("Usage: build_fov_paired_comparison.py", file=sys.stderr)
+        return 2
     report_path = EVAL_DIR / "report.json"
     report_bytes = report_path.read_bytes()
     report = json.loads(report_bytes)
