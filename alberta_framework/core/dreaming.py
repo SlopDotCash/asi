@@ -712,6 +712,46 @@ class RecentObservationBuffer:
             index=jnp.array(0, dtype=jnp.int32),
         )
 
+    def _require_state_contract(
+        self, state: RecentObservationBufferState
+    ) -> tuple[Array, Array]:
+        """Check the static state shape and return bounded size/index values.
+
+        ``size`` and ``index`` are traced values, so an out-of-range pair
+        cannot raise here; it must be repaired functionally instead. Left
+        as-is, an index at or past ``capacity`` makes the scatter in
+        :meth:`add` drop the observation while ``size`` still counts it
+        (a phantom zero anchor), a negative index wraps onto the last
+        slot, and a size above ``capacity`` lets :meth:`sample` report an
+        index outside the buffer. Before the buffer first fills, the
+        retained prefix is ``observations[:size]`` and the next write slot
+        is ``size`` itself, so a partial buffer's index is canonicalized
+        to its bounded size; a full buffer's index wraps into range.
+        """
+        if type(state) is not RecentObservationBufferState:
+            raise TypeError("state must be an exact RecentObservationBufferState")
+        observations = state.observations
+        if not (
+            issubclass(type(observations), jax.Array)
+            or issubclass(type(observations), jax.core.Tracer)
+        ) or observations.shape != (self._capacity, self._observation_dim) or (
+            observations.dtype != jnp.float32
+        ):
+            raise ValueError(
+                "state.observations must be a float32 array with shape "
+                f"({self._capacity}, {self._observation_dim})"
+            )
+        for name, value in (("size", state.size), ("index", state.index)):
+            if not (
+                issubclass(type(value), jax.Array)
+                or issubclass(type(value), jax.core.Tracer)
+            ) or value.shape != () or value.dtype != jnp.int32:
+                raise ValueError(f"state.{name} must be a scalar int32 array")
+        size = jnp.clip(state.size, 0, self._capacity).astype(jnp.int32)
+        wrapped_index = jnp.mod(state.index, self._capacity).astype(jnp.int32)
+        index = jnp.where(size < self._capacity, size, wrapped_index)
+        return size, index
+
     @functools.partial(jax.jit, static_argnums=(0,))
     def add(
         self,
@@ -720,9 +760,11 @@ class RecentObservationBuffer:
     ) -> RecentObservationBufferState:
         """Insert one observation into the ring buffer.
 
-        A non-finite observation leaves the buffer unchanged, so a transition
-        the learners rejected can never be sampled as a dream anchor.
+        A non-finite observation leaves the retained observations unchanged,
+        so a transition the learners rejected can never be sampled as a
+        dream anchor.
         """
+        size, index = self._require_state_contract(state)
         raw_observation = jnp.asarray(observation)
         expected_shape = (self._observation_dim,)
         if raw_observation.shape != expected_shape:
@@ -731,18 +773,18 @@ class RecentObservationBuffer:
             )
         obs = jnp.asarray(raw_observation, dtype=jnp.float32)
         accepted = jnp.all(jnp.isfinite(obs))
-        next_observations = state.observations.at[state.index].set(obs)
+        next_observations = state.observations.at[index].set(obs)
         return RecentObservationBufferState(
             observations=jnp.where(accepted, next_observations, state.observations),
             size=jnp.where(
                 accepted,
-                jnp.minimum(state.size + 1, self._capacity).astype(jnp.int32),
-                state.size,
+                jnp.minimum(size + 1, self._capacity).astype(jnp.int32),
+                size,
             ),
             index=jnp.where(
                 accepted,
-                ((state.index + 1) % self._capacity).astype(jnp.int32),
-                state.index,
+                ((index + 1) % self._capacity).astype(jnp.int32),
+                index,
             ),
         )
 
@@ -757,7 +799,8 @@ class RecentObservationBuffer:
         Returns the sampled observation and the sampled index. If the buffer is
         empty, index ``0`` and the zero observation are returned.
         """
-        sample_size = jnp.maximum(state.size, 1)
+        size, _index = self._require_state_contract(state)
+        sample_size = jnp.maximum(size, 1)
         idx = jr.randint(key, (), 0, sample_size).astype(jnp.int32)
         return state.observations[idx], idx
 
