@@ -2043,6 +2043,16 @@ def test_parse_seed_artifact_bundle_refuses_respelled_sub_artifact_leaves(
         ("trace_artifact", "seed", float(seed)),
         ("scoring_record", "horizon", float(horizon)),
         ("trace_artifact", "reward_shape", [float(horizon)]),
+        # Bools are int instances (True == 1), so the binding must
+        # refuse them by type, not by numeric comparison: the
+        # "must be an integer" refusal below is _integer's type
+        # check firing on this path, which a loose == binding
+        # against a 1-valued leaf would not produce.
+        ("raw_artifact", "seed", True),
+        ("raw_artifact", "horizon", True),
+        ("trace_artifact", "seed", False),
+        ("scoring_record", "horizon", False),
+        ("trace_artifact", "reward_shape", [True]),
     ]
     for artifact, key, value in respellings:
         payload = copy.deepcopy(genuine)
