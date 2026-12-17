@@ -412,6 +412,7 @@ class RLSRewardModel:
             jnp.all(jnp.isfinite(state.weights))
             & jnp.all(jnp.isfinite(state.covariance))
             & jnp.isfinite(checked_error_ema)
+            & (checked_error_ema >= 0.0)
             & (state.step_count >= 0)
         )
         inputs_valid = jnp.all(jnp.isfinite(x)) & jnp.isfinite(jnp.squeeze(target))
