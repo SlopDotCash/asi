@@ -187,6 +187,20 @@ class COOMCatalogEntry:
             or self.learning_extras != _LEARNING_EXTRAS
         ):
             raise ValueError("COOM catalog protocol/runtime fields differ from the audit")
+        if type(self.paper_seeds) is not tuple:
+            raise ValueError("paper_seeds must be an exact tuple")
+        for index, seed in enumerate(self.paper_seeds):
+            _exact_int(seed, name=f"paper_seeds[{index}]", minimum=0, maximum=_INT32_MAX)
+        for name in (
+            "default_steps_per_task",
+            "default_replay_capacity",
+            "default_frame_skip",
+            "default_frame_stack",
+            "default_frame_height",
+            "default_frame_width",
+            "default_test_episodes",
+        ):
+            _exact_int(getattr(self, name), name=name, minimum=0, maximum=_INT32_MAX)
         if (
             self.paper_seeds != tuple(range(10))
             or self.default_steps_per_task != 200_000
@@ -228,6 +242,12 @@ class COOMSmokeProtocol:
             maximum=_MAX_SMOKE_STEPS_PER_TASK,
         )
         _exact_int(self.action_space_n, name="action_space_n", minimum=2, maximum=16)
+        if type(self.observation_shape) is not tuple:
+            raise ValueError("observation_shape must be an exact tuple")
+        for index, extent in enumerate(self.observation_shape):
+            _exact_int(
+                extent, name=f"observation_shape[{index}]", minimum=0, maximum=_INT32_MAX
+            )
         if self.observation_shape != _OBSERVATION_SHAPE:
             raise ValueError("synthetic observation shape is frozen")
         for name, required in (
@@ -239,7 +259,11 @@ class COOMSmokeProtocol:
             value = getattr(self, name)
             if type(value) is not bool or value is not required:
                 raise ValueError(f"{name} differs from the declared information contract")
-        if type(self.seeds) is not tuple or self.seeds != FROZEN_DEVELOPMENT_SEEDS:
+        if type(self.seeds) is not tuple:
+            raise ValueError("development seeds are frozen")
+        for index, seed in enumerate(self.seeds):
+            _exact_int(seed, name=f"seeds[{index}]", minimum=0, maximum=_INT32_MAX)
+        if self.seeds != FROZEN_DEVELOPMENT_SEEDS:
             raise ValueError("development seeds are frozen")
 
     @property

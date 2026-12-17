@@ -160,7 +160,9 @@ def test_hostile_expanded_and_forged_payloads_fail_closed(result: COOMSmokeResul
         {"sequence": "CO16"},
         {"task_id_available": False},
         {"seeds": (1,)},
+        {"seeds": (1_582_000.0, 1_582_001.0, 1_582_002.0)},
         {"observation_shape": (192,)},
+        {"observation_shape": (8.0, 8.0, 3.0)},
     ],
 )
 def test_protocol_rejects_hostile_unbounded_or_changed_axes(
@@ -168,3 +170,18 @@ def test_protocol_rejects_hostile_unbounded_or_changed_axes(
 ) -> None:
     with pytest.raises(ValueError):
         COOMSmokeProtocol(**changes)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"paper_seeds": tuple(float(seed) for seed in range(10))},
+        {"default_steps_per_task": 200_000.0},
+        {"default_frame_skip": 4.0},
+    ],
+)
+def test_catalog_rejects_float_spellings_of_pinned_integers(
+    changes: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="exact integer"):
+        COOMCatalogEntry(**changes)  # type: ignore[arg-type]
