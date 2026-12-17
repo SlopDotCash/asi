@@ -116,6 +116,29 @@ def test_utility_pull_reductions() -> None:
     )
 
 
+@pytest.mark.parametrize("compiled", [False, True])
+def test_utility_pull_recovers_opposite_finite_extremes(*, compiled: bool) -> None:
+    weights = jnp.asarray([-3.0e38, -3.0e38], dtype=jnp.float32)
+    initial = jnp.asarray([3.0e38, 3.0e38], dtype=jnp.float32)
+    utility = jnp.asarray([0.0, 1.0], dtype=jnp.float32)
+    pull = (
+        jax.jit(
+            lambda w, i, u: utility_scaled_pull(w, i, u, strength=0.5, mode="utility")
+        )
+        if compiled
+        else lambda w, i, u: utility_scaled_pull(w, i, u, strength=0.5, mode="utility")
+    )
+
+    # Rates are [0.5, 0.0]: the first entry is the exact midpoint and the
+    # maximum-utility entry must not move, even though ``initial - weights``
+    # overflows float32 for both entries.
+    np.testing.assert_array_equal(pull(weights, initial, utility), [0.0, -3.0e38])
+    np.testing.assert_array_equal(
+        utility_scaled_pull(weights, initial, utility, strength=0.5, mode="hard_reset"),
+        [3.0e38, -3.0e38],
+    )
+
+
 def test_nap_projection_and_off_reduction() -> None:
     weights = jnp.asarray([3.0, 4.0])
     assert jnp.array_equal(nap_project(weights, initial_norm=2.0, enabled=False), weights)
