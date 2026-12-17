@@ -1203,3 +1203,44 @@ def test_config_and_sequence_contracts_reject_collapsed_thresholds_and_bad_shape
     with pytest.raises(ValueError, match="feedback sequence arrays violate their fixed contract"):
         fusion.feedback_sequence(fusion.init(), bad_feedback)
 
+
+def test_clarification_route_is_bounded_by_max_query_cost() -> None:
+    fusion = _fusion()
+    state = fusion.init()
+
+    at_bound = _decide(
+        fusion,
+        state,
+        _messages(
+            fusion,
+            [{"declared_confidence": 0.1, "communication_cost": 0.25}],
+        ),
+    )
+    assert int(at_bound.decision.route) == ROUTE_REQUEST_CLARIFICATION
+    assert int(at_bound.decision.effective_action) == 0
+
+    above_bound = _decide(
+        fusion,
+        state,
+        _messages(
+            fusion,
+            [{"declared_confidence": 0.1, "communication_cost": 0.5}],
+        ),
+    )
+    assert int(above_bound.decision.selected_partner_id) == 0
+    assert int(above_bound.decision.route) == ROUTE_IGNORE
+    assert int(above_bound.decision.effective_action) == 0
+    assert not bool(above_bound.decision.partner_influenced)
+    assert not bool(above_bound.decision.feedback_armed)
+
+    extreme_cost = _decide(
+        fusion,
+        state,
+        _messages(
+            fusion,
+            [{"declared_confidence": 0.1, "communication_cost": 10_000.0}],
+        ),
+    )
+    assert int(extreme_cost.decision.selected_partner_id) == 0
+    assert int(extreme_cost.decision.route) == ROUTE_IGNORE
+    assert int(extreme_cost.decision.effective_action) == 0

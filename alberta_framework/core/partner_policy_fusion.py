@@ -1277,7 +1277,9 @@ class PartnerPolicyFusion:
         selected_low_confidence = selected_confidence < cfg.clarification_confidence_threshold
         route = jnp.asarray(ROUTE_IGNORE, dtype=jnp.int32)
         route = jnp.where(
-            any_valid_message & selected_low_confidence,
+            any_valid_message
+            & selected_low_confidence
+            & (selected_cost <= cfg.max_query_cost),
             jnp.int32(ROUTE_REQUEST_CLARIFICATION),
             route,
         )
