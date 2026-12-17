@@ -21,6 +21,7 @@ from alberta_framework.core.compositional_features import (
     CompositionalFeatureLearner,
     CompositionalFeatureState,
     FiniteCandidateSelector,
+    _candidate_scores_to_unit_losses,
     _compute_feature_values,
     _imprint_candidate_output_weights,
     run_compositional_arrays,
@@ -2007,3 +2008,37 @@ def test_compositional_runners_finish_device_work_before_stopping_uptime_clock(
     stream = CompositionalStream(feature_dim=2, n_tasks=1)
     res_loop = run_compositional_loop(learner, stream, 16, jr.key(1), learner_state=state)
     assert int(res_loop.state.step_count) == 16
+
+
+def test_candidate_scores_to_unit_losses_recovers_overflowing_span() -> None:
+    """Finite scores at opposite extremes must still map to bounded losses.
+
+    With scores [3e38, 0, -3e38] the span high - low overflows float32 to
+    inf, so the direct normalization gave inf / inf = NaN for the best
+    candidate and 3e38 / inf = 0 (loss 1.0, tied with the worst) for the
+    mid candidate instead of losses [0.0, 0.5, 1.0].
+    """
+    scores = jnp.asarray([3e38, 0.0, -3e38], dtype=jnp.float32)
+    losses = _candidate_scores_to_unit_losses(
+        scores,
+        jnp.asarray([True, True, True]),
+    )
+    np.testing.assert_allclose(
+        np.asarray(losses),
+        np.asarray([0.0, 0.5, 1.0], dtype=np.float32),
+        rtol=0.0,
+        atol=1e-6,
+    )
+
+    # A masked-out candidate stays NaN and must not widen the span.
+    masked = _candidate_scores_to_unit_losses(
+        jnp.asarray([3e38, 0.0, -3e38], dtype=jnp.float32),
+        jnp.asarray([True, True, False]),
+    )
+    np.testing.assert_allclose(
+        np.asarray(masked[:2]),
+        np.asarray([0.0, 1.0], dtype=np.float32),
+        rtol=0.0,
+        atol=1e-6,
+    )
+    assert bool(jnp.isnan(masked[2]))

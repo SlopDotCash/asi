@@ -954,6 +954,22 @@ def _candidate_scores_to_unit_losses(
         (scores - low) / jnp.maximum(span, 1e-6),
         0.5,
     )
+    # Finite scores at opposite float32 extremes overflow the span itself:
+    # high=3e38 and low=-3e38 give span=inf, so the best score normalizes as
+    # inf / inf = NaN and a mid score as finite / inf = 0 instead of 0.5.
+    # Rescale by a power of two (exact for finite float32 values) and redo
+    # the same normalization in the scaled domain, where the span is at
+    # most 2. The direct expression above is kept bit-for-bit whenever the
+    # span is finite; an empty mask (high=-inf, low=inf) also keeps it.
+    _, scale_exponent = jnp.frexp(jnp.maximum(jnp.abs(high), jnp.abs(low)))
+    scaled_low = jnp.ldexp(low, -scale_exponent)
+    scaled_span = jnp.ldexp(high, -scale_exponent) - scaled_low
+    scaled_normalized = (jnp.ldexp(scores, -scale_exponent) - scaled_low) / scaled_span
+    normalized_score = jnp.where(
+        jnp.isinf(span) & jnp.isfinite(high) & jnp.isfinite(low),
+        scaled_normalized,
+        normalized_score,
+    )
     losses = 1.0 - normalized_score
     return jnp.where(finite_mask, jnp.clip(losses, 0.0, 1.0), jnp.nan)
 
