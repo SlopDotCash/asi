@@ -45,7 +45,11 @@ def _paths(argv: Sequence[str]) -> tuple[Path, Path]:
     artifact itself as the output would destroy the source evidence the
     payload cites. Refuse that (including symlink and hardlink aliases)
     before any evaluation runs, and refuse a wrong argument count instead
-    of crashing on a missing path or silently ignoring an extra one.
+    of crashing on a missing path or silently ignoring an extra one. An
+    output path that is already occupied (an existing file or a dangling
+    symlink) is likewise refused upfront, so a rerun against a previous
+    run's output does not burn the full evaluation before the immutable
+    write preflight rejects it at the end.
     """
     if len(argv) != 2:
         raise SystemExit(
@@ -60,6 +64,11 @@ def _paths(argv: Sequence[str]) -> tuple[Path, Path]:
         raise SystemExit(
             "crossval output path must differ from the search artifact path: "
             f"{search_path}"
+        )
+    if out_path.exists() or out_path.is_symlink():
+        raise SystemExit(
+            "crossval output path already exists, refusing to overwrite "
+            f"immutable output: {out_path}"
         )
     return search_path, out_path
 

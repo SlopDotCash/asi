@@ -51,3 +51,19 @@ def test_paths_refuses_wrong_argument_count(tmp_path: Path) -> None:
         crossval._paths([str(search)])
     with pytest.raises(SystemExit, match="usage:"):
         crossval._paths([str(search), str(tmp_path / "out.json"), "extra"])
+
+
+def test_paths_refuses_occupied_output_before_evaluation(tmp_path: Path) -> None:
+    crossval = _crossval_module()
+    search = tmp_path / "search.json"
+    search.write_text("{}")
+    occupied = tmp_path / "crossval.json"
+    occupied.write_text("{}")
+    with pytest.raises(SystemExit, match="already exists"):
+        crossval._paths([str(search), str(occupied)])
+    dangling = tmp_path / "dangling.json"
+    dangling.symlink_to(tmp_path / "missing.json")
+    with pytest.raises(SystemExit, match="already exists"):
+        crossval._paths([str(search), str(dangling)])
+    fresh = tmp_path / "fresh.json"
+    assert crossval._paths([str(search), str(fresh)]) == (search, fresh)
