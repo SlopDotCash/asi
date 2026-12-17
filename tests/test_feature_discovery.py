@@ -42,6 +42,7 @@ from alberta_framework.core.interaction_features import (
     save_interaction_feature_checkpoint,
 )
 from alberta_framework.core.update_safety import floating_tree_is_finite
+from alberta_framework.streams.feature_discovery import _weighted_pair_product
 
 
 def test_one_step_output_loss_reduction_is_causal_lms_counterfactual() -> None:
@@ -3898,3 +3899,22 @@ def test_feature_discovery_nonfinite_observation_fails_visible(bad_value: float)
     assert bool(jnp.all(jnp.isnan(learner.constructed_features(state, obs))))
     assert bool(jnp.all(jnp.isnan(learner.augmented_observation(state, obs)[3:])))
     assert bool(jnp.all(jnp.isnan(learner.predict(state, obs))))
+
+
+def test_weighted_pair_product_rescales_subnormal_pair_intermediate() -> None:
+    # left * right is (1 + 2**-11 + 2**-24) * 2**-140, a nonzero
+    # subnormal that rounds to 2**-140 at subnormal spacing, dropping
+    # the 2**-11 relative term before the 2**127 weight scales it back
+    # to a normal-sized term. The rescaled product must keep that term;
+    # this is the nonzero-subnormal counterpart of pair underflow to 0.
+    factor = jnp.asarray((1.0 + 2.0**-12) * 2.0**-70, dtype=jnp.float32)
+    result = _weighted_pair_product(
+        jnp.asarray(2.0**127, dtype=jnp.float32), factor, factor
+    )
+    assert float(result) == pytest.approx((1.0 + 2.0**-11) * 2.0**-13, rel=1e-6)
+    zero = _weighted_pair_product(
+        jnp.asarray(2.0**127, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        factor,
+    )
+    assert float(zero) == 0.0
