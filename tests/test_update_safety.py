@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+from fractions import Fraction
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -292,3 +295,34 @@ def test_actor_critic_narrow_actions_match_int32_scan(dtype) -> None:
             if jax.dtypes.issubdtype(actual.dtype, jax.dtypes.prng_key):
                 actual, reference = jax.random.key_data(actual), jax.random.key_data(reference)
             np.testing.assert_array_equal(actual, reference)
+
+
+def test_exact_fraction_and_decimal_actions_keep_their_identity() -> None:
+    # float32 rounds 2**24 + 1 to 2**24; exact host codes must not be
+    # remapped onto the neighbouring action or rejected as fractional.
+    for action in (Fraction(2**24 + 1), Decimal(2**24 + 1)):
+        safe, valid = safe_discrete_action(action, 2**24 + 2)  # type: ignore[arg-type]
+        assert int(safe) == 2**24 + 1
+        assert bool(valid)
+    safe, valid = safe_discrete_action(Fraction(-1), 3, allow_unset=True)  # type: ignore[arg-type]
+    assert int(safe) == -1
+    assert bool(valid)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        pytest.param(Fraction(3, 2), id="fraction-half"),
+        pytest.param(Decimal("1.5"), id="decimal-half"),
+        pytest.param(Decimal("NaN"), id="decimal-nan"),
+        pytest.param(Decimal("Infinity"), id="decimal-inf"),
+        pytest.param(Fraction(2**31 - 1), id="fraction-out-of-range"),
+    ],
+)
+def test_nonintegral_or_out_of_range_exact_actions_are_invalid(action: object) -> None:
+    safe, valid = safe_discrete_action(action, 2**31 - 1)  # type: ignore[arg-type]
+    assert int(safe) == 0
+    assert not bool(valid)
+    safe, valid = safe_discrete_action(action, 2**31 - 1, allow_unset=True)  # type: ignore[arg-type]
+    assert int(safe) == -1
+    assert not bool(valid)

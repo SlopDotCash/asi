@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import operator
+from decimal import Decimal
+from fractions import Fraction
 from typing import Any, SupportsIndex, cast
 
 import jax
@@ -114,6 +116,40 @@ def _host_float_action_code(
     return jnp.asarray(lower, dtype=jnp.int32), jnp.asarray(False, dtype=jnp.bool_)
 
 
+def _host_exact_action_code(
+    action: object,
+    n_actions: int,
+    *,
+    allow_unset: bool,
+) -> tuple[Array, Bool[Array, ""]] | None:
+    """Validate exact host Fraction/Decimal codes without float narrowing.
+
+    These types match neither the integer gate nor the host-float gate, so
+    they used to fall through to ``jnp.asarray(action)`` and the float32
+    path, where an exact code such as ``Fraction(2**24 + 1)`` cannot keep
+    its identity (float32 rounds it to ``2**24``).  Compare in the exact
+    domain first; only a code already known to lie in the int32 action
+    range is converted to ``int``.
+    """
+
+    if not isinstance(action, (Fraction, Decimal)):
+        return None
+    lower = -1 if allow_unset else 0
+    if isinstance(action, Fraction):
+        integral = action.denominator == 1
+    else:
+        integral = action.is_finite() and action == action.to_integral_value()
+    if integral and lower <= action < n_actions:
+        return (
+            jnp.asarray(int(action), dtype=jnp.int32),
+            jnp.asarray(True, dtype=jnp.bool_),
+        )
+    return (
+        jnp.asarray(lower, dtype=jnp.int32),
+        jnp.asarray(False, dtype=jnp.bool_),
+    )
+
+
 def safe_discrete_action(
     action: Array | int,
     n_actions: int,
@@ -145,6 +181,9 @@ def safe_discrete_action(
     integer_code = _integer_action_code(action, n_actions, allow_unset=allow_unset)
     if integer_code is not None:
         return integer_code
+    exact_code = _host_exact_action_code(action, n_actions, allow_unset=allow_unset)
+    if exact_code is not None:
+        return exact_code
     float_code = _host_float_action_code(action, n_actions, allow_unset=allow_unset)
     if float_code is not None:
         return float_code
