@@ -529,3 +529,27 @@ def test_sigreg_finite_large_kernel_matches_float64_reference(samples, width, co
         )
     np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=2e-7)
     np.testing.assert_allclose(sliced, expected, rtol=2e-6, atol=2e-7)
+
+
+def test_sigreg_rejects_masked_missing_values() -> None:
+    # jnp.asarray drops the mask, so the hidden 999.0 would otherwise be
+    # scored as a real sample/embedding coordinate.
+    masked_samples = np.ma.masked_array([0.0, 999.0], mask=[False, True])
+    with pytest.raises(ValueError, match="masked"):
+        epps_pulley_gaussian_statistic(masked_samples)  # type: ignore[arg-type]
+    masked_embeddings = np.ma.masked_array(
+        [[0.0, 1.0], [999.0, 0.0]], mask=[[False, False], [True, False]]
+    )
+    with pytest.raises(ValueError, match="masked"):
+        sliced_sigreg_loss(masked_embeddings, jnp.ones((1, 2)))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="kernel_width"):
+        epps_pulley_gaussian_statistic(
+            jnp.asarray([0.0, 1.0]),
+            kernel_width=np.ma.masked_array(999.0, mask=True),  # type: ignore[arg-type]
+        )
+
+
+def test_sigreg_unmasked_masked_container_remains_legal() -> None:
+    samples = np.ma.masked_array([0.0, 1.0], mask=[False, False])
+    value = epps_pulley_gaussian_statistic(samples)  # type: ignore[arg-type]
+    assert bool(jnp.isfinite(value))
