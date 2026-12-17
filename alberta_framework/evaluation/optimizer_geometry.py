@@ -270,13 +270,40 @@ def flad_noise_component_transaction(perturbation: Array, gradient: Array) -> tu
     use_scaled = jnp.isfinite(scaled_projection) & ~jnp.isfinite(direct_projection)
     projection = jnp.where(use_scaled, scaled_projection, direct_projection)
     candidate = delta - projection
+    ordinary_finite = (
+        jnp.isfinite(numerator)
+        & jnp.all(jnp.isfinite(projection))
+        & jnp.all(jnp.isfinite(candidate))
+    )
+    # The dot itself can overflow even when the projection and the residual
+    # are both representable: with delta = [M, M, M, M] at the float32 max
+    # and gradient [1, 1, 1, 1], the scaled numerator is 2M = inf, yet the
+    # exact projection is delta itself and the noise component is zero.
+    # Rescaling the perturbation by an exact power of two bounds every
+    # fallback term (the scaled direction and perturbation are both O(1)),
+    # and the residual is rescaled back only after the subtraction, so a
+    # projection past the float32 max can still cancel against delta.
+    # The ordinary expression above is preserved bit-for-bit whenever it
+    # is already finite; this path only replaces a non-finite result.
+    finite_delta = jnp.where(jnp.isfinite(delta), delta, jnp.zeros_like(delta))
+    _, delta_exponent = jnp.frexp(jnp.max(jnp.abs(finite_delta)))
+    scaled_delta = jnp.ldexp(finite_delta, -delta_exponent)
+    fallback_numerator = jnp.vdot(scaled, scaled_delta).real
+    fallback_projection = (scaled * fallback_numerator) / denominator * active_scale
+    fallback_candidate = jnp.ldexp(scaled_delta - fallback_projection, delta_exponent)
+    use_fallback = (
+        jnp.logical_not(ordinary_finite)
+        & jnp.all(jnp.isfinite(delta))
+        & jnp.all(jnp.isfinite(direction))
+        & jnp.isfinite(fallback_numerator)
+        & jnp.all(jnp.isfinite(fallback_candidate))
+    )
+    candidate = jnp.where(use_fallback, fallback_candidate, candidate)
     valid = (
         jnp.all(jnp.isfinite(delta))
         & jnp.all(jnp.isfinite(direction))
         & jnp.isfinite(squared_norm)
-        & jnp.isfinite(numerator)
-        & jnp.all(jnp.isfinite(projection))
-        & jnp.all(jnp.isfinite(candidate))
+        & (ordinary_finite | use_fallback)
         & jnp.logical_not(destroyed)
     )
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
