@@ -26,6 +26,9 @@ from alberta_framework.steps.step2 import (
 )
 
 
+_INT32_MAX = (1 << 31) - 1
+
+
 def _print_json(payload: dict[str, object]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False))
 
@@ -96,6 +99,12 @@ def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--n-heads", type=int, default=3)
     parser.add_argument("--feature-dim", type=int, default=8)
     args = parser.parse_args(argv)
+    if not 1 <= args.n_heads <= _INT32_MAX:
+        parser.error(f"--n-heads must be in [1, {_INT32_MAX}]")
+    if not 1 <= args.feature_dim <= _INT32_MAX:
+        parser.error(f"--feature-dim must be in [1, {_INT32_MAX}]")
+    if args.stream == "polynomial" and args.feature_dim < 3:
+        parser.error("--feature-dim must be at least 3 for the polynomial stream")
     result = run_step2_smoke(
         Step2KernelConfig(
             stream=cast(Step2StreamName, args.stream),
