@@ -56,3 +56,12 @@ def test_array_gate_binds_rank_budget_and_matching_length() -> None:
         require_matching_jax_leading_length(
             "mismatch", jnp.zeros((2,), dtype=jnp.float32), expected=3
         )
+
+
+def test_array_gate_rejects_scalar_without_leading_axis() -> None:
+    budget = ScanBudget("test", maximum_steps=4)
+    scalar = jnp.asarray(1.0, dtype=jnp.float32)
+    with pytest.raises(ValueError, match="leading axis"):
+        require_jax_leading_length("values", scalar, budget)
+    with pytest.raises(ValueError, match="leading axis"):
+        require_matching_jax_leading_length("values", scalar, expected=1)
