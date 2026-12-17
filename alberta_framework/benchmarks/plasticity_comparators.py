@@ -566,7 +566,19 @@ def utility_scaled_pull(
         rate = jnp.full_like(weights, strength)
     elif mode == "hard_reset":
         rate = jnp.where(utility <= 0, 1.0, 0.0)
-    candidate = weights + jnp.clip(rate, 0.0, 1.0) * (initial - weights)
+    clipped_rate = jnp.clip(rate, 0.0, 1.0)
+    candidate = weights + clipped_rate * (initial - weights)
+    # Opposite finite extremes overflow the difference before the rate can
+    # shrink it: a zero rate then yields ``0 * inf`` and a half rate yields
+    # ``inf`` where the convex combination itself is finite. Recover only
+    # those entries from the algebraically identical combination, keeping
+    # the direct rounding wherever it was already finite.
+    recovered = (1.0 - clipped_rate) * weights + clipped_rate * initial
+    candidate = jnp.where(
+        jnp.isfinite(candidate) | ~jnp.isfinite(recovered),
+        candidate,
+        recovered,
+    )
     return _finite_result(candidate, weights, name="utility pull")
 
 
