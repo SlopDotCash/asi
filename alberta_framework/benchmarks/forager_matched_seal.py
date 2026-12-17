@@ -198,6 +198,12 @@ def _canonical_sha256(value: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
 
 
+def _json_exact_equal(left: Any, right: Any) -> bool:
+    return canonical_json_bytes({"value": left}) == canonical_json_bytes(
+        {"value": right}
+    )
+
+
 def _require_object(value: Any, label: str) -> dict[str, Any]:
     if type(value) is not dict:
         raise ForagerMatchedSealError(f"{label} must be a plain object")
@@ -794,7 +800,11 @@ def _validate_receipt_index(
         "live_runtime_identity_sha256": expected_live_runtime_identity_sha256,
         "horizon": open_protocol.horizon,
     }
-    drifted = [name for name, expected in expected_header.items() if value[name] != expected]
+    drifted = [
+        name
+        for name, expected in expected_header.items()
+        if not _json_exact_equal(value[name], expected)
+    ]
     if (
         drifted
         or active_seeds != open_protocol.active_seeds
@@ -867,7 +877,7 @@ def _validate_receipt_index(
             item["candidate_id"] != score.candidate_id
             or receipt_sha != score.execution_receipt_sha256
             or _canonical_sha256(receipt_payload) != receipt_sha
-            or receipt_payload != expected_receipt_fields
+            or not _json_exact_equal(receipt_payload, expected_receipt_fields)
         ):
             raise ForagerMatchedSealError("execution receipt preimage differs from score evidence")
 
@@ -936,7 +946,11 @@ def _validate_completion_summary(
         "score_evidence_sha256": scores.payload_sha256,
         "verification_subject_sha256": request.verification_subject_sha256,
     }
-    drifted = [name for name, value in expected.items() if summary[name] != value]
+    drifted = [
+        name
+        for name, value in expected.items()
+        if not _json_exact_equal(summary[name], value)
+    ]
     if drifted:
         raise ForagerMatchedSealError(
             "open completion summary closure drifted: " + ", ".join(drifted)
@@ -1087,11 +1101,14 @@ def _validate_manifest_shape(manifest: Mapping[str, Any]) -> None:
     ):
         raise ForagerMatchedSealError("seal manifest schema/authority state drifted")
     authority = _require_object(manifest["authority_boundary"], "authority boundary")
-    if authority != {
-        "persisted_bindings_are_cache_only": True,
-        "external_resolver_revalidation_required": True,
-        "self_authentication_forbidden": True,
-    }:
+    if not _json_exact_equal(
+        authority,
+        {
+            "persisted_bindings_are_cache_only": True,
+            "external_resolver_revalidation_required": True,
+            "self_authentication_forbidden": True,
+        },
+    ):
         raise ForagerMatchedSealError("seal manifest authority boundary drifted")
     declared = _require_sha256(manifest["payload_sha256"], "seal manifest payload")
     unsigned = dict(manifest)
@@ -1319,7 +1336,7 @@ def _load_forager_matched_seal_bundle_from_open_root(
         transition=transition,
         transition_sha256=transition_sha256,
     )
-    if expected_manifest != manifest:
+    if not _json_exact_equal(expected_manifest, manifest):
         raise ForagerMatchedSealError("seal manifest differs from replayed content")
     final_inventory = _root_inventory(root)
     if final_inventory != dict(initial_inventory):
