@@ -1628,7 +1628,27 @@ def load_evidence_artifact(path: Path) -> dict[str, object]:
         ) from exc
     if not isinstance(loaded, dict):
         raise ValueError("artifact root must be an object")
+    _require_valid_unicode_tree(loaded)
     return loaded
+
+
+def _require_valid_unicode_tree(root: object) -> None:
+    stack: list[object] = [root]
+    while stack:
+        value = stack.pop()
+        if type(value) is dict:
+            for key, item in value.items():
+                stack.append(key)
+                stack.append(item)
+        elif type(value) is list:
+            stack.extend(value)
+        elif type(value) is str:
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError(
+                    "evidence artifact strings must be valid UTF-8"
+                ) from error
 
 
 def _finite_number(value: object) -> float | None:
