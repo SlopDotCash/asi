@@ -539,6 +539,11 @@ def run_step8_smoke(
 ) -> Step8SmokeResult:
     """Run a tiny deterministic Step 8 environment-prediction probe."""
     steps = require_scan_steps("steps", steps, _STEP8_SMOKE_BUDGET)
+    # Validate the seed identity before jr.key consumes it: JAX's scalar key
+    # constructor takes one uint32 word, so an out-of-domain seed would alias
+    # another stream (or fail inside JAX) and only be rejected when the
+    # smoke result is constructed, after the whole run has executed.
+    seed = require_jax_seed(seed, name="seed")
 
     cfg = config or Step8WorldModelConfig()
     if cfg.n_actions is None:
