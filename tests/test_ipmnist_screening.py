@@ -1626,6 +1626,61 @@ class TestShardsAndMerge:
         assert type(loaded) is float
         assert loaded == float(wall_clock)
 
+    def _bound_payload(self):
+        spec = screening_spec("upgd_w_control")
+        return _bound_shard_payload(
+            ipmnist_screening.ScreeningRunResult(
+                config_name=spec.name,
+                base_learner=spec.base_learner,
+                hyperparameters=dict(spec.hyperparameters),
+                seed=0,
+                config=SMALL,
+                per_task_accuracy=np.zeros(SMALL.n_tasks),
+                per_task_loss=np.zeros(SMALL.n_tasks),
+                per_task_plasticity=np.zeros(SMALL.n_tasks),
+                wall_clock_seconds=1.0,
+            )
+        )
+
+    @pytest.mark.parametrize("wall_clock", [0, 1, -0.0, 1.234, 0.001, 2.009])
+    def test_bound_shard_refuses_wall_clock_spellings_no_producer_emits(
+        self, tmp_path, wall_clock
+    ):
+        # The bound producer emits round(..., 2) floats: int spellings,
+        # -0.0, and off-grid values are respellings, not producer clocks.
+        payload = self._bound_payload()
+        payload["wall_clock_seconds"] = wall_clock
+        path = tmp_path / "respelled-wall-clock.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+        with pytest.raises(ValueError, match="wall_clock_seconds"):
+            load_shard(path)
+
+    @pytest.mark.parametrize("created_unix", [0, 1_700_000_000, -0.0])
+    def test_bound_shard_refuses_created_unix_spellings_no_producer_emits(
+        self, tmp_path, created_unix
+    ):
+        # The bound producer emits time.time() floats.
+        payload = self._bound_payload()
+        payload["created_unix"] = created_unix
+        path = tmp_path / "respelled-created-unix.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+        with pytest.raises(ValueError, match="created_unix"):
+            load_shard(path)
+
+    def test_bound_shard_genuine_producer_wall_clocks_load_unchanged(self, tmp_path):
+        payload = self._bound_payload()
+        path = tmp_path / "genuine-wall-clock.json"
+        for cents in range(0, 2000, 37):
+            wall_clock = round(cents * 0.371, 2)
+            payload["wall_clock_seconds"] = wall_clock
+            path.write_text(json.dumps(payload), encoding="utf-8")
+
+            loaded = load_shard(path)["wall_clock_seconds"]
+            assert type(loaded) is float
+            assert loaded == wall_clock
+
     def test_load_shard_rejects_unknown_noise_mode(self, tmp_path):
         path = self._write_inband_shard(tmp_path, "upgd_w_control", 0, 0.5)
         payload = json.loads(path.read_text(encoding="utf-8"))
