@@ -117,13 +117,24 @@ def _validated_config_float(
 def _copy_mapping(payload: object, *, name: str) -> dict[str, object]:
     if not isinstance(payload, Mapping):
         raise ValueError(f"{name} payload must be a mapping")
+    # Read the mapping once, key by key: dict(payload) would let a mapping
+    # whose iteration repeats a key silently keep the last value read for
+    # it, and would materialize however many entries it chose to yield.
+    # Both schemas copied here declare at most thirteen fields.
+    data: dict[str, object] = {}
     try:
-        data = dict(payload)
+        for key in payload:
+            if type(key) is not str:
+                raise ValueError(f"{name} payload has exact strings as keys")
+            if key in data:
+                raise ValueError(f"{name} payload keys must not repeat")
+            if len(data) >= 64:
+                raise ValueError(f"{name} payload exceeds the field limit")
+            data[key] = payload[key]
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError(f"{name} payload could not be read") from exc
-    for key in data:
-        if type(key) is not str:
-            raise ValueError(f"{name} payload has exact strings as keys")
     return data
 
 
