@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,18 @@ SCHEMA = "alberta.new_directions.v6_recurrence_headroom.v1"
 SEEDS = (0, 1, 2)
 FAMILIES = ("input_permutation", "recurrence")
 ARMS = micro.LADDER_ARMS
+
+def _plain_int(value: str) -> int:
+    """Parse an integer option written in plain decimal spelling only.
+
+    Bare ``int()`` also accepts ``+2``, ``0_2``, surrounding whitespace and
+    non-ASCII digits, so a mistyped option would be recorded as a clean
+    integer in the artifact instead of being refused.
+    """
+    if re.fullmatch(r"-?(0|[1-9][0-9]*)", value) is None:
+        raise argparse.ArgumentTypeError(
+            f"expected a plain decimal integer, got {value!r}")
+    return int(value)
 
 
 def family_separation_control(seed: int) -> dict[str, Any]:
@@ -67,9 +80,9 @@ def run_one(family: str, arm: str, seed: int) -> float:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
+    parser.add_argument("--seeds", type=_plain_int, nargs="+", default=list(SEEDS))
     args = parser.parse_args()
 
     started = time.time()
