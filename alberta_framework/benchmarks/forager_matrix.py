@@ -397,6 +397,8 @@ class ForagerMatrixVariant:
     def __post_init__(self) -> None:
         if type(self.selection_group) is not str or not self.selection_group:
             raise ForagerMatrixManifestError("selection_group must be a non-empty string")
+        if "\U000e0022" in self.selection_group:
+            raise ForagerMatrixManifestError("selection_group must not contain a tag-quotation-mark character")
 
     def to_dict(self) -> dict[str, Any]:
         """Return the normalized full variant descriptor."""
