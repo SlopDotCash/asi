@@ -34,11 +34,21 @@ def _sha256_bytes(value: bytes) -> str:
 @dataclass(slots=True)
 class _RegistryBudget:
     entries: int = 0
+    scalar_bytes: int = 0
 
     def consume(self, count: int) -> None:
         if count > _MAX_REGISTRY_ITEMS - self.entries:
             raise ValueError("registry exceeds the collection limit")
         self.entries += count
+
+    def consume_scalar_bytes(self, count: int) -> None:
+        # ``count`` is a lower bound on the scalar's canonical JSON length,
+        # so exceeding the byte limit here proves the encoded registry would
+        # exceed it too -- reject before json.dumps materializes (and, for
+        # escaped control characters, multiplies) the oversized payload.
+        if count > _MAX_REGISTRY_BYTES - self.scalar_bytes:
+            raise ValueError("registry exceeds the canonical JSON byte limit")
+        self.scalar_bytes += count
 
 
 def _require_registry_string(value: str) -> str:
@@ -49,6 +59,14 @@ def _require_registry_string(value: str) -> str:
     if len(encoded) > _MAX_REGISTRY_STRING_BYTES:
         raise ValueError("registry string exceeds the byte limit")
     return value
+
+
+def _registry_string_bytes(value: str) -> int:
+    _require_registry_string(value)
+    # ensure_ascii JSON encoding is never shorter than the UTF-8 form:
+    # non-ASCII characters become \uXXXX escapes and control characters
+    # expand from one byte to six.
+    return len(value.encode("utf-8"))
 
 
 def _canonical(
@@ -68,7 +86,7 @@ def _canonical(
         if any(type(key) is not str for key in mapping):
             raise TypeError("registry mapping keys must be exact strings")
         for key in mapping:
-            _require_registry_string(cast(str, key))
+            budget.consume_scalar_bytes(_registry_string_bytes(cast(str, key)))
         return {
             key: _canonical(item, budget=budget, depth=depth + 1)
             for key, item in sorted(cast(dict[str, object], mapping).items())
@@ -78,16 +96,22 @@ def _canonical(
         budget.consume(len(items))
         return [_canonical(item, budget=budget, depth=depth + 1) for item in items]
     if type(value) is str:
-        return _require_registry_string(value)
+        budget.consume_scalar_bytes(_registry_string_bytes(value))
+        return value
     if type(value) is int:
         if value.bit_length() > _MAX_REGISTRY_INTEGER_BITS:
             raise ValueError("registry integer exceeds the scalar limit")
+        # Lower bound on the decimal digit count (plus any sign).
+        digits = ((value.bit_length() - 1) * 1233) // 4096 + 1 if value else 1
+        budget.consume_scalar_bytes(digits + (1 if value < 0 else 0))
         return value
     if type(value) is float:
         if not math.isfinite(value):
             raise ValueError("registry floats must be finite")
+        budget.consume_scalar_bytes(3)
         return value
     if type(value) is bool or value is None:
+        budget.consume_scalar_bytes(5 if value is False else 4)
         return value
     raise TypeError(f"unsupported registry value: {type(value).__name__}")
 
