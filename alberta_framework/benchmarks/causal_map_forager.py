@@ -428,7 +428,10 @@ class CausalMapForagerConfig:
                 or not _finite_float32(value)
             ):
                 raise ValueError(f"{name} must be finite")
-            object.__setattr__(self, name, float(value))
+            # Canonicalize -0.0 to +0.0: the two spellings score identically
+            # but serialize differently, so an uncanonicalized -0.0 would
+            # mint a second fingerprint for the same configuration.
+            object.__setattr__(self, name, float(value) + 0.0)
         positive_float = (
             "reward_observation_epsilon",
             "respawn_safety_factor",
@@ -465,7 +468,7 @@ class CausalMapForagerConfig:
                 or not _finite_float32(value)
             ):
                 raise ValueError(f"{name} must be finite and non-negative")
-            object.__setattr__(self, name, float(value))
+            object.__setattr__(self, name, float(value) + 0.0)
         if (
             type(self.exploration_probability) not in _EXACT_REAL_TYPES
             or not math.isfinite(self.exploration_probability)
@@ -476,7 +479,7 @@ class CausalMapForagerConfig:
         object.__setattr__(
             self,
             "exploration_probability",
-            float(self.exploration_probability),
+            float(self.exploration_probability) + 0.0,
         )
         if type(self.arrival_aware_readiness) is not bool:
             raise ValueError("arrival_aware_readiness must be a boolean")
@@ -2442,6 +2445,16 @@ def validate_causal_map_state(
     ):
         if not np.all(np.isfinite(arrays[name])):
             raise ValueError(f"{name} must remain finite")
+    # The producer can never emit -0.0 for these leaves: reward_sum starts
+    # at +0.0 and only ever adds an observed reward or +0.0 (a -0.0 sum
+    # needs two -0.0 addends), and respawn_exact_m2 is built from
+    # jnp.maximum(..., 0.0) plus a non-negative centering term. A -0.0
+    # entry therefore respells a genuine checkpoint's canonical bytes
+    # without changing resume behavior, so refuse it like the bit-bound
+    # respawn_exact_mean already refuses its own -0.0.
+    for name in ("reward_sum", "respawn_exact_m2"):
+        if np.any((arrays[name] == 0.0) & np.signbit(arrays[name])):
+            raise ValueError(f"{name} must not contain negative zero")
     if np.any(arrays["respawn_exact_m2"] < 0.0):
         raise ValueError("exact respawn M2 statistics must be non-negative")
     if np.any((arrays["reward_count"] == 0) & (arrays["reward_sum"] != 0.0)):
