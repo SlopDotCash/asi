@@ -867,6 +867,11 @@ class GeneratorMetaResourceManager:
         _require_manager_state_budget("GeneratorMetaResourceManager", n_contexts, n_policies)
         if any(type(name) is not str for name in policy_names):
             raise ValueError("policy_names elements must be exact strings")
+        try:
+            for name in policy_names:
+                name.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("policy_names elements must be valid UTF-8") from exc
         op_ids = tuple(_require_int32("op_ids element", op_id, minimum=0) for op_id in op_ids)
         parent_modes = tuple(
             _require_int32("parent_modes element", mode, minimum=0) for mode in parent_modes
