@@ -33,6 +33,7 @@ References:
 from __future__ import annotations
 
 import dataclasses
+import math
 import operator
 from collections.abc import Mapping
 from typing import Any, SupportsIndex, cast
@@ -1190,6 +1191,53 @@ def update_keyboard_chord_learner(
         exceeds_max_norm,
         (scaled_vector / scaled_vector_norm) * max_norm,
         proposed_vector,
+    )
+    # Recovery for a proposed vector that overflowed before the max-norm
+    # clip could bound it: opposite-extreme reward/baseline make the
+    # advantage itself ``inf`` (and ``inf`` times a zero chord coordinate
+    # is NaN), even though the clipped update is representable. Rebuild
+    # the same two terms with their exponents factored out -- the decay
+    # factor is a host float64 (both factors are float32-bounded, so the
+    # product cannot overflow float64) and the advantage is formed from
+    # power-of-two-scaled reward/baseline -- then clip in that space.
+    # The ordinary finite path above stays bitwise unchanged, and
+    # non-finite inputs still produce a non-finite recovery that the
+    # transaction gate below refuses.
+    decay_factor = 1.0 - config.step_size * config.l2_penalty
+    decay_mantissa, decay_exponent = math.frexp(decay_factor)
+    _, vector_exponent = jnp.frexp(jnp.max(jnp.abs(state.chord_vector)))
+    decay_term = jnp.asarray(decay_mantissa, dtype=jnp.float32) * jnp.ldexp(
+        state.chord_vector, -vector_exponent
+    )
+    decay_term_exponent = decay_exponent + vector_exponent
+    reward_scale = jnp.maximum(jnp.abs(reward_arr), jnp.abs(state.reward_baseline))
+    _, reward_exponent = jnp.frexp(reward_scale)
+    scaled_advantage = jnp.ldexp(reward_arr, -reward_exponent) - jnp.ldexp(
+        state.reward_baseline, -reward_exponent
+    )
+    step_mantissa, step_exponent = math.frexp(config.step_size)
+    advantage_term = (
+        jnp.asarray(step_mantissa, dtype=jnp.float32) * scaled_advantage
+    ) * chord_norm
+    advantage_term_exponent = step_exponent + reward_exponent
+    common_exponent = jnp.maximum(decay_term_exponent, advantage_term_exponent)
+    scaled_proposed = jnp.ldexp(
+        decay_term, decay_term_exponent - common_exponent
+    ) + jnp.ldexp(advantage_term, advantage_term_exponent - common_exponent)
+    scaled_proposed_norm = jnp.linalg.norm(scaled_proposed)
+    recovered_bounded = jnp.where(
+        scaled_proposed_norm > jnp.ldexp(max_norm, -common_exponent),
+        (
+            scaled_proposed
+            / jnp.where(scaled_proposed_norm > 0.0, scaled_proposed_norm, 1.0)
+        )
+        * max_norm,
+        jnp.ldexp(scaled_proposed, common_exponent),
+    )
+    bounded_vector = jnp.where(
+        jnp.all(jnp.isfinite(bounded_vector)),
+        bounded_vector,
+        recovered_bounded,
     )
     proposed_state = KeyboardChordLearnerState(
         chord_vector=bounded_vector,
