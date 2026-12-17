@@ -156,8 +156,21 @@ class DevelopmentResult:
             or tuple(x.arm_id for x in self.arms) != ARM_IDS
         ):
             raise ValueError("arms differ from the frozen roster")
+        for arm in self.arms:
+            # ``validate_result`` re-runs this hook on an already-built
+            # record, so the nested arm/receipt contracts must be
+            # re-checked here rather than trusted from construction:
+            # a record mutated past its frozen dataclass (or built
+            # around a non-receipt) must fail closed, not slip a
+            # privileged arm, non-finite metric, or forged receipt
+            # timing past the validator's counter checks.
+            if type(arm.receipt) is not ResourceReceipt:
+                raise ValueError("arm receipt must be an exact ResourceReceipt")
+            ResourceReceipt.__post_init__(arm.receipt)
+            ArmResult.__post_init__(arm)
         if type(self.identity) is not DevelopmentIdentity:
             raise ValueError("identity must be exact")
+        DevelopmentIdentity.__post_init__(self.identity)
         if (
             type(self.allowed_boundary_information) is not tuple
             or self.allowed_boundary_information

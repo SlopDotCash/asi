@@ -216,3 +216,54 @@ def test_deeper_planning_never_degrades_the_privileged_dynamics_control() -> Non
         arm = next(x for x in result.arms if x.arm_id == "privileged_dynamics_mpc")
         privileged_returns.append(sum(arm.task_returns))
     assert privileged_returns == pytest.approx([_OPTIMAL_DEFAULT_RETURN] * 3)
+
+
+def test_validator_revalidates_nested_arm_and_receipt_records() -> None:
+    result = run_development_lane(seed=FROZEN_SEEDS[0], steps_per_task=1, planning_horizon=1)
+
+    # A receipt that is not a ResourceReceipt at all must fail closed
+    # with the contract ValueError, not leak an AttributeError from
+    # the validator's counter checks.
+    with pytest.raises(ValueError, match="exact ResourceReceipt"):
+        dataclasses.replace(
+            result,
+            arms=(
+                dataclasses.replace(result.arms[0], receipt="forged"),  # type: ignore[arg-type]
+                *result.arms[1:],
+            ),
+        )
+
+    # Records mutated past their frozen dataclasses are revalidated:
+    # the privileged control cannot become candidate-eligible, a
+    # metric cannot become non-finite, and receipt timing cannot be
+    # forged, even though none of those fields feed the validator's
+    # step/query/candidate counter checks.
+    privileged = result.arms[2]
+    object.__setattr__(privileged, "candidate_eligible", True)
+    try:
+        with pytest.raises(ValueError, match="privileged control"):
+            validate_result(result)
+    finally:
+        object.__setattr__(privileged, "candidate_eligible", False)
+
+    online = result.arms[0]
+    object.__setattr__(online, "task_returns", (float("nan"),) * len(FROZEN_GOALS))
+    try:
+        with pytest.raises(ValueError, match="finite exact floats"):
+            validate_result(result)
+    finally:
+        object.__setattr__(online, "task_returns", (0.0,) * len(FROZEN_GOALS))
+
+    receipt = result.arms[0].receipt
+    object.__setattr__(receipt, "elapsed_ns", -1)
+    try:
+        with pytest.raises(ValueError, match="elapsed_ns"):
+            validate_result(result)
+    finally:
+        object.__setattr__(receipt, "elapsed_ns", 0)
+    object.__setattr__(receipt, "timing_telemetry_only", False)
+    try:
+        with pytest.raises(ValueError, match="telemetry-only"):
+            validate_result(result)
+    finally:
+        object.__setattr__(receipt, "timing_telemetry_only", True)
