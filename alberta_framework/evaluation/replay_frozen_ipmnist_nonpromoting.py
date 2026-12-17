@@ -102,6 +102,15 @@ def _float(value: object, context: str, maximum: float = 3.4028234663852886e38) 
 
 
 def _strings(value: object, context: str) -> tuple[str, ...]:
+    if type(value) is list:
+        for item in value:
+            if type(item) is str:
+                try:
+                    item.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError(
+                        f"{context} strings must be valid UTF-8"
+                    ) from error
     if (
         type(value) is not list
         or len(value) > 32
