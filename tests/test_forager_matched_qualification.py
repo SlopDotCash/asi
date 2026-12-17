@@ -2100,6 +2100,313 @@ def test_persisted_probe_rejects_wrong_type_numeric_aliases(
         qualification._verify_probe_payload(payload, invocation)  # noqa: SLF001
 
 
+def _staged_qualification_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    respell: str | None,
+) -> Path:
+    """Stage the smallest on-disk bundle that reaches the resource gates.
+
+    Executor/source inventories and probe replay are stubbed with typed
+    (producer-shaped) values; ``respell`` rewrites one claimed leaf with a
+    wrong-type numeric alias (``3.0`` for ``3``) and refreezes every
+    self-referential digest over it, exactly as a forger would.
+    """
+    import copy
+
+    root = tmp_path / "qualification"
+    typed_inventory: dict[str, Any] = {
+        "schema_version": executor.MATCHED_SOURCE_INVENTORY_SCHEMA_VERSION,
+        "files": [
+            {"path": "a.txt", "sha256": _sha("a"), "size_bytes": 3, "mode": 420}
+        ],
+    }
+    frozen_artifacts: dict[str, Any] = {
+        "cpu": {
+            "receipt": {
+                "path": "receipt.v1.json",
+                "file_sha256": _sha("cpu-receipt"),
+                "size_bytes": 456,
+            }
+        },
+        "rng_parity": {
+            "plan": {
+                "path": "plan.json",
+                "file_sha256": _sha("rng-plan"),
+                "size_bytes": 789,
+            }
+        },
+    }
+    typed_resources: dict[str, Any] = {
+        "parameter_count": 0,
+        "optimizer_update_count": 124_920,
+        "replay_capacity_transitions": 1,
+        "recurrent_state_elements": 64,
+    }
+    typed_supplement: dict[str, Any] = {
+        "fixed_substrate_parameter_count": 10,
+        "target_snapshot_parameter_count": 0,
+        "non_gradient_operations": {
+            "causal_nonparametric_transition_updates": 0,
+            "target_snapshot_refreshes": 5,
+            "redo_recycles": 0,
+        },
+    }
+
+    monkeypatch.setattr(
+        executor,
+        "source_inventory",
+        lambda _root: copy.deepcopy(typed_inventory),
+    )
+    monkeypatch.setattr(
+        executor,
+        "load_executor_qualification_artifacts",
+        lambda **_kwargs: copy.deepcopy(frozen_artifacts),
+    )
+    monkeypatch.setattr(
+        qualification, "_verify_archive_root_binding", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        qualification, "_verify_snapshot_descriptor", lambda **_kwargs: None
+    )
+    monkeypatch.setattr(qualification, "_verify_probe_payload", lambda *a: None)
+    monkeypatch.setattr(qualification, "_entrypoint_contract", lambda *a: {})
+    monkeypatch.setattr(
+        qualification, "_verify_qualification_artifact_tree", lambda *a: None
+    )
+
+    def past_gates(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("past resource gates")
+
+    monkeypatch.setattr(qualification, "_candidate_qualifications", past_gates)
+
+    executor_records: dict[str, Any] = {}
+    for key in ("cpu", "rng_parity"):
+        executor_root = root / "executor" / key
+        executor_root.mkdir(parents=True)
+        (executor_root / "a.txt").write_bytes(b"abc")
+        inventory = copy.deepcopy(typed_inventory)
+        if respell == "executor_inventory":
+            inventory["files"][0]["size_bytes"] = 3.0
+        executor_records[key] = {
+            "path": f"executor/{key}",
+            "inventory": inventory,
+            "inventory_sha256": qualification._canonical_sha256(inventory),  # noqa: SLF001
+        }
+
+    inventory_sha_by_root: dict[str, str] = {}
+    monkeypatch.setattr(
+        executor,
+        "source_inventory_sha256",
+        lambda source_root: inventory_sha_by_root[str(source_root)],
+    )
+    source_records: dict[str, Any] = {}
+    for key in ("alberta", "upstream", "upstream_rng_isolated"):
+        source_root = root / "sources" / key / "source"
+        source_root.mkdir(parents=True)
+        (source_root / "a.txt").write_bytes(b"abc")
+        archive_bytes = f"archive-{key}".encode("ascii")
+        (root / "sources" / key / "source.tar").write_bytes(archive_bytes)
+        inventory = copy.deepcopy(typed_inventory)
+        if respell == "source_inventory":
+            inventory["files"][0]["size_bytes"] = 3.0
+        inventory_raw = qualification._canonical_json_bytes(inventory)  # noqa: SLF001
+        (root / "sources" / key / "inventory.json").write_bytes(inventory_raw)
+        descriptor: dict[str, Any] | None = None
+        descriptor_path: str | None = None
+        if key != "upstream":
+            descriptor = {"source_key": key}
+            descriptor_path = f"sources/{key}/descriptor.json"
+            (root / descriptor_path).write_bytes(
+                qualification._canonical_json_bytes(descriptor)  # noqa: SLF001
+            )
+        binding = {
+            "provenance_kind": "git_tree" if key == "upstream" else "reviewed_snapshot",
+            "repository": "repo",
+            "base_commit": "0" * 40,
+            "tree_git_sha1": "0" * 40 if key == "upstream" else None,
+            "archive_sha256": hashlib.sha256(archive_bytes).hexdigest(),
+            "inventory_sha256": _sha(f"inventory:{key}"),
+            "snapshot_descriptor_sha256": (
+                None
+                if descriptor is None
+                else qualification._canonical_sha256(descriptor)  # noqa: SLF001
+            ),
+        }
+        inventory_sha_by_root[str(source_root)] = binding["inventory_sha256"]
+        source_records[key] = {
+            "binding": binding,
+            "root": f"sources/{key}/source",
+            "archive": {
+                "path": f"sources/{key}/source.tar",
+                "sha256": binding["archive_sha256"],
+                "size_bytes": len(archive_bytes),
+            },
+            "inventory": {
+                "path": f"sources/{key}/inventory.json",
+                "canonical_sha256": qualification._canonical_sha256(inventory),  # noqa: SLF001
+            },
+            "snapshot_descriptor_path": descriptor_path,
+            "patch_path": None,
+        }
+
+    invocations = tuple(
+        SimpleNamespace(
+            candidate_id=candidate_id,
+            source_key=qualification._source_key_for_candidate(candidate_id),  # noqa: SLF001
+            entrypoint_path="src/entry.py",
+            entrypoint_sha256=_sha("entrypoint"),
+            invocation_style="style",
+            result_root="results",
+            probe_path=Path("probe.py"),
+            probe_sha256=_sha("probe"),
+        )
+        for candidate_id in builder.MATCHED_CURRENT_CANDIDATE_IDS
+    )
+    monkeypatch.setattr(
+        qualification, "_probe_invocations", lambda *a: invocations
+    )
+
+    candidate_records: dict[str, Any] = {}
+    for invocation in invocations:
+        candidate_id = invocation.candidate_id
+        config_dir = root / "configs" / candidate_id
+        config_dir.mkdir(parents=True)
+        (config_dir / "original.json").write_bytes(b"{}")
+        (config_dir / "derived.json").write_bytes(b"{}")
+        probe: dict[str, Any] = {
+            "entrypoint": {},
+            "seed_resolution": {"candidate_id": candidate_id},
+            "resources": copy.deepcopy(typed_resources),
+            "resource_supplement": copy.deepcopy(typed_supplement),
+        }
+        probe_path = root / "probes" / f"{candidate_id}.json"
+        probe_path.parent.mkdir(parents=True, exist_ok=True)
+        probe_path.write_bytes(qualification._canonical_json_bytes(probe))  # noqa: SLF001
+        receipt = {
+            "qualification_trust_anchor_identity": (
+                qualification.MATCHED_CURRENT_AUTHORITY_IDENTITY
+            )
+        }
+        receipt_path = root / "receipts" / f"{candidate_id}.json"
+        receipt_path.parent.mkdir(parents=True, exist_ok=True)
+        receipt_path.write_bytes(qualification._canonical_json_bytes(receipt))  # noqa: SLF001
+        resources = copy.deepcopy(typed_resources)
+        if respell == "resources":
+            resources["optimizer_update_count"] = 124_920.0
+        supplement = copy.deepcopy(typed_supplement)
+        if respell == "supplement":
+            supplement["non_gradient_operations"]["target_snapshot_refreshes"] = 5.0
+        candidate_records[candidate_id] = {
+            "source_key": invocation.source_key,
+            "configuration": {
+                "binding": {
+                    "original_path": f"configs/{candidate_id}/original.json",
+                    "original_sha256": hashlib.sha256(b"{}").hexdigest(),
+                    "derived_sha256": hashlib.sha256(b"{}").hexdigest(),
+                    "allowed_transforms": [],
+                },
+                "original_path": f"configs/{candidate_id}/original.json",
+                "derived_path": f"configs/{candidate_id}/derived.json",
+            },
+            "probe": {
+                "path": f"probes/{candidate_id}.json",
+                "sha256": qualification._canonical_sha256(probe),  # noqa: SLF001
+                "stderr_sha256": hashlib.sha256(b"").hexdigest(),
+            },
+            "effective_seed_proof_sha256": qualification._canonical_sha256(  # noqa: SLF001
+                probe["seed_resolution"]
+            ),
+            "resources": resources,
+            "resource_supplement": supplement,
+            "capability_receipt": {
+                "path": f"receipts/{candidate_id}.json",
+                "sha256": qualification._canonical_sha256(receipt),  # noqa: SLF001
+            },
+            "entrypoint": {
+                "path": invocation.entrypoint_path,
+                "sha256": invocation.entrypoint_sha256,
+                "python_import_root": (
+                    "." if invocation.source_key == "alberta" else "src"
+                ),
+                "invocation_style": invocation.invocation_style,
+                "result_root": invocation.result_root,
+            },
+        }
+
+    frozen_claim = copy.deepcopy(frozen_artifacts)
+    if respell == "frozen":
+        frozen_claim["cpu"]["receipt"]["size_bytes"] = 456.0
+
+    manifest = _minimal_qualification_manifest()
+    manifest["runtime_qualification"] = {
+        "image_sha256": qualification._QUALIFIED_IMAGE_SHA256,  # noqa: SLF001
+        "runtime_profile_sha256": qualification._QUALIFIED_RUNTIME_PROFILE_SHA256,  # noqa: SLF001
+        "executor_qualification_receipt_sha256": (
+            qualification._QUALIFIED_EXECUTOR_RECEIPT_SHA256  # noqa: SLF001
+        ),
+        "qualification_trust_anchor_identity": (
+            qualification.MATCHED_CURRENT_AUTHORITY_IDENTITY
+        ),
+    }
+    manifest["resource_accounting_semantics"] = qualification._plain_json(  # noqa: SLF001
+        qualification._RESOURCE_ACCOUNTING_SEMANTICS  # noqa: SLF001
+    )
+    manifest["executor_qualification_roots"] = executor_records
+    manifest["frozen_executor_qualification_artifacts"] = frozen_claim
+    manifest["qualification_probe"] = {
+        "source_key": "alberta",
+        "path": "alberta_framework/benchmarks/forager_matched_qualification.py",
+        "sha256": _sha("probe"),
+    }
+    manifest["sources"] = source_records
+    manifest["candidates"] = candidate_records
+    _write_qualification_manifest(root, manifest)
+    return root
+
+
+@pytest.mark.parametrize(
+    ("respell", "message"),
+    [
+        ("executor_inventory", "executor qualification root inventory drifted"),
+        ("frozen", "frozen executor qualification content drifted"),
+        ("source_inventory", "source root differs from detailed inventory"),
+        ("resources", "candidate resource accounting drifted"),
+        ("supplement", "candidate supplemental resource accounting drifted"),
+    ],
+)
+def test_manifest_rejects_respelled_resource_and_inventory_leaves(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    respell: str,
+    message: str,
+) -> None:
+    """A float alias of an exact integer leaf must not verify as exact.
+
+    The claimed side refreezes its self-referential digests, so only the
+    exact comparison against the typed producer side can refuse it.
+    """
+    root = _staged_qualification_root(tmp_path, monkeypatch, respell=respell)
+
+    with pytest.raises(
+        qualification.ForagerMatchedQualificationError,
+        match=message,
+    ):
+        qualification.load_matched_current_qualification_bundle(root)
+
+
+def test_manifest_with_exact_resource_leaves_reaches_past_resource_gates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Correctly typed leaves pass every gate the respelled ones trip."""
+    root = _staged_qualification_root(tmp_path, monkeypatch, respell=None)
+
+    with pytest.raises(RuntimeError, match="past resource gates"):
+        qualification.load_matched_current_qualification_bundle(root)
+
+
 @pytest.mark.parametrize(
     ("buffer_min_size", "expected"),
     [(32, 124_920), (50, 124_915)],
