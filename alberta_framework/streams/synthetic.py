@@ -468,7 +468,22 @@ class HiddenStateAR2Stream:
         visible_term = _finite_float32_sum(x_t[: self._visible_dim])
         h0 = x_t[self._visible_dim]
         h1 = x_t[self._visible_dim + 1]
-        hidden_term = self._nonlinear_coeff * h0 * h1
+        # Form the three-factor product in exponent space.  The direct
+        # product overflows float32 before a small coefficient can bring it
+        # back into range (1e-30 * 1e20 * 1e20 is about 1e10, but
+        # 1e20 * 1e20 is inf), and a zero coefficient turns that inf into
+        # NaN even though the interaction is disabled.
+        coeff_mantissa, coeff_exponent = math.frexp(self._nonlinear_coeff)
+        h0_mantissa, h0_exponent = jnp.frexp(h0)
+        h1_mantissa, h1_exponent = jnp.frexp(h1)
+        hidden_term = jnp.where(
+            self._nonlinear_coeff == 0.0,
+            jnp.zeros_like(h0),
+            jnp.ldexp(
+                coeff_mantissa * h0_mantissa * h1_mantissa,
+                coeff_exponent + h0_exponent + h1_exponent,
+            ),
+        )
         noise = self._target_noise_std * jr.normal(k_noise, (), dtype=jnp.float32)
         target = visible_term + hidden_term + noise
         timestep = TimeStep(observation=x_t, target=jnp.atleast_1d(target))
