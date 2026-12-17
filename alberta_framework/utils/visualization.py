@@ -49,6 +49,30 @@ def _require_exact_bool(name: str, value: object) -> bool:
     return value
 
 
+def _require_utf8_text(name: str, value: object) -> None:
+    """Refuse lone-surrogate plot text before it reaches a renderer.
+
+    Matplotlib only encodes figure text when the figure is drawn or saved,
+    so a surrogate label, method name, or style identity would otherwise be
+    accepted here and defer a ``UnicodeEncodeError`` to render/export time,
+    after shared style state or a partially built figure already exists.
+    Non-string values keep their existing handling in each caller.
+    """
+
+    if type(value) is str:
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(f"{name} must be valid UTF-8 text") from None
+
+
+def _require_utf8_text_mapping(name: str, value: object) -> None:
+    if type(value) is dict:
+        for key, item in value.items():
+            _require_utf8_text(f"{name} key", key)
+            _require_utf8_text(f"{name} value", item)
+
+
 def _require_finite_positive(name: str, value: object) -> float:
     if type(value) not in (int, float):
         raise ValueError(f"{name} must be a real number")
@@ -100,6 +124,7 @@ def set_publication_style(
         figure_height: Default figure height (auto if None)
         style: Matplotlib style to use
     """
+    _require_utf8_text("style", style)
     font_size_value = _require_finite_positive("font_size", font_size)
     use_latex = _require_exact_bool("use_latex", use_latex)
     figure_width = _require_finite_positive("figure_width", figure_width)
@@ -182,6 +207,9 @@ def plot_learning_curves(
     Returns:
         Tuple of (figure, axes)
     """
+    _require_utf8_text("metric", metric)
+    _require_utf8_text_mapping("colors", colors)
+    _require_utf8_text_mapping("labels", labels)
     show_ci = _require_exact_bool("show_ci", show_ci)
     log_scale = _require_exact_bool("log_scale", log_scale)
     window_size = require_scan_steps(
@@ -204,6 +232,7 @@ def plot_learning_curves(
         tuple[int, str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
     ] = []
     for i, (name, agg) in enumerate(results.items()):
+        _require_utf8_text("method name", name)
         if metric not in agg.metric_arrays:
             raise ValueError(
                 f"plot_learning_curves requires metric '{metric}' in result '{name}'"
@@ -289,6 +318,8 @@ def plot_final_performance_bars(
     Returns:
         Tuple of (figure, axes)
     """
+    _require_utf8_text("metric", metric)
+    _require_utf8_text_mapping("colors", colors)
     show_significance = _require_exact_bool("show_significance", show_significance)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
 
@@ -298,6 +329,8 @@ def plot_final_performance_bars(
         raise ImportError("matplotlib is required. Install with: pip install matplotlib")
 
     names = list(results.keys())
+    for name in names:
+        _require_utf8_text("method name", name)
     if not names:
         raise ValueError("plot_final_performance_bars requires at least one result")
     from alberta_framework.utils.statistics import common_final_window
@@ -403,6 +436,11 @@ def plot_hyperparameter_heatmap(
     Returns:
         Tuple of (figure, axes)
     """
+    _require_utf8_text("param1_name", param1_name)
+    _require_utf8_text("param2_name", param2_name)
+    _require_utf8_text("metric", metric)
+    _require_utf8_text("name_pattern", name_pattern)
+    _require_utf8_text("cmap", cmap)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
     n1 = require_scan_steps(
         "param1_values length",
@@ -415,6 +453,14 @@ def plot_hyperparameter_heatmap(
         _VIS_HEATMAP_BUDGET,
     )
     require_step_units(n1, n2, _VIS_HEATMAP_BUDGET)
+    for value in param1_values:
+        _require_utf8_text(
+            "param1_values label", value if type(value) is str else str(value)
+        )
+    for value in param2_values:
+        _require_utf8_text(
+            "param2_values label", value if type(value) is str else str(value)
+        )
 
     # Missing configurations/metrics are intentionally represented as NaN,
     # but a resolved cell is evidence and must not use the same sentinel for a
@@ -509,6 +555,8 @@ def plot_step_size_evolution(
     Returns:
         Tuple of (figure, axes)
     """
+    _require_utf8_text("metric", metric)
+    _require_utf8_text_mapping("colors", colors)
     show_ci = _require_exact_bool("show_ci", show_ci)
     if not any(metric in agg.metric_arrays for agg in results.values()):
         raise ValueError(f"plot_step_size_evolution found no result with metric '{metric}'")
@@ -524,6 +572,7 @@ def plot_step_size_evolution(
         tuple[int, str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
     ] = []
     for i, (name, agg) in enumerate(results.items()):
+        _require_utf8_text("method name", name)
         if metric not in agg.metric_arrays:
             continue
 
@@ -577,6 +626,8 @@ def create_comparison_figure(
     Returns:
         Figure with 4 subplots
     """
+    _require_utf8_text("metric", metric)
+    _require_utf8_text("step_size_metric", step_size_metric)
     try:
         import matplotlib.pyplot as plt
     except ImportError:
@@ -637,10 +688,12 @@ def _plot_cumulative_error(
 
     from alberta_framework.utils.statistics import compute_timeseries_statistics
 
+    _require_utf8_text("metric", metric)
     series_to_plot: list[
         tuple[int, str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
     ] = []
     for i, (name, agg) in enumerate(results.items()):
+        _require_utf8_text("method name", name)
         if metric not in agg.metric_arrays:
             raise ValueError(
                 f"_plot_cumulative_error requires metric '{metric}' in result '{name}'"
