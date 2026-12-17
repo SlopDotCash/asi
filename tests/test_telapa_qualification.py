@@ -75,6 +75,27 @@ def test_overflowing_reward_mean_stays_finite() -> None:
     np.testing.assert_array_equal(negative, jnp.asarray([0.5, 0.5, -reward, 0.5]))
 
 
+def test_latent_descriptor_rejects_empty_or_mismatched_phase() -> None:
+    observations = jnp.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=jnp.float32)
+    actions = jnp.asarray([1, 0], dtype=jnp.int32)
+    rewards = jnp.asarray([1.0, 0.0], dtype=jnp.float32)
+    # An empty phase would otherwise return an all-NaN descriptor, and
+    # mismatched lengths would average each component over a different
+    # number of steps.
+    with pytest.raises(ValueError, match="non-empty phase length"):
+        rollout_latent_descriptor(
+            jnp.zeros((0, 2), dtype=jnp.float32),
+            jnp.zeros((0,), dtype=jnp.int32),
+            jnp.zeros((0,), dtype=jnp.float32),
+        )
+    with pytest.raises(ValueError, match="non-empty phase length"):
+        rollout_latent_descriptor(observations, actions[:1], rewards)
+    with pytest.raises(ValueError, match="non-empty phase length"):
+        rollout_latent_descriptor(
+            observations, actions, jnp.asarray([1.0, 0.0, 1.0], dtype=jnp.float32)
+        )
+
+
 def test_current_life_adapter_is_deterministic_for_the_same_key() -> None:
     first = SwitchingPolicyLifeAdapter(phase_length=2, learning_rate=0.125)
     second = SwitchingPolicyLifeAdapter(phase_length=2, learning_rate=0.125)

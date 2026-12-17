@@ -324,6 +324,23 @@ def rollout_latent_descriptor(
 ) -> Array:
     """Return a fixed behavioral descriptor from one phase of live experience."""
 
+    # Shapes are static under jit, so this guard also fires while tracing.
+    # Without it an empty phase silently yields an all-NaN descriptor
+    # (every component is a mean over zero samples), and mismatched
+    # lengths silently average observations, actions, and rewards over
+    # different numbers of steps in one descriptor.
+    if (
+        observations.ndim != 2
+        or observations.shape[0] == 0
+        or observations.shape[1] == 0
+        or actions.shape != (observations.shape[0],)
+        or rewards.shape != (observations.shape[0],)
+    ):
+        raise ValueError(
+            "descriptor inputs must share one non-empty phase length: "
+            "observations (steps, features>=1), actions (steps,), "
+            "rewards (steps,)"
+        )
     return jnp.stack(
         (
             _finite_mean(observations[:, 0]),
