@@ -98,7 +98,12 @@ def format_duration(seconds: object) -> str:
     ```
     """
     sec = _require_finite_real("seconds", seconds)
-    if sec < 0:
+    # Compare the validated original too: a strictly negative exact value
+    # narrower than float (Fraction(-1, 10**400), a tiny longdouble)
+    # narrows to -0.0 above, so sec < 0 misses it and it rendered
+    # "-0.00s" instead of being refused like -0.001. -0.0 itself is not
+    # < 0, so negative zero stays accepted.
+    if sec < 0 or seconds < 0:  # type: ignore[operator]
         raise ValueError("seconds must be a finite real number")
     if sec > _MAX_DURATION_SECONDS:
         raise ValueError("seconds exceeds the telemetry formatting bound")
