@@ -34,10 +34,39 @@ BUCKETS = (
     (0, 50), (50, 100), (100, 250), (250, 500), (500, 1000),
     (1000, 2000), (2000, 3500), (3500, 5000),
 )
+# The bucket and plateau labels below are only truthful for the paired
+# 5000-step protocol written by nb_ensemble_runs.py.
+TASK_LENGTH = 5000
 
 
 def _load(tag: str, seed: int) -> np.ndarray:
     return np.load(OUT / f"{tag}_seed{seed}_per_step.npy").astype(np.float64)
+
+
+def _validate_traces(named: dict[str, np.ndarray]) -> tuple[int, int]:
+    """Require the paired traces to share one finite [tasks, 5000] shape.
+
+    Truncating to the shortest arm or slicing a shorter/longer step axis
+    would silently drop tasks and label partial or over-long windows as
+    e.g. "3500-5000", so a protocol mismatch must fail before any report
+    is written.
+    """
+    shapes = {name: trace.shape for name, trace in named.items()}
+    shape = next(iter(shapes.values()))
+    if (
+        len(shape) != 2
+        or shape[0] < 2
+        or shape[1] != TASK_LENGTH
+        or any(other != shape for other in shapes.values())
+    ):
+        raise ValueError(
+            "paired per-step traces must all have the same "
+            f"[n_tasks>=2, {TASK_LENGTH}] shape, got {shapes}"
+        )
+    for name, trace in named.items():
+        if not np.all(np.isfinite(trace)):
+            raise ValueError(f"{name} trace contains non-finite values")
+    return shape[0], shape[1]
 
 
 def _bucket_means(curve_2d: np.ndarray) -> dict[str, float]:
@@ -57,8 +86,9 @@ def main() -> None:
     ens = _load(args.ensemble, args.seed)
     champ = _load(args.champion, args.seed)
     nb = _load(args.nb, args.seed)
-    n_tasks = min(ens.shape[0], champ.shape[0], nb.shape[0])
-    ens, champ, nb = ens[:n_tasks], champ[:n_tasks], nb[:n_tasks]
+    n_tasks, _ = _validate_traces(
+        {"ensemble": ens, "champion": champ, "nb": nb}
+    )
 
     # Post-shift tasks only (task 0 is from-scratch warmup, not a shift).
     shifted = slice(1, n_tasks)
@@ -99,15 +129,16 @@ def main() -> None:
             "oracle_switch": round(float(oracle[:, :500].mean()), 6),
         },
         "plateau_3500_5000": {
-            "ensemble": round(float(ens[shifted, 3500:].mean()), 6),
-            "champion": round(float(champ[shifted, 3500:].mean()), 6),
-            "nb": round(float(nb[shifted, 3500:].mean()), 6),
+            "ensemble": round(float(ens[shifted, 3500:5000].mean()), 6),
+            "champion": round(float(champ[shifted, 3500:5000].mean()), 6),
+            "nb": round(float(nb[shifted, 3500:5000].mean()), 6),
         },
     }
 
     weight_path = OUT / f"{args.ensemble}_seed{args.seed}_nb_weight.npy"
     if weight_path.exists():
-        w = np.load(weight_path).astype(np.float64)[:n_tasks]
+        w = np.load(weight_path).astype(np.float64)
+        _validate_traces({"ensemble": ens, "nb_weight": w})
         report["nb_vote_weight_bucket_means_shifted"] = {
             f"{a}-{b}": round(float(w[shifted, a:b].mean()), 6) for a, b in BUCKETS
         }
