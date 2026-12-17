@@ -1775,6 +1775,56 @@ def _numerically_equal(left: float, right: float) -> bool:
     return math.isclose(left, right, rel_tol=1e-12, abs_tol=1e-12)
 
 
+def _require_exact_float(value: Any, *, path: str) -> float:
+    """Read a producer float leaf only in the spelling the producer emits.
+
+    The streaming producer accumulates sums from ``0.0`` and derives means
+    and rates by one float division, so every claimed sum, mean, and rate
+    is a float.  An int spelling (``17`` for ``17.0``) or a ``-0.0`` sum
+    is a different canonical-JSON record for identical evidence and would
+    mint a second shard digest, so it is refused here instead of being
+    coerced by ``_require_finite_number``.
+    """
+
+    if type(value) is not float or not math.isfinite(value):
+        raise ValueError(f"{path} must be a finite number")
+    return value
+
+
+def _exact_floats_equal(left: float, right: float) -> bool:
+    """Exact float identity, zero sign included."""
+
+    return left == right and math.copysign(1.0, left) == math.copysign(1.0, right)
+
+
+def _require_nonnegative_producer_float(value: Any, *, path: str) -> float:
+    """An exact producer float that starts at ``+0.0`` and never goes below it."""
+
+    result = _require_exact_float(value, path=path)
+    if result < 0.0 or (result == 0.0 and math.copysign(1.0, result) < 0.0):
+        raise ValueError(f"{path} must be a finite number")
+    return result
+
+
+def _sequential_oracle_sum(
+    oracle_rewards: Sequence[float], *, phase_length: int | None, count: int
+) -> float:
+    """Reproduce the producer's per-event oracle accumulation exactly.
+
+    The producer adds each event's phase oracle reward into
+    ``oracle_reward_sum`` in event order.  A closed form such as
+    ``fsum(count * oracle)`` rounds differently from that accumulation
+    for non-dyadic oracle rewards, so the binding recomputes the same
+    sequential sum the producer performed.
+    """
+
+    total = 0.0
+    for index in range(count):
+        phase = 0 if phase_length is None else (index // phase_length) % 2
+        total += oracle_rewards[phase]
+    return total
+
+
 def _validate_agent_manifest_descriptor(value: Any, *, path: str) -> None:
     if not isinstance(value, Mapping):
         raise ValueError(f"{path} must be a complete agent manifest")
@@ -2202,14 +2252,22 @@ def _validate_metric_window(
         raise ValueError(f"{path} fields do not match the metric-window contract")
     if window["event_count"] != event_count or type(window["event_count"]) is not int:
         raise ValueError(f"{path}.event_count differs from the fixed window")
-    reward_sum = _require_finite_number(window["reward_sum"], path=f"{path}.reward_sum")
-    mean_reward = _require_finite_number(
+    reward_sum = _require_nonnegative_producer_float(
+        window["reward_sum"], path=f"{path}.reward_sum"
+    )
+    mean_reward = _require_nonnegative_producer_float(
         window["mean_reward"], path=f"{path}.mean_reward"
     )
-    mean_regret = _require_finite_number(
+    mean_regret = _require_exact_float(
         window["mean_oracle_regret"], path=f"{path}.mean_oracle_regret"
     )
-    if not _numerically_equal(mean_reward, reward_sum / event_count):
+    if mean_regret == 0.0 and math.copysign(1.0, mean_regret) < 0.0:
+        # A producer regret sum starts at +0.0 and exact cancellation in
+        # round-to-nearest yields +0.0, never -0.0.
+        raise ValueError(f"{path}.mean_oracle_regret must be a finite number")
+    # The producer derives the mean by this one division, so the binding
+    # is exact: a value merely within 1e-12 is not the producer's mean.
+    if not _exact_floats_equal(mean_reward, reward_sum / event_count):
         raise ValueError(f"{path}.mean_reward is inconsistent")
     if not _numerically_equal(mean_regret, oracle_reward - mean_reward):
         raise ValueError(f"{path}.mean_oracle_regret is inconsistent")
@@ -2308,21 +2366,23 @@ def _validate_completed_outcome(
         raise ValueError(f"{path} environment RNG cursor is not matched to the horizon")
     if outcome["summary_mode"] != "streaming_o1_no_retained_events":
         raise ValueError(f"{path} did not use the streaming summary")
-    reward_sum = _require_finite_number(
+    reward_sum = _require_nonnegative_producer_float(
         outcome["reward_sum"], path=f"{path}.reward_sum"
     )
-    oracle_reward_sum = _require_finite_number(
+    oracle_reward_sum = _require_nonnegative_producer_float(
         outcome["oracle_reward_sum"], path=f"{path}.oracle_reward_sum"
     )
-    mean_reward = _require_finite_number(
+    mean_reward = _require_nonnegative_producer_float(
         outcome["mean_reward"], path=f"{path}.mean_reward"
     )
-    regret_sum = _require_finite_number(
+    regret_sum = _require_exact_float(
         outcome["regret_sum"], path=f"{path}.regret_sum"
     )
-    if not _numerically_equal(mean_reward, reward_sum / horizon):
+    # The producer derives both leaves by one float operation from the
+    # claimed sums, so both bindings are exact, zero sign included.
+    if not _exact_floats_equal(mean_reward, reward_sum / horizon):
         raise ValueError(f"{path}.mean_reward is inconsistent")
-    if not _numerically_equal(regret_sum, oracle_reward_sum - reward_sum):
+    if not _exact_floats_equal(regret_sum, oracle_reward_sum - reward_sum):
         raise ValueError(f"{path}.regret_sum is inconsistent")
     changes = outcome["parameter_change_events"]
     if type(changes) is not int or not 0 <= changes <= horizon:
@@ -2358,7 +2418,9 @@ def _validate_completed_outcome(
     if not isinstance(phase_rewards, list) or len(phase_rewards) != 2:
         raise ValueError(f"{path}.phase_reward_sums is inconsistent")
     phase_reward_values = [
-        _require_finite_number(value, path=f"{path}.phase_reward_sums[{index}]")
+        _require_nonnegative_producer_float(
+            value, path=f"{path}.phase_reward_sums[{index}]"
+        )
         for index, value in enumerate(phase_rewards)
     ]
     if not math.isclose(
@@ -2485,10 +2547,10 @@ def _validate_completed_outcome(
         visits = outcome["high_end_visit_count"]
         if type(visits) is not int or not 0 <= visits <= horizon:
             raise ValueError(f"{path}.high_end_visit_count is invalid")
-        rate = _require_finite_number(
+        rate = _require_exact_float(
             outcome["high_end_visit_rate"], path=f"{path}.high_end_visit_rate"
         )
-        if not _numerically_equal(rate, visits / horizon):
+        if not _exact_floats_equal(rate, visits / horizon):
             raise ValueError(f"{path}.high_end_visit_rate is inconsistent")
         _validate_riverswim_reward_visit_consistency(
             reward_sum=reward_sum,
@@ -2500,10 +2562,14 @@ def _validate_completed_outcome(
     else:
         raise ValueError(f"{path} has an unsupported environment")
 
-    expected_oracle_sum = math.fsum(
-        count * oracle for count, oracle in zip(phase_counts, oracle_rewards, strict=True)
+    expected_oracle_sum = _sequential_oracle_sum(
+        oracle_rewards,
+        phase_length=(
+            protocol["phase_length"] if environment == "switching_two_state" else None
+        ),
+        count=horizon,
     )
-    if not _numerically_equal(oracle_reward_sum, expected_oracle_sum):
+    if not _exact_floats_equal(oracle_reward_sum, expected_oracle_sum):
         raise ValueError(f"{path}.oracle_reward_sum differs from the exact environment")
     all_reward_values = (
         [
@@ -2561,11 +2627,13 @@ def _validate_partial_outcome(
         or partial["accepted_events"] != accepted
     ):
         raise ValueError(f"{path} counters do not match the failed shard")
-    reward_sum = _require_finite_number(partial["reward_sum"], path=f"{path}.reward_sum")
-    oracle_sum = _require_finite_number(
+    reward_sum = _require_nonnegative_producer_float(
+        partial["reward_sum"], path=f"{path}.reward_sum"
+    )
+    oracle_sum = _require_nonnegative_producer_float(
         partial["oracle_reward_sum"], path=f"{path}.oracle_reward_sum"
     )
-    regret_sum = _require_finite_number(
+    regret_sum = _require_exact_float(
         partial["regret_sum"], path=f"{path}.regret_sum"
     )
     mean = partial["mean_reward"]
@@ -2573,10 +2641,12 @@ def _validate_partial_outcome(
         if mean is not None or any(value != 0.0 for value in (reward_sum, oracle_sum, regret_sum)):
             raise ValueError(f"{path} zero-event arithmetic is inconsistent")
     else:
-        mean_value = _require_finite_number(mean, path=f"{path}.mean_reward")
-        if not _numerically_equal(mean_value, reward_sum / accepted):
+        mean_value = _require_nonnegative_producer_float(
+            mean, path=f"{path}.mean_reward"
+        )
+        if not _exact_floats_equal(mean_value, reward_sum / accepted):
             raise ValueError(f"{path}.mean_reward is inconsistent")
-    if not _numerically_equal(regret_sum, oracle_sum - reward_sum):
+    if not _exact_floats_equal(regret_sum, oracle_sum - reward_sum):
         raise ValueError(f"{path}.regret_sum is inconsistent")
     changes = partial["parameter_change_events"]
     if type(changes) is not int or not 0 <= changes <= accepted:
@@ -2594,7 +2664,9 @@ def _validate_partial_outcome(
     ):
         raise ValueError(f"{path} phase summaries are malformed")
     phase_reward_values = [
-        _require_finite_number(value, path=f"{path}.phase_reward_sums[{index}]")
+        _require_nonnegative_producer_float(
+            value, path=f"{path}.phase_reward_sums[{index}]"
+        )
         for index, value in enumerate(phase_rewards)
     ]
     if not _numerically_equal(math.fsum(phase_reward_values), reward_sum):
@@ -2716,8 +2788,8 @@ def _validate_partial_outcome(
             if rate is not None:
                 raise ValueError(f"{path}.high_end_visit_rate must be empty")
         else:
-            rate_value = _require_finite_number(rate, path=f"{path}.high_end_visit_rate")
-            if not _numerically_equal(rate_value, visits / accepted):
+            rate_value = _require_exact_float(rate, path=f"{path}.high_end_visit_rate")
+            if not _exact_floats_equal(rate_value, visits / accepted):
                 raise ValueError(f"{path}.high_end_visit_rate is inconsistent")
         _validate_riverswim_reward_visit_consistency(
             reward_sum=reward_sum,
@@ -2728,11 +2800,14 @@ def _validate_partial_outcome(
         )
     else:
         raise ValueError(f"{path} has an unsupported environment")
-    expected_oracle = math.fsum(
-        count * oracle
-        for count, oracle in zip(phase_counts, oracle_rewards, strict=True)
+    expected_oracle = _sequential_oracle_sum(
+        oracle_rewards,
+        phase_length=(
+            protocol["phase_length"] if environment == "switching_two_state" else None
+        ),
+        count=accepted,
     )
-    if not _numerically_equal(oracle_sum, expected_oracle):
+    if not _exact_floats_equal(oracle_sum, expected_oracle):
         raise ValueError(f"{path}.oracle_reward_sum is inconsistent")
 
 

@@ -640,7 +640,11 @@ def _completed_outcome(
         spec.environment_kind,
         spec.arm,
     )
-    oracle_reward_sum = oracle_reward * horizon
+    # The streaming producer accumulates the oracle reward per event;
+    # a closed-form product rounds differently for non-dyadic oracles.
+    oracle_reward_sum = 0.0
+    for _ in range(horizon):
+        oracle_reward_sum += oracle_reward
     return {
         "summary_mode": "streaming_o1_no_retained_events",
         "configured_horizon": horizon,
