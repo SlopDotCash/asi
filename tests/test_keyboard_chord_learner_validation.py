@@ -216,3 +216,38 @@ def test_wide_finite_chord_preserves_direction_and_bounds_update() -> None:
     assert float(jnp.linalg.norm(result.chord_vector)) == pytest.approx(0.75)
     assert bool(jnp.all(result.chord_vector > 0.0))
     assert int(result.step_count) == 1
+
+
+@pytest.mark.parametrize("disable_jit", [True, False])
+def test_opposite_extreme_advantage_commits_bounded_update(
+    disable_jit: bool,
+) -> None:
+    # reward - baseline overflows float32 (3e38 - (-3e38) = inf) and
+    # inf times the zero chord coordinate is NaN, so the proposed vector
+    # was non-finite and the whole update was refused -- even though the
+    # max-norm-clipped update is exactly representable: the advantage
+    # term dominates and points along the selected chord.
+    config = KeyboardChordLearnerConfig(
+        n_options=2,
+        step_size=1.0,
+        baseline_decay=0.5,
+        max_norm=10.0,
+    )
+    state = init_keyboard_chord_learner(config).replace(
+        reward_baseline=jnp.asarray(-3.0e38, dtype=jnp.float32)
+    )
+    with jax.disable_jit(disable_jit):
+        result = update_keyboard_chord_learner(
+            config,
+            state,
+            jnp.asarray([1.0, 0.0], dtype=jnp.float32),
+            jnp.asarray(3.0e38, dtype=jnp.float32),
+        )
+
+    chex.assert_tree_all_finite(result)
+    np.testing.assert_array_equal(
+        np.asarray(result.chord_vector),
+        np.asarray([10.0, 0.0], dtype=np.float32),
+    )
+    assert float(result.reward_baseline) == 0.0
+    assert int(result.step_count) == 1
