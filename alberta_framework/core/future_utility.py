@@ -555,6 +555,8 @@ def normalize_future_utility_signal(
     ``ages`` and ``utility_decay`` remain in this established helper surface so
     existing callers and serialized configurations remain compatible.
     """
+    if len(jnp.shape(signal)) != 1:
+        raise ValueError("signal must be a rank-one feature vector")
     if jnp.shape(second_moment) != jnp.shape(signal):
         raise ValueError("second_moment must match signal exactly")
     if jnp.shape(ages) != jnp.shape(signal):
@@ -632,6 +634,8 @@ def bias_correct_future_utility(
     raw value (normally zero).
     """
     mode = _require_exact_mode(mode)
+    if len(jnp.shape(utilities)) != 1:
+        raise ValueError("utilities must be a rank-one feature vector")
     if jnp.shape(ages) != jnp.shape(utilities):
         raise ValueError("ages must match utilities exactly")
     decay = _require_ema_decay_operand("utility_decay", utility_decay).astype(utilities.dtype)
