@@ -422,7 +422,19 @@ def _strict_nonnegative_int(
 
 
 def _strict_finite_float(value: object, *, name: str, nonnegative: bool = False) -> float:
-    if type(value) is not float or not math.isfinite(value) or (nonnegative and value < 0.0):
+    # A genuine zero of every non-negative receipt quantity is +0.0: norms are
+    # square roots, readiness is a quotient/product of non-negative terms, and
+    # elapsed timing is a difference of clock readings.  ``-0.0 < 0.0`` is
+    # False, so a bare range check would accept the negative-zero spelling
+    # and mint a second serialized record for the same evidence.
+    if (
+        type(value) is not float
+        or not math.isfinite(value)
+        or (
+            nonnegative
+            and (value < 0.0 or (value == 0.0 and math.copysign(1.0, value) < 0.0))
+        )
+    ):
         qualifier = " finite nonnegative" if nonnegative else " finite"
         raise ValueError(f"{name} must be a{qualifier} float")
     return value
