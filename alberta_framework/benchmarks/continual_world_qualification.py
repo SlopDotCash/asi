@@ -103,6 +103,11 @@ class IsolatedRuntimeIdentity:
             "platform",
         ):
             value = getattr(self, name)
+            if type(value) is str:
+                try:
+                    value.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError(f"{name} must be valid UTF-8") from error
             if type(value) is not str or not value or len(value.encode("utf-8")) > 128:
                 raise ValueError(f"{name} must be bounded exact text")
 
