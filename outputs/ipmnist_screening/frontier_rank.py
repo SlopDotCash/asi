@@ -7,6 +7,7 @@ Modes:
   --winners-only  newline-separated arm names whose paired 60-task delta > 0.002
   --json          machine-readable ranked results
 """
+import argparse
 import glob
 import json
 import statistics
@@ -82,13 +83,22 @@ def build() -> dict:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Rank sigma0_* frontier arms vs the base, paired by seed.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--winners-only", action="store_true",
+                        help="print arm names whose paired 60-task delta > 0.002")
+    parser.add_argument("--json", action="store_true",
+                        help="print machine-readable ranked results")
+    args = parser.parse_args()
     data = build()
-    if "--winners-only" in sys.argv:
+    if args.winners_only:
         for row in data["results"]:
             if row.get("confirmation_candidate"):
                 print(row["config_name"])
         return
-    if "--json" in sys.argv:
+    if args.json:
         json.dump(data, sys.stdout, indent=1, sort_keys=True)
         print()
         return
