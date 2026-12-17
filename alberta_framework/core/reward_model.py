@@ -229,6 +229,22 @@ class RLSRewardModelConfig:
         minimum_ridge = float(np.finfo(np.float32).tiny)
         if ridge < minimum_ridge:
             raise ValueError(f"ridge must be at least {minimum_ridge} in float32")
+        # The first unexcited update divides the initial covariance diagonal
+        # ``1 / ridge`` by ``forgetting``.  Reject pairs whose quotient
+        # already overflows float32 (e.g. a subnormal forgetting factor with
+        # the default ridge): every unexcited update would overflow the
+        # covariance and be atomically rejected, so the accepted config
+        # could never advance ``step_count`` on an unexcited stream.
+        # Simulate the exact float32 operations ``init``/``update`` perform
+        # so usable pairs (huge ridge, tiny forgetting) stay accepted.
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            initial_covariance = np.float32(1.0) / np.float32(ridge)
+            unexcited_covariance = initial_covariance / np.float32(forgetting)
+        if not np.isfinite(unexcited_covariance):
+            raise ValueError(
+                "forgetting is too small for ridge: the initial covariance "
+                "divided by forgetting must remain finite in float32"
+            )
         error_decay = _validated_config_float(
             "error_decay", self.error_decay, lower=0.0, upper=1.0, upper_inclusive=False
         )
