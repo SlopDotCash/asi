@@ -1184,6 +1184,59 @@ def test_receipt_is_exact_canonical_and_not_a_self_attested_boolean(tmp_path: Pa
         )
 
 
+@pytest.mark.parametrize("alias", [0, True])
+def test_receipt_key_sharing_flag_must_match_exactly_not_by_respelling(
+    tmp_path: Path,
+    alias: object,
+) -> None:
+    """A respelled ``environment_key_shared`` must not verify as exact.
+
+    The binding digest is refrozen over the respelled receipt, so only the
+    exact drift comparison against the typed candidate can refuse it.
+    """
+    _payload, frozen, assets = _fixture(tmp_path, candidate_id="isolated_rtu")
+    plan = executor.build_execution_plan(
+        frozen,
+        assets,
+        qualification_manifest_sha256=_QUALIFICATION_MANIFEST_SHA256,
+        candidate_ids=("isolated_rtu",),
+    )
+    assert plan.candidates[0].candidate.agent_rng.environment_key_shared is False
+
+    receipt = copy.deepcopy(
+        dict(cast(Mapping[str, Any], assets["isolated_rtu"].capability_receipt))
+    )
+    receipt["environment_key_shared"] = alias
+    frozen_payload = frozen.to_dict()
+    candidate = next(
+        item for item in frozen_payload["candidates"] if item["candidate_id"] == "isolated_rtu"
+    )
+    candidate["runtime_binding"]["capability_qualification_receipt_sha256"] = _canonical_sha(
+        receipt
+    )
+    candidate["runtime_binding"]["qualified_capability_descriptor_sha256"] = (
+        protocol_fixtures._capability_descriptor_sha256(candidate)
+    )
+    changed_assets = {
+        "isolated_rtu": executor.CandidateExecutionAssets(
+            candidate_id="isolated_rtu",
+            source_root=assets["isolated_rtu"].source_root,
+            source_archive=assets["isolated_rtu"].source_archive,
+            source_inventory=assets["isolated_rtu"].source_inventory,
+            original_configuration=assets["isolated_rtu"].original_configuration,
+            configuration=assets["isolated_rtu"].configuration,
+            capability_receipt=receipt,
+        )
+    }
+    with pytest.raises(executor.ForagerMatchedExecutorError, match="capability receipt drift"):
+        executor.build_execution_plan(
+            frozen_payload,
+            changed_assets,
+            qualification_manifest_sha256=_QUALIFICATION_MANIFEST_SHA256,
+            candidate_ids=("isolated_rtu",),
+        )
+
+
 def test_rtu_requires_separately_bound_isolated_rng_patch(tmp_path: Path) -> None:
     _payload, frozen, assets = _fixture(tmp_path, candidate_id="isolated_rtu")
     plan = executor.build_execution_plan(
