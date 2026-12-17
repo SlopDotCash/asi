@@ -965,3 +965,46 @@ def test_one_step_loss_reduction_avoids_feature_square_overflow_and_zero_times_i
     np.testing.assert_array_equal(
         zero_step_result.reductions, np.zeros((1, 1), dtype=np.float32)
     )
+
+
+@pytest.mark.parametrize("mode", ["contribution", "factored"])
+def test_trace_loss_reduction_recovers_delta_weight_intermediate_overflow(
+    mode: str,
+) -> None:
+    # step_size * error overflows float32 (1e30 * 1e10), but the full
+    # delta weight 1e30 * 1e10 * 1e-20 = 1e20 and the resulting reduction
+    # (~1e10) are representable. The direct product used to become inf and
+    # the clip silently reported a zero utility with update_applied=True.
+    common = dict(
+        errors=jnp.array([1.0e10], dtype=jnp.float32),
+        feature_values=jnp.array([1.0e-20], dtype=jnp.float32),
+        active_mask=jnp.array([True]),
+        step_size_output=1.0e30,
+        active_count=1.0,
+    )
+    traces = dict(
+        feature_energy_trace=jnp.zeros(1, dtype=jnp.float32), trace_decay=0.0
+    )
+    if mode == "contribution":
+        result = contribution_trace_output_loss_reduction_with_diagnostics(
+            **common,
+            **traces,
+            contribution_trace=jnp.zeros((1, 1), dtype=jnp.float32),
+        )
+    else:
+        result = trace_output_loss_reduction_with_diagnostics(
+            **common,
+            **traces,
+            error_trace=jnp.zeros(1, dtype=jnp.float32),
+            feature_trace=jnp.zeros(1, dtype=jnp.float32),
+        )
+    assert bool(result.update_applied)
+    expected_dw = np.float64(np.float32(1.0e30)) * np.float64(np.float32(1.0e10))
+    expected_dw *= np.float64(np.float32(1.0e-20))
+    expected = expected_dw * (
+        np.float64(np.float32(1.0e10)) * np.float64(np.float32(1.0e-20))
+        - 0.5 * expected_dw * np.float64(np.float32(1.0e-20)) ** 2
+    )
+    np.testing.assert_allclose(
+        result.reductions[0, 0], expected, rtol=2e-6, atol=0.0
+    )
