@@ -114,7 +114,9 @@ def _load_reward_archive(
     path: Path,
     horizon: int,
 ) -> tuple[np.ndarray, str, int]:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    # O_NONBLOCK so a FIFO/device fails the regular-file check below
+    # instead of blocking in open() before that check can run.
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     descriptor = os.open(path, flags)
     with os.fdopen(descriptor, "rb") as stream:
         before = os.fstat(stream.fileno())
@@ -268,3 +270,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
