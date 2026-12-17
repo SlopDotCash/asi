@@ -32,6 +32,7 @@ solution.  All updates are predict-act-observe-update and use no replay.
 
 from __future__ import annotations
 
+import math
 import operator
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields
@@ -138,6 +139,27 @@ def _require_seed(value: object) -> int:
         return _require_int32("seed", value, minimum=0)
     except ValueError as error:
         raise ValueError("seeds must lie in [0, 2**31)") from error
+
+
+def _same_float(first: float, second: float) -> bool:
+    """Return whether two finite floats are the same producer value.
+
+    Plain ``==`` treats ``-0.0`` and ``+0.0`` as one value, but the
+    artifact payload serializes the stored spelling, so a respelled
+    zero would bind a second digest for identical evidence.  Genuine
+    producer values recompute bit-for-bit, sign included, so the
+    reconstruction bindings below compare the zero sign as well.
+    """
+
+    return first == second and math.copysign(1.0, first) == math.copysign(1.0, second)
+
+
+def _same_float_array(first: NDArray[np.float64], second: NDArray[np.float64]) -> bool:
+    """Return whether two finite float64 arrays match bit-for-bit."""
+
+    return first.shape == second.shape and bool(
+        np.array_equal(first.view(np.int64), second.view(np.int64))
+    )
 
 
 def _condition_working_nbytes(phase_steps: int) -> int:
@@ -465,7 +487,7 @@ class ConditionResult:
         if not all(np.all(np.isfinite(array)) for array in (rewards, phase_rewards, performance)):
             raise ValueError("condition result floating arrays must contain only finite values")
         expected_phase_rewards = np.mean(rewards.reshape(3, phase_steps), axis=1)
-        if not np.array_equal(phase_rewards, expected_phase_rewards):
+        if not _same_float_array(phase_rewards, expected_phase_rewards):
             raise ValueError("phase_mean_rewards must reconstruct from online_rewards")
         if type(self.summary) is not ContinualLearningSummary:
             raise ValueError("summary must be a ContinualLearningSummary")
@@ -488,14 +510,18 @@ class ConditionResult:
             "max_forgetting",
             "backward_transfer",
         ):
-            if getattr(summary, name) != getattr(summary_without_reference, name):
+            if not _same_float(
+                getattr(summary, name), getattr(summary_without_reference, name)
+            ):
                 raise ValueError(f"summary.{name} must reconstruct from primitive arrays")
         for name in (
             "per_task_final_performance",
             "per_task_forgetting",
             "per_task_backward_transfer",
         ):
-            if not np.array_equal(getattr(summary, name), getattr(summary_without_reference, name)):
+            if not _same_float_array(
+                getattr(summary, name), getattr(summary_without_reference, name)
+            ):
                 raise ValueError(f"summary.{name} must reconstruct from performance_matrix")
         recovery = _require_ndarray(
             "recovery_lengths",
@@ -517,7 +543,7 @@ class ConditionResult:
             0.0,
             float(performance[0, MEET_CONTEXT]) - float(performance[1, MEET_CONTEXT]),
         )
-        if interference != expected_interference:
+        if not _same_float(interference, expected_interference):
             raise ValueError("interference_forgetting must reconstruct from performance_matrix")
         if type(self.controller_budget) is not ControllerBudget:
             raise ValueError("controller_budget must be a ControllerBudget")
@@ -634,9 +660,9 @@ class AggregateEvidence:
         )
         if reward_interval.sample_size != len(seeds) or partner_interval.sample_size != len(seeds):
             raise ValueError("bootstrap interval sample_size must match seeds")
-        if reward_interval.estimate != self.reward_uplift_over_frozen:
+        if not _same_float(reward_interval.estimate, self.reward_uplift_over_frozen):
             raise ValueError("reward interval estimate must match reward_uplift_over_frozen")
-        if partner_interval.estimate != self.partner_uplift:
+        if not _same_float(partner_interval.estimate, self.partner_uplift):
             raise ValueError("partner interval estimate must match partner_uplift")
         object.__setattr__(self, "reward_uplift_interval", reward_interval)
         object.__setattr__(self, "partner_uplift_interval", partner_interval)
@@ -658,7 +684,9 @@ class AggregateEvidence:
             raise ValueError("joint_adaptive_performance_matrix must have shape (3, 2)")
         if not np.all(np.isfinite(phase_rewards)) or not np.all(np.isfinite(performance)):
             raise ValueError("aggregate arrays must contain only finite values")
-        if self.recurrent_a_probe_reward != float(performance[-1, MEET_CONTEXT]):
+        if not _same_float(
+            self.recurrent_a_probe_reward, float(performance[-1, MEET_CONTEXT])
+        ):
             raise ValueError(
                 "recurrent_a_probe_reward must match joint_adaptive_performance_matrix"
             )
