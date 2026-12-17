@@ -585,10 +585,26 @@ class XDistShiftStream:
         target = target + jnp.where(self._noise_in_target, eta, jnp.float32(0.0))
 
         timestep = TimeStep(observation=x, target=jnp.atleast_1d(target))
+        # A saturating counter would pin ``should_change`` forever once it
+        # reached int32 max: for interval > 1 the scale schedule would either
+        # never fire again (max % interval != 0) or fire every step
+        # (interval == max). Wrap instead to the top of the int32 range
+        # minus one interval, which keeps the count's residue modulo the
+        # interval continuous across the wrap, so redraws keep firing
+        # exactly every ``scale_change_interval`` steps. For interval == 1
+        # the wrapped value is int32 max itself, i.e. plain saturation.
+        wrapped_step_count = jnp.asarray(
+            _INT32_MAX - self._scale_change_interval + 1, dtype=jnp.int32
+        )
+        next_step_count = jnp.where(
+            state.step_count == jnp.asarray(_INT32_MAX, dtype=jnp.int32),
+            wrapped_step_count,
+            _saturating_int32_counter_increment(state.step_count),
+        )
         new_state = XDistShiftState(
             key=key,
             true_weights=state.true_weights,
             current_scales=new_scales,
-            step_count=_saturating_int32_counter_increment(state.step_count),
+            step_count=next_step_count,
         )
         return timestep, new_state
