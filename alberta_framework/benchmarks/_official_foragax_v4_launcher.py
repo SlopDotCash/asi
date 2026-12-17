@@ -216,7 +216,12 @@ def _workload_command(
 
 def _output_members(stdout_log: Path, stderr_log: Path) -> list[tuple[str, Path]]:
     members: list[tuple[str, Path]] = []
-    for path in sorted(OUTPUT_ROOT.rglob("*")):
+    member_bytes = 0
+    # Stream the traversal and enforce the member/byte bounds as members are
+    # found. Sorting rglob first materializes every workload-created path
+    # before _MAX_MEMBERS is checked, so an output tree far beyond the bound
+    # is fully resident in launcher memory before it can be rejected.
+    for path in OUTPUT_ROOT.rglob("*"):
         metadata = path.lstat()
         if stat.S_ISLNK(metadata.st_mode):
             raise LauncherError(
@@ -237,6 +242,12 @@ def _output_members(stdout_log: Path, stderr_log: Path) -> list[tuple[str, Path]
         ):
             raise LauncherError(f"unsafe workload output: {relative}")
         members.append((relative, path))
+        member_bytes += metadata.st_size
+        if len(members) > _MAX_MEMBERS - 2:
+            raise LauncherError("workload output contains too many members")
+        if member_bytes > _MAX_TOTAL_BYTES:
+            raise LauncherError("workload output exceeds the launcher size bound")
+    members.sort(key=lambda item: item[1])
     members.extend((("stdout.log", stdout_log), ("stderr.log", stderr_log)))
     if len(members) > _MAX_MEMBERS:
         raise LauncherError("workload output contains too many members")
