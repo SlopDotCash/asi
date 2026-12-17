@@ -282,33 +282,41 @@ def _preflight_smoke_resources(steps: int, feature_dim: int) -> None:
 
 
 def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
-    """Require an acyclic tree of exact built-in JSON identities."""
+    """Require an acyclic tree of exact built-in JSON identities.
+
+    A container identity may occur only once.  Tracking just the active
+    ancestry would accept a shared-subtree DAG and re-walk every occurrence,
+    so a depth-``d`` doubling DAG (``node = [node, node]``) would cost
+    ``2**d`` visits in this validator even though it contains only ``d``
+    distinct containers.  Shared identity is not representable in JSON
+    anyway; rejecting the second occurrence keeps the walk linear in the
+    number of distinct containers and also covers true cycles.
+    """
     if type(value) is not dict:
         raise ValueError(f"{name} must be an actual dict")
-    active_containers: set[int] = set()
-    stack: list[tuple[bool, object]] = [(True, value)]
+    seen_containers: set[int] = set()
+    stack: list[object] = [value]
     while stack:
-        entering, item = stack.pop()
-        if not entering:
-            active_containers.remove(id(item))
-            continue
+        item = stack.pop()
         if type(item) is dict:
             identity = id(item)
-            if identity in active_containers:
-                raise ValueError(f"{name} must be an acyclic JSON object")
-            active_containers.add(identity)
+            if identity in seen_containers:
+                raise ValueError(
+                    f"{name} must be an acyclic JSON object without shared containers"
+                )
+            seen_containers.add(identity)
             mapping = cast(dict[object, object], item)
             if any(type(key) is not str for key in mapping):
                 raise ValueError(f"{name} keys must be exact strings")
-            stack.append((False, item))
-            stack.extend((True, child) for child in mapping.values())
+            stack.extend(mapping.values())
         elif type(item) is list:
             identity = id(item)
-            if identity in active_containers:
-                raise ValueError(f"{name} must be an acyclic JSON object")
-            active_containers.add(identity)
-            stack.append((False, item))
-            stack.extend((True, child) for child in cast(list[object], item))
+            if identity in seen_containers:
+                raise ValueError(
+                    f"{name} must be an acyclic JSON object without shared containers"
+                )
+            seen_containers.add(identity)
+            stack.extend(cast(list[object], item))
         elif item is None or type(item) in (str, bool, int):
             continue
         elif type(item) is float:
