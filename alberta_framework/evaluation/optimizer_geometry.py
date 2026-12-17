@@ -448,7 +448,13 @@ def _source_sha256() -> str:
 
 
 def _runtime_text(name: str, value: object) -> str:
-    if type(value) is not str or not value or len(value.encode("utf-8")) > _MAX_TEXT_BYTES:
+    if type(value) is not str or not value:
+        raise ValueError(f"runtime {name} must be a bounded non-empty UTF-8 string")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"runtime {name} must be valid UTF-8") from exc
+    if len(encoded) > _MAX_TEXT_BYTES:
         raise ValueError(f"runtime {name} must be a bounded non-empty UTF-8 string")
     return value
 
