@@ -307,6 +307,12 @@ def _research_pins_from_payload(value: object) -> tuple[tuple[str, str], ...]:
     pins = cast(dict[object, object], value)
     if any(type(key) is not str or type(item) is not str for key, item in pins.items()):
         raise ValueError("research pins must contain exact strings")
+    for key, item in pins.items():
+        try:
+            cast(str, key).encode("utf-8")
+            cast(str, item).encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError("research pins must be valid UTF-8") from error
     return tuple(sorted(cast(dict[str, str], pins).items()))
 
 
