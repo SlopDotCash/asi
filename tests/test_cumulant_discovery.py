@@ -528,6 +528,17 @@ def test_cumulant_discovery_state_contract_and_invalid_atomicity() -> None:
     chex.assert_trees_all_equal(stepped, nonfinite)
 
 
+@pytest.mark.parametrize(
+    "field", ["projections", "weights", "biases", "utility", "ages"]
+)
+def test_cumulant_discovery_non_array_state_leaf_is_a_value_error(field: str) -> None:
+    discovery = CumulantDiscovery(raw_dim=2, n_candidates=2)
+    state = discovery.init(jr.key(0))
+    malformed = state.replace(**{field: [0.0, 0.0]})
+    with pytest.raises(ValueError, match=f"state.{field}"):
+        discovery.cumulants(malformed, jnp.zeros((2,), dtype=jnp.float32))
+
+
 def test_cumulant_discovery_hostile_observation_failure_is_normalized() -> None:
     class HostileObservation:
         def __jax_array__(self):
