@@ -161,6 +161,7 @@ def test_result_research_pins_are_deeply_immutable(result: lane.JEPATransferResu
         {"steps": True},
         {"steps": 7, "phase_length": 4},
         {"seeds": (1,)},
+        {"seeds": tuple(float(seed) for seed in lane.FROZEN_DEVELOPMENT_SEEDS)},
         {"pretraining_steps": 0},
         {"exploration_period": 1},
     ],

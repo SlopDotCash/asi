@@ -135,7 +135,11 @@ class JEPATransferProtocol:
         )
         if steps < 2 * phase:
             raise ValueError("steps must cover the matched A/B recurrence")
-        if type(self.seeds) is not tuple or self.seeds != FROZEN_DEVELOPMENT_SEEDS:
+        if (
+            type(self.seeds) is not tuple
+            or any(type(seed) is not int for seed in self.seeds)
+            or self.seeds != FROZEN_DEVELOPMENT_SEEDS
+        ):
             raise ValueError("development seeds are frozen")
 
 
