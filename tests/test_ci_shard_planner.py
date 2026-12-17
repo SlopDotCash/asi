@@ -66,3 +66,21 @@ def test_matrix_expands_the_same_plan_over_each_python_version() -> None:
         ("3.13", 2),
     ]
     assert json.loads(matrix["include"][0]["files_json"]) == ["tests/test_a.py"]
+
+
+def test_selected_file_counts_refuses_a_nodeid_that_escapes_tests() -> None:
+    planner = _load_planner()
+
+    for nodeid in (
+        "tests/../alberta_framework/cli.py::test_escape",
+        "tests/../../outside.py::test_escape",
+        "tests/./test_a.py::test_dot",
+        "tests//test_a.py::test_empty_segment",
+        "tests/test_a.txt::test_not_python",
+    ):
+        with pytest.raises(ValueError, match="outside tests"):
+            planner.selected_file_counts((nodeid,))
+
+    assert planner.selected_file_counts(
+        ("tests/sub/test_a.py::test_ok", "tests/test_b.py::test_ok")
+    ) == Counter({"tests/sub/test_a.py": 1, "tests/test_b.py": 1})
