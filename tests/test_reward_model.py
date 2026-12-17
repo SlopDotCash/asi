@@ -615,3 +615,26 @@ def test_rls_update_preserves_finite_cancelling_covariance_matvec() -> None:
     chex.assert_tree_all_finite(result.state.weights)
     chex.assert_tree_all_finite(result.state.covariance)
     chex.assert_tree_all_finite(result.gain)
+
+
+def test_reward_model_negative_abs_error_ema_rejects_update_atomically() -> None:
+    """An absolute-error EMA cannot be negative; do not carry one forward."""
+    model = RLSRewardModel(RLSRewardModelConfig(feature_dim=1, forgetting=1.0))
+    state = model.update(
+        model.init(),
+        jnp.asarray([1.0], dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    ).state
+    state = state.replace(abs_error_ema=jnp.asarray(-10.0, dtype=jnp.float32))
+
+    result = model.update(
+        state,
+        jnp.asarray([1.0], dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+
+    assert not bool(result.update_applied)
+    chex.assert_trees_all_equal(result.state, state)
+    chex.assert_trees_all_equal(result.prediction, jnp.zeros_like(result.prediction))
+    chex.assert_trees_all_equal(result.error, jnp.zeros_like(result.error))
+    chex.assert_trees_all_equal(result.gain, jnp.zeros_like(result.gain))
