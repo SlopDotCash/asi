@@ -216,7 +216,10 @@ def load_strict_json_object_from_text(text: object, *, label: str) -> dict[str, 
         raise ValueError("label must be a non-empty exact string")
     if type(text) is not str:
         raise ValueError(f"{label} must be an exact string")
-    encoded = text.encode("utf-8")
+    try:
+        encoded = text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("JSON text must be valid UTF-8") from exc
     if len(encoded) > _MAX_JSON_BYTES:
         raise ValueError("JSON payload exceeds the byte limit")
     _scan_json_nesting(text)
