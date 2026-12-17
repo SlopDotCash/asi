@@ -921,3 +921,22 @@ def test_rmse_and_running_rmse_promote_integer_dtypes_and_reject_bool_complex() 
         with pytest.raises(ValueError):
             per_horizon_running_rmse(bad, jnp.zeros((2, 1), dtype=jnp.float32), window_size=1)
 
+
+
+def test_rmse_and_running_rmse_keep_one_unit_integer_error_above_float32_precision() -> None:
+    # 2**24 + 1 rounds to 2**24 in float32, so promoting each integer
+    # operand before differencing would report this one-unit error as zero.
+    cases = (
+        (jnp.int32, 16_777_217, 16_777_216),
+        (jnp.int32, -16_777_217, -16_777_216),
+        (jnp.uint32, 4_294_967_295, 4_294_967_294),
+    )
+    for dtype, prediction, target in cases:
+        predictions = jnp.asarray([[prediction]], dtype=dtype)
+        returns = jnp.asarray([[target]], dtype=dtype)
+        np.testing.assert_allclose(
+            np.asarray(per_horizon_rmse(predictions, returns)),
+            np.asarray([1.0], dtype=np.float32),
+        )
+        running = per_horizon_running_rmse(predictions, returns, window_size=1)
+        assert float(running[0, 0]) == pytest.approx(1.0)
