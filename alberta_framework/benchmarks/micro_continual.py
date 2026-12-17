@@ -1048,14 +1048,16 @@ class MicroRunResult:
             "hidden2",
             _require_positive_int32(self.hidden2, name="MicroRunResult.hidden2"),
         )
-        object.__setattr__(
-            self,
-            "overall_accuracy",
-            _require_builtin_finite_real(
-                self.overall_accuracy,
-                context="MicroRunResult.overall_accuracy",
-            ),
+        overall_accuracy = _require_builtin_finite_real(
+            self.overall_accuracy,
+            context="MicroRunResult.overall_accuracy",
         )
+        if overall_accuracy == 0.0:
+            # One result, one spelling: -0.0 is the same overall accuracy
+            # as 0.0, so the stored identity is the unsigned zero the
+            # shard producer emits.
+            overall_accuracy = 0.0
+        object.__setattr__(self, "overall_accuracy", overall_accuracy)
         object.__setattr__(
             self,
             "wall_clock_seconds",
@@ -1155,6 +1157,19 @@ def micro_shard_path(out_dir: Path | str, family: str, arm_name: str, seed: int)
     return Path(out_dir) / f"{family}_{arm_name}_seed{seed}.json"
 
 
+def _producer_curve(values: np.ndarray) -> list[float]:
+    """Serialize one per-regime curve at producer precision.
+
+    Entries are rounded to eight decimals with an unsigned zero, so one
+    measured curve has exactly one shard spelling.
+    """
+    curve: list[float] = []
+    for value in values:
+        rounded = round(float(value), 8)
+        curve.append(0.0 if rounded == 0.0 else rounded)
+    return curve
+
+
 def micro_shard_payload(result: MicroRunResult) -> dict[str, Any]:
     """Serialize one run to a mergeable shard, recording the spec that actually ran."""
     if result.arm_name not in MICRO_ARM_REGISTRY:
@@ -1174,11 +1189,9 @@ def micro_shard_payload(result: MicroRunResult) -> dict[str, Any]:
         "hidden1": result.hidden1,
         "hidden2": result.hidden2,
         "stream_config": result.stream_config.to_config(),
-        "per_regime_accuracy": [round(float(v), 8) for v in result.per_regime_accuracy],
-        "per_regime_loss": [round(float(v), 8) for v in result.per_regime_loss],
-        "per_regime_plasticity": [
-            round(float(v), 8) for v in result.per_regime_plasticity
-        ],
+        "per_regime_accuracy": _producer_curve(result.per_regime_accuracy),
+        "per_regime_loss": _producer_curve(result.per_regime_loss),
+        "per_regime_plasticity": _producer_curve(result.per_regime_plasticity),
         "overall_average_online_accuracy": float(result.overall_accuracy),
         "wall_clock_seconds": round(result.wall_clock_seconds, 3),
         "created_unix": time.time(),
@@ -1252,6 +1265,35 @@ def _validated_curve(
     return curve
 
 
+def _bind_curve_producer_spellings(
+    raw: object, curve: list[float], context: str
+) -> None:
+    """Refuse shard curve entries no producer run emits.
+
+    The producer serializes each per-regime curve rounded to eight
+    decimals with an unsigned zero.  Domain validation alone admits
+    respellings of those entries: an int spelling (``1`` for an accuracy
+    of ``1.0``) canonicalizes to the same float, ``-0.0`` survives while
+    comparing equal to ``0.0``, and entries carrying more than the
+    producer's eight decimals keep precision no run measured.  Accepted,
+    the extra precision rides into the merged summary's unrounded means
+    and slopes, so arm ranking can be decided by sub-1e-8 deltas below
+    producer precision, and a ``-0.0`` curve loads to payload bytes no
+    producer writes.  Bind each raw entry to the producer float identity
+    (``.hex()`` of its eight-decimal rounding, unsigned at zero).
+    """
+    entries = cast(list[Any], raw)
+    for index, entry in enumerate(entries):
+        expected = round(curve[index], 8)
+        if expected == 0.0:
+            expected = 0.0
+        if type(entry) is not float or entry.hex() != expected.hex():
+            raise ValueError(
+                f"{context}[{index}] must be the producer float spelling "
+                f"{expected!r}, got {entry!r}"
+            )
+
+
 def load_micro_shard(path: Path | str) -> dict[str, Any]:
     """Load and structurally validate one micro shard."""
     if type(path) is str:
@@ -1318,13 +1360,17 @@ def load_micro_shard(path: Path | str) -> dict[str, Any]:
             f"stream_config family {config.family!r}"
         )
     for fieldname, (lower, upper) in _MICRO_CURVE_DOMAINS.items():
-        payload[fieldname] = _validated_curve(
+        curve = _validated_curve(
             payload.get(fieldname),
             n_regimes=config.n_regimes,
             lower=lower,
             upper=upper,
             context=f"{path}: {fieldname}",
         )
+        _bind_curve_producer_spellings(
+            payload.get(fieldname), curve, f"{path}: {fieldname}"
+        )
+        payload[fieldname] = curve
     payload["wall_clock_seconds"] = _validated_wall_clock_seconds(
         payload.get("wall_clock_seconds"), path
     )
@@ -1348,6 +1394,17 @@ def load_micro_shard(path: Path | str) -> dict[str, Any]:
         abs_tol=1e-7,
     ):
         raise ValueError(f"{path}: overall_average_online_accuracy does not match curve")
+    raw_overall = payload["overall_average_online_accuracy"]
+    if type(raw_overall) is not float or (
+        overall == 0.0 and overall.hex() != (0.0).hex()
+    ):
+        # The producer emits float(overall_accuracy) from storage that
+        # canonicalizes -0.0 to 0.0, so an int spelling or a signed zero
+        # is a leaf no producer run writes.
+        raise ValueError(
+            f"{path}: overall_average_online_accuracy must be the producer "
+            f"float spelling, got {raw_overall!r}"
+        )
     payload["overall_average_online_accuracy"] = overall
     created_unix = _require_finite_real(payload["created_unix"], f"{path}: created_unix")
     if created_unix < 0.0:
