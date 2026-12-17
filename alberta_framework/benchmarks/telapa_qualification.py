@@ -91,7 +91,10 @@ def _preflight_json_tree(value: object) -> None:
         elif type(item) is str:
             if len(item) > _MAX_JSON_STRING_BYTES:
                 raise ValueError("JSON string exceeds its character limit")
-            encoded_length = len(item.encode("utf-8"))
+            try:
+                encoded_length = len(item.encode("utf-8"))
+            except UnicodeEncodeError as error:
+                raise ValueError("JSON string must be valid UTF-8") from error
             if encoded_length > _MAX_JSON_STRING_BYTES:
                 raise ValueError("JSON string exceeds its byte limit")
             # ensure_ascii JSON can use two six-byte surrogate escapes per code point.
@@ -118,7 +121,10 @@ def _preflight_json_tree(value: object) -> None:
                     raise ValueError("JSON object keys must be exact strings")
                 if len(key) > _MAX_JSON_STRING_BYTES:
                     raise ValueError("JSON object key exceeds its character limit")
-                key_bytes = len(key.encode("utf-8"))
+                try:
+                    key_bytes = len(key.encode("utf-8"))
+                except UnicodeEncodeError as error:
+                    raise ValueError("JSON object key must be valid UTF-8") from error
                 if key_bytes > _MAX_JSON_STRING_BYTES:
                     raise ValueError("JSON object key exceeds its byte limit")
                 nodes += 1
