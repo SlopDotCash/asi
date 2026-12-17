@@ -16,7 +16,14 @@ def real_number(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a real number")
-    return float(cast("int | float", value))
+    try:
+        return float(cast("int | float", value))
+    except OverflowError:
+        # An exact int past the binary64 range is a non-finite
+        # observed value for this record, like an infinite float:
+        # saturate with its sign so callers record the rejection
+        # instead of crashing on the conversion.
+        return math.inf if cast(int, value) > 0 else -math.inf
 
 
 def finite_real(name: str, value: object) -> float:
@@ -25,7 +32,10 @@ def finite_real(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a finite real number")
-    numeric = float(cast("int | float", value))
+    try:
+        numeric = float(cast("int | float", value))
+    except OverflowError:
+        raise ValueError(f"{name} must be a finite real number") from None
     if not math.isfinite(numeric):
         raise ValueError(f"{name} must be a finite real number")
     return numeric
