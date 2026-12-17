@@ -805,3 +805,24 @@ def test_router_rejects_narrowed_int64_counters_and_sequence_descriptor_wrapping
         FeatureBankRouter(object())  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="state must be a FeatureBankRouterState"):
         router.route(object(), consumers, _NEW)  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+def test_router_config_rejects_repeated_keys_from_a_mapping() -> None:
+    payload = FeatureBankRouterConfig(base_dim=4, active_slots=3).to_config()
+
+    class RepeatedKeyMapping(Mapping[str, object]):
+        def __iter__(self) -> Any:
+            return iter(payload)
+
+        def __len__(self) -> int:
+            return len(payload)
+
+        def __getitem__(self, key: str) -> object:
+            return payload[key]
+
+        def items(self) -> Any:  # type: ignore[override]
+            return [*payload.items(), ("base_dim", 8)]
+
+    with pytest.raises(ValueError, match="must not repeat"):
+        FeatureBankRouterConfig.from_config(RepeatedKeyMapping())
