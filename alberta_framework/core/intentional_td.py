@@ -121,12 +121,23 @@ def _scale_safe_ratio(numerator: Array, denominator: Array) -> Array:
 def _scaled_trace_step(scale: float | Array, error: Array, trace_term: Array) -> Array:
     """Compute (scale * error) * trace_term without overflow or 0 * inf NaN."""
     scale_arr = jnp.asarray(scale, dtype=trace_term.dtype)
-    direct = (scale_arr * error) * trace_term
+    intermediate = scale_arr * error
+    direct = intermediate * trace_term
     m_s, e_s = jnp.frexp(scale_arr)
     m_e, e_e = jnp.frexp(error)
     m_t, e_t = jnp.frexp(trace_term)
     rescaled = jnp.ldexp((m_s * m_e) * m_t, e_s + e_e + e_t)
-    step = jnp.where(jnp.isfinite(direct), direct, rescaled)
+    # A nonzero subnormal ``scale * error`` has already lost mantissa bits
+    # to the subnormal spacing; a large trace scales that quantization
+    # error into a normal-sized step, so rescale from the factors instead.
+    # (The exact-zero underflow case is separate: ``direct == 0.0`` there.)
+    min_normal = jnp.asarray(jnp.finfo(trace_term.dtype).tiny, dtype=trace_term.dtype)
+    subnormal_intermediate = (intermediate != 0.0) & (
+        jnp.abs(intermediate) < min_normal
+    )
+    step = jnp.where(
+        jnp.isfinite(direct) & ~subnormal_intermediate, direct, rescaled
+    )
     return jnp.where(trace_term == 0.0, jnp.zeros_like(trace_term), step)
 
 
