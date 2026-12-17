@@ -352,6 +352,12 @@ class MicroStreamConfig:
                 getattr(self, name),
                 **cast(dict[str, Any], domain),
             )
+            if canonical == 0.0:
+                # One configuration, one spelling: -0.0 is the same stream
+                # as 0.0 (every consumer narrows to float32 or multiplies
+                # through), so the stored identity is the unsigned zero
+                # to_config() emits.
+                canonical = 0.0
             object.__setattr__(self, name, canonical)
 
         scale_min_sink = float(np.float32(self.scale_shift_min))
@@ -1252,6 +1258,36 @@ def _validated_curve(
     return curve
 
 
+def _bind_stream_config_float_spellings(
+    raw_config: object, config: MicroStreamConfig, path: Path
+) -> None:
+    """Refuse shard stream_config float leaves no producer run emits.
+
+    The producer serializes ``result.stream_config.to_config()``, whose
+    float leaves are the stored floats themselves.  Reconstruction alone
+    admits respellings of those leaves: an int spelling (``2`` for
+    ``spectrum_decades: 2.0``) canonicalizes to the stored float inside
+    the constructor, and ``-0.0`` survives storage while comparing equal
+    to ``0.0``.  Accepted, the raw leaves ride into the batch contract's
+    raw-tuple compare, which collapses ``-0.0``/``0.0`` and int/float
+    spellings, and the merged summary's ``stream_config`` bytes then
+    depend on which respelled shard happens to be first.  Bind each raw
+    float leaf to the reconstructed float identity instead; the int and
+    family leaves are already exact through the constructor.
+    """
+    canonical = config.to_config()
+    raw = cast(Mapping[str, Any], raw_config)
+    for name, expected in canonical.items():
+        if type(expected) is not float:
+            continue
+        value = raw[name]
+        if type(value) is not float or value.hex() != expected.hex():
+            raise ValueError(
+                f"{path}: stream_config.{name} must be the producer float "
+                f"spelling {expected!r}, got {value!r}"
+            )
+
+
 def load_micro_shard(path: Path | str) -> dict[str, Any]:
     """Load and structurally validate one micro shard."""
     if type(path) is str:
@@ -1312,6 +1348,8 @@ def load_micro_shard(path: Path | str) -> dict[str, Any]:
     config = MicroStreamConfig.from_mapping(
         payload.get("stream_config"), source=f"{path}: stream_config"
     )
+    _bind_stream_config_float_spellings(payload.get("stream_config"), config, path)
+    payload["stream_config"] = config.to_config()
     if payload.get("family") != config.family:
         raise ValueError(
             f"{path}: family {payload.get('family')!r} does not match "
