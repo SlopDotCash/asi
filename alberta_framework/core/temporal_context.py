@@ -532,8 +532,20 @@ class TemporalContextFeaturizer:
             blocks.append(safe_ema)
         if cfg.include_delta:
             delta = obs - safe_ema
-            delta_valid = coordinate_valid & ema_coordinate_valid & jnp.isfinite(delta)
-            blocks.append(jnp.where(delta_valid, delta, jnp.zeros_like(delta)))
+            finite_inputs = coordinate_valid & ema_coordinate_valid
+            # Opposite finite extremes overflow the subtraction to +/-inf;
+            # the innovation is the largest change the feature can express,
+            # not zero. Saturate it; only genuinely invalid coordinates
+            # (non-finite observation or EMA) read as zero.
+            float32_max = jnp.asarray(np.finfo(np.float32).max, dtype=jnp.float32)
+            saturated = jnp.where(delta > 0.0, float32_max, -float32_max)
+            blocks.append(
+                jnp.where(
+                    jnp.isfinite(delta),
+                    delta,
+                    jnp.where(finite_inputs, saturated, jnp.zeros_like(delta)),
+                )
+            )
         if cfg.periods:
             counter_valid = state.step_count >= jnp.asarray(0, dtype=jnp.int32)
             safe_step_count = jnp.where(
