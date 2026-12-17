@@ -557,10 +557,17 @@ def init_step12_state(
     Returns:
         Primed :class:`IAState`.
     """
-    init_key, _ = jr.split(key)
-    state = agent.init(init_key)
-    obs = jnp.asarray(initial_observation, dtype=jnp.float32)
-    return agent.start(state, obs)
+    checked_agent = _require_agent(agent)
+    checked_key = _require_typed_key("key", key)
+    observation = _trusted_array(
+        "initial_observation",
+        initial_observation,
+        shape=(checked_agent.config.cerebellum.obs_dim,),
+        dtype=jnp.float32,
+    )
+    init_key, _ = jr.split(checked_key)
+    state = checked_agent.init(init_key)
+    return checked_agent.start(state, observation)
 
 
 def step12_update(
@@ -583,7 +590,24 @@ def step12_update(
         :class:`IAUpdateResult` with predictions, recommendation, and
         augmented observation.
     """
-    return agent.update(state, partner_obs, partner_reward, partner_next_obs)
+    checked_agent = _require_agent(agent)
+    checked_state = _require_state(state)
+    obs_dim = checked_agent.config.cerebellum.obs_dim
+    checked_partner_obs = _trusted_array(
+        "partner_obs", partner_obs, shape=(obs_dim,), dtype=jnp.float32
+    )
+    checked_partner_reward = _trusted_array(
+        "partner_reward", partner_reward, shape=(), dtype=jnp.float32
+    )
+    checked_partner_next_obs = _trusted_array(
+        "partner_next_obs", partner_next_obs, shape=(obs_dim,), dtype=jnp.float32
+    )
+    return checked_agent.update(
+        checked_state,
+        checked_partner_obs,
+        checked_partner_reward,
+        checked_partner_next_obs,
+    )
 
 
 def _has_trusted_array_type(value: object) -> bool:
@@ -623,6 +647,36 @@ def _trusted_array(
     if actual_dtype != np.dtype(dtype):
         raise TypeError(f"{name} must have dtype {np.dtype(dtype)}")
     return trusted
+
+
+def _require_typed_key(name: str, value: object) -> Array:
+    actual_type = type(value)
+    if not (issubclass(actual_type, jax.Array) or issubclass(actual_type, jax.core.Tracer)):
+        raise TypeError(f"{name} must be a scalar typed JAX PRNG key")
+    key = cast(Array, value)
+    try:
+        shape = tuple(key.shape)
+        words = jr.key_data(key)
+        implementation = str(jr.key_impl(key))
+    except (AttributeError, TypeError, ValueError) as error:
+        raise TypeError(f"{name} must be a scalar typed JAX PRNG key") from error
+    if shape != () or words.shape != (2,) or words.dtype != jnp.uint32:
+        raise TypeError(f"{name} must be a scalar typed JAX PRNG key")
+    if implementation != "threefry2x32":
+        raise ValueError(f"{name} must use Threefry2x32")
+    return key
+
+
+def _require_agent(agent: object) -> IAAgent:
+    if type(agent) is not IAAgent:
+        raise TypeError("agent must be an actual IAAgent")
+    return agent
+
+
+def _require_state(state: object) -> IAState:
+    if type(state) is not IAState:
+        raise TypeError("state must be an actual IAState")
+    return state
 
 
 def run_step12_scan(

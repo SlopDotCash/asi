@@ -3,6 +3,8 @@
 from fractions import Fraction
 from typing import Any, cast
 
+import jax.numpy as jnp
+import jax.random as jr
 import numpy as np
 import pytest
 
@@ -10,8 +12,10 @@ from alberta_framework.core.options import SubtaskSpec
 from alberta_framework.steps.step12 import (
     Step12IAConfig,
     Step12SmokeResult,
+    init_step12_state,
     make_step12_ia_agent,
     run_step12_smoke,
+    step12_update,
 )
 
 
@@ -306,3 +310,31 @@ def test_smoke_record_requires_exact_config_and_agent_config_identities() -> Non
         Step12SmokeResult(**{**legal, "config": object()})  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="agent_config must be an exact"):
         Step12SmokeResult(**{**legal, "agent_config": {"x": 1}.keys()})  # type: ignore[arg-type]
+
+
+def test_runtime_requires_typed_key_and_exact_float32_arrays() -> None:
+    agent = make_step12_ia_agent()
+    obs = jnp.zeros(4, dtype=jnp.float32)
+    with pytest.raises(TypeError, match="typed JAX PRNG key"):
+        init_step12_state(agent, key=cast(Any, jr.PRNGKey(0)), initial_observation=obs)
+    with pytest.raises(TypeError, match="initial_observation must have dtype float32"):
+        init_step12_state(
+            agent,
+            key=jr.key(0),
+            initial_observation=cast(Any, jnp.asarray([True, False, True, False])),
+        )
+    state = init_step12_state(agent, key=jr.key(0), initial_observation=obs)
+    with pytest.raises(TypeError, match="partner_obs must have dtype float32"):
+        step12_update(agent, state, cast(Any, np.zeros(4, dtype=np.float64)),
+                      jnp.asarray(0.0, dtype=jnp.float32), obs)
+    with pytest.raises(TypeError, match="partner_reward must have dtype float32"):
+        step12_update(agent, state, obs, cast(Any, jnp.asarray(1.0 + 2.0j)), obs)
+    with pytest.raises(TypeError, match="partner_next_obs must have shape"):
+        step12_update(agent, state, obs, jnp.asarray(0.0, dtype=jnp.float32),
+                      jnp.zeros(3, dtype=jnp.float32))
+    with pytest.raises(TypeError, match="agent must be an actual IAAgent"):
+        step12_update(cast(Any, object()), state, obs,
+                      jnp.asarray(0.0, dtype=jnp.float32), obs)
+    with pytest.raises(TypeError, match="state must be an actual IAState"):
+        step12_update(agent, cast(Any, object()), obs,
+                      jnp.asarray(0.0, dtype=jnp.float32), obs)
