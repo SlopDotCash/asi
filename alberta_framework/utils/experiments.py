@@ -532,6 +532,12 @@ def run_multi_seed_experiment(
             seed count is not a positive built-in integer, or if the explicit
             seed list is empty, non-canonical, or contains duplicates
     """
+    if type(parallel) is not bool:
+        raise ValueError("parallel must be a built-in bool")
+    if type(show_progress) is not bool:
+        raise ValueError("show_progress must be a built-in bool")
+    if type(n_jobs) is not int or n_jobs == 0:
+        raise ValueError("n_jobs must be a non-zero built-in integer")
     if type(configs) not in (list, tuple):
         raise ValueError("configs must be an exact list or tuple")
     raw_configs = cast(list[ExperimentConfig] | tuple[ExperimentConfig, ...], configs)
