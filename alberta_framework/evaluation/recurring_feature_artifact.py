@@ -899,7 +899,27 @@ def load_recurring_feature_artifact(path: Path) -> dict[str, object]:
         raise ValueError("evidence artifact exceeds the JSON nesting limit") from exc
     if not isinstance(parsed, dict):
         raise ValueError("evidence artifact must be a JSON object")
+    _require_valid_unicode_tree(parsed)
     return parsed
+
+
+def _require_valid_unicode_tree(root: object) -> None:
+    stack: list[object] = [root]
+    while stack:
+        value = stack.pop()
+        if type(value) is dict:
+            for key, item in value.items():
+                stack.append(key)
+                stack.append(item)
+        elif type(value) is list:
+            stack.extend(value)
+        elif type(value) is str:
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError(
+                    "evidence artifact strings must be valid UTF-8"
+                ) from error
 
 
 def _mapping(
