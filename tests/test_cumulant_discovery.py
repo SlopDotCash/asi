@@ -661,3 +661,47 @@ def test_step_recovers_weight_update_after_intermediate_underflow(compiled: bool
     np.testing.assert_array_equal(np.asarray(updated.weights), expected_weights)
     np.testing.assert_array_equal(np.asarray(updated.biases), np.asarray(state.biases))
     assert int(updated.ages[0]) == 1
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_step_commits_when_cumulant_products_cancel_after_overflow(
+    compiled: bool,
+) -> None:
+    """Finite cancelling products must not freeze the step as NaN.
+
+    The projection row [1e20, 1e20] against next_obs [1e20, -1e20] forms
+    inf + -inf in a plain float32 matvec, but the exact cumulant is 0, so
+    the TD error, utility, and predictor update are all exactly zero and
+    the step should commit (age advances) instead of holding the state.
+    """
+    discovery = CumulantDiscovery(
+        raw_dim=2,
+        n_candidates=1,
+        predictor_step_size=0.05,
+        gamma=0.0,
+    )
+    state = discovery.init(jr.key(0)).replace(
+        projections=jnp.asarray([[1.0e20, 1.0e20]], dtype=jnp.float32),
+    )
+    observation = jnp.zeros((2,), dtype=jnp.float32)
+    next_observation = jnp.asarray([1.0e20, -1.0e20], dtype=jnp.float32)
+    assert not bool(
+        jnp.isfinite((state.projections @ next_observation)[0])
+    )
+
+    with jax.disable_jit(not compiled):
+        updated = discovery.step(state, observation, next_observation)
+
+    assert int(updated.ages[0]) == 1
+    np.testing.assert_array_equal(
+        np.asarray(updated.weights), np.asarray(state.weights)
+    )
+    np.testing.assert_array_equal(
+        np.asarray(updated.biases), np.asarray(state.biases)
+    )
+    np.testing.assert_array_equal(
+        np.asarray(updated.utility), np.asarray(state.utility)
+    )
+    chex.assert_tree_all_finite(
+        (updated.projections, updated.weights, updated.biases, updated.utility)
+    )
