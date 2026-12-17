@@ -168,7 +168,11 @@ def _canonical_json(value: object) -> str:
 
 
 def _digest(value: object) -> str:
-    return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+    try:
+        encoded = _canonical_json(value).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("recurring ipmnist retention payload must be valid UTF-8") from exc
+    return hashlib.sha256(encoded).hexdigest()
 
 
 @dataclasses.dataclass(frozen=True)
