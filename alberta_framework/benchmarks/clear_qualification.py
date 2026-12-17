@@ -145,6 +145,18 @@ def prospective_clear100_asset_plan() -> Mapping[str, object]:
 
 
 def _canonical(value: object) -> bytes:
+    try:
+        json.dumps(
+            value,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ClearQualificationError(
+            "clear qualification payload must be valid UTF-8"
+        ) from exc
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
 
 
