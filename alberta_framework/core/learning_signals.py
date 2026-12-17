@@ -671,6 +671,20 @@ class LearningSignalEstimator:
             & jnp.isfinite(state.calibration_m2)
             & (state.calibration_m2 >= 0.0)
             & (state.calibration_m2 <= max_calibration_m2)
+            # Welford invariants no reachable state can break: the mean is
+            # still zero before the first calibration sample, M2 is still
+            # zero before the second, and the sustained change probability
+            # is only written once calibration has completed.  A state that
+            # violates one carries poisoned statistics (a nonzero M2 at
+            # count 0/1 survives every later Welford update and inflates the
+            # calibration scale forever), so fail closed like any other
+            # corrupt state instead of calibrating on top of it.
+            & ((state.calibration_count > 0) | (state.calibration_mean == 0.0))
+            & ((state.calibration_count > 1) | (state.calibration_m2 == 0.0))
+            & (
+                (state.calibration_count >= self._config.change_calibration_steps)
+                | (state.sustained_change_probability == 0.0)
+            )
             & jnp.isfinite(checked_fast_loss)
             & (checked_fast_loss >= 0.0)
             & (checked_fast_loss <= self._config.max_observed_loss)
