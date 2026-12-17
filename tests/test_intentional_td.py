@@ -165,6 +165,51 @@ def test_lifetime_step_counter_saturates_without_stalling_learning(compiled, ena
 
 
 @pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_negative_lifetime_step_counter_is_clamped_before_bias_correction(
+    compiled, enabled
+):
+    """An adopted negative counter must not make the bias corrections negative.
+
+    ``1 - decay**count`` is negative for a negative count, so the RMS divisor
+    and adaptive clip cap took square roots of negative values and the update
+    returned NaN weights. The counter is clamped to zero before incrementing,
+    so the update is the first-update step and learning continues.
+    """
+    weights = jnp.array([0.5, -0.25], dtype=jnp.float32)
+    gradient = jnp.array([0.1, 0.2], dtype=jnp.float32)
+    config = IntentionalTDConfig(eta=0.1, gamma=0.9, lamda=0.8, enabled=enabled)
+    state = init_intentional_td(weights).replace(
+        step=jnp.array(-5, dtype=jnp.int32)
+    )
+
+    def update(w, s, g, error):
+        return intentional_td_update(w, s, g, error, config)
+
+    apply_update = jax.jit(update) if compiled else update
+    changed, next_state = apply_update(
+        weights,
+        state,
+        gradient,
+        jnp.array(0.4, dtype=jnp.float32),
+    )
+    expected_changed, expected_state = apply_update(
+        weights,
+        init_intentional_td(weights),
+        gradient,
+        jnp.array(0.4, dtype=jnp.float32),
+    )
+
+    assert int(next_state.step) == 1
+    assert bool(jnp.all(jnp.isfinite(changed)))
+    assert bool(jnp.all(changed != weights))
+    np.testing.assert_array_equal(np.asarray(changed), np.asarray(expected_changed))
+    np.testing.assert_array_equal(
+        np.asarray(next_state.sigma), np.asarray(expected_state.sigma)
+    )
+
+
+@pytest.mark.parametrize("compiled", [False, True])
 @pytest.mark.parametrize("adaptive", [False, True])
 @pytest.mark.parametrize("error", [-10.0, 10.0])
 def test_binding_clip_limits_prediction_change(compiled, adaptive, error):
