@@ -251,3 +251,22 @@ def test_from_dict_rejects_hostile_mapping_and_keys() -> None:
     bad_keys[_EvilStr("extra")] = 1
     with pytest.raises(ValueError, match="keys must be exact strings"):
         Step8WorldModelConfig.from_dict(cast(Any, bad_keys))
+
+
+@pytest.mark.parametrize("seed", [True, 1.0, -1, 2**32])
+def test_step8_smoke_rejects_out_of_domain_seed_before_running(
+    seed: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The seed identity is validated before ``jr.key`` consumes it.
+
+    JAX's scalar key constructor takes one uint32 word, so ``2**32`` would
+    alias seed 0's stream (and ``True`` seed 1's) for the whole smoke run;
+    the result record only rejected the seed after everything had executed.
+    """
+
+    def _spy(*args: object, **kwargs: object) -> Any:
+        raise AssertionError(f"jr.normal must not run: {args} {kwargs}")
+
+    monkeypatch.setattr("alberta_framework.steps.step8.jr.normal", _spy)
+    with pytest.raises(ValueError, match="seed must be a built-in integer"):
+        run_step8_smoke(seed=cast(Any, seed))
