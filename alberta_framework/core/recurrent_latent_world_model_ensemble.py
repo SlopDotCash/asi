@@ -186,6 +186,25 @@ def _array_contract(
     return array
 
 
+def _require_source_dtype(value: object, *, name: str, dtype: Any) -> None:
+    """Reject a wide host dtype before JIT canonicalization can narrow it.
+
+    ``start``/``decide``/``update`` are JIT-compiled, so with x64 disabled a
+    NumPy float64 observation or int64 action is canonicalized to
+    float32/int32 before the traced body runs: ``2**32 + 1`` would arrive as
+    action ``1`` and pass every in-body dtype and range check.  Host-side
+    callers therefore validate the source dtype first.  Tracers and JAX
+    arrays already carry the canonical dtype, and dtype-less host values
+    (Python scalars/sequences) keep their existing weak-type handling.
+    """
+
+    source_dtype = getattr(value, "dtype", None)
+    if source_dtype is None:
+        return
+    if np.dtype(source_dtype) != np.dtype(dtype):
+        raise ValueError(f"{name} must have dtype {jnp.dtype(dtype)}")
+
+
 def _tree_all_finite(tree: Any) -> Array:
     checks: list[Array] = []
     for leaf in jax.tree_util.tree_leaves(tree):
@@ -1165,13 +1184,23 @@ class RecurrentLatentWorldModelEnsemble:
             valid=jnp.asarray(False, dtype=jnp.bool_),
         )
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def start(
         self,
         state: RecurrentLatentWorldModelEnsembleState,
         observation: Array,
     ) -> RecurrentLatentStartCache:
         """Capture one exact observation/state owner without advancing the GRU."""
+        _require_source_dtype(observation, name="observation", dtype=jnp.float32)
+        return cast(
+            RecurrentLatentStartCache, self._start_jit(state, observation)
+        )
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _start_jit(
+        self,
+        state: RecurrentLatentWorldModelEnsembleState,
+        observation: Array,
+    ) -> RecurrentLatentStartCache:
         self._validate_state_static(state)
         obs = _array_contract(
             observation,
@@ -1310,7 +1339,6 @@ class RecurrentLatentWorldModelEnsemble:
             valid=finite,
         )
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def decide(
         self,
         state: RecurrentLatentWorldModelEnsembleState,
@@ -1318,6 +1346,19 @@ class RecurrentLatentWorldModelEnsemble:
         action: Array,
     ) -> RecurrentLatentDecisionCache:
         """Form and cache a read-only recurrent predict-before-update decision."""
+        _require_source_dtype(action, name="action", dtype=jnp.int32)
+        return cast(
+            RecurrentLatentDecisionCache,
+            self._decide_jit(state, start_cache, action),
+        )
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _decide_jit(
+        self,
+        state: RecurrentLatentWorldModelEnsembleState,
+        start_cache: RecurrentLatentStartCache,
+        action: Array,
+    ) -> RecurrentLatentDecisionCache:
         self._validate_state_static(state)
         self._validate_start_static(start_cache)
         act = _array_contract(action, name="action", shape=(), dtype=jnp.int32)
@@ -1490,8 +1531,41 @@ class RecurrentLatentWorldModelEnsemble:
             diagnostics=diagnostics,
         )
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
+        self,
+        state: RecurrentLatentWorldModelEnsembleState,
+        decision_cache: RecurrentLatentDecisionCache,
+        transition: RecurrentLatentTransitionRecord,
+    ) -> RecurrentLatentWorldModelUpdateResult:
+        """Atomically learn one authoritative cached transition.
+
+        Host-side source-dtype checks run before the JIT transaction so a
+        wide NumPy transition leaf cannot narrow into a different value
+        (see :func:`_require_source_dtype`).
+        """
+        if isinstance(transition, RecurrentLatentTransitionRecord):
+            for field_name, field_dtype in (
+                ("observation", jnp.float32),
+                ("action", jnp.int32),
+                ("reward", jnp.float32),
+                ("discount", jnp.float32),
+                ("terminated", jnp.bool_),
+                ("truncated", jnp.bool_),
+                ("bootstrap_observation", jnp.float32),
+                ("next_decision_observation", jnp.float32),
+            ):
+                _require_source_dtype(
+                    getattr(transition, field_name),
+                    name=f"transition.{field_name}",
+                    dtype=field_dtype,
+                )
+        return cast(
+            RecurrentLatentWorldModelUpdateResult,
+            self._update_jit(state, decision_cache, transition),
+        )
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_jit(
         self,
         state: RecurrentLatentWorldModelEnsembleState,
         decision_cache: RecurrentLatentDecisionCache,
