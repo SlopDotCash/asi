@@ -10,6 +10,7 @@ from alberta_framework.steps.step6 import (
     Step6DifferentialSARSAConfig,
     make_step6_differential_sarsa_agent,
     run_step6_smoke,
+    step6_update,
 )
 
 
@@ -223,3 +224,19 @@ def test_smoke_preflights_state_and_output_resources_before_allocation() -> None
         run_step6_smoke(huge_actions, steps=1, feature_dim=1)
     with pytest.raises(ValueError, match="observation row count"):
         run_step6_smoke(steps=2**31 - 1, feature_dim=1)
+
+
+def test_step6_update_requires_exact_agent_without_dispatch() -> None:
+    calls = 0
+
+    class HostileAgent:
+        def update(self, *args: object) -> None:  # pragma: no cover - must not run
+            nonlocal calls
+            calls += 1
+            raise AssertionError("hostile update must not run")
+
+    with pytest.raises(TypeError, match="exact DifferentialSARSAAgent"):
+        step6_update(
+            cast(Any, HostileAgent()), cast(Any, None), cast(Any, None), cast(Any, None)
+        )
+    assert calls == 0
