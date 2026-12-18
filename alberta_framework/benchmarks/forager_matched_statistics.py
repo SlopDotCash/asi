@@ -59,6 +59,22 @@ _SIGN_FLIP_CHUNK_ELEMENTS = 1_000_000
 _MAX_CANONICAL_RESULT_BYTES = 1_048_576
 _MAX_CANONICAL_RESULT_NODES = 50_000
 _MAX_CANONICAL_RESULT_DEPTH = 64
+# Length bounds mirror the sibling protocol/evidence caps, so every
+# protocol-built contract is unaffected:
+# _MAX_PAIRED_OBSERVATIONS = _MAX_SEEDS (forager_matched_evidence);
+# _MAX_METHODS and _MAX_DESCRIPTIVE_DIAGNOSTICS = _MAX_CANDIDATES (evidence);
+# _MAX_SECONDARY_COMPARISONS and _MAX_EXCLUSION_REASONS = _MAX_HYPOTHESES
+# (forager_matched_protocol).  The caps bound replay cost per family; the
+# aggregate canonical-size guards in MatchedComparisonContract and
+# analyze_matched_scores below make the loader bounds
+# (_MAX_CANONICAL_RESULT_BYTES/_NODES) a guarantee, not a heuristic: a
+# contract whose canonical result could not be loaded back fails closed
+# instead of producing an unloadable result.
+_MAX_PAIRED_OBSERVATIONS = 4_096
+_MAX_METHODS = 256
+_MAX_SECONDARY_COMPARISONS = 64
+_MAX_DESCRIPTIVE_DIAGNOSTICS = 256
+_MAX_EXCLUSION_REASONS = 64
 
 
 class MatchedStatisticsError(ValueError):
@@ -121,6 +137,10 @@ def _require_seed_tuple(value: object, name: str) -> tuple[int, ...]:
     seeds = cast(tuple[object, ...], value)
     if not seeds:
         raise MatchedStatisticsError(f"{name} must not be empty")
+    if len(seeds) > _MAX_PAIRED_OBSERVATIONS:
+        raise MatchedStatisticsError(
+            f"{name} must contain at most {_MAX_PAIRED_OBSERVATIONS} seeds"
+        )
     checked = tuple(
         _require_exact_int(seed, f"{name}[{index}]") for index, seed in enumerate(seeds)
     )
@@ -135,6 +155,10 @@ def _require_score_tuple(value: object, name: str) -> tuple[float, ...]:
     scores = cast(tuple[object, ...], value)
     if not scores:
         raise MatchedStatisticsError(f"{name} must not be empty")
+    if len(scores) > _MAX_PAIRED_OBSERVATIONS:
+        raise MatchedStatisticsError(
+            f"{name} must contain at most {_MAX_PAIRED_OBSERVATIONS} scores"
+        )
     return tuple(
         _require_finite_float(score, f"{name}[{index}]") for index, score in enumerate(scores)
     )
@@ -150,6 +174,10 @@ def _require_exclusion_reasons(value: object, name: str) -> tuple[str, ...]:
     raw = _require_exact_tuple(value, name)
     if not raw:
         raise MatchedStatisticsError(f"{name} must not be empty")
+    if len(raw) > _MAX_EXCLUSION_REASONS:
+        raise MatchedStatisticsError(
+            f"{name} must contain at most {_MAX_EXCLUSION_REASONS} reasons"
+        )
     reasons = tuple(
         _require_identifier(reason, f"{name}[{index}]") for index, reason in enumerate(raw)
     )
@@ -583,13 +611,27 @@ class MatchedComparisonContract:
         method_objects = _require_exact_tuple(self.methods, "methods")
         if not method_objects:
             raise MatchedStatisticsError("methods must not be empty")
+        if len(method_objects) > _MAX_METHODS:
+            raise MatchedStatisticsError(
+                f"methods must contain at most {_MAX_METHODS} entries"
+            )
         secondary_objects = _require_exact_tuple(
             self.secondary_comparisons, "secondary_comparisons"
         )
+        if len(secondary_objects) > _MAX_SECONDARY_COMPARISONS:
+            raise MatchedStatisticsError(
+                f"secondary_comparisons must contain at most "
+                f"{_MAX_SECONDARY_COMPARISONS} entries"
+            )
         diagnostic_objects = _require_exact_tuple(
             self.fixed_descriptive_diagnostics,
             "fixed_descriptive_diagnostics",
         )
+        if len(diagnostic_objects) > _MAX_DESCRIPTIVE_DIAGNOSTICS:
+            raise MatchedStatisticsError(
+                f"fixed_descriptive_diagnostics must contain at most "
+                f"{_MAX_DESCRIPTIVE_DIAGNOSTICS} entries"
+            )
         for index, method in enumerate(method_objects):
             if type(method) is not LearningMethodScores:
                 raise MatchedStatisticsError(f"learning method {index} has the wrong type")
@@ -679,6 +721,14 @@ class MatchedComparisonContract:
                     f"comparison {comparison.hypothesis_id!r} references unknown methods: "
                     + ", ".join(sorted(unknown))
                 )
+        # The canonical result embeds this contract payload verbatim and
+        # only adds members around it, so a contract payload that alone
+        # exceeds the loader byte bound can never yield a loadable result.
+        # Refuse it here instead of crediting an unloadable contract.
+        if len(_canonical_json_bytes(self.to_payload())) > _MAX_CANONICAL_RESULT_BYTES:
+            raise MatchedStatisticsError(
+                "contract canonical payload exceeds the result loader byte bound"
+            )
 
     @property
     def common_seeds(self) -> tuple[int, ...]:
@@ -1043,10 +1093,20 @@ class MatchedComparisonResult:
         if type(self.primary) is not PrimaryComparisonResult:
             raise MatchedStatisticsError("primary result has the wrong type")
         secondary_objects = _require_exact_tuple(self.secondary, "secondary results")
+        if len(secondary_objects) > _MAX_SECONDARY_COMPARISONS:
+            raise MatchedStatisticsError(
+                f"secondary results must contain at most "
+                f"{_MAX_SECONDARY_COMPARISONS} entries"
+            )
         exclusion_objects = _require_exact_tuple(
             self.fixed_descriptive_exclusions,
             "fixed descriptive exclusions",
         )
+        if len(exclusion_objects) > _MAX_DESCRIPTIVE_DIAGNOSTICS:
+            raise MatchedStatisticsError(
+                f"fixed descriptive exclusions must contain at most "
+                f"{_MAX_DESCRIPTIVE_DIAGNOSTICS} entries"
+            )
         for item in secondary_objects:
             if type(item) is not SecondaryComparisonResult:
                 raise MatchedStatisticsError("secondary result has the wrong type")
@@ -1412,6 +1472,10 @@ def holm_adjust(
     alpha = _require_probability(familywise_alpha, "familywise_alpha")
     if len(id_objects) != len(p_objects):
         raise MatchedStatisticsError("hypothesis_ids and p_values must have the same length")
+    if len(id_objects) > _MAX_SECONDARY_COMPARISONS:
+        raise MatchedStatisticsError(
+            f"hypothesis_ids must contain at most {_MAX_SECONDARY_COMPARISONS} entries"
+        )
     identifiers = tuple(
         _require_identifier(identifier, f"hypothesis_ids[{index}]")
         for index, identifier in enumerate(id_objects)
@@ -1539,12 +1603,24 @@ def analyze_matched_scores(contract: MatchedComparisonContract) -> MatchedCompar
         )
         for diagnostic in contract.fixed_descriptive_diagnostics
     )
-    return MatchedComparisonResult(
+    result = MatchedComparisonResult(
         contract=contract,
         primary=primary,
         secondary=secondary,
         fixed_descriptive_exclusions=exclusions,
     )
+    # Fail closed rather than emit a result the canonical loader would
+    # refuse: per-family caps do not by themselves bound the combined
+    # payload (seed lists repeat per method, exclusion reasons repeat in
+    # the result), so check the assembled payload against the loader's
+    # byte and node bounds before returning it.
+    payload = result.to_payload()
+    if len(_canonical_json_bytes(payload)) > _MAX_CANONICAL_RESULT_BYTES:
+        raise MatchedStatisticsError(
+            "canonical result exceeds the loader byte bound for this contract"
+        )
+    _validate_canonical_result_shape(payload)
+    return result
 
 
 evaluate_matched_comparison = analyze_matched_scores
