@@ -48,9 +48,31 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+
+
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            namespace._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--output", action=_SingleValueAction, type=Path, required=True)
     args = parser.parse_args()
 
     here = Path(__file__).resolve().parent
