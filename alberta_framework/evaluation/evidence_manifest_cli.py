@@ -39,16 +39,39 @@ def _emit_error(error: OSError) -> None:
     sys.stderr.write(f"error: {error}\n")
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override. Seen options are tracked on the parser, not the namespace,
+    so ``vars(args)`` stays exactly the declared options.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Validate every registered evidence claim and distinguish accepted, "
             "valid-rejection, not-run, invalid, and nonpromoting evidence."
-        )
+        ),
+        allow_abbrev=False,
     )
-    parser.add_argument("--root", type=Path, default=REPO_ROOT)
+    parser.add_argument("--root", action=_SingleValueAction, type=Path, default=REPO_ROOT)
     parser.add_argument(
         "--output",
+        action=_SingleValueAction,
         type=Path,
         help=(
             "optionally write the versioned JSON manifest to a new path as well as "
