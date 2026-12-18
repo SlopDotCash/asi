@@ -1942,6 +1942,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     _add_stream_arguments(ladder_p)
 
     args = parser.parse_args(argv)
+    if args.command == "ladder" and len(set(args.arms)) != len(args.arms):
+        # A repeated arm re-runs (or shard-skips) the same (arm, seed)
+        # pairs and only fails in merge_micro_shards, after the whole
+        # ladder has run, as a duplicate-shard traceback. Refuse it
+        # before any shard work, like duplicate seeds.
+        ladder_p.error("--arms must not repeat an arm")
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", force=True
     )
