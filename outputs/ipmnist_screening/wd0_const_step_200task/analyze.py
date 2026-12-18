@@ -67,6 +67,8 @@ def diff(sub, c, s):
 
 
 def main():
+    if len(sys.argv) != 1:
+        print('usage: analyze.py (no arguments)', file=sys.stderr); sys.exit(2)
     S = list(SEEDS); ds = {s: diff(SUB, CAND, s) for s in S}
     gains = [None if ds[s] is None else st.mean(ds[s]) for s in S]
     for s, x in zip(S, gains):
