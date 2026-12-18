@@ -432,7 +432,10 @@ class OffPolicyHordeLearner:
         ratio_clip = _require_positive_clip("ratio_clip", ratio_clip)
         trace_ratio_clip = _require_positive_clip("trace_ratio_clip", trace_ratio_clip)
         min_behavior_probability = _require_float32(
-            "min_behavior_probability", min_behavior_probability, positive=True
+            "min_behavior_probability",
+            min_behavior_probability,
+            positive=True,
+            upper=1.0,
         )
 
         self._horde_spec = horde_spec
