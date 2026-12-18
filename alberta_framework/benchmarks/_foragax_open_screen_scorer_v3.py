@@ -245,7 +245,7 @@ def score_archives(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--payload-root", type=Path, required=True)
     parser.add_argument("--result-root", required=True)
     parser.add_argument("--horizon", type=int, required=True)
