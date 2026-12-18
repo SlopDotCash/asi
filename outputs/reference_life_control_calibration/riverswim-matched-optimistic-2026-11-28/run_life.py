@@ -16,10 +16,18 @@ RUNNERS = {
 }
 
 
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("arm", choices=RUNNERS)
-    parser.add_argument("seed", type=int, choices=range(612670, 612676))
+    parser.add_argument("seed", type=_plain_int, choices=range(612670, 612676))
     parser.add_argument("output", type=Path, help="existing empty output directory or partial roster")
     args = parser.parse_args()
     source = HERE.parent / RUNNERS[args.arm] / "run.py"
