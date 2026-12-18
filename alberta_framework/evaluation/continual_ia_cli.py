@@ -59,7 +59,10 @@ def _resolved_new_output(path: Path) -> Path:
 
 
 def _parser() -> argparse.ArgumentParser:
+    # allow_abbrev=False: --out/--ver/--hel must not be silently accepted
+    # as --output/--verify/--help; exact spellings only.
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=("Run a nonpromoting consumed-seed replay or verify an IA artifact.")
     )
     parser.add_argument(
