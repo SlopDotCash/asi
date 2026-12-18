@@ -82,6 +82,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:]:
+        print('usage: analyze.py', file=sys.stderr); sys.exit(2)
     try:
         main()
     except VoidRun as e:
