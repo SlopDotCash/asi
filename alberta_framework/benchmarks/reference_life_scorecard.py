@@ -3705,36 +3705,100 @@ def _print_json(value: Any) -> None:
     )
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated option.
+
+    Plain ``store`` is last-wins, so a repeated option silently
+    re-aims the run at the second value and drops the first. Each
+    such option names one value, so a second spelling is ambiguous,
+    not an override. Seen options are tracked on the parser, not the
+    namespace, so ``vars(args)`` stays exactly the declared options.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "PERMANENTLY NONPROMOTING matched reference-life development scorecard"
-        )
+        ),
+        allow_abbrev=False,
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    plan_parser = subparsers.add_parser("plan", help="write the immutable canonical plan")
-    plan_parser.add_argument("--output", type=Path, required=True)
+    plan_parser = subparsers.add_parser(
+        "plan", help="write the immutable canonical plan", allow_abbrev=False
+    )
+    plan_parser.add_argument(
+        "--output",
+        action=_SingleValueAction,
+        type=Path,
+        required=True,
+    )
 
     shard_parser = subparsers.add_parser(
         "run-shard",
         help="run exactly one canonical shard in this fresh Python process",
+        allow_abbrev=False,
     )
-    shard_parser.add_argument("--plan", type=Path)
-    shard_parser.add_argument("--environment", choices=ENVIRONMENT_ROSTER, required=True)
-    shard_parser.add_argument("--arm", choices=ARM_ROSTER, required=True)
-    shard_parser.add_argument("--seed", type=int, choices=SEED_ROSTER, required=True)
-    shard_parser.add_argument("--output", type=Path, required=True)
+    shard_parser.add_argument(
+        "--plan",
+        action=_SingleValueAction,
+        type=Path,
+    )
+    shard_parser.add_argument(
+        "--environment",
+        action=_SingleValueAction,
+        choices=ENVIRONMENT_ROSTER,
+        required=True,
+    )
+    shard_parser.add_argument(
+        "--arm",
+        action=_SingleValueAction,
+        choices=ARM_ROSTER,
+        required=True,
+    )
+    shard_parser.add_argument(
+        "--seed",
+        action=_SingleValueAction,
+        type=int,
+        choices=SEED_ROSTER,
+        required=True,
+    )
+    shard_parser.add_argument(
+        "--output",
+        action=_SingleValueAction,
+        type=Path,
+        required=True,
+    )
 
     summarize_parser = subparsers.add_parser(
-        "summarize", help="strictly combine all canonical fresh-process shards"
+        "summarize", help="strictly combine all canonical fresh-process shards", allow_abbrev=False
     )
-    summarize_parser.add_argument("--plan", type=Path)
-    summarize_parser.add_argument("--output", type=Path, required=True)
+    summarize_parser.add_argument(
+        "--plan",
+        action=_SingleValueAction,
+        type=Path,
+    )
+    summarize_parser.add_argument(
+        "--output",
+        action=_SingleValueAction,
+        type=Path,
+        required=True,
+    )
     summarize_parser.add_argument("shards", type=Path, nargs="+")
 
     validate_parser = subparsers.add_parser(
-        "validate", help="validate one shard or one aggregate"
+        "validate", help="validate one shard or one aggregate", allow_abbrev=False
     )
     validate_parser.add_argument("input", type=Path)
     return parser
