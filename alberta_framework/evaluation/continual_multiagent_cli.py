@@ -65,9 +65,10 @@ def _resolved_new_output(path: Path) -> Path:
 def _parser() -> argparse.ArgumentParser:
     defaults = AcceptanceThresholds()
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Run or verify the narrow recurring two-agent A-B-A evidence gate."
-        )
+        ),
     )
     parser.add_argument(
         "--output",
