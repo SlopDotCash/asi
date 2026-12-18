@@ -520,7 +520,9 @@ def run_batch_reference(
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    # allow_abbrev=False: --out/--see/--ep must not be silently accepted as
+    # --output-dir/--seed/--epochs (argparse's default abbreviation matching).
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("mode", choices=("stationary", "carried", "full", "batch"))
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--seed", type=int, required=True)
