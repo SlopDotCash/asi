@@ -21,6 +21,7 @@ print(f"Took {t.duration:.2f} seconds")
 ```
 """
 
+import math
 import time
 from collections.abc import Callable
 from types import TracebackType
@@ -43,6 +44,8 @@ def format_duration(seconds: float) -> str:
     format_duration(3665)  # Returns: '1h 1m 5.00s'
     ```
     """
+    if isinstance(seconds, bool) or not math.isfinite(seconds) or seconds < 0:
+        raise ValueError("seconds must be a finite, non-negative duration")
     rounded_seconds = round(seconds, 2)
     if rounded_seconds < 60:
         return f"{rounded_seconds:.2f}s"
