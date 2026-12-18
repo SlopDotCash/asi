@@ -1453,7 +1453,7 @@ def _seal_command(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     subparsers = parser.add_subparsers(dest="command", required=True)
     def add_launch_arguments(command: argparse.ArgumentParser) -> None:
         command.add_argument("--protocol", choices=sorted(PROTOCOLS), required=True)
@@ -1468,16 +1468,16 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--run-attempt", type=int, required=True)
         command.add_argument("--output", type=Path, required=True)
 
-    authorize = subparsers.add_parser("authorize")
+    authorize = subparsers.add_parser("authorize", allow_abbrev=False)
     add_launch_arguments(authorize)
     authorize.set_defaults(handler=_authorize_command)
-    preflight = subparsers.add_parser("preflight")
+    preflight = subparsers.add_parser("preflight", allow_abbrev=False)
     add_launch_arguments(preflight)
     preflight.add_argument("--root", type=Path, required=True)
     preflight.add_argument("--owner-authorization", type=Path, required=True)
     preflight.set_defaults(handler=_preflight_command)
 
-    validate = subparsers.add_parser("validate")
+    validate = subparsers.add_parser("validate", allow_abbrev=False)
     validate.add_argument("--protocol", choices=sorted(PROTOCOLS), required=True)
     validate.add_argument("--root", type=Path, required=True)
     validate.add_argument("--runner-receipt", type=Path, required=True)
@@ -1486,7 +1486,7 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--uv-lock-sha256", required=True)
     validate.add_argument("--output", type=Path, required=True)
     validate.set_defaults(handler=_validate_command)
-    seal = subparsers.add_parser("seal")
+    seal = subparsers.add_parser("seal", allow_abbrev=False)
     seal.add_argument("--protocol", choices=sorted(PROTOCOLS), required=True)
     seal.add_argument("--root", type=Path, required=True)
     seal.add_argument("--launch-preflight", type=Path, required=True)
