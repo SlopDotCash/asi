@@ -27,6 +27,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
+# One probe evidence directory plus an optional parent directory: refuse
+# a missing or extra argument before loading the run module instead of
+# crashing on argv[1] or silently dropping the rest and printing the
+# verdict anyway.
+if __name__ == "__main__" and len(sys.argv) not in (2, 3):
+    print("usage: analyze.py <probe-evidence-dir> [<parent-evidence-dir>]", file=sys.stderr)
+    sys.exit(2)
+
 HERE = Path(__file__).resolve().parent
 # Loaded under a unique name: a bare ``import run`` would collide with #3656's run.py.
 _spec = importlib.util.spec_from_file_location("switching_step020_run", HERE / "run.py")
@@ -168,6 +176,9 @@ def analyze(lives: dict[str, dict[int, dict[str, Any]]]) -> tuple[str, dict[str,
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) not in (2, 3):
+        print("usage: analyze.py <probe-evidence-dir> [<parent-evidence-dir>]", file=sys.stderr)
+        return 2
     parent = Path(argv[2]) if len(argv) > 2 else None
     verdict, summary = analyze(load(Path(argv[1]), parent))
     print(json.dumps({"verdict": verdict, **summary}, indent=2, sort_keys=True, allow_nan=False))
