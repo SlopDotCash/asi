@@ -413,6 +413,15 @@ class ControllerBudget:
             )
         if type(self.ia_attached) is not bool:
             raise ValueError("ia_attached must be an actual bool")
+        # Producer accounting sums array sizes and array nbytes over the same
+        # arrays, so every counted scalar occupies at least one byte and a
+        # zero-scalar state charges zero bytes (and vice versa).
+        if self.state_bytes < self.state_scalars or (
+            (self.state_scalars == 0) != (self.state_bytes == 0)
+        ):
+            raise ValueError(
+                "state_bytes must charge at least one byte per state scalar"
+            )
 
 
 @dataclass(frozen=True)
