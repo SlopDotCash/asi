@@ -46,6 +46,13 @@ def test_indices_include_last_point_once() -> None:
         ("rewards", [2.0] * 20000),
         ("rewards", [float("nan")] * 20000),
         ("positions", []),
+        ("actions", [2] * 20000),
+        ("actions", [True] * 20000),
+        ("actions", [0.0] * 20000),
+        ("positions", [6] * 20000),
+        ("positions", [-1] * 20000),
+        ("positions", [1.0] * 20000),
+        ("positions", [True] * 20000),
     ],
 )
 def test_rejects_wrong_record_metadata_and_lengths(
