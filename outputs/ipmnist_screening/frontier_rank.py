@@ -9,6 +9,8 @@ Modes:
 """
 import glob
 import json
+import math
+import os
 import statistics
 import sys
 import time
@@ -23,12 +25,47 @@ ARMS = [
 THRESHOLD = 0.002
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key {key!r} in shard")
+        obj[key] = value
+    return obj
+
+
 def seed_means(cfg: str, root: str) -> dict[int, float]:
     out: dict[int, float] = {}
-    for path in glob.glob(f"{root}/{cfg}_seed*.json"):
+    for path in sorted(glob.glob(f"{root}/{cfg}_seed*.json")):
         with open(path) as fh:
-            d = json.load(fh)
-        out[int(d["seed"])] = statistics.mean(d["per_task_accuracy"])
+            d = json.load(fh, object_pairs_hook=_unique_object)
+        if type(d) is not dict:
+            raise ValueError(f"{path}: shard must be a JSON object")
+        seed = d.get("seed")
+        if type(seed) is not int or seed < 0:
+            raise ValueError(f"{path}: seed must be a non-negative exact integer")
+        if os.path.basename(path) != f"{cfg}_seed{seed}.json":
+            raise ValueError(
+                f"{path}: shard seed {seed} does not match its filename"
+            )
+        if seed in out:
+            raise ValueError(f"{path}: duplicate shard for seed {seed}")
+        accuracies = d.get("per_task_accuracy")
+        if type(accuracies) is not list or not accuracies:
+            raise ValueError(
+                f"{path}: per_task_accuracy must be a non-empty list"
+            )
+        for value in accuracies:
+            if (
+                type(value) not in (int, float)
+                or not math.isfinite(value)
+                or not 0.0 <= value <= 1.0
+            ):
+                raise ValueError(
+                    f"{path}: per_task_accuracy entries must be finite "
+                    "numbers in [0, 1]"
+                )
+        out[seed] = float(statistics.mean(accuracies))
     return out
 
 
