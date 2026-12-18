@@ -26,6 +26,7 @@ import stat
 import struct
 import time
 from collections.abc import Mapping, Sequence
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
@@ -2187,6 +2188,196 @@ def _reward_lattice_matches(
     return False
 
 
+def _reward_count_options(
+    total: float,
+    *,
+    event_count: int,
+    reward_values: Sequence[float],
+) -> list[dict[float, int]]:
+    """Reward-count splits of ``total`` the lattice check admits.
+
+    Mirrors ``_reward_lattice_matches`` case by case, collecting every
+    split whose count-product form is within the lattice tolerance, with
+    the remaining events counted at reward 0.0 exactly as the lattice's
+    implicit zero events. An empty result means the lattice refuses the
+    total.
+    """
+
+    values = sorted({float(np.float32(value)) for value in reward_values})
+    if any(not math.isfinite(value) or value < 0.0 for value in values):
+        return []
+    positive = [value for value in values if value > 0.0]
+    tolerance = float(
+        max(1e-12, event_count * float(np.spacing(max(1.0, abs(total)))) * 4.0)
+    )
+    options: list[dict[float, int]] = []
+
+    def record(counts: dict[float, int]) -> None:
+        used = sum(counts.values())
+        if 0 <= used <= event_count:
+            options.append({**counts, 0.0: counts.get(0.0, 0) + event_count - used})
+
+    if not positive:
+        if abs(total) <= tolerance:
+            record({})
+        return options
+    if len(positive) == 1:
+        count = round(total / positive[0])
+        if 0 <= count <= event_count and math.isclose(
+            total,
+            count * positive[0],
+            rel_tol=0.0,
+            abs_tol=tolerance,
+        ):
+            record({positive[0]: count})
+        return options
+    if len(positive) == 2:
+        low, high = positive
+        maximum_high = min(event_count, max(0, int(math.floor(total / high)) + 1))
+        for high_count in range(maximum_high + 1):
+            residual = total - high_count * high
+            low_count = round(residual / low)
+            if (
+                0 <= low_count <= event_count - high_count
+                and math.isclose(
+                    total,
+                    high_count * high + low_count * low,
+                    rel_tol=0.0,
+                    abs_tol=tolerance,
+                )
+            ):
+                record({low: low_count, high: high_count})
+    return options
+
+
+def _sequential_sum_error_bound(terms: Sequence[tuple[float, int]]) -> Fraction:
+    """Rigorous bound on |sequential float64 sum - exact sum| for ``terms``.
+
+    The producer adds each term with one round-to-nearest addition. Step
+    ``k`` rounds by at most half an ulp of its partial sum; the exact
+    partial after ``k`` steps is bounded by the larger of the ``k``
+    largest and ``k`` smallest terms, so induction on the accumulated
+    bound bounds every step's rounding from the counts alone, for every
+    event order. Integral terms whose partial sums stay below 2**53 add
+    exactly and bound to zero.
+    """
+
+    exact_terms = [(Fraction(term), count) for term, count in terms if count]
+    event_count = sum(count for _, count in exact_terms)
+    if all(term.denominator == 1 for term, _ in exact_terms):
+        largest = max((abs(term) for term, _ in exact_terms), default=Fraction(0))
+        if event_count * largest < 2**53:
+            return Fraction(0)
+
+    def prefix_bounds(descending: bool) -> list[Fraction]:
+        bounds = [Fraction(0)] * (event_count + 1)
+        index = 0
+        running = Fraction(0)
+        for term, count in sorted(exact_terms, key=lambda tc: tc[0], reverse=descending):
+            for _ in range(count):
+                index += 1
+                running += term
+                bounds[index] = abs(running)
+        return bounds
+
+    largest_prefix = prefix_bounds(True)
+    smallest_prefix = prefix_bounds(False)
+    powers: dict[int, Fraction] = {}
+
+    def power(exponent: int) -> Fraction:
+        if exponent not in powers:
+            powers[exponent] = (
+                Fraction(1 << exponent) if exponent >= 0 else Fraction(1, 1 << -exponent)
+            )
+        return powers[exponent]
+
+    bound = Fraction(0)
+    for step in range(1, event_count + 1):
+        magnitude = max(largest_prefix[step], smallest_prefix[step]) + bound
+        if magnitude == 0:
+            continue
+        exponent = magnitude.numerator.bit_length() - magnitude.denominator.bit_length()
+        while power(exponent) > magnitude:
+            exponent -= 1
+        while power(exponent + 1) <= magnitude:
+            exponent += 1
+        bound += power(exponent - 53)
+    return bound
+
+
+def _mean_oracle_regret_reachable(
+    mean_regret: float,
+    *,
+    event_count: int,
+    oracle_reward: float,
+    reward_sum: float,
+    reward_values: Sequence[float],
+    mean_reward: float,
+) -> bool:
+    """Whether ``mean_regret`` is a value the window producer can emit.
+
+    The producer accumulates ``oracle_reward - reward`` sequentially in
+    float64 and divides once by ``event_count``; no closed form in the
+    record's other leaves reproduces that accumulation (for the RiverSwim
+    oracle it differs from ``oracle_reward - mean_reward`` on genuine
+    windows), so the binding is membership in the reachable set instead:
+    for some reward-count split of ``reward_sum``, some float ``s`` with
+    ``s / event_count == mean_regret`` lies within the rigorous
+    sequential-error bound of the split's exact regret sum. ``-0.0`` is
+    refused: the accumulation starts
+    at ``+0.0`` and no ``oracle_reward - reward`` term is ``-0.0``.
+    """
+
+    if mean_regret == 0.0 and math.copysign(1.0, mean_regret) < 0.0:
+        return False
+    options = _reward_count_options(
+        reward_sum,
+        event_count=event_count,
+        reward_values=reward_values,
+    )
+    if not options:
+        # No lattice-admissible split of reward_sum exists, so no
+        # producer window can carry this total and no regret is
+        # reachable for it. Refuse here rather than falling back to
+        # the tolerant closed-form comparison: the lattice refusal in
+        # _validate_metric_window runs after this leaf, and the leaf
+        # must not pass a forged regret on an off-lattice total if
+        # that ordering ever changes.
+        return False
+    claimed = Fraction(mean_regret)
+    for counts in options:
+        terms = [(oracle_reward - value, count) for value, count in counts.items()]
+        exact = sum(Fraction(term) * count for term, count in terms)
+        bound = _sequential_sum_error_bound(terms)
+        # A reachable sum s has |s - exact| <= bound and fl(s/N) == mean,
+        # so |mean - exact/N| <= bound/N + ulp(mean); refuse before any
+        # float conversion of a far-away claim. The bound check is also
+        # what makes the walks below terminate: it confines
+        # claimed * event_count to within bound + event_count *
+        # ulp(mean) of the exact sum, so the conversion cannot overflow
+        # and candidate starts within a few ulps of the floats whose
+        # quotient is mean_regret. Float division is monotone in the
+        # dividend, so the downward walk reaches the first float mapping
+        # to mean_regret and the upward walk reaches a quotient above
+        # it; neither can run on.
+        if abs(claimed - exact / event_count) > bound / event_count + Fraction(
+            math.ulp(mean_regret)
+        ):
+            continue
+        candidate = float(claimed * event_count)
+        while candidate / event_count > mean_regret or (
+            math.nextafter(candidate, -math.inf) / event_count == mean_regret
+        ):
+            candidate = math.nextafter(candidate, -math.inf)
+        while candidate / event_count <= mean_regret:
+            if candidate / event_count == mean_regret and (
+                abs(Fraction(candidate) - exact) <= bound
+            ):
+                return True
+            candidate = math.nextafter(candidate, math.inf)
+    return False
+
+
 def _validate_metric_window(
     window: Any,
     *,
@@ -2211,7 +2402,14 @@ def _validate_metric_window(
     )
     if not _numerically_equal(mean_reward, reward_sum / event_count):
         raise ValueError(f"{path}.mean_reward is inconsistent")
-    if not _numerically_equal(mean_regret, oracle_reward - mean_reward):
+    if not _mean_oracle_regret_reachable(
+        mean_regret,
+        event_count=event_count,
+        oracle_reward=oracle_reward,
+        reward_sum=reward_sum,
+        reward_values=reward_values,
+        mean_reward=mean_reward,
+    ):
         raise ValueError(f"{path}.mean_oracle_regret is inconsistent")
     tolerance = 1e-9 * max(1.0, abs(reward_sum))
     if not (
