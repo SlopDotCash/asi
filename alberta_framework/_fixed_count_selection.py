@@ -14,6 +14,20 @@ _INT32_MAX: Final[int] = (1 << 31) - 1
 def _require_exact_str(name: str, value: object) -> str:
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
+    # The name is interpolated into every later error message, so a
+    # blank name yields a nameless diagnostic and a control-character
+    # or surrogate name can forge log lines or defer a
+    # UnicodeEncodeError to whoever prints the error.
+    if not value.strip() or any(
+        ord(character) < 0x20
+        or ord(character) == 0x7F
+        or 0xD800 <= ord(character) <= 0xDFFF
+        for character in value
+    ):
+        raise ValueError(
+            f"{name} must be a non-blank exact string without "
+            "control characters or surrogates"
+        )
     return value
 
 
