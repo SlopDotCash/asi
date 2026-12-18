@@ -307,6 +307,8 @@ def make_step8_world_model(
 
 def init_step8_state(model: OneStepWorldModel, *, key: Array) -> WorldModelState:
     """Initialize Step 8 world-model state."""
+    if type(model) is not OneStepWorldModel:
+        raise TypeError("model must be an exact OneStepWorldModel")
     return model.init(key)
 
 
@@ -319,6 +321,10 @@ def step8_update(
     next_observation: Array,
 ) -> WorldModelUpdateResult:
     """Run one Step 8 model-learning transition update."""
+    if type(model) is not OneStepWorldModel:
+        raise TypeError("model must be an exact OneStepWorldModel")
+    if type(state) is not WorldModelState:
+        raise TypeError("state must be an exact WorldModelState")
     result = cast(
         WorldModelUpdateResult,
         model.update(state, observation, action, reward, next_observation),
@@ -404,6 +410,8 @@ def step8_ensemble_predict(
     object. This keeps ensemble use compatible with existing checkpointing and
     lets downstream systems choose their own bootstrap or seed strategy.
     """
+    if type(model) is not OneStepWorldModel:
+        raise TypeError("model must be an exact OneStepWorldModel")
     if not states:
         raise ValueError("states must contain at least one world-model state")
     predictions = [model.predict(state, observation, action) for state in states]
