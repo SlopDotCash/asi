@@ -11,9 +11,17 @@ from alberta_framework.reference_life import ExactDispatchConfig, ReferenceLifeM
 from alberta_framework.reference_life_controls import DiscountedSARSAReferenceAdapter, DiscountedSARSAReferenceConfig
 from alberta_framework.streams.closed_loop import RiverSwimConfig, RiverSwimMDP
 
-parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--seed',type=int,choices=(100101,100102,100103),required=True)
-parser.add_argument('--decay',type=int,choices=(2500,10000),required=True)
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
+parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+parser.add_argument('--seed',type=_plain_int,choices=(100101,100102,100103),required=True)
+parser.add_argument('--decay',type=_plain_int,choices=(2500,10000),required=True)
 parser.add_argument('--out',type=Path,required=True)
 args=parser.parse_args()
 if args.out.exists(): raise SystemExit('Output already exists')
