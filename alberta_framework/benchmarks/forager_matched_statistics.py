@@ -59,9 +59,17 @@ _SIGN_FLIP_CHUNK_ELEMENTS = 1_000_000
 _MAX_CANONICAL_RESULT_BYTES = 1_048_576
 _MAX_CANONICAL_RESULT_NODES = 50_000
 _MAX_CANONICAL_RESULT_DEPTH = 64
-# Length bounds mirror the sibling protocol/evidence caps (_MAX_SEEDS,
-# _MAX_CANDIDATES, _MAX_HYPOTHESES) so a credited contract always stays
-# replayable and its canonical result stays loadable.
+# Length bounds mirror the sibling protocol/evidence caps, so every
+# protocol-built contract is unaffected:
+# _MAX_PAIRED_OBSERVATIONS = _MAX_SEEDS (forager_matched_evidence);
+# _MAX_METHODS and _MAX_DESCRIPTIVE_DIAGNOSTICS = _MAX_CANDIDATES (evidence);
+# _MAX_SECONDARY_COMPARISONS and _MAX_EXCLUSION_REASONS = _MAX_HYPOTHESES
+# (forager_matched_protocol).  The caps bound replay cost per family; the
+# aggregate canonical-size guards in MatchedComparisonContract and
+# analyze_matched_scores below make the loader bounds
+# (_MAX_CANONICAL_RESULT_BYTES/_NODES) a guarantee, not a heuristic: a
+# contract whose canonical result could not be loaded back fails closed
+# instead of producing an unloadable result.
 _MAX_PAIRED_OBSERVATIONS = 4_096
 _MAX_METHODS = 256
 _MAX_SECONDARY_COMPARISONS = 64
@@ -713,6 +721,14 @@ class MatchedComparisonContract:
                     f"comparison {comparison.hypothesis_id!r} references unknown methods: "
                     + ", ".join(sorted(unknown))
                 )
+        # The canonical result embeds this contract payload verbatim and
+        # only adds members around it, so a contract payload that alone
+        # exceeds the loader byte bound can never yield a loadable result.
+        # Refuse it here instead of crediting an unloadable contract.
+        if len(_canonical_json_bytes(self.to_payload())) > _MAX_CANONICAL_RESULT_BYTES:
+            raise MatchedStatisticsError(
+                "contract canonical payload exceeds the result loader byte bound"
+            )
 
     @property
     def common_seeds(self) -> tuple[int, ...]:
@@ -1587,12 +1603,24 @@ def analyze_matched_scores(contract: MatchedComparisonContract) -> MatchedCompar
         )
         for diagnostic in contract.fixed_descriptive_diagnostics
     )
-    return MatchedComparisonResult(
+    result = MatchedComparisonResult(
         contract=contract,
         primary=primary,
         secondary=secondary,
         fixed_descriptive_exclusions=exclusions,
     )
+    # Fail closed rather than emit a result the canonical loader would
+    # refuse: per-family caps do not by themselves bound the combined
+    # payload (seed lists repeat per method, exclusion reasons repeat in
+    # the result), so check the assembled payload against the loader's
+    # byte and node bounds before returning it.
+    payload = result.to_payload()
+    if len(_canonical_json_bytes(payload)) > _MAX_CANONICAL_RESULT_BYTES:
+        raise MatchedStatisticsError(
+            "canonical result exceeds the loader byte bound for this contract"
+        )
+    _validate_canonical_result_shape(payload)
+    return result
 
 
 evaluate_matched_comparison = analyze_matched_scores
