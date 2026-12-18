@@ -7,10 +7,14 @@ Rule (preregistered):
     TIMING-SPECIFIC: CI_lo(D) > 0 and D >= 0.5*G (requires G > 0)
     AMOUNT-ONLY:     CI_lo(D) <= 0 or D < 0.25*G or G <= 0
     otherwise MIXED. B2 is descriptive only."""
-import json, statistics as st
+import json, math, statistics as st
 D='outputs/ipmnist_screening/decayonly_fresh_screen/fresh/'; P='rls_head_resid_identmap50_r_idet003_s005625_anneal_f2t1000'
 S=range(30,40); arms={'parent':P,'A_decayonly':P+'_pr50_decayonly','B_wd00084':P+'_wd00084','B2_wd0005':P+'_wd0005'}
-def acc(c,s): a=json.load(open(f'{D}{c}_seed{s}.json'))['per_task_accuracy']; assert len(a)==60; return a
+def acc(c,s):
+    a=json.load(open(f'{D}{c}_seed{s}.json'))['per_task_accuracy']; assert len(a)==60
+    if any(type(x) not in (int,float) or not math.isfinite(x) or not 0<=x<=1 for x in a):
+        raise ValueError(f'{c} seed{s}: per_task_accuracy must be finite values in [0, 1]')
+    return a
 X={k:{s:acc(c,s) for s in S} for k,c in arms.items()}
 def summ(name,diffs):
     g=[sum(v)/60 for v in diffs]; m=st.mean(g); se=st.stdev(g)/10**.5; lo,hi=m-2.262*se,m+2.262*se; n=sum(x>0 for x in g)
