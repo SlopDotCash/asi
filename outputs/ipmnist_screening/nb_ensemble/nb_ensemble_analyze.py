@@ -46,12 +46,34 @@ def _bucket_means(curve_2d: np.ndarray) -> dict[str, float]:
     }
 
 
+
+
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            namespace._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ensemble", default="nb_ensemble_champion")
-    parser.add_argument("--champion", default="sigma0_shiftnorm_d099")
-    parser.add_argument("--nb", default="naive_bayes")
-    parser.add_argument("--seed", type=int, default=0)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--ensemble", action=_SingleValueAction, default="nb_ensemble_champion")
+    parser.add_argument("--champion", action=_SingleValueAction, default="sigma0_shiftnorm_d099")
+    parser.add_argument("--nb", action=_SingleValueAction, default="naive_bayes")
+    parser.add_argument("--seed", action=_SingleValueAction, type=int, default=0)
     args = parser.parse_args()
 
     ens = _load(args.ensemble, args.seed)
