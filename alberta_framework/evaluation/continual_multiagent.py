@@ -616,6 +616,20 @@ class AggregateEvidence:
                 raise ValueError(f"{name} must be nonnegative")
         if not 0.0 <= self.recurrence_recovery_fraction <= 1.0:
             raise ValueError("recurrence_recovery_fraction must lie in [0, 1]")
+        # The producer derives the fraction as the mean of one recovered
+        # flag per seed and reports +inf mean recovery steps exactly when
+        # no seed recovered, so the fraction must land on the seed grid
+        # and agree with the infinite sentinel.
+        recovered_count = round(self.recurrence_recovery_fraction * len(seeds))
+        if self.recurrence_recovery_fraction != recovered_count / len(seeds):
+            raise ValueError(
+                "recurrence_recovery_fraction must be a recovered count over seeds"
+            )
+        if (recovered_count == 0) != (mean_recovery == float("inf")):
+            raise ValueError(
+                "mean_recurrence_recovery_steps must be infinite exactly when "
+                "no seed recovered"
+            )
         if type(self.reward_uplift_interval) is not BootstrapInterval:
             raise ValueError("reward_uplift_interval must be a BootstrapInterval")
         if type(self.partner_uplift_interval) is not BootstrapInterval:
