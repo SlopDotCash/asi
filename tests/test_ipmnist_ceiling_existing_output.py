@@ -42,3 +42,21 @@ def test_different_seed_still_starts_ceiling_training(
     monkeypatch.setattr(ceiling, "run_arm_per_step", started)
     with pytest.raises(RuntimeError, match="training started for new seed"):
         ceiling.main([mode, "--output-dir", str(tmp_path), "--seed", "1"])
+
+
+@pytest.mark.parametrize("progress_every", [True, -1, 20.0, "20", float("nan")])
+def test_invalid_progress_every_is_rejected_before_training(
+    monkeypatch: pytest.MonkeyPatch, progress_every: object
+) -> None:
+    def forbidden() -> None:
+        raise AssertionError("training data must not load for invalid progress_every")
+
+    monkeypatch.setattr(ceiling, "_load_train", forbidden)
+    with pytest.raises(ValueError, match="progress_every must be a non-negative"):
+        ceiling.run_arm_per_step(
+            "sigma0_ndecay099",
+            0,
+            1,
+            "identity",
+            progress_every=progress_every,  # type: ignore[arg-type]
+        )
