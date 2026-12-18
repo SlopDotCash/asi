@@ -840,10 +840,38 @@ def _publish_report(
         os.close(published_fd)
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated option.
+
+    Plain ``store`` is last-wins, so a repeated option silently
+    re-aims the run at the second value and drops the first. Each
+    such option names one value, so a second spelling is ambiguous,
+    not an override. Seen options are tracked on the parser, not the
+    namespace, so ``vars(args)`` stays exactly the declared options.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute once and publish only to the explicit append-only development path."""
-    parser = argparse.ArgumentParser(description="Run the frozen L2-ER development screen")
-    parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
+    parser = argparse.ArgumentParser(
+        description="Run the frozen L2-ER development screen", allow_abbrev=False
+    )
+    parser.add_argument(
+        "--data-home",
+        action=_SingleValueAction,
+        type=Path,
+        default=default_openml_data_home(),
+    )
     args = parser.parse_args(argv)
     # Parsing never executes anything; every execution path is gated below it.
     _require_execution_authorized()
