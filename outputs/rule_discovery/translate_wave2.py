@@ -17,8 +17,8 @@ Development tooling only; promotes nothing by itself.
 
 from __future__ import annotations
 
+import argparse
 import json
-import sys
 from pathlib import Path
 
 FLAGS = (
@@ -53,7 +53,17 @@ def hp_dict(config: dict[str, float], pscale: bool) -> dict[str, float]:
 
 
 def main() -> int:
-    path = Path(sys.argv[1] if len(sys.argv) > 1 else "outputs/rule_discovery/search_gauss_v2.json")
+    # Exactly one optional search-artifact path; refuse extra or unknown
+    # arguments instead of silently ignoring them (and --help prints usage
+    # instead of being treated as a path).
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "path",
+        nargs="?",
+        default="outputs/rule_discovery/search_gauss_v2.json",
+        help="search artifact to translate (default: %(default)s)",
+    )
+    path = Path(parser.parse_args().path)
     payload = json.loads(path.read_text())
     print(f"# promoted rows: {len(payload['promoted'])}")
     print(f"# baseline holdout: {payload['baseline']['holdout_accuracy']:.5f}")
