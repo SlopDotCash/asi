@@ -661,3 +661,34 @@ def test_step_recovers_weight_update_after_intermediate_underflow(compiled: bool
     np.testing.assert_array_equal(np.asarray(updated.weights), expected_weights)
     np.testing.assert_array_equal(np.asarray(updated.biases), np.asarray(state.biases))
     assert int(updated.ages[0]) == 1
+
+
+def test_step_saturates_utility_above_float32_instead_of_freezing() -> None:
+    # td = 2**70 is finite, but the exact utility EMA (0.5 * td**2 = 2**139)
+    # exceeds float32. The predictor update itself is tiny and finite
+    # (alpha * td = 2**-30), so the step must commit with utility saturated
+    # at float32 max rather than holding the whole state (ages included).
+    discovery = CumulantDiscovery(
+        raw_dim=1,
+        n_candidates=1,
+        decay_rate=0.5,
+        predictor_step_size=2.0**-100,
+        gamma=0.0,
+    )
+    state = discovery.init(jr.key(0)).replace(
+        projections=jnp.asarray([[1.0]], dtype=jnp.float32),
+    )
+    updated = discovery.step(
+        state,
+        jnp.zeros(1, dtype=jnp.float32),
+        jnp.asarray([2.0**70], dtype=jnp.float32),
+    )
+    np.testing.assert_array_equal(
+        np.asarray(updated.utility),
+        np.asarray([np.finfo(np.float32).max], dtype=np.float32),
+    )
+    np.testing.assert_array_equal(
+        np.asarray(updated.biases),
+        np.asarray([2.0**-30], dtype=np.float32),
+    )
+    assert int(updated.ages[0]) == 1
