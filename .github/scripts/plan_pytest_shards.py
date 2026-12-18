@@ -86,7 +86,9 @@ def _append_line(path: Path, line: str) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    # allow_abbrev=False: --node/--hel must not be silently accepted as
+    # --nodeids/--help; exact spellings only for CI shard planning.
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--nodeids", type=Path, required=True)
     parser.add_argument("--shards", type=int, required=True)
     parser.add_argument("--python-version", action="append", required=True)
