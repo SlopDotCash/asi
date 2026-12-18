@@ -94,9 +94,24 @@ def compare_ref(root: Path, environment: str) -> dict[str, Any]:
             source_heads.add(shard["source_identity"]["git_head"])
             row = shard["outcome"]
             assert row["status"] == "completed", row
+            assert type(row["accepted_events"]) is int
             assert row["accepted_events"] == horizon
+            assert type(row["reward_sum"]) in (int, float)
             assert math.isfinite(row["reward_sum"])
+            # Counts and byte totals are emitted verbatim below, so a bool,
+            # a fractional float, infinity, or an out-of-range value must
+            # not pass as a retained life's tally.
+            assert type(row["parameter_change_events"]) is int
             assert row["parameter_change_events"] > 0
+            if environment == "switching":
+                for stage in ("initial", "final"):
+                    total = row["resources"][stage]["persistent_numeric_bytes_total"]
+                    assert type(total) is int and total >= 0
+            else:
+                assert type(row["high_end_visit_count"]) is int
+                assert 0 <= row["high_end_visit_count"] <= horizon
+                for key in ("persistent_bytes_initial", "persistent_bytes_final"):
+                    assert type(row[key]) is int and row[key] >= 0
             rows.append(row)
         rewards = [row["reward_sum"] for row in rows]
         result = {
