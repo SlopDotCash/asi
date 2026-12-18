@@ -57,6 +57,23 @@ SMOOTH_LEAKY_OFFICIAL_REPOSITORY = "https://github.com/lute47lillo/activations_p
 SMOOTH_LEAKY_OFFICIAL_LICENSE = "none present"
 
 DEPENDENCY_COMMIT = "8383d6438b81c7620189c6fedba30c345994cb12"
+
+# The exact protocol differences this comparator must disclose. Catalog
+# validation binds this tuple verbatim, like every other catalog identity,
+# so a forged entry cannot keep the count while replacing the disclosures.
+_PROTOCOL_DIFFERENCES: tuple[str, ...] = (
+    "cumulative input-permuted MNIST rather than the papers' class-incremental "
+    "CIFAR/TinyImageNet, ALE, or non-stationary MuJoCo protocols",
+    "two width-bounded MLP hidden layers rather than the papers' CNN/ResNet or "
+    "Rainbow architectures",
+    "per-example SGD rather than the papers' minibatch Adam or RL optimizers",
+    "the deep Fourier arm halves its preactivation count to hold post-activation "
+    "width equal to the control, so downstream weights keep the control's shape",
+    "AID uses the simplified two-interval form at a single fixed probability, not "
+    "a tuned interval schedule",
+    "Randomized Smooth-Leaky is out of scope; only the fixed-leak variant runs",
+)
+
 FROZEN_SEEDS = (15_660, 15_661, 15_662, 15_663)
 
 # Figure 5 defaults from the Smooth-Leaky paper.
@@ -218,18 +235,7 @@ class LowCostCatalogEntry:
     aid_official_code_available: bool = False
     deep_fourier_official_code_available: bool = False
     asi_dependency_commit: str = DEPENDENCY_COMMIT
-    protocol_differences: tuple[str, ...] = (
-        "cumulative input-permuted MNIST rather than the papers' class-incremental "
-        "CIFAR/TinyImageNet, ALE, or non-stationary MuJoCo protocols",
-        "two width-bounded MLP hidden layers rather than the papers' CNN/ResNet or "
-        "Rainbow architectures",
-        "per-example SGD rather than the papers' minibatch Adam or RL optimizers",
-        "the deep Fourier arm halves its preactivation count to hold post-activation "
-        "width equal to the control, so downstream weights keep the control's shape",
-        "AID uses the simplified two-interval form at a single fixed probability, not "
-        "a tuned interval schedule",
-        "Randomized Smooth-Leaky is out of scope; only the fixed-leak variant runs",
-    )
+    protocol_differences: tuple[str, ...] = _PROTOCOL_DIFFERENCES
     development_only: bool = True
     scientific_promotion_allowed: bool = False
 
@@ -259,8 +265,8 @@ class LowCostCatalogEntry:
                 raise ValueError(f"{name} must remain explicitly absent")
         if (
             type(self.protocol_differences) is not tuple
-            or len(self.protocol_differences) != 6
-            or any(type(value) is not str or not value for value in self.protocol_differences)
+            or any(type(value) is not str for value in self.protocol_differences)
+            or self.protocol_differences != _PROTOCOL_DIFFERENCES
         ):
             raise ValueError("paper protocol differences must remain explicit")
         if self.development_only is not True or self.scientific_promotion_allowed is not False:
