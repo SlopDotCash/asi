@@ -378,9 +378,17 @@ class HistoryFeatureExtractor:
         )
         scaled_contrib = one_minus_decay * jnp.ldexp(obs_tracked[None, :], 64)
         rescaled_traces = jnp.ldexp(scaled_carried + scaled_contrib, -64)
+        # Cancelling near-tiny inputs can also leave a subnormal residual
+        # even when neither product flushes to zero: each product first
+        # rounds onto the subnormal grid, so the residual can vanish
+        # (decay=0.5, trace=tiny+5u, obs=-(tiny+3u) gives 0 instead of u,
+        # where u is the smallest subnormal). The scaled computation keeps
+        # those products normal, so prefer it for any subnormal-or-zero
+        # direct result whose scaled counterpart stays finite.
         underflowed = (
             ((decay != 0.0) & (state.traces != 0.0) & (carried == 0.0))
             | ((obs_tracked[None, :] != 0.0) & (contrib == 0.0))
+            | (jnp.abs(proposed_traces) < jnp.finfo(jnp.float32).tiny)
         ) & jnp.isfinite(rescaled_traces)
         proposed_traces = jnp.where(underflowed, rescaled_traces, proposed_traces)
         # Equal inputs are an EMA fixed point; intermediate products may flush to zero.
