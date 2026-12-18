@@ -507,23 +507,27 @@ def _validated_ceiling_run(
     per_task = _finite_vector(raw_per_task, name="per_task_accuracy")
     if per_task.shape != (n_tasks,) or not bool(np.all((0.0 <= per_task) & (per_task <= 1.0))):
         raise ValueError(f"{path} per_task_accuracy has invalid shape or domain")
-    observed_means = array.astype(np.float64).mean(axis=1)
-    if not bool(
-        np.allclose(
-            per_task,
-            observed_means,
-            rtol=0.0,
-            atol=CONFIRM_ALIGNMENT_ATOL,
-            equal_nan=False,
-        )
-    ):
+    # The producer spells each task accuracy as float(float32(correct) /
+    # float32(5000)) rounded to 8 decimals, and the mean as that unrounded
+    # vector's mean rounded to 8 decimals (ipmnist_ceiling.run_arm_per_step
+    # and _publish_run).  Both spellings are recomputable from the per_step
+    # counts in this same payload, so bind them exactly: the former 1e-7
+    # tolerance admitted forged accuracies up to ten 1e-8 grid steps away
+    # from the producer spelling.  (Recomputing the mean from the rounded
+    # per_task values instead would false-reject genuine files whose
+    # unrounded mean sits within 5e-9 of an 8-decimal midpoint.)
+    counts = array.sum(axis=1)
+    producer_per_task = (counts.astype(np.float32) / np.float32(task_length)).astype(
+        np.float64
+    )
+    expected_per_task = np.array(
+        [round(float(value), 8) for value in producer_per_task], dtype=np.float64
+    )
+    if not bool(np.array_equal(per_task, expected_per_task)):
         raise ValueError(f"{path} per_task_accuracy disagrees with per_step means")
     mean_accuracy = _finite_scalar(payload.get("mean_accuracy"), name="mean_accuracy")
-    if not 0.0 <= mean_accuracy <= 1.0 or not math.isclose(
-        mean_accuracy,
-        float(per_task.mean()),
-        rel_tol=0.0,
-        abs_tol=CONFIRM_ALIGNMENT_ATOL,
+    if not 0.0 <= mean_accuracy <= 1.0 or mean_accuracy != round(
+        float(producer_per_task.mean()), 8
     ):
         raise ValueError(f"{path} mean_accuracy disagrees with per_task_accuracy")
     return array
