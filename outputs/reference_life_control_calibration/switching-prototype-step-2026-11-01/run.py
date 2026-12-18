@@ -292,20 +292,28 @@ def pack(raw: Path, out: Path) -> None:
         write_new(out / f"seed{seed}.json", {"seed": seed, "lives": lives})
 
 
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
-    life = sub.add_parser("life")
+    life = sub.add_parser("life", allow_abbrev=False)
     life.add_argument("--arm", choices=ARMS, required=True)
-    life.add_argument("--seed", type=int, required=True)
+    life.add_argument("--seed", type=_plain_int, required=True)
     life.add_argument("--out", type=Path, required=True)
-    check = sub.add_parser("envcheck-life")
+    check = sub.add_parser("envcheck-life", allow_abbrev=False)
     check.add_argument("--case", choices=tuple(ENVCHECK_CASES), required=True)
     check.add_argument("--out", type=Path, required=True)
-    smoke = sub.add_parser("smoke")
+    smoke = sub.add_parser("smoke", allow_abbrev=False)
     smoke.add_argument("--arm", choices=ARMS, required=True)
-    smoke.add_argument("--events", type=int, required=True)
-    packer = sub.add_parser("pack")
+    smoke.add_argument("--events", type=_plain_int, required=True)
+    packer = sub.add_parser("pack", allow_abbrev=False)
     packer.add_argument("--raw", type=Path, required=True)
     packer.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
