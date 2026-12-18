@@ -100,7 +100,6 @@ from typing import Any, Literal, cast, get_args, get_origin, get_type_hints
 
 import jax
 import numpy as np
-from scipy.signal import lfilter
 
 from alberta_framework.benchmarks.causal_map_forager import (
     CAUSAL_MAP_VARIANT_KIND,
@@ -132,6 +131,11 @@ from alberta_framework.benchmarks.forager import (
     run_alberta_forager_seeds,
     run_rtu_rtrl_forager_seeds,
     summarize_forager_runs,
+)
+from alberta_framework.benchmarks.forager import (
+    _adjusted_ewm_chunk,
+    _fov_last_tenth_ema_auc,
+    _unadjusted_ema_chunk,
 )
 from alberta_framework.benchmarks.runtime_profile import (
     EnvironmentRuntimeIdentity,
@@ -5144,32 +5148,16 @@ def _recompute_trace_metrics(
                     )
                 rewards64 = rewards.astype(np.float64)
                 regrets64 = regrets.astype(np.float64)
-                filtered, adjusted_state = lfilter(
-                    np.asarray([1.0], dtype=np.float64),
-                    np.asarray([1.0, -decay], dtype=np.float64),
+                adjusted, adjusted_state = _adjusted_ewm_chunk(
                     rewards64,
-                    zi=adjusted_state,
+                    decay=decay,
+                    completed_steps=completed,
+                    filter_state=adjusted_state,
                 )
-                step_numbers = np.arange(
-                    completed + 1,
-                    completed + active + 1,
-                    dtype=np.float64,
-                )
-                denominators = (
-                    np.ones_like(step_numbers)
-                    if decay == 0.0
-                    else (1.0 - np.power(decay, step_numbers)) / (1.0 - decay)
-                )
-                adjusted = filtered / denominators
-                fov_values, fov_state = lfilter(
-                    np.asarray(
-                        [1.0 - FORAGER_FOV_EMA_DECAY], dtype=np.float64
-                    ),
-                    np.asarray(
-                        [1.0, -FORAGER_FOV_EMA_DECAY], dtype=np.float64
-                    ),
+                fov_values, fov_state = _unadjusted_ema_chunk(
                     rewards64,
-                    zi=fov_state,
+                    decay=FORAGER_FOV_EMA_DECAY,
+                    filter_state=fov_state,
                 )
                 sample_mask = (
                     np.arange(completed, completed + active)
@@ -5228,15 +5216,13 @@ def _recompute_trace_metrics(
         raise ForagerMatrixStateError(
             "raw metric trace does not cover the result metric schedule"
         )
-    fov_values = np.asarray(fov_samples, dtype=np.float64)
-    fov_tail_start = int((1.0 - FORAGER_FOV_TAIL_FRACTION) * fov_values.size)
     expected_values = {
         "total_reward": total_reward,
         "mean_reward": total_reward / expected_steps,
         "final_window_mean_reward": float(np.mean(reward_tail)),
         "final_ewm_reward": final_adjusted,
         "mean_ewm_reward": adjusted_total / expected_steps,
-        "fov_last_10pct_ema_auc": float(np.mean(fov_values[fov_tail_start:])),
+        "fov_last_10pct_ema_auc": _fov_last_tenth_ema_auc(fov_samples),
         "mean_biome_regret": (
             regret_total / regret_count if regret_count else math.nan
         ),

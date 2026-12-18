@@ -37,6 +37,7 @@ from alberta_framework.benchmarks.forager import (
     RTURTRLForagerConfig,
     _adjusted_ewm_chunk,
     _finalize_reward_trace_sinks,
+    _fov_last_tenth_ema_auc,
     _unadjusted_ema_chunk,
     environment_rng_schedule_sha256,
     forager_metric_contract,
@@ -3174,6 +3175,77 @@ def test_raw_trace_recompute_refuses_one_ulp_curve_and_metric_nudges() -> None:
             expected_steps=int(rewards.size),
             chunk_size=chunk_size,
         )
+
+
+def test_raw_trace_recompute_matches_independent_slice_arithmetic() -> None:
+    """Bound metrics also match slice and fsum arithmetic computed independently.
+
+    The exact-binding tests prove the recompute reproduces the
+    producer's streamed arithmetic bit for bit, and the recompute now
+    calls the producer's own chunk functions for the EWM and FOV
+    fields.  This test recomputes the same quantities from the raw
+    arrays with unrelated operations (direct slice means, math.fsum,
+    and single-call producer chunks over the whole trace), so a
+    shared streaming bug in window bounds or counts cannot hide
+    behind the mirrored helper.
+    """
+    rewards, regrets, run, chunk_size = _exact_trace_fixture()
+    rewards64 = rewards.astype(np.float64)
+    regrets64 = regrets.astype(np.float64)
+    steps = int(rewards64.size)
+    final_window = int(run.metric_contract["final_window_steps_effective"])
+    decay = float(run.metric_contract["ewm_decay"])
+    with _trace_archive(rewards, regrets) as archive:
+        matrix._recompute_trace_metrics(
+            archive, run=run, expected_steps=steps, chunk_size=chunk_size
+        )
+    assert math.isclose(
+        run.total_reward,
+        math.fsum(rewards64.tolist()),
+        rel_tol=1e-12,
+        abs_tol=1e-12,
+    )
+    for step, window_value in zip(
+        run.curve_steps, run.curve_window_reward, strict=True
+    ):
+        slice_mean = float(
+            np.mean(rewards64[max(0, step - final_window) : step])
+        )
+        assert math.isclose(
+            window_value, slice_mean, rel_tol=1e-9, abs_tol=1e-9
+        )
+    assert math.isclose(
+        run.final_window_mean_reward,
+        float(np.mean(rewards64[-final_window:])),
+        rel_tol=1e-9,
+        abs_tol=1e-9,
+    )
+    finite_regrets = regrets64[np.isfinite(regrets64)]
+    assert math.isclose(
+        run.mean_biome_regret,
+        math.fsum(finite_regrets.tolist()) / finite_regrets.size,
+        rel_tol=1e-12,
+        abs_tol=1e-12,
+    )
+    adjusted, _ = _adjusted_ewm_chunk(
+        rewards64,
+        decay=decay,
+        completed_steps=0,
+        filter_state=np.zeros((1,), dtype=np.float64),
+    )
+    assert run.final_ewm_reward == float(adjusted[-1])
+    assert run.curve_ewm_reward == tuple(
+        float(adjusted[step - 1]) for step in run.curve_steps
+    )
+    fov_values, _ = _unadjusted_ema_chunk(
+        rewards64,
+        decay=FORAGER_FOV_EMA_DECAY,
+        filter_state=np.zeros((1,), dtype=np.float64),
+    )
+    samples = [
+        float(value) for value in fov_values[::FORAGER_FOV_EMA_SUBSAMPLE]
+    ]
+    assert run.fov_last_10pct_ema_auc == _fov_last_tenth_ema_auc(samples)
 
 
 def test_raw_trace_recompute_refuses_nonfinite_trace_values() -> None:
