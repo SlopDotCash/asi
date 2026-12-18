@@ -1,5 +1,7 @@
 """f4t1000 vs anneal_f2t1000 at 200 tasks, seeds 0-19. Run from outputs/ipmnist_screening/anneal_f4t1000_confirm200/."""
-import json, math
+import json, math, sys
+if len(sys.argv)!=1:
+    print('usage: analyze.py (no arguments)',file=sys.stderr); sys.exit(2)
 P='rls_head_resid_identmap50_r_idet003_s005625_anneal_f2t1000'; A='rls_head_resid_identmap50_r_idet003_s005625_anneal_f4t1000'
 T=2.093024; S=range(20)
 L=lambda f:json.load(open(f))['per_task_accuracy']
