@@ -36,8 +36,15 @@ SEEDS = (201, 202, 203)
 GEOMETRY = dict(n_regimes=12, regime_length=500, dim=32, n_classes=10)
 
 
-def main() -> int:
-    search_path, out_path = Path(sys.argv[1]), Path(sys.argv[2])
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 2 or any(type(arg) is not str or not arg for arg in args):
+        print(
+            "usage: crossval_gauss.py <search.json> <output.json>",
+            file=sys.stderr,
+        )
+        return 2
+    search_path, out_path = Path(args[0]), Path(args[1])
     search = json.loads(search_path.read_text())
     rows = [("tuned_baseline", search["baseline"]["genome"])]
     rows += [
