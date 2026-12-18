@@ -6,7 +6,13 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
-from alberta_framework.steps.step8 import Step8WorldModelConfig, run_step8_smoke
+from alberta_framework.steps.step8 import (
+    Step8WorldModelConfig,
+    init_step8_state,
+    run_step8_smoke,
+    step8_ensemble_predict,
+    step8_update,
+)
 
 
 class _EvilStr(str):
@@ -251,3 +257,33 @@ def test_from_dict_rejects_hostile_mapping_and_keys() -> None:
     bad_keys[_EvilStr("extra")] = 1
     with pytest.raises(ValueError, match="keys must be exact strings"):
         Step8WorldModelConfig.from_dict(cast(Any, bad_keys))
+
+
+def test_step8_entry_points_require_exact_model_without_dispatch() -> None:
+    calls = 0
+
+    class HostileModel:
+        def init(self, *args: object) -> None:  # pragma: no cover - must not run
+            nonlocal calls
+            calls += 1
+            raise AssertionError("hostile init must not run")
+
+        def update(self, *args: object) -> None:  # pragma: no cover - must not run
+            nonlocal calls
+            calls += 1
+            raise AssertionError("hostile update must not run")
+
+        def predict(self, *args: object) -> None:  # pragma: no cover - must not run
+            nonlocal calls
+            calls += 1
+            raise AssertionError("hostile predict must not run")
+
+    hostile = cast(Any, HostileModel())
+    with pytest.raises(TypeError, match="exact OneStepWorldModel"):
+        init_step8_state(hostile, key=cast(Any, None))
+    with pytest.raises(TypeError, match="exact OneStepWorldModel"):
+        step8_update(hostile, cast(Any, None), cast(Any, None), cast(Any, None),
+                     cast(Any, None), cast(Any, None))
+    with pytest.raises(TypeError, match="exact OneStepWorldModel"):
+        step8_ensemble_predict(hostile, [cast(Any, None)], cast(Any, None), cast(Any, None))
+    assert calls == 0
