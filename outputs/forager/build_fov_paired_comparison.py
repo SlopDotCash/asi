@@ -5,6 +5,7 @@ the Alberta runs:
     cd outputs/forager/frozen_src_20260731 && .venv/bin/python <this script>
 """
 
+import argparse
 import hashlib
 import json
 import math
@@ -53,6 +54,12 @@ def canonical_sha256(value) -> str:
 
 
 def main() -> int:
+    # This frozen builder takes no arguments; refuse unknown ones before
+    # reading the evaluation report or rewriting the comparison artifact.
+    argparse.ArgumentParser(
+        description="Build the FOV paired-comparison artifact.",
+        allow_abbrev=False,
+    ).parse_args()
     report_path = EVAL_DIR / "report.json"
     report_bytes = report_path.read_bytes()
     report = json.loads(report_bytes)
