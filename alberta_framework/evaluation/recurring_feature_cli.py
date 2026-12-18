@@ -50,8 +50,12 @@ def _resolved_new_output(path: Path) -> Path:
 
 
 def _parser() -> argparse.ArgumentParser:
+    # allow_abbrev=False: --out/--ver must not be silently accepted as
+    # --output/--verify, or a truncated flag generates or verifies an
+    # artifact the caller did not spell.
     parser = argparse.ArgumentParser(
-        description=("Run or verify the frozen Gaussian/L2 recurring pair-feature gate.")
+        description=("Run or verify the frozen Gaussian/L2 recurring pair-feature gate."),
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--output",
