@@ -202,6 +202,71 @@ def test_streaming_river_summary_tracks_early_late_and_high_end_visits() -> None
     assert result["high_end_visit_rate"] == 0.5
 
 
+def _validate_window(window: dict[str, Any], *, oracle_reward: float, values: list[float]) -> float:
+    return scorecard._validate_metric_window(
+        window,
+        event_count=window["event_count"],
+        oracle_reward=oracle_reward,
+        minimum_reward=min(values),
+        maximum_reward=max(values),
+        reward_values=values,
+        path="window",
+    )
+
+
+def test_window_mean_oracle_regret_binds_to_the_producer_reachable_set() -> None:
+    # RiverSwim oracle (exact-rational stationary gain): the producer's
+    # sequential regret accumulation is not the closed form
+    # oracle - mean_reward, so genuine windows validate by reachable-set
+    # membership and shifts inside the old 1e-12 tolerance are refused.
+    oracle = 0.8571501293737198
+    low = float(np.float32(0.005))
+    summary = StreamingRunSummary.for_riverswim(
+        horizon=2000,
+        early_window=2000,
+        late_window=2000,
+        n_states=6,
+    )
+    rewards = [0.0, low, 1.0, low, 0.0] * 400
+    for index, reward in enumerate(rewards):
+        summary.observe(
+            reward=reward,
+            oracle_reward=oracle,
+            regime_id=0,
+            parameters_changed=False,
+            next_state_index=index % 6,
+        )
+    window = summary.finalize()["windows"]["early"]
+    assert _validate_window(window, oracle_reward=oracle, values=[0.0, 0.005, 1.0]) == (
+        window["reward_sum"]
+    )
+    for shift in (5e-13, -5e-13, 2e-13):
+        forged = {**window, "mean_oracle_regret": window["mean_oracle_regret"] + shift}
+        with pytest.raises(ValueError, match="mean_oracle_regret is inconsistent"):
+            _validate_window(forged, oracle_reward=oracle, values=[0.0, 0.005, 1.0])
+
+
+def test_window_mean_oracle_regret_switching_is_exact_and_refuses_negative_zero() -> None:
+    window = {
+        "event_count": 50,
+        "reward_sum": 20.0,
+        "mean_reward": 0.4,
+        "mean_oracle_regret": 0.6,
+    }
+    assert _validate_window(window, oracle_reward=1.0, values=[0.0, 1.0]) == 20.0
+    forged = {**window, "mean_oracle_regret": 0.6 + 5e-13}
+    with pytest.raises(ValueError, match="mean_oracle_regret is inconsistent"):
+        _validate_window(forged, oracle_reward=1.0, values=[0.0, 1.0])
+    zero = {
+        "event_count": 50,
+        "reward_sum": 50.0,
+        "mean_reward": 1.0,
+        "mean_oracle_regret": -0.0,
+    }
+    with pytest.raises(ValueError, match="mean_oracle_regret is inconsistent"):
+        _validate_window(zero, oracle_reward=1.0, values=[0.0, 1.0])
+
+
 @dataclasses.dataclass(frozen=True)
 class _TinyState:
     weights: Any
