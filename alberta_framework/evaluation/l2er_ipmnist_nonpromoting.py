@@ -227,12 +227,19 @@ def validate_l2er_development_result(payload: object) -> dict[str, object]:
     }
     if normalized_metrics["mean_online_accuracy"] > 1.0:
         raise ValueError("mean_online_accuracy must lie in [0,1]")
-    correct_count = normalized_metrics["mean_online_accuracy"] * observations
-    if not math.isclose(
-        correct_count,
-        round(correct_count),
-        rel_tol=0.0,
-        abs_tol=64.0 * math.ulp(correct_count),
+    # The receipt producer spells this leaf as sum(correct_counts) /
+    # observations (l2er_development_result_payload), one correctly rounded
+    # float64 division of exact integers, so the lattice point itself is
+    # recoverable exactly: round(mean * observations) returns the producer
+    # count for every genuine receipt, and the division reproduces the
+    # producer bits. A 64-ulp tolerance around the count admitted means
+    # nudged dozens of ulps off the lattice that no producer run emits.
+    mean_accuracy = normalized_metrics["mean_online_accuracy"]
+    correct_count = round(mean_accuracy * observations)
+    if (
+        not 0 <= correct_count <= observations
+        or mean_accuracy != correct_count / observations
+        or math.copysign(1.0, mean_accuracy) < 0.0
     ):
         raise ValueError(
             "mean_online_accuracy must lie on the integer correct-count lattice"
