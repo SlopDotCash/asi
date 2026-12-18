@@ -464,9 +464,36 @@ def catalog_payload() -> dict[str, object]:
     }
 
 
+
+class _SingleFlagAction(argparse.Action):
+    """Store ``True``, refusing a repeated flag.
+
+    Plain ``store_true`` silently accepts ``--catalog --catalog``, so a
+    duplicated flag in a scripted invocation is indistinguishable from
+    a single deliberate one. The flag names one switch, so a second
+    spelling is ambiguous, not an override.
+    """
+
+    def __init__(self, option_strings, dest, default=False, required=False,
+                 help=None):
+        super().__init__(
+            option_strings=option_strings, dest=dest, nargs=0,
+            const=True, default=default, required=required, help=help,
+        )
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_single_flags", None)
+        if seen is None:
+            seen = set()
+            namespace._seen_single_flags = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, True)
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inspect the blocked CORA qualification catalog")
-    parser.add_argument("--catalog", action="store_true")
+    parser.add_argument("--catalog", action=_SingleFlagAction)
     args = parser.parse_args(argv)
     if not args.catalog:
         parser.error("only --catalog is available; external execution is blocked")
