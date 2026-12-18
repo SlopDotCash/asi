@@ -1756,6 +1756,82 @@ def _require_finite_nonnegative(value: Any, *, path: str) -> float:
     return result
 
 
+def _require_exact_nonnegative_float(value: Any, *, path: str) -> float:
+    """A duration leaf exactly as the producer emits it: a float, never an
+    int respelling or ``-0.0``.  Every telemetry duration comes from
+    ``time.monotonic`` differences or a ``0.0``-initialised accumulation of
+    them, so an int or a negative zero is a spelling no run can emit, and
+    accepting one would mint a second canonical-JSON record digest for
+    identical timed evidence."""
+    if type(value) is not float or (
+        value == 0.0 and math.copysign(1.0, value) < 0.0
+    ):
+        raise ValueError(f"{path} must be a finite nonnegative number")
+    return _require_finite_nonnegative(value, path=path)
+
+
+def _validate_telemetry(
+    telemetry: Any, *, path: str
+) -> tuple[dict[str, float | None], int]:
+    """The telemetry block exactly as ``_telemetry_payload`` emits it.
+
+    Durations bind to the producer's float spellings and the warmed mean
+    binds to its one producer division, ``total / count``: the payload
+    computes the mean with that single float division, so a mean within
+    1e-12 of it is a value no run can emit.  The ``total_seconds`` guard
+    keeps its 1e-12 slack: the total is a separately measured clock span,
+    not a recompute of the timed parts."""
+    telemetry_fields = {
+        "policy",
+        "setup_seconds",
+        "cold_step_seconds",
+        "warmed_step_seconds_total",
+        "warmed_step_count",
+        "warmed_step_seconds_mean",
+        "total_seconds",
+    }
+    if not isinstance(telemetry, Mapping) or set(telemetry) != telemetry_fields:
+        raise ValueError(f"{path}.telemetry fields do not match the telemetry contract")
+    if not _json_exact_equal(telemetry["policy"], TELEMETRY_POLICY):
+        raise ValueError(f"{path}.telemetry is not clearly telemetry-only")
+    optional_durations: dict[str, float | None] = {}
+    for field in ("setup_seconds", "cold_step_seconds"):
+        value = telemetry[field]
+        optional_durations[field] = (
+            None
+            if value is None
+            else _require_exact_nonnegative_float(
+                value, path=f"{path}.telemetry.{field}"
+            )
+        )
+    warmed_total = _require_exact_nonnegative_float(
+        telemetry["warmed_step_seconds_total"],
+        path=f"{path}.telemetry.warmed_step_seconds_total",
+    )
+    total_seconds = _require_exact_nonnegative_float(
+        telemetry["total_seconds"], path=f"{path}.telemetry.total_seconds"
+    )
+    warmed_count = _require_nonnegative_int(
+        telemetry["warmed_step_count"], path=f"{path}.telemetry.warmed_step_count"
+    )
+    warmed_mean_value = telemetry["warmed_step_seconds_mean"]
+    if warmed_count == 0:
+        if warmed_total != 0.0 or warmed_mean_value is not None:
+            raise ValueError(f"{path}.telemetry warmed timing is inconsistent")
+    else:
+        warmed_mean = _require_exact_nonnegative_float(
+            warmed_mean_value, path=f"{path}.telemetry.warmed_step_seconds_mean"
+        )
+        if warmed_mean != warmed_total / warmed_count:
+            raise ValueError(f"{path}.telemetry warmed timing is inconsistent")
+    timed_components = warmed_total + math.fsum(
+        value for value in optional_durations.values() if value is not None
+    )
+    if total_seconds + 1e-12 < timed_components:
+        raise ValueError(f"{path}.telemetry.total_seconds is smaller than timed work")
+    return optional_durations, warmed_count
+
+
 def _require_nonnegative_int(value: Any, *, path: str) -> int:
     if type(value) is not int or value < 0:
         raise ValueError(f"{path} must be a nonnegative integer")
@@ -2807,55 +2883,9 @@ def _validate_run_record(
     if record["record_sha256"] != _digest_excluding(record, "record_sha256"):
         raise ValueError(f"{path} content digest mismatch")
 
-    telemetry = record["telemetry"]
-    telemetry_fields = {
-        "policy",
-        "setup_seconds",
-        "cold_step_seconds",
-        "warmed_step_seconds_total",
-        "warmed_step_count",
-        "warmed_step_seconds_mean",
-        "total_seconds",
-    }
-    if not isinstance(telemetry, Mapping) or set(telemetry) != telemetry_fields:
-        raise ValueError(f"{path}.telemetry fields do not match the telemetry contract")
-    if not _json_exact_equal(telemetry["policy"], TELEMETRY_POLICY):
-        raise ValueError(f"{path}.telemetry is not clearly telemetry-only")
-    optional_durations: dict[str, float | None] = {}
-    for field in ("setup_seconds", "cold_step_seconds"):
-        value = telemetry[field]
-        optional_durations[field] = (
-            None
-            if value is None
-            else _require_finite_nonnegative(
-                value, path=f"{path}.telemetry.{field}"
-            )
-        )
-    warmed_total = _require_finite_nonnegative(
-        telemetry["warmed_step_seconds_total"],
-        path=f"{path}.telemetry.warmed_step_seconds_total",
+    optional_durations, warmed_count = _validate_telemetry(
+        record["telemetry"], path=path
     )
-    total_seconds = _require_finite_nonnegative(
-        telemetry["total_seconds"], path=f"{path}.telemetry.total_seconds"
-    )
-    warmed_count = _require_nonnegative_int(
-        telemetry["warmed_step_count"], path=f"{path}.telemetry.warmed_step_count"
-    )
-    warmed_mean_value = telemetry["warmed_step_seconds_mean"]
-    if warmed_count == 0:
-        if warmed_total != 0.0 or warmed_mean_value is not None:
-            raise ValueError(f"{path}.telemetry warmed timing is inconsistent")
-    else:
-        warmed_mean = _require_finite_nonnegative(
-            warmed_mean_value, path=f"{path}.telemetry.warmed_step_seconds_mean"
-        )
-        if not _numerically_equal(warmed_mean, warmed_total / warmed_count):
-            raise ValueError(f"{path}.telemetry warmed timing is inconsistent")
-    timed_components = warmed_total + math.fsum(
-        value for value in optional_durations.values() if value is not None
-    )
-    if total_seconds + 1e-12 < timed_components:
-        raise ValueError(f"{path}.telemetry.total_seconds is smaller than timed work")
 
     resolved = record["resolved"]
     if not isinstance(resolved, Mapping):
