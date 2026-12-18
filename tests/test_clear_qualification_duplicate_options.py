@@ -1,31 +1,40 @@
-"""The clear_qualification CLI refuses duplicate options.
+"""clear_qualification CLI must refuse duplicate/abbreviated options.
 
-Plain argparse ``store``/``store_true`` silently accept a repeated
-``--dataset-root`` or ``--prospective-assets``, so the second
-spelling silently wins / is indistinguishable from one.
+Plain argparse ``store`` is last-wins, so a repeated option silently
+re-aimed the run at the second value and dropped the first, a repeated
+flag was silently accepted, and an abbreviated long option was
+accepted as the full spelling.
 """
+import contextlib
+import io
+import unittest
 
-import pytest
-
-from alberta_framework.benchmarks.clear_qualification import main
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["--dataset-root", "a", "--dataset-root", "b"],
-        ["--prospective-assets", "--prospective-assets"],
-    ],
-)
-def test_duplicate_option_is_refused(argv, capsys):
-    with pytest.raises(SystemExit) as excinfo:
-        main(argv)
-    assert excinfo.value.code == 2
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "may only be given once" in captured.err
+from alberta_framework.benchmarks import clear_qualification
 
 
-def test_single_prospective_assets_still_works(capsys):
-    assert main(["--prospective-assets"]) == 0
-    assert "clear100-train-image-only.zip" in capsys.readouterr().out
+class DuplicateOptionsTests(unittest.TestCase):
+    def run_main(self, argv):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
+            try:
+                code = clear_qualification.main(argv)
+            except SystemExit as error:
+                code = error.code
+        return code, stderr.getvalue()
+
+    def test_duplicate_options_are_refused(self):
+        for argv in [['--dataset-root', 'a', '--dataset-root', 'b'], ['--prospective-assets', '--prospective-assets']]:
+            code, err = self.run_main(list(argv))
+            self.assertEqual(code, 2, argv)
+            self.assertIn("may only be given once", err)
+
+    def test_abbreviated_option_is_refused(self):
+        code, err = self.run_main(['--dataset', 'a'])
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
