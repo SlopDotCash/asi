@@ -222,12 +222,32 @@ def run_batch_reference(seed: int, epochs: int = 30, batch_size: int = 128) -> N
     print(f"WROTE batch_reference seed={seed} best={max(history):.5f}", flush=True)
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each option
+    here names one value, so a second spelling is ambiguous, not an
+    override.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            namespace._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main() -> None:
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument("mode", choices=["stationary", "carried", "full", "batch"])
-    p.add_argument("--seed", type=int, required=True)
-    p.add_argument("--spec", default="sigma0_ndecay099")
-    p.add_argument("--n-tasks", type=int, default=None)
+    p.add_argument("--seed", action=_SingleValueAction, type=int, required=True)
+    p.add_argument("--spec", action=_SingleValueAction, default="sigma0_ndecay099")
+    p.add_argument("--n-tasks", action=_SingleValueAction, type=int, default=None)
     args = p.parse_args()
     if args.mode == "stationary":
         save_run(f"stationary_{args.spec}", args.spec, args.seed, "identity", 1)
