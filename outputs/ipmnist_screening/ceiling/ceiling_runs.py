@@ -222,12 +222,20 @@ def run_batch_reference(seed: int, epochs: int = 30, batch_size: int = 128) -> N
     print(f"WROTE batch_reference seed={seed} best={max(history):.5f}", flush=True)
 
 
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def main() -> None:
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument("mode", choices=["stationary", "carried", "full", "batch"])
-    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--seed", type=_plain_int, required=True)
     p.add_argument("--spec", default="sigma0_ndecay099")
-    p.add_argument("--n-tasks", type=int, default=None)
+    p.add_argument("--n-tasks", type=_plain_int, default=None)
     args = p.parse_args()
     if args.mode == "stationary":
         save_run(f"stationary_{args.spec}", args.spec, args.seed, "identity", 1)
