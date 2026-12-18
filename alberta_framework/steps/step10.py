@@ -596,6 +596,8 @@ def init_step10_state_and_action(
     The returned action must be executed before passing its reward and next
     observation to :func:`step10_update`.
     """
+    if type(agent) is not STOMPAgent:
+        raise TypeError("agent must be an exact STOMPAgent")
     init_key, _ = jr.split(key)
     state = agent.init(init_key)
     obs = jnp.asarray(initial_observation, dtype=jnp.float32)
@@ -627,6 +629,10 @@ def step10_update(
     Returns:
         :class:`STOMPUpdateResult` containing the new state and diagnostics.
     """
+    if type(agent) is not STOMPAgent:
+        raise TypeError("agent must be an exact STOMPAgent")
+    if type(state) is not STOMPState:
+        raise TypeError("state must be an exact STOMPState")
     result = cast(STOMPUpdateResult, agent.update(state, env_reward, next_observation))
     return cast(
         STOMPUpdateResult,
