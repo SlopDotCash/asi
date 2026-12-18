@@ -7,6 +7,7 @@ import dataclasses
 import fcntl
 import hashlib
 import json
+import math
 import multiprocessing
 import os
 import shutil
@@ -28,6 +29,7 @@ from alberta_framework.reference_life import (
     ReferenceLifeRunner,
     ReferenceLifeState,
     ReferenceLifeStep,
+    _sequential_phase_oracle_sum,
     _switching_metric_schedule,
     build_prototype_switching_life,
 )
@@ -92,6 +94,49 @@ def test_switching_metric_schedule_is_constant_time_at_counter_horizon() -> None
         _switching_metric_schedule(-1, 2)
     with pytest.raises(ValueError, match="requires nonnegative"):
         _switching_metric_schedule(1, 0)
+
+
+def test_sequential_phase_oracle_sum_replays_producer_additions() -> None:
+    """The replay must match per-event addition, not the closed form."""
+
+    def producer_sum(accepted: int, phase_length: int, oracles: tuple[float, float]) -> float:
+        total = 0.0
+        for index in range(accepted):
+            total += oracles[(index // phase_length) % 2]
+        return total
+
+    # Extreme phase scales: the small phase's rewards are rounded away
+    # one event at a time, which count * oracle cannot reproduce.
+    oracles = (float(np.float32(1e16)), 1.0)
+    replayed = _sequential_phase_oracle_sum(100, 1, oracles)
+    assert struct.pack(">d", replayed) == struct.pack(">d", producer_sum(100, 1, oracles))
+    closed_form = 50 * oracles[0] + 50 * oracles[1]
+    assert struct.pack(">d", replayed) != struct.pack(">d", closed_form)
+    assert math.isclose(replayed, closed_form, rel_tol=1.0e-12, abs_tol=1.0e-12)
+
+    toggle_oracles = (0.5499999970197678, 0.15000000223517418)
+    for accepted, phase_length in ((0, 2), (1, 2), (5, 2), (999, 7), (5000, 250)):
+        assert struct.pack(
+            ">d", _sequential_phase_oracle_sum(accepted, phase_length, toggle_oracles)
+        ) == struct.pack(">d", producer_sum(accepted, phase_length, toggle_oracles))
+
+
+def test_checkpoint_validator_binds_switching_oracle_sum_bitwise() -> None:
+    """A 1-ulp nudge of the oracle sum is inside 1e-12 but no producer value."""
+    runner = _runner(environment_config=TOGGLE_OPTIMAL_SWITCHING)
+    state, _ = _advance(runner, runner.init(), 5)
+    runner.validate_checkpoint_state(state)
+
+    genuine = state.metrics.oracle_reward_sum
+    for nudged in (math.nextafter(genuine, math.inf), math.nextafter(genuine, -math.inf)):
+        forged = dataclasses.replace(
+            state,
+            metrics=dataclasses.replace(state.metrics, oracle_reward_sum=nudged),
+        )
+        with pytest.raises(
+            ValueError, match="checkpoint metrics do not match"
+        ):
+            runner.validate_checkpoint_state(forged)
 
 
 def test_checkpoint_validator_rejects_generation_and_zero_event_metric_forgery() -> None:
