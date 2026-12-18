@@ -267,3 +267,23 @@ def test_oracle_experience_rejects_surrogate_outcome_text() -> None:
             reward=0.0,
             outcome={"label": "true_negative", "note": "bad\ud800"},
         )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"names": ("bad\ud800",)},
+        {"names": ("x0",), "version": "bad\udc00"},
+        {"names": ("x0",), "dtype": "bad\udfff"},
+    ],
+)
+def test_feature_schema_rejects_surrogate_identities(
+    kwargs: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="valid Unicode"):
+        SecurityFeatureSchema(**kwargs)  # type: ignore[arg-type]
+
+
+def test_feature_schema_from_dict_rejects_surrogate_name() -> None:
+    with pytest.raises(ValueError, match="valid Unicode"):
+        SecurityFeatureSchema.from_dict({"names": ["bad\ud800"]})
