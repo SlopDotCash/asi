@@ -298,6 +298,31 @@ def _protocol_evaluation_seeds(protocol: Any) -> tuple[int, ...]:
     return tuple(range(start, start + count))
 
 
+class _SingleFlagAction(argparse.Action):
+    """Store ``True``, refusing a repeated flag.
+
+    Plain ``store_true`` silently accepts the flag twice, so a
+    duplicated flag in a scripted invocation is indistinguishable
+    from a single deliberate one. The flag names one switch, so a
+    second spelling is ambiguous, not an override.
+    """
+
+    def __init__(self, option_strings, dest, default=False, required=False,
+                 help=None):
+        super().__init__(
+            option_strings=option_strings, dest=dest, nargs=0,
+            const=True, default=default, required=required, help=help,
+        )
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, "_seen_single_flags", None) is None:
+            namespace._seen_single_flags = set()
+        if self.dest in namespace._seen_single_flags:
+            parser.error(f"argument {option_string}: may only be given once")
+        namespace._seen_single_flags.add(self.dest)
+        setattr(namespace, self.dest, True)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -329,7 +354,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--seeds", type=_parse_ints)
     parser.add_argument(
         "--paper-protocol",
-        action="store_true",
+        action=_SingleFlagAction,
         help="Use the paper horizon and 30 evaluation seeds unless overridden.",
     )
     parser.add_argument("--record-every", type=int, default=1_000)
@@ -396,7 +421,7 @@ def _parser() -> argparse.ArgumentParser:
         "--no-channel-means",
         "--no-channel-counts",
         dest="no_channel_means",
-        action="store_true",
+        action=_SingleFlagAction,
         help="Ablate Alberta's visible-image channel means.",
     )
     parser.add_argument(
@@ -454,7 +479,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--attest-reference-protocol",
-        action="store_true",
+        action=_SingleFlagAction,
         help=(
             "Deprecated and rejected: protocol attestation can only come from "
             "--reference-manifest verification."
@@ -473,9 +498,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--bootstrap-resamples", type=int, default=10_000)
     parser.add_argument("--bootstrap-seed", type=int, default=0)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--list-paper-baselines", action="store_true")
-    parser.add_argument("--protocol-only", action="store_true")
-    parser.add_argument("--allow-nonstandard-foragax-version", action="store_true")
+    parser.add_argument("--list-paper-baselines", action=_SingleFlagAction)
+    parser.add_argument("--protocol-only", action=_SingleFlagAction)
+    parser.add_argument("--allow-nonstandard-foragax-version", action=_SingleFlagAction)
     return parser
 
 
