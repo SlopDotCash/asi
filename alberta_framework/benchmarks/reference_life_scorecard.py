@@ -2336,9 +2336,14 @@ def _mean_oracle_regret_reachable(
         reward_values=reward_values,
     )
     if not options:
-        # The lattice check below refuses this total; keep the tolerant
-        # comparison's verdict for the regret leaf itself.
-        return _numerically_equal(mean_regret, oracle_reward - mean_reward)
+        # No lattice-admissible split of reward_sum exists, so no
+        # producer window can carry this total and no regret is
+        # reachable for it. Refuse here rather than falling back to
+        # the tolerant closed-form comparison: the lattice refusal in
+        # _validate_metric_window runs after this leaf, and the leaf
+        # must not pass a forged regret on an off-lattice total if
+        # that ordering ever changes.
+        return False
     claimed = Fraction(mean_regret)
     for counts in options:
         terms = [(oracle_reward - value, count) for value, count in counts.items()]
@@ -2346,7 +2351,15 @@ def _mean_oracle_regret_reachable(
         bound = _sequential_sum_error_bound(terms)
         # A reachable sum s has |s - exact| <= bound and fl(s/N) == mean,
         # so |mean - exact/N| <= bound/N + ulp(mean); refuse before any
-        # float conversion of a far-away claim.
+        # float conversion of a far-away claim. The bound check is also
+        # what makes the walks below terminate: it confines
+        # claimed * event_count to within bound + event_count *
+        # ulp(mean) of the exact sum, so the conversion cannot overflow
+        # and candidate starts within a few ulps of the floats whose
+        # quotient is mean_regret. Float division is monotone in the
+        # dividend, so the downward walk reaches the first float mapping
+        # to mean_regret and the upward walk reaches a quotient above
+        # it; neither can run on.
         if abs(claimed - exact / event_count) > bound / event_count + Fraction(
             math.ulp(mean_regret)
         ):

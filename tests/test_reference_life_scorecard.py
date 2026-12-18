@@ -267,6 +267,38 @@ def test_window_mean_oracle_regret_switching_is_exact_and_refuses_negative_zero(
         _validate_window(zero, oracle_reward=1.0, values=[0.0, 1.0])
 
 
+def test_window_off_lattice_total_refuses_even_a_tolerant_regret() -> None:
+    # reward_sum 20.5 is off the {0, 1} lattice, so no producer window
+    # carries it. The regret leaf runs before the lattice refusal in
+    # _validate_metric_window; it must refuse on its own instead of
+    # passing a regret the old tolerant closed-form comparison accepts
+    # (1.0 - 0.41 == 0.59 within 1e-12).
+    window = {
+        "event_count": 50,
+        "reward_sum": 20.5,
+        "mean_reward": 0.41,
+        "mean_oracle_regret": 0.59,
+    }
+    with pytest.raises(ValueError, match="mean_oracle_regret is inconsistent"):
+        _validate_window(window, oracle_reward=1.0, values=[0.0, 1.0])
+
+
+def test_window_far_away_mean_oracle_regret_is_refused() -> None:
+    # The candidate walk in _mean_oracle_regret_reachable terminates
+    # because the bound check refuses far-away claims before any float
+    # conversion; pin that with claims orders of magnitude away.
+    window = {
+        "event_count": 50,
+        "reward_sum": 20.0,
+        "mean_reward": 0.4,
+        "mean_oracle_regret": 0.6,
+    }
+    for far in (2.0, 1e6, 1e308, -1e6):
+        forged = {**window, "mean_oracle_regret": far}
+        with pytest.raises(ValueError, match="mean_oracle_regret is inconsistent"):
+            _validate_window(forged, oracle_reward=1.0, values=[0.0, 1.0])
+
+
 @dataclasses.dataclass(frozen=True)
 class _TinyState:
     weights: Any
