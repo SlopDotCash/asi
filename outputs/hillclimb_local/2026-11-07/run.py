@@ -82,11 +82,19 @@ def run_reference(lane: str, arm: str, seed: int, destination: Path) -> None:
         raise SystemExit(record["outcome"])
 
 
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("lane", choices=("ipmnist", "ipmnist-200", "switching", "riverswim"))
     parser.add_argument("arm")
-    parser.add_argument("seed", type=int)
+    parser.add_argument("seed", type=_plain_int)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--data", type=Path)
     args = parser.parse_args()
