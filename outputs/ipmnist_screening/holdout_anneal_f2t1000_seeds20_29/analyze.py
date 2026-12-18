@@ -1,5 +1,8 @@
 """Holdout seeds 20-29 analysis. Run from outputs/ipmnist_screening/."""
-import json, math
+import json, math, sys
+if len(sys.argv) != 1:
+    print("usage: analyze.py (no arguments; run from outputs/ipmnist_screening/)", file=sys.stderr)
+    sys.exit(2)
 D='holdout_anneal_f2t1000_seeds20_29/shards/'; P='rls_head_resid_identmap50_r_idet003_s005625'
 S=range(20,30); T95=2.2621571627409915
 L=lambda f:json.load(open(f))['per_task_accuracy']
