@@ -62,6 +62,12 @@ def load_records(folder: Path) -> dict[tuple[int, str], list[float]]:
                 for value in rewards
             ):
                 raise ValueError(f"{path.name}: invalid rewards")
+            if any(type(value) is not int or value not in (0, 1) for value in record["actions"]):
+                raise ValueError(f"{path.name}: invalid actions")
+            if any(
+                type(value) is not int or not 0 <= value < 6 for value in record["positions"]
+            ):
+                raise ValueError(f"{path.name}: invalid positions")
             records[(seed, arm)] = rewards
     return records
 
