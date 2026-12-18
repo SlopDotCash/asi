@@ -968,6 +968,13 @@ def _require_unique_task_names(task_names: Sequence[str], *, name: str) -> tuple
     names = tuple(task_names)
     if not names:
         raise ValueError(f"{name} must be non-empty")
+    for task_name in names:
+        if type(task_name) is not str:
+            raise ValueError(f"{name} must contain exact strings")
+        try:
+            task_name.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError(f"{name} must be valid UTF-8") from exc
     if len(set(names)) != len(names):
         raise ValueError(f"{name} must contain unique task names; got {list(names)}")
     return names
