@@ -7,6 +7,12 @@ under calibration/ (new paths, append-only).
 
 from __future__ import annotations
 
+import argparse
+
+# This frozen calibration takes no arguments; refuse them before importing
+# the framework, loading data, or writing any calibration JSON.
+argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args()
+
 import json
 from dataclasses import replace
 from pathlib import Path
