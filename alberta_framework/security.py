@@ -64,6 +64,15 @@ def _copy_mapping(payload: object, *, name: str) -> dict[str, Any]:
     return values
 
 
+def _require_json_string(value: str, *, name: str) -> str:
+    """Reject lone surrogates, which json.dumps escapes but RFC JSON forbids."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{name} must contain valid Unicode strings") from error
+    return value
+
+
 def _copy_json_value(
     value: object,
     *,
@@ -90,7 +99,7 @@ def _copy_json_value(
         string = cast(str, value)
         if len(string) > _JSON_MAX_STRING_LENGTH:
             raise ValueError(f"{name} contains an oversized string")
-        return string
+        return _require_json_string(string, name=name)
     if value_type is float:
         number = cast(float, value)
         if not math.isfinite(number):
@@ -104,7 +113,9 @@ def _copy_json_value(
     if value_type is dict or value_type is MappingProxyType:
         payload = _copy_mapping(value, name=name)
         return {
-            key: _copy_json_value(item, name=name, depth=depth + 1, budget=budget)
+            _require_json_string(key, name=name): _copy_json_value(
+                item, name=name, depth=depth + 1, budget=budget
+            )
             for key, item in payload.items()
         }
     raise ValueError(f"{name} must contain exact JSON values")
@@ -114,7 +125,9 @@ def _copy_json_mapping(payload: object, *, name: str) -> dict[str, Any]:
     copied = _copy_mapping(payload, name=name)
     budget = [_JSON_MAX_NODES]
     return {
-        key: _copy_json_value(value, name=name, depth=1, budget=budget)
+        _require_json_string(key, name=name): _copy_json_value(
+            value, name=name, depth=1, budget=budget
+        )
         for key, value in copied.items()
     }
 
