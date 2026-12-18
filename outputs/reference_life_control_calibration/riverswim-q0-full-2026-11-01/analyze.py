@@ -13,6 +13,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
+# At most one evidence directory: refuse extra arguments before the
+# framework imports instead of silently dropping them and printing the
+# verdict anyway.
+if __name__ == "__main__" and len(sys.argv) > 2:
+    print("usage: analyze.py [evidence-dir]", file=sys.stderr)
+    sys.exit(2)
+
 from alberta_framework.benchmarks import reference_life_scorecard as sc
 
 HERE = Path(__file__).resolve().parent
@@ -140,6 +147,9 @@ def analyze(packed: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) > 2:
+        print("usage: analyze.py [evidence-dir]", file=sys.stderr)
+        return 2
     evidence = Path(argv[1]) if len(argv) > 1 else HERE / "evidence"
     packed = [json.loads(p.read_text()) for p in sorted(evidence.glob("seed*.json"))]
     result = analyze(packed)
