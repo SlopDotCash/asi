@@ -219,7 +219,7 @@ def _verify(path: Path) -> int:
                 "valid": False,
             }
         )
-        return 1
+        return 2
     except (OSError, ValueError, json.JSONDecodeError) as error:
         _emit(
             {
