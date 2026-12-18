@@ -25,4 +25,5 @@ for a in ('steponly','decayonly'): summ(f'{a} minus pr50', [d(arm[a][s],arm['pr5
 summ('interaction (pr50 - steponly - decayonly + parent)', [[p-q-u+w for p,q,u,w in zip(arm['pr50'][s],arm['steponly'][s],arm['decayonly'][s],par[s])] for s in S])
 (Sm,Slo),(C,_)=r['steponly'],r['pr50']
 v='STEP-REAL' if Sm>=0.5*C and Slo>0 else ('DECAY-DRIVEN' if Slo<=0 or Sm<0.25*C else 'MIXED')
-print(f'DECISION {v} (S {Sm:+.6f}, C {C:+.6f}, S/C {Sm/C:.3f}, CI_lo(S) {Slo:+.6f})')
+ratio=f'{Sm/C:.3f}' if C else 'n/a (C=0)'
+print(f'DECISION {v} (S {Sm:+.6f}, C {C:+.6f}, S/C {ratio}, CI_lo(S) {Slo:+.6f})')
