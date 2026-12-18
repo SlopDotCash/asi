@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import io
 import json
+import math
 import os
 import struct
 import sys
@@ -267,16 +268,33 @@ def _trace_result(
             ),
         }
     )
-    curve_window = tuple(
-        float(
-            np.mean(
-                rewards64[
-                    max(0, step - benchmark.final_window) : step
-                ]
-            )
+    # Producer window arithmetic: per-chunk cumsum-prefix differences over
+    # the bounded reward tail, exactly as the jax producers compute them.
+    curve_window_values: list[float] = []
+    reward_tail = np.zeros((0,), dtype=np.float64)
+    target_index = 0
+    for offset in range(0, benchmark.steps, benchmark.jax_chunk_size):
+        chunk = rewards64[offset : offset + benchmark.jax_chunk_size]
+        combined = np.concatenate((reward_tail, chunk))
+        prefix = np.concatenate(
+            (np.zeros((1,), dtype=np.float64), np.cumsum(combined, dtype=np.float64))
         )
-        for step in target_steps
-    )
+        while (
+            target_index < len(target_steps)
+            and target_steps[target_index] <= offset + chunk.size
+        ):
+            local_count = target_steps[target_index] - offset
+            combined_end = reward_tail.size + local_count
+            combined_start = max(0, combined_end - benchmark.final_window)
+            curve_window_values.append(
+                float(
+                    (prefix[combined_end] - prefix[combined_start])
+                    / (combined_end - combined_start)
+                )
+            )
+            target_index += 1
+        reward_tail = combined[-min(benchmark.final_window, combined.size) :]
+    curve_window = tuple(curve_window_values)
     tail_start = int(
         (1.0 - FORAGER_FOV_TAIL_FRACTION) * len(fov_samples)
     )
@@ -295,7 +313,7 @@ def _trace_result(
         base,
         total_reward=total_reward,
         mean_reward=total_reward / benchmark.steps,
-        final_window_mean_reward=curve_window[-1],
+        final_window_mean_reward=float(np.mean(reward_tail)),
         final_ewm_reward=float(ewm_values[-1]),
         mean_ewm_reward=ewm_total / benchmark.steps,
         fov_last_10pct_ema_auc=float(
@@ -2889,4 +2907,285 @@ def test_trusted_envelope_requires_external_authority_and_exact_pairing(
             _manifest_payload(
                 trusted_execution_envelope=envelope,
             )
+        )
+
+
+def _producer_trace_metrics(
+    rewards: np.ndarray,
+    regrets: np.ndarray,
+    *,
+    chunk_size: int,
+    decay: float,
+    final_window: int,
+    curve_steps: Sequence[int],
+) -> dict[str, Any]:
+    """Producer arithmetic, streamed exactly as the jax producers stream it."""
+    rewards64 = rewards.astype(np.float64)
+    regrets64 = regrets.astype(np.float64)
+    steps = int(rewards64.size)
+    total_reward = 0.0
+    adjusted_total = 0.0
+    final_adjusted = math.nan
+    adjusted_state = np.zeros((1,), dtype=np.float64)
+    fov_state = np.zeros((1,), dtype=np.float64)
+    fov_samples: list[float] = []
+    reward_tail = np.zeros((0,), dtype=np.float64)
+    regret_total = 0.0
+    regret_count = 0
+    final_regret = math.nan
+    curve_ewm: list[float] = []
+    curve_window: list[float] = []
+    curve_index = 0
+    completed = 0
+    while completed < steps:
+        active = min(chunk_size, steps - completed)
+        chunk = rewards64[completed : completed + active]
+        regret_chunk = regrets64[completed : completed + active]
+        adjusted, adjusted_state = _adjusted_ewm_chunk(
+            chunk,
+            decay=decay,
+            completed_steps=completed,
+            filter_state=adjusted_state,
+        )
+        fov_values, fov_state = _unadjusted_ema_chunk(
+            chunk,
+            decay=FORAGER_FOV_EMA_DECAY,
+            filter_state=fov_state,
+        )
+        mask = np.arange(completed, completed + active) % FORAGER_FOV_EMA_SUBSAMPLE == 0
+        fov_samples.extend(float(value) for value in fov_values[mask])
+        final_adjusted = float(adjusted[-1])
+        total_reward += float(np.sum(chunk, dtype=np.float64))
+        adjusted_total += float(np.sum(adjusted, dtype=np.float64))
+        finite_regrets = regret_chunk[np.isfinite(regret_chunk)]
+        if finite_regrets.size:
+            regret_total += float(np.sum(finite_regrets, dtype=np.float64))
+            regret_count += int(finite_regrets.size)
+            final_regret = float(regret_chunk[-1])
+        combined = np.concatenate((reward_tail, chunk))
+        prefix = np.concatenate(
+            (np.zeros((1,), dtype=np.float64), np.cumsum(combined, dtype=np.float64))
+        )
+        while curve_index < len(curve_steps) and curve_steps[curve_index] <= completed + active:
+            local_count = curve_steps[curve_index] - completed
+            combined_end = reward_tail.size + local_count
+            combined_start = max(0, combined_end - final_window)
+            curve_ewm.append(float(adjusted[local_count - 1]))
+            curve_window.append(
+                float(
+                    (prefix[combined_end] - prefix[combined_start])
+                    / (combined_end - combined_start)
+                )
+            )
+            curve_index += 1
+        reward_tail = combined[-min(final_window, combined.size) :]
+        completed += active
+    fov_array = np.asarray(fov_samples, dtype=np.float64)
+    fov_tail_start = int((1.0 - FORAGER_FOV_TAIL_FRACTION) * fov_array.size)
+    return {
+        "total_reward": total_reward,
+        "mean_reward": total_reward / steps,
+        "final_window_mean_reward": float(np.mean(reward_tail)),
+        "final_ewm_reward": final_adjusted,
+        "mean_ewm_reward": adjusted_total / steps,
+        "fov_last_10pct_ema_auc": float(np.mean(fov_array[fov_tail_start:])),
+        "mean_biome_regret": regret_total / regret_count if regret_count else math.nan,
+        "final_biome_regret": final_regret,
+        "curve_ewm_reward": tuple(curve_ewm),
+        "curve_window_reward": tuple(curve_window),
+    }
+
+
+def _trace_archive(rewards: np.ndarray, regrets: np.ndarray) -> zipfile.ZipFile:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, mode="w") as archive:
+        archive.writestr(
+            matrix._RAW_TRACE_MEMBERS[0],
+            matrix._canonical_npy_header(int(rewards.size)) + rewards.astype("<f4").tobytes(),
+        )
+        archive.writestr(
+            matrix._RAW_TRACE_MEMBERS[1],
+            matrix._canonical_npy_header(int(regrets.size)) + regrets.astype("<f4").tobytes(),
+        )
+    buffer.seek(0)
+    return zipfile.ZipFile(buffer, mode="r")
+
+
+def _trace_run_namespace(
+    metrics: Mapping[str, Any],
+    *,
+    decay: float,
+    final_window: int,
+    curve_steps: Sequence[int],
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        metric_contract={
+            "ewm_decay": decay,
+            "final_window_steps_effective": final_window,
+        },
+        curve_steps=tuple(curve_steps),
+        curve_ewm_reward=metrics["curve_ewm_reward"],
+        curve_window_reward=metrics["curve_window_reward"],
+        total_reward=metrics["total_reward"],
+        mean_reward=metrics["mean_reward"],
+        final_window_mean_reward=metrics["final_window_mean_reward"],
+        final_ewm_reward=metrics["final_ewm_reward"],
+        mean_ewm_reward=metrics["mean_ewm_reward"],
+        fov_last_10pct_ema_auc=metrics["fov_last_10pct_ema_auc"],
+        mean_biome_regret=metrics["mean_biome_regret"],
+        final_biome_regret=metrics["final_biome_regret"],
+    )
+
+
+_EXACT_TRACE_CASES = [
+    # (steps, chunk_size, decay, final_window)
+    (5000, 1000, 0.999, 100),
+    (12345, 1000, 0.99, 500),
+    (777, 128, 0.5, 50),
+    (20000, 4096, 0.9999, 1000),
+    (300, 1000, 0.0, 10),
+    (9999, 333, 0.9, 7),
+    (257, 17, 0.999, 1000),
+    (1, 1000, 0.999, 100),
+]
+
+
+@pytest.mark.parametrize(
+    ("steps", "chunk_size", "decay", "final_window"), _EXACT_TRACE_CASES
+)
+def test_raw_trace_recompute_binds_producer_metrics_exactly(
+    steps: int, chunk_size: int, decay: float, final_window: int
+) -> None:
+    generator = np.random.default_rng(20_261_218 + steps)
+    rewards = (generator.standard_normal(steps) * 3).astype(np.float32)
+    regrets = np.abs(generator.standard_normal(steps)).astype(np.float32)
+    curve_steps = sorted({1, steps, *range(500, steps + 1, 500)})
+    metrics = _producer_trace_metrics(
+        rewards,
+        regrets,
+        chunk_size=chunk_size,
+        decay=decay,
+        final_window=final_window,
+        curve_steps=curve_steps,
+    )
+    run = _trace_run_namespace(
+        metrics, decay=decay, final_window=final_window, curve_steps=curve_steps
+    )
+    with _trace_archive(rewards, regrets) as archive:
+        matrix._recompute_trace_metrics(
+            archive, run=run, expected_steps=steps, chunk_size=chunk_size
+        )
+
+
+_TRACE_METRIC_FIELDS = (
+    "total_reward",
+    "mean_reward",
+    "final_window_mean_reward",
+    "final_ewm_reward",
+    "mean_ewm_reward",
+    "fov_last_10pct_ema_auc",
+    "mean_biome_regret",
+    "final_biome_regret",
+)
+
+
+def _exact_trace_fixture() -> tuple[np.ndarray, np.ndarray, SimpleNamespace, int]:
+    steps, chunk_size, decay, final_window = 5000, 1000, 0.999, 100
+    generator = np.random.default_rng(20_261_218)
+    rewards = (generator.standard_normal(steps) * 3).astype(np.float32)
+    regrets = np.abs(generator.standard_normal(steps)).astype(np.float32)
+    curve_steps = sorted({1, steps, *range(500, steps + 1, 500)})
+    metrics = _producer_trace_metrics(
+        rewards,
+        regrets,
+        chunk_size=chunk_size,
+        decay=decay,
+        final_window=final_window,
+        curve_steps=curve_steps,
+    )
+    run = _trace_run_namespace(
+        metrics, decay=decay, final_window=final_window, curve_steps=curve_steps
+    )
+    return rewards, regrets, run, chunk_size
+
+
+@pytest.mark.parametrize("field_name", _TRACE_METRIC_FIELDS)
+def test_raw_trace_recompute_refuses_metrics_nudged_within_old_tolerance(
+    field_name: str,
+) -> None:
+    rewards, regrets, run, chunk_size = _exact_trace_fixture()
+    genuine = float(getattr(run, field_name))
+    nudged = genuine * (1.0 + 5e-11) if genuine != 0.0 else 5e-11
+    # The nudge sits inside the old 1e-10 tolerance: it used to pass.
+    assert math.isclose(nudged, genuine, rel_tol=1e-10, abs_tol=1e-10)
+    setattr(run, field_name, nudged)
+    with _trace_archive(rewards, regrets) as archive, pytest.raises(
+        matrix.ForagerMatrixStateError, match="does not reproduce"
+    ):
+        matrix._recompute_trace_metrics(
+            archive,
+            run=run,
+            expected_steps=int(rewards.size),
+            chunk_size=chunk_size,
+        )
+
+
+@pytest.mark.parametrize("field_name", _TRACE_METRIC_FIELDS)
+@pytest.mark.parametrize("hostile", [math.nan, math.inf, -math.inf])
+def test_raw_trace_recompute_refuses_nonfinite_metrics(
+    field_name: str, hostile: float
+) -> None:
+    rewards, regrets, run, chunk_size = _exact_trace_fixture()
+    setattr(run, field_name, hostile)
+    with _trace_archive(rewards, regrets) as archive, pytest.raises(
+        matrix.ForagerMatrixStateError, match="does not reproduce"
+    ):
+        matrix._recompute_trace_metrics(
+            archive,
+            run=run,
+            expected_steps=int(rewards.size),
+            chunk_size=chunk_size,
+        )
+
+
+def test_raw_trace_recompute_refuses_one_ulp_curve_and_metric_nudges() -> None:
+    rewards, regrets, run, chunk_size = _exact_trace_fixture()
+    run.total_reward = math.nextafter(run.total_reward, math.inf)
+    with _trace_archive(rewards, regrets) as archive, pytest.raises(
+        matrix.ForagerMatrixStateError, match="does not reproduce"
+    ):
+        matrix._recompute_trace_metrics(
+            archive,
+            run=run,
+            expected_steps=int(rewards.size),
+            chunk_size=chunk_size,
+        )
+
+    rewards, regrets, run, chunk_size = _exact_trace_fixture()
+    nudged_curve = list(run.curve_window_reward)
+    nudged_curve[0] = math.nextafter(nudged_curve[0], math.inf)
+    run.curve_window_reward = tuple(nudged_curve)
+    with _trace_archive(rewards, regrets) as archive, pytest.raises(
+        matrix.ForagerMatrixStateError, match="does not reproduce result curves"
+    ):
+        matrix._recompute_trace_metrics(
+            archive,
+            run=run,
+            expected_steps=int(rewards.size),
+            chunk_size=chunk_size,
+        )
+
+
+def test_raw_trace_recompute_refuses_nonfinite_trace_values() -> None:
+    rewards, regrets, run, chunk_size = _exact_trace_fixture()
+    rewards = rewards.copy()
+    rewards[10] = np.float32(math.inf)
+    with _trace_archive(rewards, regrets) as archive, pytest.raises(
+        matrix.ForagerMatrixStateError, match="non-finite or malformed"
+    ):
+        matrix._recompute_trace_metrics(
+            archive,
+            run=run,
+            expected_steps=int(rewards.size),
+            chunk_size=chunk_size,
         )
