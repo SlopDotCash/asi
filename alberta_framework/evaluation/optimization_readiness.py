@@ -634,6 +634,10 @@ def validate_development_result(payload: object) -> DevelopmentResultReceipt:
     )
     if resources.peak_working_set_bytes < resources.persistent_bytes:
         raise ValueError("peak_working_set_bytes must cover persistent_bytes")
+    if resources.persistent_bytes < protocol.parameter_count:
+        raise ValueError(
+            "persistent_bytes must charge at least one byte per declared parameter"
+        )
 
     if (
         protocol.full_validation_observations != _APPENDIX_C1_VALIDATION_OBSERVATIONS
