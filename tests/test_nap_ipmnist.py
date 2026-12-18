@@ -412,3 +412,15 @@ def test_cli_rejects_compressed_oversize_members_before_materialize(
     with pytest.raises(ValueError, match="unbounded"):
         main(("--dataset", str(dataset), "--seed", str(FROZEN_SEEDS[0])))
 
+# Append to tests/test_nap_ipmnist.py (imports dataclasses/pytest/validate_result already present).
+
+def test_validator_refuses_probability_curves_off_the_producer_count_lattice() -> None:
+    result = _result()
+    arm = result.arms[0]
+    # contract-smoke: accuracy is k/4, dead fraction is k/16; 0.7 and 0.1 are unreachable.
+    forged_accuracy = dataclasses.replace(arm, task_accuracy=(0.7, *arm.task_accuracy[1:]))
+    with pytest.raises(ValueError, match="producer count lattice"):
+        validate_result(dataclasses.replace(result, arms=(forged_accuracy, *result.arms[1:])))
+    forged_dead = dataclasses.replace(arm, dead_unit_fraction=(0.1, *arm.dead_unit_fraction[1:]))
+    with pytest.raises(ValueError, match="producer count lattice"):
+        validate_result(dataclasses.replace(result, arms=(forged_dead, *result.arms[1:])))
