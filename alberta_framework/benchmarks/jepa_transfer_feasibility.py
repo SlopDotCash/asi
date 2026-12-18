@@ -700,13 +700,34 @@ def run_jepa_transfer_feasibility(
     )
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override. Seen options are tracked on the parser, not the namespace,
+    so ``vars(args)`` stays exactly the declared options.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--steps", type=int, default=256)
-    parser.add_argument("--phase-length", type=int, default=32)
-    parser.add_argument("--pretraining-steps", type=int, default=32)
-    parser.add_argument("--warmup-steps", type=int, default=16)
-    parser.add_argument("--exploration-period", type=int, default=4)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--steps", action=_SingleValueAction, type=int, default=256)
+    parser.add_argument("--phase-length", action=_SingleValueAction, type=int, default=32)
+    parser.add_argument("--pretraining-steps", action=_SingleValueAction, type=int, default=32)
+    parser.add_argument("--warmup-steps", action=_SingleValueAction, type=int, default=16)
+    parser.add_argument("--exploration-period", action=_SingleValueAction, type=int, default=4)
     args = parser.parse_args(argv)
     result = run_jepa_transfer_feasibility(JEPATransferProtocol(**vars(args)))
     payload = result.to_payload()
