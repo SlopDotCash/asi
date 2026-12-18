@@ -84,6 +84,8 @@ blk = lambda d: ' '.join(f'{st.mean(d[k:k + 10]):+.6f}' for k in range(0, NTASK,
 
 
 def main(mode):
+    if mode not in ('tune', 'screen'):
+        raise ValueError(f"unknown mode {mode!r}: expected 'tune' or 'screen'")
     if mode == 'tune':
         rows = []
         for c, f in CELLS:
@@ -111,6 +113,8 @@ def main(mode):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] not in (['tune'], ['screen']):
+        print('usage: analyze.py tune|screen', file=sys.stderr); sys.exit(2)
     try:
         main(sys.argv[1])
     except VoidRun as e:
