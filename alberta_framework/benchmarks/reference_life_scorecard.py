@@ -2213,11 +2213,17 @@ def _validate_metric_window(
         raise ValueError(f"{path}.mean_reward is inconsistent")
     if not _numerically_equal(mean_regret, oracle_reward - mean_reward):
         raise ValueError(f"{path}.mean_oracle_regret is inconsistent")
-    tolerance = 1e-9 * max(1.0, abs(reward_sum))
+    # Exact binding: the producer accumulates float32 rewards sequentially
+    # in float64 and the fixed plan's reward values are float32 multiples of
+    # 2**-30 (0.0, 1.0, float32(0.005) = 5368709 * 2**-30) with horizons
+    # below 2**15 events, so every sequential partial sum and every count
+    # product below is exact in float64 (numerators stay below 2**53).  A
+    # genuine total therefore satisfies the bound bit for bit, and a scaled
+    # 1e-9 tolerance only admits totals no producer run can emit.
     if not (
-        minimum_reward * event_count - tolerance
+        minimum_reward * event_count
         <= reward_sum
-        <= maximum_reward * event_count + tolerance
+        <= maximum_reward * event_count
     ):
         raise ValueError(f"{path}.reward_sum is outside the exact environment range")
     if not _reward_lattice_matches(
@@ -2254,8 +2260,13 @@ def _validate_riverswim_reward_visit_consistency(
         + high_end_decision_bound
         * max(0.0, right_end_reward - non_high_end_maximum)
     )
-    tolerance = 1e-9 * max(1.0, abs(reward_sum), abs(reward_upper_bound))
-    if reward_sum > reward_upper_bound + tolerance:
+    # Exact binding (see _validate_metric_window): the bound's products and
+    # the genuine reward sum are exact in float64, so no tolerance is needed.
+    # The previous scaled tolerance (~2e-7 at the RiverSwim horizon) admitted
+    # lattice-exact totals exceeding the bound by 24 * 2**-30 ~= 2.2e-8 --
+    # one more right-end reward than the high-end decisions allow, paid for
+    # with 200 fewer left-end rewards.
+    if reward_sum > reward_upper_bound:
         raise ValueError(
             f"{path} right-end rewards exceed high-end visits bound"
         )
@@ -2394,11 +2405,10 @@ def _validate_completed_outcome(
         phase_payoffs = (protocol["payoffs_a"], protocol["payoffs_b"])
         for phase in (0, 1):
             flattened = [float(value) for row in phase_payoffs[phase] for value in row]
-            tolerance = 1e-9 * max(1.0, abs(phase_reward_values[phase]))
             if not (
-                min(flattened) * phase_counts[phase] - tolerance
+                min(flattened) * phase_counts[phase]
                 <= phase_reward_values[phase]
-                <= max(flattened) * phase_counts[phase] + tolerance
+                <= max(flattened) * phase_counts[phase]
             ):
                 raise ValueError(
                     f"{path}.phase_reward_sums[{phase}] is outside the payoff range"
@@ -2426,8 +2436,8 @@ def _validate_completed_outcome(
             )
         if (
             window_reward_sums[0] + window_reward_sums[2]
-            > phase_reward_values[0] + 1e-9
-            or window_reward_sums[1] > phase_reward_values[1] + 1e-9
+            > phase_reward_values[0]
+            or window_reward_sums[1] > phase_reward_values[1]
         ):
             raise ValueError(f"{path}.windows exceed their switching-phase rewards")
         if outcome["high_end_visit_count"] is not None or outcome[
@@ -2452,11 +2462,10 @@ def _validate_completed_outcome(
         possible_rewards = (0.0, protocol["reward_left"], protocol["reward_right"])
         minimum_reward = min(possible_rewards)
         maximum_reward = max(possible_rewards)
-        tolerance = 1e-9 * max(1.0, abs(phase_reward_values[0]))
         if not (
-            minimum_reward * horizon - tolerance
+            minimum_reward * horizon
             <= phase_reward_values[0]
-            <= maximum_reward * horizon + tolerance
+            <= maximum_reward * horizon
         ) or phase_reward_values[1] != 0.0:
             raise ValueError(f"{path}.phase_reward_sums violates stationary rewards")
         if not _reward_lattice_matches(
@@ -2480,7 +2489,7 @@ def _validate_completed_outcome(
                     path=f"{path}.windows.{name}",
                 )
             )
-        if math.fsum(window_reward_sums) > phase_reward_values[0] + 1e-9:
+        if math.fsum(window_reward_sums) > phase_reward_values[0]:
             raise ValueError(f"{path}.windows exceed the stationary reward sum")
         visits = outcome["high_end_visit_count"]
         if type(visits) is not int or not 0 <= visits <= horizon:
@@ -2655,7 +2664,7 @@ def _validate_partial_outcome(
                     path=f"{path}.windows.{name}",
                 )
         if any(
-            window_sum > phase_sum + 1e-9
+            window_sum > phase_sum
             for window_sum, phase_sum in zip(
                 window_reward_sums, phase_reward_values, strict=True
             )
@@ -2706,7 +2715,7 @@ def _validate_partial_outcome(
                     reward_values=river_rewards,
                     path=f"{path}.windows.{name}",
                 )
-        if window_reward_sum > phase_reward_values[0] + 1e-9:
+        if window_reward_sum > phase_reward_values[0]:
             raise ValueError(f"{path}.windows exceed the stationary reward sum")
         visits = partial["high_end_visit_count"]
         if type(visits) is not int or not 0 <= visits <= accepted:
