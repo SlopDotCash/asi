@@ -28,7 +28,9 @@ from alberta_framework.core._float32_scalars import validated_float32_scalar
 def _require_rfc_json_mapping(payload: Mapping[str, Any], *, name: str) -> None:
     """Raise ``ValueError`` unless ``payload`` serializes as RFC-compliant JSON."""
     try:
-        json.dumps(payload, allow_nan=False)
+        # ensure_ascii=False + UTF-8 encode: json.dumps alone escapes lone
+        # surrogates as \ud800-style sequences instead of rejecting them.
+        json.dumps(payload, allow_nan=False, ensure_ascii=False).encode("utf-8")
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{name} must be RFC-compliant JSON") from exc
 
@@ -164,12 +166,14 @@ def _require_frozen_json_value(
     if depth > _JSON_MAX_DEPTH:
         raise ValueError(f"{name} exceeds the JSON nesting limit")
     value_type = type(value)
+    if value_type is str:
+        _require_json_string(cast(str, value), name=name)
+        return
     if (
         value is None
         or value_type is bool
         or value_type is int
         or value_type is float
-        or value_type is str
     ):
         return
     if value_type is tuple:
@@ -180,6 +184,8 @@ def _require_frozen_json_value(
         return
     if value_type is MappingProxyType:
         payload = _copy_mapping(value, name=name)
+        for key in payload:
+            _require_json_string(key, name=name)
         for item in payload.values():
             _require_frozen_json_value(
                 item, name=name, depth=depth + 1, budget=budget
@@ -191,7 +197,7 @@ def _require_frozen_json_value(
 def _require_exact_str(name: str, value: object) -> str:
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
-    return value
+    return _require_json_string(cast(str, value), name=name)
 
 
 def _require_int(
