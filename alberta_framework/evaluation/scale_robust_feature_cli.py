@@ -86,14 +86,37 @@ def _atomic_create_text(path: Path, contents: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            namespace._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Generate or verify the frozen exhaustive-pair scale-robustness evidence artifact."
         )
     )
     parser.add_argument(
         "--output",
+        action=_SingleValueAction,
         type=Path,
         default=None,
         help=(
@@ -103,6 +126,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--verify",
+        action=_SingleValueAction,
         type=Path,
         help="validate an existing artifact without running the protocol",
     )
