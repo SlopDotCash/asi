@@ -1791,6 +1791,27 @@ def merge_legacy_v1_partial_results(paths: Sequence[Path]) -> dict[str, IPMNISTR
     return _merge_partial_results(paths, schema=PARTIAL_SCHEMA_V1, seed_field="seeds")
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override. Seen options are tracked on the parser, not the namespace,
+    so ``vars(args)`` stays exactly the declared options.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main_v2_compat(argv: Sequence[str] | None = None) -> None:
     """Historical development-v2 shard and merge CLI.
 
@@ -1798,25 +1819,26 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
     The unverifiable direct aggregate mode is intentionally disabled.
     """
     parser = argparse.ArgumentParser(
-        description="LEGACY DEVELOPMENT ONLY: UPGD IPMNIST v2 compatibility"
+        description="LEGACY DEVELOPMENT ONLY: UPGD IPMNIST v2 compatibility",
+        allow_abbrev=False,
     )
-    parser.add_argument("--learners", default="upgd_w,adamw",
+    parser.add_argument("--learners", action=_SingleValueAction, default="upgd_w,adamw",
                         help="comma-separated subset of: upgd_w, adamw")
-    parser.add_argument("--seeds", type=int, default=10, help="number of seeds")
-    parser.add_argument("--seed-start", type=int, default=0, help="first seed value")
-    parser.add_argument("--seed-list", default=None,
+    parser.add_argument("--seeds", action=_SingleValueAction, type=int, default=10, help="number of seeds")
+    parser.add_argument("--seed-start", action=_SingleValueAction, type=int, default=0, help="first seed value")
+    parser.add_argument("--seed-list", action=_SingleValueAction, default=None,
                         help="explicit comma-separated seeds (overrides --seeds/--seed-start)")
-    parser.add_argument("--n-tasks", type=int, default=200)
-    parser.add_argument("--task-length", type=int, default=5000)
-    parser.add_argument("--data-home", type=Path, default=None,
+    parser.add_argument("--n-tasks", action=_SingleValueAction, type=int, default=200)
+    parser.add_argument("--task-length", action=_SingleValueAction, type=int, default=5000)
+    parser.add_argument("--data-home", action=_SingleValueAction, type=Path, default=None,
                         help="fetch_openml data_home (defaults to the step2 cache when present)")
-    parser.add_argument("--output", type=Path,
+    parser.add_argument("--output", action=_SingleValueAction, type=Path,
                         default=Path("outputs/upgd_ipmnist/results.schema-v2.json"))
-    parser.add_argument("--partial-out", type=Path, default=None,
+    parser.add_argument("--partial-out", action=_SingleValueAction, type=Path, default=None,
                         help="write a mergeable per-seed shard JSON here instead of an artifact")
-    parser.add_argument("--merge-partials", type=Path, nargs="+", default=None,
+    parser.add_argument("--merge-partials", action=_SingleValueAction, type=Path, nargs="+", default=None,
                         help="skip running; merge strict v2 shard JSONs into --output")
-    parser.add_argument("--progress-every", type=int, default=10)
+    parser.add_argument("--progress-every", action=_SingleValueAction, type=int, default=10)
     parser.add_argument("--note", action="append", default=[],
                         help="free-form provenance note recorded in the artifact")
     args = parser.parse_args(argv)
