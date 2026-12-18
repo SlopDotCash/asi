@@ -54,8 +54,18 @@ EXACT_SIGN_FLIP_MAX_PAIRS = 20
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 _UINT64_MAX = (1 << 64) - 1
-# Resample counts allocate/iterate proportionally in replay; bound them like the
-# protocol's analysis-plan caps so a credited contract cannot crash validation.
+# Resample counts allocate/iterate proportionally in replay; bound them at
+# the protocol's own analysis-plan caps (forager_matched_protocol caps
+# bootstrap_resamples, primary resamples, and monte_carlo_resamples at
+# maximum=10_000_000) so a credited contract cannot crash validation.
+# Exact sign-flip draws need no separate allowance: exact mode requires
+# n_pairs <= EXACT_SIGN_FLIP_MAX_PAIRS (20) and draws == 2**n_pairs, so
+# genuine exact draws never exceed 2**20, far below this cap; the cap
+# binds only Monte Carlo draws (spec.monte_carlo_resamples).  Replay
+# memory stays chunk-bounded (_BOOTSTRAP_CHUNK_ELEMENTS /
+# _SIGN_FLIP_CHUNK_ELEMENTS) regardless of the resample count, so this
+# is a per-comparison replay-cost bound, not a wall-clock guarantee
+# across a whole secondary family.
 _MAX_RESAMPLES = 10_000_000
 _MAX_COUNT = (1 << 63) - 1
 _BOOTSTRAP_CHUNK_ELEMENTS = 2_000_000

@@ -24,6 +24,7 @@ from alberta_framework.benchmarks.forager_matched_statistics import (
     analyze_matched_scores,
     canonical_payload_sha256,
     holm_adjust,
+    paired_sign_flip_test,
 )
 from tests.test_forager_matched_statistics import EVIDENCE, _contract
 
@@ -121,3 +122,71 @@ def test_bootstrap_lower_bound_huge_n_pairs_refused() -> None:
 def test_genuine_contract_analysis_digest_unchanged() -> None:
     result = analyze_matched_scores(_contract())
     assert canonical_payload_sha256(result.to_payload()).startswith("2a65b1f82a830455")
+
+
+def _sign_flip(draws: int, *, mode: str, n_pairs: int) -> SignFlipResult:
+    if mode == "exact":
+        extreme = 3
+        return SignFlipResult(
+            n_pairs=n_pairs,
+            nonzero_pairs=n_pairs,
+            observed_mean=1.0,
+            mode="exact",
+            extreme_count=extreme,
+            p_numerator=extreme,
+            p_denominator=draws,
+            p_value=float(Fraction(extreme, draws)),
+            draws=draws,
+            seed=1,
+            plus_one_correction=False,
+        )
+    extreme = draws - 1
+    return SignFlipResult(
+        n_pairs=n_pairs,
+        nonzero_pairs=n_pairs,
+        observed_mean=1.0,
+        mode="monte_carlo",
+        extreme_count=extreme,
+        p_numerator=extreme + 1,
+        p_denominator=draws + 1,
+        p_value=float(Fraction(extreme + 1, draws + 1)),
+        draws=draws,
+        seed=1,
+        plus_one_correction=True,
+    )
+
+
+def test_exact_sign_flip_draws_at_enumeration_maximum_credit() -> None:
+    # Exact mode enumerates 2**n_pairs assignments with n_pairs <= 20, so
+    # 2**20 is the largest genuine exact draw count and stays far below
+    # the Monte Carlo resample cap; it must always credit.
+    result = _sign_flip(1 << 20, mode="exact", n_pairs=20)
+    assert result.draws == 1 << 20
+
+
+def test_monte_carlo_draws_at_cap_credit_and_above_cap_refused() -> None:
+    assert _sign_flip(10_000_000, mode="monte_carlo", n_pairs=25).draws == 10_000_000
+    with pytest.raises(MatchedStatisticsError, match="draws"):
+        _sign_flip(10_000_001, mode="monte_carlo", n_pairs=25)
+
+
+def test_exact_replay_at_twenty_pairs_enumerates_all_assignments() -> None:
+    differences = tuple(1.0 + (i % 3) * 0.5 for i in range(20))
+    result = paired_sign_flip_test(
+        differences,
+        PermutationSpec(monte_carlo_resamples=32, seed=11, familywise_alpha=0.05),
+    )
+    assert result.mode == "exact"
+    assert result.draws == 1 << 20
+    assert result.p_denominator == result.draws
+
+
+def test_monte_carlo_replay_draws_equal_spec_resamples() -> None:
+    differences = tuple(1.0 + (i % 3) * 0.5 for i in range(21))
+    result = paired_sign_flip_test(
+        differences,
+        PermutationSpec(monte_carlo_resamples=64, seed=11, familywise_alpha=0.05),
+    )
+    assert result.mode == "monte_carlo"
+    assert result.draws == 64
+    assert result.p_denominator == result.draws + 1
