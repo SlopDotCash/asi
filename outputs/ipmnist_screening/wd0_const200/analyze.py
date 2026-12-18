@@ -1,5 +1,7 @@
 """Final verdict per PREREGISTRATION.md: seeds 81-100, 200 tasks, f1t1000_wd0 minus anneal_f2t1000_wd0."""
-import json, statistics as st
+import json, statistics as st, sys
+if len(sys.argv)!=1:
+    print('usage: analyze.py (no arguments)',file=sys.stderr); sys.exit(2)
 D = 'outputs/ipmnist_screening/wd0_const200/shards/'
 A = 'rls_head_resid_identmap50_r_idet003_s005625_anneal_f1t1000_wd0'
 P = 'rls_head_resid_identmap50_r_idet003_s005625_anneal_f2t1000_wd0'
