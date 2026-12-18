@@ -9,6 +9,7 @@ evidence.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -16,16 +17,32 @@ import numpy as np
 from alberta_framework.benchmarks.ipmnist_screening import _atomic_write_json
 from alberta_framework.benchmarks.rule_discovery import NONPROMOTING_POLICY
 
-BASE = Path("/home/shaw/milady/research/alberta/outputs/ipmnist_screening")
-OUT = Path("/home/shaw/milady/research/alberta/outputs/rule_discovery/real_screen_v1.json")
+BASE = Path(__file__).resolve().parents[1] / "ipmnist_screening"
+OUT = Path(__file__).resolve().parent / "real_screen_v1.json"
 SEEDS = (0, 1, 2)
 
 
-def _arm(directory: Path, name: str) -> dict[str, object]:
+def _arm(directory: Path, name: str, expected_tasks: int) -> dict[str, object]:
     values = []
     for seed in SEEDS:
         payload = json.loads((directory / f"{name}_seed{seed}.json").read_text())
-        values.append(float(np.mean(payload["per_task_accuracy"])))
+        if not isinstance(payload, dict) or payload.get("config_name") != name:
+            raise ValueError(f"{name}_seed{seed}.json: unexpected config_name")
+        if type(payload.get("seed")) is not int or payload["seed"] != seed:
+            raise ValueError(f"{name}_seed{seed}.json: unexpected seed")
+        accuracies = payload.get("per_task_accuracy")
+        if not isinstance(accuracies, list) or len(accuracies) != expected_tasks:
+            raise ValueError(
+                f"{name}_seed{seed}.json: per_task_accuracy must hold {expected_tasks} values"
+            )
+        if any(
+            type(value) not in (int, float)
+            or not math.isfinite(value)
+            or not 0 <= value <= 1
+            for value in accuracies
+        ):
+            raise ValueError(f"{name}_seed{seed}.json: invalid per_task_accuracy value")
+        values.append(float(np.mean(accuracies)))
     return {"per_seed": values, "mean": float(np.mean(values))}
 
 
@@ -33,7 +50,7 @@ def main() -> int:
     shards = BASE / "shards"
     confirm = BASE / "confirm_full"
     screen = {
-        name: _arm(shards, name)
+        name: _arm(shards, name, 60)
         for name in (
             "disc_r1", "disc_r2", "disc_r3",
             "disc_r1_pscale", "disc_r1_pscale_norms",
@@ -41,7 +58,7 @@ def main() -> int:
         )
     }
     full = {
-        name: _arm(confirm, name)
+        name: _arm(confirm, name, 200)
         for name in ("disc_r1_pscale_norms", "sigma0_shiftnorm_d099")
         if all((confirm / f"{name}_seed{s}.json").exists() for s in SEEDS)
     }
