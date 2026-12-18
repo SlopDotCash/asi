@@ -15,6 +15,13 @@ from provenance import (
     source_blob_digests,
 )
 
+# Exactly a records root and an output path: refuse a missing or extra
+# argument instead of crashing on argv[1]/argv[2] or silently dropping
+# the rest and writing the summary anyway.
+if len(sys.argv) != 3:
+    print("usage: summarize.py <records-root> <out>", file=sys.stderr)
+    sys.exit(2)
+
 root = Path(sys.argv[1])
 out = Path(sys.argv[2])
 retained = Path(__file__).resolve().parent
