@@ -524,30 +524,56 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("mode", choices=("stationary", "carried", "full", "batch"))
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--spec", default="sigma0_ndecay099")
+    # Defaults are None sentinels so main() can tell an explicitly given
+    # mode-irrelevant option from an omitted one; the effective defaults
+    # (spec sigma0_ndecay099, epochs 30, batch-size 128) are applied there.
+    parser.add_argument("--spec", default=None)
     parser.add_argument("--n-tasks", type=int)
-    parser.add_argument("--epochs", type=int, default=30)
-    parser.add_argument("--batch-size", type=int, default=128)
+    parser.add_argument("--epochs", type=int, default=None)
+    parser.add_argument("--batch-size", type=int, default=None)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one explicitly addressed, permanently nonpromoting ceiling shard."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    # Each mode reads only some options: batch ignores --spec/--n-tasks,
+    # the ceiling modes ignore --epochs/--batch-size, and only carried
+    # reads --n-tasks (stationary/full fix their task counts). Silently
+    # dropping an explicitly given option ran a different shard than the
+    # command line named, so refuse it instead.
+    irrelevant = []
+    if args.mode == "batch":
+        if args.spec is not None:
+            irrelevant.append("--spec")
+        if args.n_tasks is not None:
+            irrelevant.append("--n-tasks")
+    else:
+        if args.epochs is not None:
+            irrelevant.append("--epochs")
+        if args.batch_size is not None:
+            irrelevant.append("--batch-size")
+        if args.mode != "carried" and args.n_tasks is not None:
+            irrelevant.append("--n-tasks")
+    if irrelevant:
+        parser.error(
+            f"{args.mode} mode does not accept {', '.join(irrelevant)}"
+        )
     if args.mode == "batch":
         print(
             run_batch_reference(
                 args.output_dir,
                 seed=args.seed,
-                epochs=args.epochs,
-                batch_size=args.batch_size,
+                epochs=30 if args.epochs is None else args.epochs,
+                batch_size=128 if args.batch_size is None else args.batch_size,
             )
         )
     else:
         path = run_and_publish(
             args.output_dir,
             mode=args.mode,
-            spec_name=args.spec,
+            spec_name="sigma0_ndecay099" if args.spec is None else args.spec,
             seed=args.seed,
             n_tasks=args.n_tasks,
         )
