@@ -91,7 +91,6 @@ import time
 import types
 import zipfile
 import zlib
-from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -132,6 +131,11 @@ from alberta_framework.benchmarks.forager import (
     run_alberta_forager_seeds,
     run_rtu_rtrl_forager_seeds,
     summarize_forager_runs,
+)
+from alberta_framework.benchmarks.forager import (
+    _adjusted_ewm_chunk,
+    _fov_last_tenth_ema_auc,
+    _unadjusted_ema_chunk,
 )
 from alberta_framework.benchmarks.runtime_profile import (
     EnvironmentRuntimeIdentity,
@@ -5066,10 +5070,6 @@ def _validate_npy_member_header(
         )
 
 
-def _metric_close(actual: float, expected: float) -> bool:
-    return math.isclose(actual, expected, rel_tol=1e-10, abs_tol=1e-10)
-
-
 def _recompute_trace_metrics(
     archive: zipfile.ZipFile,
     *,
@@ -5077,6 +5077,16 @@ def _recompute_trace_metrics(
     expected_steps: int,
     chunk_size: int,
 ) -> None:
+    """Recompute every evaluator metric from the raw trace, bit-exactly.
+
+    The recompute streams the producer's own arithmetic chunk by chunk
+    (``_adjusted_ewm_chunk`` / ``_unadjusted_ema_chunk`` filter chunks,
+    per-chunk ``np.sum`` totals, cumsum-prefix window means, ``np.mean``
+    tails, finite-regret sums), so a genuine producer trace reproduces
+    every reported metric bit for bit and the comparison below is exact
+    equality, not a tolerance.  A reported metric nudged by any amount,
+    however small, no longer reproduces.
+    """
     rewards_info = archive.getinfo(_RAW_TRACE_MEMBERS[0])
     regrets_info = archive.getinfo(_RAW_TRACE_MEMBERS[1])
     with archive.open(rewards_info, mode="r") as rewards_handle:
@@ -5095,24 +5105,24 @@ def _recompute_trace_metrics(
             final_window = int(
                 run.metric_contract["final_window_steps_effective"]
             )
-            expected_curve_steps = set(run.curve_steps)
+            curve_steps = list(run.curve_steps)
+            if curve_steps != sorted(set(curve_steps)) or (
+                curve_steps
+                and (curve_steps[0] < 1 or curve_steps[-1] > expected_steps)
+            ):
+                raise ForagerMatrixStateError(
+                    "raw metric trace does not cover the result metric schedule"
+                )
             curve_index = 0
-            reward_window: deque[float] = deque()
-            reward_window_sum = 0.0
             total_reward = 0.0
-            adjusted_numerator = 0.0
-            adjusted_denominator = 0.0
             adjusted_total = 0.0
             final_adjusted = math.nan
-            fov_ema = 0.0
-            fov_sample_count = (expected_steps - 1) // FORAGER_FOV_EMA_SUBSAMPLE + 1
-            fov_tail_start = int(
-                (1.0 - FORAGER_FOV_TAIL_FRACTION) * fov_sample_count
-            )
-            fov_sample_index = 0
-            fov_tail_total = 0.0
-            fov_tail_count = 0
+            adjusted_state = np.zeros((1,), dtype=np.float64)
+            fov_state = np.zeros((1,), dtype=np.float64)
+            fov_samples: list[float] = []
+            reward_tail = np.zeros((0,), dtype=np.float64)
             regret_total = 0.0
+            regret_count = 0
             final_regret = math.nan
             completed = 0
             while completed < expected_steps:
@@ -5136,76 +5146,91 @@ def _recompute_trace_metrics(
                     raise ForagerMatrixStateError(
                         "raw metric trace contains non-finite or malformed values"
                     )
-                total_reward += float(
-                    np.sum(rewards.astype(np.float64), dtype=np.float64)
+                rewards64 = rewards.astype(np.float64)
+                regrets64 = regrets.astype(np.float64)
+                adjusted, adjusted_state = _adjusted_ewm_chunk(
+                    rewards64,
+                    decay=decay,
+                    completed_steps=completed,
+                    filter_state=adjusted_state,
                 )
-                regret_total += float(
-                    np.sum(regrets.astype(np.float64), dtype=np.float64)
+                fov_values, fov_state = _unadjusted_ema_chunk(
+                    rewards64,
+                    decay=FORAGER_FOV_EMA_DECAY,
+                    filter_state=fov_state,
                 )
-                for local_index in range(active):
-                    step_index = completed + local_index
-                    step_number = step_index + 1
-                    reward = float(rewards[local_index])
-                    regret = float(regrets[local_index])
-                    adjusted_numerator = reward + decay * adjusted_numerator
-                    adjusted_denominator = 1.0 + decay * adjusted_denominator
-                    final_adjusted = (
-                        adjusted_numerator / adjusted_denominator
+                sample_mask = (
+                    np.arange(completed, completed + active)
+                    % FORAGER_FOV_EMA_SUBSAMPLE
+                    == 0
+                )
+                fov_samples.extend(
+                    float(value) for value in fov_values[sample_mask]
+                )
+                final_adjusted = float(adjusted[-1])
+                total_reward += float(np.sum(rewards64, dtype=np.float64))
+                adjusted_total += float(np.sum(adjusted, dtype=np.float64))
+                finite_regrets = regrets64[np.isfinite(regrets64)]
+                if finite_regrets.size:
+                    regret_total += float(
+                        np.sum(finite_regrets, dtype=np.float64)
                     )
-                    adjusted_total += final_adjusted
-                    fov_ema = (
-                        FORAGER_FOV_EMA_DECAY * fov_ema
-                        + (1.0 - FORAGER_FOV_EMA_DECAY) * reward
+                    regret_count += int(finite_regrets.size)
+                    final_regret = float(regrets64[-1])
+                combined = np.concatenate((reward_tail, rewards64))
+                prefix = np.concatenate(
+                    (
+                        np.zeros((1,), dtype=np.float64),
+                        np.cumsum(combined, dtype=np.float64),
                     )
-                    if step_index % FORAGER_FOV_EMA_SUBSAMPLE == 0:
-                        if fov_sample_index >= fov_tail_start:
-                            fov_tail_total += fov_ema
-                            fov_tail_count += 1
-                        fov_sample_index += 1
-                    reward_window.append(reward)
-                    reward_window_sum += reward
-                    if len(reward_window) > final_window:
-                        reward_window_sum -= reward_window.popleft()
-                    if step_number in expected_curve_steps:
-                        if (
-                            curve_index >= len(run.curve_steps)
-                            or run.curve_steps[curve_index] != step_number
-                            or not _metric_close(
-                                run.curve_ewm_reward[curve_index],
-                                final_adjusted,
-                            )
-                            or not _metric_close(
-                                run.curve_window_reward[curve_index],
-                                reward_window_sum / len(reward_window),
-                            )
-                        ):
-                            raise ForagerMatrixStateError(
-                                "raw metric trace does not reproduce result curves"
-                            )
-                        curve_index += 1
-                    final_regret = regret
+                )
+                while (
+                    curve_index < len(curve_steps)
+                    and curve_steps[curve_index] <= completed + active
+                ):
+                    local_count = curve_steps[curve_index] - completed
+                    combined_end = reward_tail.size + local_count
+                    combined_start = max(0, combined_end - final_window)
+                    if (
+                        float(run.curve_ewm_reward[curve_index])
+                        != float(adjusted[local_count - 1])
+                        or float(run.curve_window_reward[curve_index])
+                        != float(
+                            (prefix[combined_end] - prefix[combined_start])
+                            / (combined_end - combined_start)
+                        )
+                    ):
+                        raise ForagerMatrixStateError(
+                            "raw metric trace does not reproduce result curves"
+                        )
+                    curve_index += 1
+                reward_tail = combined[
+                    -min(final_window, combined.size) :
+                ]
                 completed += active
             if rewards_handle.read(1) or regrets_handle.read(1):
                 raise ForagerMatrixStateError(
                     "raw metric NPY member contains trailing array bytes"
                 )
-    if curve_index != len(run.curve_steps) or fov_tail_count < 1:
+    if curve_index != len(curve_steps) or not fov_samples:
         raise ForagerMatrixStateError(
             "raw metric trace does not cover the result metric schedule"
         )
     expected_values = {
         "total_reward": total_reward,
         "mean_reward": total_reward / expected_steps,
-        "final_window_mean_reward": reward_window_sum / len(reward_window),
+        "final_window_mean_reward": float(np.mean(reward_tail)),
         "final_ewm_reward": final_adjusted,
         "mean_ewm_reward": adjusted_total / expected_steps,
-        "fov_last_10pct_ema_auc": fov_tail_total / fov_tail_count,
-        "mean_biome_regret": regret_total / expected_steps,
+        "fov_last_10pct_ema_auc": _fov_last_tenth_ema_auc(fov_samples),
+        "mean_biome_regret": (
+            regret_total / regret_count if regret_count else math.nan
+        ),
         "final_biome_regret": final_regret,
     }
     for field_name, expected in expected_values.items():
         actual = float(getattr(run, field_name))
-        if not math.isfinite(actual) or not _metric_close(actual, expected):
+        if not math.isfinite(actual) or actual != expected:
             raise ForagerMatrixStateError(
                 f"raw metric trace does not reproduce run.{field_name}"
             )
