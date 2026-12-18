@@ -135,6 +135,19 @@ class ActionLatentProtocol:
             raise ValueError("development seeds are frozen")
         if steps < 2 * phase_length:
             raise ValueError("steps must cover at least one A/B recurrence")
+        warmup_steps = self.warmup_steps
+        exploration_period = self.exploration_period
+        if not any(
+            step >= warmup_steps and step % exploration_period != 0
+            for step in range(steps)
+        ):
+            # With no eligible step the latent arms never make a decision
+            # query and silently degenerate to the decision-off control,
+            # so the comparison measures nothing.
+            raise ValueError(
+                "protocol must leave at least one eligible decision step "
+                "after warmup outside the exploration schedule"
+            )
         for index, seed in enumerate(self.seeds):
             _exact_int(seed, name=f"seeds[{index}]", minimum=0, maximum=2**32 - 1)
 
