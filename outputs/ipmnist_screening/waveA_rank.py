@@ -25,7 +25,10 @@ def main() -> None:
     for cfg in ARMS:
         paths = sorted(glob.glob(f"{ROOT}/shards/{cfg}_seed[0-2].json"))
         if len(paths) < 3:
-            continue
+            raise ValueError(
+                f"waveA arm {cfg!r} has {len(paths)} of 3 seed shards; "
+                "refusing to rank an incomplete arm"
+            )
         vals = [acc(p) for p in paths]
         deltas = [v - base[s] for s, v in enumerate(vals)]
         entry = {
