@@ -205,15 +205,15 @@ def _publish_run(
         raise ValueError("per_task must be a finite vector with one value per task")
     if not bool(np.all((0.0 <= per_task) & (per_task <= 1.0))):
         raise ValueError("per_task values must be in [0, 1]")
-    if not bool(
-        np.allclose(
-            per_task,
-            per_step.astype(np.float64).mean(axis=1),
-            rtol=0.0,
-            atol=1e-7,
-            equal_nan=False,
-        )
-    ):
+    # run_arm_per_step spells per_task as float(float32(correct) /
+    # float32(5000)) (the float32 mean of each binary row); bind that
+    # spelling exactly so a published run always satisfies the campaign
+    # validator's exact recompute, instead of admitting values up to 1e-7
+    # away from any producible accuracy.
+    producer_per_task = (
+        per_step.sum(axis=1).astype(np.float32) / np.float32(per_step.shape[1])
+    ).astype(np.float64)
+    if not bool(np.array_equal(per_task, producer_per_task)):
         raise ValueError("per_task must match the per_step task means")
     if (
         type(provenance) is not dict

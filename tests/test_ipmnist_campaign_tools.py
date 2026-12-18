@@ -152,7 +152,10 @@ def _ceiling_run(
         (np.ones(correct, dtype=np.uint8), np.zeros(5000 - correct, dtype=np.uint8))
     )
     per_step = np.tile(row, (tasks, 1))
-    per_task = per_step.astype(np.float64).mean(axis=1).tolist()
+    producer_per_task = (
+        per_step.sum(axis=1).astype(np.float32) / np.float32(5000)
+    ).astype(np.float64)
+    per_task = [round(float(value), 8) for value in producer_per_task]
     (root / f"{prefix}_seed{seed}.json").write_text(
         json.dumps(
             {
@@ -162,7 +165,7 @@ def _ceiling_run(
                 "perm_mode": permutation_mode,
                 "n_tasks": tasks,
                 "task_length": 5000,
-                "mean_accuracy": float(np.mean(per_task)),
+                "mean_accuracy": round(float(producer_per_task.mean()), 8),
                 "per_task_accuracy": per_task,
             }
         ),
@@ -758,6 +761,48 @@ def test_ceiling_confirm_alignment_rejects_delta_above_frozen_tolerance(
 
     with pytest.raises(ValueError, match="exceeds atol"):
         validate_confirm_alignment([run], confirm)
+
+
+def test_ceiling_validator_binds_producer_accuracy_spellings_exactly(
+    tmp_path: Path,
+) -> None:
+    ceiling = tmp_path / "ceiling"
+    confirm = tmp_path / "confirm"
+    ceiling.mkdir()
+    confirm.mkdir()
+    # 627/5000 is a count whose float32 producer spelling (0.12540001)
+    # differs from the float64 lattice value (0.1254).
+    _ceiling_run(
+        ceiling,
+        prefix="stationary_sigma0_ndecay099",
+        seed=0,
+        mean_accuracy=627 / 5000,
+    )
+    build_ceiling_summary(ceiling, confirm)
+
+    payload_path = ceiling / "stationary_sigma0_ndecay099_seed0.json"
+    genuine = json.loads(payload_path.read_text(encoding="utf-8"))
+    assert genuine["per_task_accuracy"] == [0.12540001]
+
+    # A forged accuracy one 1e-8 grid step off the producer spelling was
+    # inside the former 1e-7 tolerance; it must now refuse.
+    forged = dict(genuine)
+    forged["per_task_accuracy"] = [genuine["per_task_accuracy"][0] + 5e-8]
+    payload_path.write_text(json.dumps(forged), encoding="utf-8")
+    with pytest.raises(ValueError, match="per_task_accuracy disagrees"):
+        build_ceiling_summary(ceiling, confirm)
+
+    # The float64 lattice spelling is not the producer spelling either.
+    forged["per_task_accuracy"] = [627 / 5000]
+    payload_path.write_text(json.dumps(forged), encoding="utf-8")
+    with pytest.raises(ValueError, match="per_task_accuracy disagrees"):
+        build_ceiling_summary(ceiling, confirm)
+
+    forged = dict(genuine)
+    forged["mean_accuracy"] = genuine["mean_accuracy"] + 5e-8
+    payload_path.write_text(json.dumps(forged), encoding="utf-8")
+    with pytest.raises(ValueError, match="mean_accuracy disagrees"):
+        build_ceiling_summary(ceiling, confirm)
 
 
 def test_ceiling_publication_refuses_to_replace_existing_bytes(tmp_path: Path) -> None:
