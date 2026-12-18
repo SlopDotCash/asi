@@ -783,6 +783,17 @@ def validate_result(value: object) -> DiagnosticResult:
         ArmResult.__post_init__(arm)
         ResourceReceipt.__post_init__(arm.receipt)
         receipt = arm.receipt
+        # _effective_rank exponentiates the entropy of the singular-value
+        # distribution of an (examples_per_task, hidden_width) feature
+        # matrix, so a real rank is exactly 0.0 (all-zero features) or lies
+        # in [1, min(examples_per_task, hidden_width)].
+        max_effective_rank = min(profile.examples_per_task, profile.hidden_width)
+        if any(
+            rank != 0.0
+            and not 1.0 - 1e-9 <= rank <= max_effective_rank * (1.0 + 1e-9)
+            for rank in arm.effective_rank
+        ):
+            raise ValueError("diagnostic effective rank exceeds the profile geometry")
         expected_persistent = sum(
             array.nbytes
             for array in jax.tree.leaves(
