@@ -9,8 +9,10 @@ import pytest
 from alberta_framework.core.options import SubtaskSpec
 from alberta_framework.steps.step10 import (
     Step10STOMPConfig,
+    init_step10_state_and_action,
     make_step10_stomp_agent,
     run_step10_smoke,
+    step10_update,
 )
 
 
@@ -286,3 +288,27 @@ def test_runtime_entry_points_require_exact_config_without_truthiness_hooks() ->
 def test_smoke_preflights_output_resources_before_allocation() -> None:
     with pytest.raises(ValueError, match="observation row count"):
         run_step10_smoke(steps=2**31 - 1)
+
+
+def test_step10_entry_points_require_exact_agent_without_dispatch() -> None:
+    calls = 0
+
+    class HostileAgent:
+        def init(self, *args: object) -> None:  # pragma: no cover - must not run
+            nonlocal calls
+            calls += 1
+            raise AssertionError("hostile init must not run")
+
+        def update(self, *args: object) -> None:  # pragma: no cover - must not run
+            nonlocal calls
+            calls += 1
+            raise AssertionError("hostile update must not run")
+
+    hostile = cast(Any, HostileAgent())
+    with pytest.raises(TypeError, match="exact STOMPAgent"):
+        init_step10_state_and_action(
+            hostile, key=cast(Any, None), initial_observation=cast(Any, None)
+        )
+    with pytest.raises(TypeError, match="exact STOMPAgent"):
+        step10_update(hostile, cast(Any, None), cast(Any, None), cast(Any, None))
+    assert calls == 0
