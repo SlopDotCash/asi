@@ -6,7 +6,7 @@ tiebreak: tied values on seeds 30-39 (parent and wd0005 31-39 read from the stor
           highest mean gain wins; exact equality -> larger weight_decay.
 screen:   frozen value on seeds 40-42: mean gain > 0 -> PASS, else STOP.
 final:    seeds 40-49 (10): PASS iff mean >= +0.002 AND >= 7/10 improved AND CI95 lower bound > 0 (t=2.262, df=9)."""
-import json, os, subprocess, sys, statistics as st
+import argparse, json, os, subprocess, sys, statistics as st
 R='outputs/ipmnist_screening/wd_sweep_screen/'; P='rls_head_resid_identmap50_r_idet003_s005625_anneal_f2t1000'
 STORED='11a5a7ff:outputs/ipmnist_screening/decayonly_fresh_screen/fresh/'
 WD={'0005':0.005,'00025':0.0025,'0001':0.001,'0':0.0}; TIE=0.0005
@@ -20,7 +20,12 @@ def acc(t,s):
 def gain(t,s): return sum(x-y for x,y in zip(acc(t,s),acc(None,s)))/60
 def w(name,txt): open(R+name,'w').write(txt+'\n'); print(txt)
 def frozen(): return open(R+'FROZEN_WD').read().split()[1]
-m=sys.argv[1]
+# Exactly one known mode; an unknown mode used to fall through every
+# branch and exit 0 having done nothing, and extra arguments were ignored
+# even for modes that write decision files.
+_parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+_parser.add_argument('mode',choices=('tune','tiebreak','screen','final'))
+m=_parser.parse_args().mode
 if m=='tune':
     g={t:gain(t,30) for t in WD}
     for t,v in g.items(): print(f'seed30 wd={WD[t]} gain {v:+.6f}')
