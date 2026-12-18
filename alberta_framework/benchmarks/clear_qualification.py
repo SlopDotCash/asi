@@ -644,26 +644,25 @@ def validate_result(
     return payload
 
 
-
 class _SingleValueAction(argparse.Action):
-    """Store one value, refusing a repeated scalar option.
+    """Store one value, refusing a repeated option.
 
-    Plain ``store`` is last-wins, so a repeated scalar option silently
-    re-aims the run at the second value and drops the first. Each such
-    option names one value, so a second spelling is ambiguous, not an
-    override.
+    Plain ``store`` is last-wins, so a repeated option silently
+    re-aims the run at the second value and drops the first. Each
+    such option names one value, so a second spelling is ambiguous,
+    not an override. Seen options are tracked on the parser, not the
+    namespace, so ``vars(args)`` stays exactly the declared options.
     """
 
     def __call__(self, parser, namespace, values, option_string=None):
-        seen = getattr(namespace, "_seen_single_options", None)
+        seen = getattr(parser, "_seen_single_options", None)
         if seen is None:
             seen = set()
-            namespace._seen_single_options = seen
+            parser._seen_single_options = seen
         if self.dest in seen:
             parser.error(f"argument {option_string}: may only be given once")
         seen.add(self.dest)
         setattr(namespace, self.dest, values)
-
 
 
 class _SingleFlagAction(argparse.Action):
@@ -683,17 +682,18 @@ class _SingleFlagAction(argparse.Action):
         )
 
     def __call__(self, parser, namespace, values, option_string=None):
-        seen = getattr(namespace, "_seen_single_flags", None)
+        seen = getattr(parser, "_seen_single_options", None)
         if seen is None:
             seen = set()
-            namespace._seen_single_flags = seen
+            parser._seen_single_options = seen
         if self.dest in seen:
             parser.error(f"argument {option_string}: may only be given once")
         seen.add(self.dest)
         setattr(namespace, self.dest, True)
 
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("manifest", nargs="?", type=Path)
     parser.add_argument("--dataset-root", action=_SingleValueAction, type=Path)
     parser.add_argument(
