@@ -65,6 +65,11 @@ _EMPTY_ARRAYS_KEY = "_empty_array_leaves"
 # on a 10_000-deep metadata nest and cannot reject it as ValueError.
 _JSON_MAX_DEPTH = 32
 _JSON_MAX_NODES = 4096
+# The strict on-disk loader (_strict_json) accepts up to this many JSON
+# values. The internal empty-array manifest carries one entry per state
+# leaf, so it is bounded by the loader ceiling rather than the much smaller
+# user-metadata node cap above.
+_JSON_MAX_VALUES = 1_000_000
 # Orbax JsonRestore json.loads the on-disk metadata file with no nest
 # preflight. Origin RecursionErrors a 16_000-deep object nest.
 _JSON_MAX_BYTES = 16 * 1024 * 1024
@@ -366,14 +371,16 @@ def _preflight_on_disk_state(path: Path) -> None:
             ) from error
 
 
-def _require_json_safe_metadata(metadata: dict[str, Any]) -> None:
+def _require_json_safe_metadata(
+    metadata: dict[str, Any], *, max_nodes: int = _JSON_MAX_NODES
+) -> None:
     """Reject metadata that cannot round-trip as finite JSON."""
     try:
         require_bounded_container_tree(
             metadata,
             children=_json_children,
             max_depth=_JSON_MAX_DEPTH,
-            max_nodes=_JSON_MAX_NODES,
+            max_nodes=max_nodes,
             name="checkpoint metadata",
             kind="JSON",
         )
@@ -422,8 +429,12 @@ def save_checkpoint(
         meta_to_save[_EMPTY_ARRAYS_KEY] = empty_array_manifest
     # Re-check the exact dict Orbax writes: the version key and manifest
     # add bytes, so user metadata just under the limit could otherwise
-    # still produce a checkpoint the load preflight refuses.
-    _require_json_safe_metadata(meta_to_save)
+    # still produce a checkpoint the load preflight refuses. The manifest
+    # holds one entry per state leaf, so this re-check uses the strict
+    # loader's value ceiling instead of the user-metadata node cap (the
+    # user metadata itself was already bounded above); the byte limit
+    # still applies to the whole dict.
+    _require_json_safe_metadata(meta_to_save, max_nodes=_JSON_MAX_VALUES)
     path.parent.mkdir(parents=True, exist_ok=True)
 
     with ocp.Checkpointer(ocp.CompositeCheckpointHandler()) as ckptr:
