@@ -7,7 +7,9 @@ Rule (preregistered):
     TIMING-SPECIFIC: CI_lo(D) > 0 and D >= 0.5*G (requires G > 0)
     AMOUNT-ONLY:     CI_lo(D) <= 0 or D < 0.25*G or G <= 0
     otherwise MIXED. B2 is descriptive only."""
-import json, statistics as st
+import json, statistics as st, sys
+if len(sys.argv)!=1:
+    print('usage: analyze.py (no arguments)',file=sys.stderr); sys.exit(2)
 D='outputs/ipmnist_screening/decayonly_fresh_screen/fresh/'; P='rls_head_resid_identmap50_r_idet003_s005625_anneal_f2t1000'
 S=range(30,40); arms={'parent':P,'A_decayonly':P+'_pr50_decayonly','B_wd00084':P+'_wd00084','B2_wd0005':P+'_wd0005'}
 def acc(c,s): a=json.load(open(f'{D}{c}_seed{s}.json'))['per_task_accuracy']; assert len(a)==60; return a
