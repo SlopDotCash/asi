@@ -6,6 +6,8 @@ D='outputs/ipmnist_screening/anneal_partial_reset_screen/'; P='rls_head_resid_id
 def acc(path, n=60):
     a=json.load(open(path))['per_task_accuracy'][:n]; assert len(a)==n, path; return sum(a)/n
 def gain(cfg, sub, s): return acc(f'{D}{sub}/{cfg}_seed{s}.json')-acc(f'{D}parent_reused/{P}_seed{s}.json')
+if not ((len(sys.argv)==2 and sys.argv[1]=='tune') or (len(sys.argv)==3 and sys.argv[1] in ('screen','confirm'))):
+    print('usage: analyze.py tune|screen|confirm [cfg]', file=sys.stderr); sys.exit(2)
 stage=sys.argv[1]
 if stage=='tune':
     g={t: gain(f'{P}_{t}','tune',0) for t in ('pr25','pr50')}
