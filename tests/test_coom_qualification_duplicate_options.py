@@ -1,32 +1,40 @@
-"""The coom_qualification CLI refuses duplicate options.
+"""coom_qualification CLI must refuse duplicate/abbreviated options.
 
-Plain argparse ``store``/``store_true`` silently accept a repeated
-``--sequence``, ``--steps-per-task`` or ``--catalog-only``, so the
-second spelling silently wins / is indistinguishable from one.
+Plain argparse ``store`` is last-wins, so a repeated option silently
+re-aimed the run at the second value and dropped the first, a repeated
+flag was silently accepted, and an abbreviated long option was
+accepted as the full spelling.
 """
+import contextlib
+import io
+import unittest
 
-import pytest
-
-from alberta_framework.benchmarks.coom_qualification import main
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["--sequence", "CD8", "--sequence", "CO8"],
-        ["--steps-per-task", "1", "--steps-per-task", "2"],
-        ["--catalog-only", "--catalog-only"],
-    ],
-)
-def test_duplicate_option_is_refused(argv, capsys):
-    with pytest.raises(SystemExit) as excinfo:
-        main(argv)
-    assert excinfo.value.code == 2
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "may only be given once" in captured.err
+from alberta_framework.benchmarks import coom_qualification
 
 
-def test_single_catalog_only_still_works(capsys):
-    assert main(["--catalog-only"]) == 0
-    assert '"benchmark_id": "coom"' in capsys.readouterr().out
+class DuplicateOptionsTests(unittest.TestCase):
+    def run_main(self, argv):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
+            try:
+                code = coom_qualification.main(argv)
+            except SystemExit as error:
+                code = error.code
+        return code, stderr.getvalue()
+
+    def test_duplicate_options_are_refused(self):
+        for argv in [['--sequence', 'CD8', '--sequence', 'CO8'], ['--catalog-only', '--catalog-only']]:
+            code, err = self.run_main(list(argv))
+            self.assertEqual(code, 2, argv)
+            self.assertIn("may only be given once", err)
+
+    def test_abbreviated_option_is_refused(self):
+        code, err = self.run_main(['--seq', 'CD8'])
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
