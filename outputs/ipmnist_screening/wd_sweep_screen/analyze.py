@@ -20,6 +20,8 @@ def acc(t,s):
 def gain(t,s): return sum(x-y for x,y in zip(acc(t,s),acc(None,s)))/60
 def w(name,txt): open(R+name,'w').write(txt+'\n'); print(txt)
 def frozen(): return open(R+'FROZEN_WD').read().split()[1]
+if len(sys.argv)!=2:
+    print('usage: analyze.py tune|tiebreak|screen|final',file=sys.stderr); sys.exit(2)
 m=sys.argv[1]
 if m=='tune':
     g={t:gain(t,30) for t in WD}
