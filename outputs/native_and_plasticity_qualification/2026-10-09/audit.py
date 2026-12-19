@@ -1,3 +1,14 @@
+import argparse
+
+if __name__ == '__main__':
+    # No options: refuse unknown arguments (and let --help print usage)
+    # before importing the benchmark stack or touching summary.json, so a
+    # mistyped invocation cannot run the audit or report acceptance.
+    argparse.ArgumentParser(
+        description='Native/plasticity qualification audit/verification (no options).',
+        allow_abbrev=False,
+    ).parse_args()
+
 import json
 import hashlib
 import math
