@@ -241,3 +241,35 @@ def test_source_blob_digests_read_committed_bytes(tmp_path: Path) -> None:
     assert provenance.source_blob_digests(repo, commit, sorted(sources)) == sources
     with pytest.raises(ValueError, match="is missing from commit"):
         provenance.source_blob_digests(repo, commit, ["alberta_framework/absent.py"])
+
+
+def test_source_blob_digests_refuse_injected_request_lines() -> None:
+    # The paths are a record's source_sha256 keys, fed to
+    # `git cat-file --batch` one "commit:path" line each. A newline in a
+    # path or the commit would inject extra request lines and bind a
+    # path to another blob's digest; a repeated path would collapse in
+    # the mapping. Both refuse before git runs (the repo need not exist).
+    provenance = _provenance_module()
+    with pytest.raises(ValueError, match="not a plain path"):
+        provenance.source_blob_digests(
+            Path("unused"), "abc", ["a.py\nabc:other.py"]
+        )
+    with pytest.raises(ValueError, match="not a plain revision"):
+        provenance.source_blob_digests(Path("unused"), "abc\nabc:a.py", ["a.py"])
+    with pytest.raises(ValueError, match="must not repeat"):
+        provenance.source_blob_digests(Path("unused"), "abc", ["a.py", "a.py"])
+
+
+def test_source_blob_digests_refuse_a_truncated_blob(monkeypatch) -> None:
+    # A reply that ends inside the declared blob size must not hash the
+    # partial bytes as the committed source.
+    from types import SimpleNamespace
+
+    provenance = _provenance_module()
+    monkeypatch.setattr(
+        provenance.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(stdout=b"abc blob 10\nshort"),
+    )
+    with pytest.raises(ValueError, match="is truncated"):
+        provenance.source_blob_digests(Path("unused"), "abc", ["a.py"])
