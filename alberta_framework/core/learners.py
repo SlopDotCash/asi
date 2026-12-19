@@ -241,6 +241,84 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _finite_cancelling_dot(weights: Array, features: Array, bias: Array) -> Array:
+    """Compute ``weights @ features + bias``, recovering finite cancelling sums.
+
+    The direct dot is kept bit-for-bit whenever it is finite or any input
+    is non-finite. Only when finite inputs overflow in the pairwise
+    products or the reduction is the sum recomputed after a shared
+    power-of-two rescale, and only when that rescale is exact for every
+    active pair (each scaled factor round-trips and each scaled product
+    stays a multiple of the smallest normal float32), so a representable
+    prediction is recovered instead of collapsing to NaN/inf.
+    """
+    direct = jnp.dot(weights, features) + bias
+    can_recover = (
+        ~jnp.isfinite(direct)
+        & jnp.all(jnp.isfinite(weights))
+        & jnp.all(jnp.isfinite(features))
+        & jnp.isfinite(bias)
+    )
+
+    def _recover() -> Array:
+        _, w_exp = jnp.frexp(weights)
+        _, x_exp = jnp.frexp(features)
+        _, b_exp = jnp.frexp(bias)
+        magnitude_mask = jnp.uint32(0x7FFFFFFF)
+        weight_bits = jax.lax.bitcast_convert_type(weights, jnp.uint32)
+        feature_bits = jax.lax.bitcast_convert_type(features, jnp.uint32)
+        active = ((weight_bits & magnitude_mask) != 0) & (
+            (feature_bits & magnitude_mask) != 0
+        )
+        pair_exp = jnp.where(
+            active,
+            w_exp.astype(jnp.int32) + x_exp.astype(jnp.int32),
+            jnp.asarray(-1024, dtype=jnp.int32),
+        )
+        max_pair_exp = jnp.maximum(jnp.max(pair_exp), b_exp.astype(jnp.int32))
+        headroom = max(weights.shape[0] - 1, 0).bit_length() + 2
+        total_shift = jnp.maximum(max_pair_exp + headroom - 126, 0)
+        half_shift = total_shift // 2
+        rem_shift = total_shift - half_shift
+        w_scaled = jnp.where(active, jnp.ldexp(weights, -half_shift), 0.0)
+        x_scaled = jnp.where(active, jnp.ldexp(features, -rem_shift), 0.0)
+        restored_weights = jax.lax.bitcast_convert_type(
+            jnp.ldexp(w_scaled, half_shift), jnp.uint32
+        )
+        restored_features = jax.lax.bitcast_convert_type(
+            jnp.ldexp(x_scaled, rem_shift), jnp.uint32
+        )
+        products = w_scaled * x_scaled
+        # Every accepted nonzero product must stay a multiple of the
+        # smallest normal float32, even after cancellation in the sum.
+        product_magnitude = (
+            jax.lax.bitcast_convert_type(products, jnp.uint32) & magnitude_mask
+        )
+        exact_scaling = jnp.all(
+            ~active
+            | (
+                (restored_weights == weight_bits)
+                & (restored_features == feature_bits)
+                & (product_magnitude >= jnp.uint32(0x0C000000))
+            )
+        )
+        bias_scaled = jnp.ldexp(bias, -total_shift)
+        bias_bits = jax.lax.bitcast_convert_type(bias, jnp.uint32)
+        bias_exact = (bias == 0.0) | (
+            jax.lax.bitcast_convert_type(jnp.ldexp(bias_scaled, total_shift), jnp.uint32)
+            == bias_bits
+        )
+        total_scaled = jnp.sum(products) + bias_scaled
+        step1 = jnp.clip(total_shift, -126, 127)
+        rem1 = total_shift - step1
+        step2 = jnp.clip(rem1, -126, 127)
+        rem2 = rem1 - step2
+        recovered = jnp.ldexp(jnp.ldexp(jnp.ldexp(total_scaled, step1), step2), rem2)
+        return jnp.where(can_recover & exact_scaling & bias_exact, recovered, direct)
+
+    return cast(Array, jax.lax.cond(can_recover, _recover, lambda: direct))
+
+
 def _reduction_safe_row_l2_norm(values: Array) -> Array:
     """Keep representable row norms finite when their square sum overflows."""
 
@@ -415,7 +493,7 @@ class LinearLearner:
     @staticmethod
     def _predict_normalized(state: LearnerState, normalized: Observation) -> Prediction:
         """Affine map on an observation the normalizer has already processed."""
-        return jnp.atleast_1d(jnp.dot(state.weights, normalized) + state.bias)
+        return jnp.atleast_1d(_finite_cancelling_dot(state.weights, normalized, state.bias))
 
     def update(
         self,
@@ -2168,7 +2246,7 @@ class TDLinearLearner:
             Scalar value prediction ``V(s) = w @ phi(s) + b``
         """
         _require_prediction_observation(observation, state.weights.size)
-        return jnp.atleast_1d(jnp.dot(state.weights, observation) + state.bias)
+        return jnp.atleast_1d(_finite_cancelling_dot(state.weights, observation, state.bias))
 
     def update(
         self,
@@ -2352,7 +2430,7 @@ class TrueOnlineTDLearner:
     def predict(self, state: TrueOnlineTDState, observation: Observation) -> Prediction:
         """Compute scalar value prediction."""
         _require_prediction_observation(observation, state.weights.size)
-        return jnp.atleast_1d(jnp.dot(state.weights, observation) + state.bias)
+        return jnp.atleast_1d(_finite_cancelling_dot(state.weights, observation, state.bias))
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def update(

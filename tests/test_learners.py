@@ -1177,3 +1177,29 @@ def test_linear_update_preserves_finite_normalizer_variance_means() -> None:
     assert bool(result.update_applied)
     assert np.all(np.isfinite(variances))
     assert float(result.metrics[3]) == pytest.approx(float(np.mean(variances)), rel=2e-6)
+
+
+def test_cancelling_dot_recovers_finite_prediction() -> None:
+    """Cancelling pairwise products must not collapse a finite prediction."""
+    from alberta_framework.core.learners import _finite_cancelling_dot
+
+    big = jnp.array(2.0**100, dtype=jnp.float32)
+    weights = jnp.array([big, big, 1.0], dtype=jnp.float32)
+    features = jnp.array([big, -big, 3.0], dtype=jnp.float32)
+    result = _finite_cancelling_dot(weights, features, jnp.array(0.0, dtype=jnp.float32))
+    chex.assert_trees_all_close(result, jnp.array(3.0, dtype=jnp.float32))
+
+    # Ordinary dots are bit-identical to the direct computation.
+    w = jnp.array([0.5, -1.5, 2.0], dtype=jnp.float32)
+    x = jnp.array([3.0, 4.0, -1.0], dtype=jnp.float32)
+    chex.assert_trees_all_close(
+        _finite_cancelling_dot(w, x, jnp.array(0.25, dtype=jnp.float32)),
+        jnp.dot(w, x) + jnp.array(0.25, dtype=jnp.float32),
+    )
+    # A genuinely unrepresentable prediction stays non-finite.
+    huge = _finite_cancelling_dot(
+        jnp.array([3e38], dtype=jnp.float32),
+        jnp.array([3e38], dtype=jnp.float32),
+        jnp.array(0.0, dtype=jnp.float32),
+    )
+    assert not bool(jnp.isfinite(huge))
