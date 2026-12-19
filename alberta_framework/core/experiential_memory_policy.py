@@ -79,8 +79,11 @@ def _require_array(
     dtype: Any,
 ) -> None:
     """Reject shape or dtype drift before eager execution and JAX tracing."""
-    if not hasattr(value, "shape") or not hasattr(value, "dtype"):
-        raise TypeError(f"{name} must be an array with shape and dtype metadata")
+    actual_type = type(value)
+    if actual_type is not np.ndarray and not issubclass(
+        actual_type, (jax.Array, jax.core.Tracer)
+    ):
+        raise TypeError(f"{name} must be an exact NumPy or JAX array")
     actual_shape = tuple(cast(Any, value).shape)
     if actual_shape != shape:
         raise ValueError(f"{name} must have shape {shape}; got {actual_shape}")
