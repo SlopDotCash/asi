@@ -1189,6 +1189,33 @@ def test_cancelling_dot_recovers_finite_prediction() -> None:
     result = _finite_cancelling_dot(weights, features, jnp.array(0.0, dtype=jnp.float32))
     chex.assert_trees_all_close(result, jnp.array(3.0, dtype=jnp.float32))
 
+    # The recovered sum must not depend on term order: with the small
+    # product between the two cancelling giants, an ordinary float32
+    # reduction absorbs it (2**121 + 3*2**-79 - 2**121 == 0) and
+    # recovers 0 instead of 3.
+    permuted = _finite_cancelling_dot(
+        jnp.array([big, 1.0, big], dtype=jnp.float32),
+        jnp.array([big, 3.0, -big], dtype=jnp.float32),
+        jnp.array(0.0, dtype=jnp.float32),
+    )
+    chex.assert_trees_all_close(permuted, jnp.array(3.0, dtype=jnp.float32))
+
+    # Two cancelling scales at once, plus the small term as the bias:
+    # exact accumulation recovers both.
+    mid = jnp.array(2.0**40, dtype=jnp.float32)
+    multi = _finite_cancelling_dot(
+        jnp.array([big, mid, 1.0, big, mid], dtype=jnp.float32),
+        jnp.array([big, mid, 5.0, -big, -mid], dtype=jnp.float32),
+        jnp.array(0.0, dtype=jnp.float32),
+    )
+    chex.assert_trees_all_close(multi, jnp.array(5.0, dtype=jnp.float32))
+    bias_only = _finite_cancelling_dot(
+        jnp.array([big, big], dtype=jnp.float32),
+        jnp.array([big, -big], dtype=jnp.float32),
+        jnp.array(7.0, dtype=jnp.float32),
+    )
+    chex.assert_trees_all_close(bias_only, jnp.array(7.0, dtype=jnp.float32))
+
     # Ordinary dots are bit-identical to the direct computation.
     w = jnp.array([0.5, -1.5, 2.0], dtype=jnp.float32)
     x = jnp.array([3.0, 4.0, -1.0], dtype=jnp.float32)
