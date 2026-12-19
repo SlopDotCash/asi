@@ -931,3 +931,48 @@ def test_unit_l2_normalization_grad_is_nan_free_at_large_scale() -> None:
     )(behavior)
     assert bool(jnp.all(jnp.isfinite(grad)))
 
+
+
+def test_mix_rejects_wrong_type_and_torn_configs() -> None:
+    """A non-config or post-construction-torn config must fail by name."""
+    behavior = jnp.asarray([1.0, 0.0], dtype=jnp.float32)
+    world = jnp.asarray([0.0, 1.0], dtype=jnp.float32)
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(
+            TypeError, match="config must be a RepresentationGradientMixerConfig"
+        ):
+            mix_representation_gradients(bad, behavior, world)  # type: ignore[arg-type]
+
+    class _DuckConfig:
+        representation_dim = 2
+        mode = "full"
+        behavior_weight = 1.0
+        grounded_world_weight = 1.0
+        behavior_normalization = "none"
+        grounded_world_normalization = "none"
+        normalization_epsilon = 1e-8
+        behavior_clip_norm = None
+        grounded_world_clip_norm = None
+        final_clip_norm = None
+
+    with pytest.raises(
+        TypeError, match="config must be a RepresentationGradientMixerConfig"
+    ):
+        mix_representation_gradients(_DuckConfig(), behavior, world)  # type: ignore[arg-type]
+
+    for field, value in (
+        ("mode", "bogus"),
+        ("behavior_weight", float("nan")),
+        ("representation_dim", 0),
+        ("normalization_epsilon", 0.0),
+    ):
+        torn = RepresentationGradientMixerConfig(representation_dim=2)
+        object.__setattr__(torn, field, value)
+        with pytest.raises(ValueError, match=field):
+            mix_representation_gradients(torn, behavior, world)
+
+    config = RepresentationGradientMixerConfig(representation_dim=2)
+    result = mix_representation_gradients(config, behavior, world)
+    np.testing.assert_array_equal(
+        result.gradient, jnp.asarray([1.0, 1.0], dtype=jnp.float32)
+    )
