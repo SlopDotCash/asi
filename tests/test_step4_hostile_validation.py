@@ -13,6 +13,7 @@ from alberta_framework.steps.step4 import (
     init_step4_state,
     make_step4_sarsa_agent,
     run_step4_scan,
+    step4_update,
 )
 
 
@@ -227,3 +228,43 @@ def test_from_dict_rejects_hostile_mapping_and_keys() -> None:
         Step4SARSAConfig.from_dict(cast(Any, bad_keys))
 
 
+
+def test_init_and_update_require_exact_agent_and_state_before_dispatch() -> None:
+    class _HostileAgent:
+        calls = 0
+
+        def init(self, *args: object, **kwargs: object) -> None:
+            type(self).calls += 1
+
+        def select_action(self, *args: object, **kwargs: object) -> None:
+            type(self).calls += 1
+
+        def update(self, *args: object, **kwargs: object) -> None:
+            type(self).calls += 1
+
+    hostile = cast(Any, _HostileAgent())
+    with pytest.raises(TypeError, match="agent must be an exact SARSAAgent"):
+        init_step4_state(
+            hostile,
+            feature_dim=2,
+            key=jr.key(0),
+            initial_features=jnp.zeros(2, dtype=jnp.float32),
+        )
+    with pytest.raises(TypeError, match="agent must be an exact SARSAAgent"):
+        step4_update(
+            hostile,
+            cast(Any, None),
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.zeros(2, dtype=jnp.float32),
+            jnp.asarray(0.0, dtype=jnp.float32),
+        )
+    agent = make_step4_sarsa_agent()
+    with pytest.raises(TypeError, match="state must be an exact SARSAState"):
+        step4_update(
+            agent,
+            cast(Any, None),
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.zeros(2, dtype=jnp.float32),
+            jnp.asarray(0.0, dtype=jnp.float32),
+        )
+    assert _HostileAgent.calls == 0
