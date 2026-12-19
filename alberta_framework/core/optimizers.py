@@ -70,6 +70,92 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _finite_three_factor_product(first: Array, second: Array, third: Array) -> Array:
+    """Compute ``first * second * third`` without premature overflow/underflow.
+
+    The direct left-to-right product is kept bit-for-bit whenever it is a
+    normal finite float32 (or any factor is non-finite, so NaN/inf
+    propagation is untouched). A zero factor yields exact zero before any
+    product is formed. Only when finite nonzero factors overflow or flush
+    to a subnormal in the direct ordering is the product recomputed from
+    frexp mantissas with the summed exponent applied in bounded ldexp
+    steps, so a representable product is recovered instead of collapsing
+    to inf or zero.
+    """
+    zero_mask = (first == 0.0) | (second == 0.0) | (third == 0.0)
+    safe_first = jnp.where(zero_mask, jnp.zeros_like(first), first)
+    safe_second = jnp.where(zero_mask, jnp.zeros_like(second), second)
+    safe_third = jnp.where(zero_mask, jnp.zeros_like(third), third)
+    direct = (safe_first * safe_second) * safe_third
+    min_normal = jnp.asarray(2.0**-126, dtype=jnp.float32)
+    needs_rescale = (
+        (~zero_mask)
+        & jnp.isfinite(safe_first)
+        & jnp.isfinite(safe_second)
+        & jnp.isfinite(safe_third)
+        & ((~jnp.isfinite(direct)) | (jnp.abs(direct) < min_normal))
+    )
+
+    def _rescale() -> Array:
+        m_a, e_a = jnp.frexp(safe_first)
+        m_b, e_b = jnp.frexp(safe_second)
+        m_c, e_c = jnp.frexp(safe_third)
+        prod_m = (m_a * m_b) * m_c
+        total_e = e_a.astype(jnp.int32) + e_b.astype(jnp.int32) + e_c.astype(jnp.int32)
+        step1 = jnp.clip(total_e, -126, 127)
+        rem1 = total_e - step1
+        step2 = jnp.clip(rem1, -126, 127)
+        rem2 = rem1 - step2
+        scaled = jnp.ldexp(jnp.ldexp(jnp.ldexp(prod_m, step1), step2), rem2)
+        return jnp.where(needs_rescale, scaled, direct)
+
+    return jnp.where(
+        zero_mask,
+        jnp.zeros_like(direct),
+        jax.lax.cond(jnp.any(needs_rescale), _rescale, lambda: direct),
+    )
+
+
+def _finite_scaled_square(scale: Array, value: Array) -> Array:
+    """Compute ``scale * value**2`` without premature overflow/underflow.
+
+    Same contract as :func:`_finite_three_factor_product`: the direct
+    ``scale * (value * value)`` grouping is kept bit-for-bit for normal
+    finite results, a zero factor yields exact zero, and only a finite
+    nonzero pair whose square overflows or flushes is recomputed from
+    frexp mantissas.
+    """
+    zero_mask = (scale == 0.0) | (value == 0.0)
+    safe_scale = jnp.where(zero_mask, jnp.zeros_like(scale), scale)
+    safe_value = jnp.where(zero_mask, jnp.zeros_like(value), value)
+    direct = safe_scale * (safe_value * safe_value)
+    min_normal = jnp.asarray(2.0**-126, dtype=jnp.float32)
+    needs_rescale = (
+        (~zero_mask)
+        & jnp.isfinite(safe_scale)
+        & jnp.isfinite(safe_value)
+        & ((~jnp.isfinite(direct)) | (jnp.abs(direct) < min_normal))
+    )
+
+    def _rescale() -> Array:
+        m_s, e_s = jnp.frexp(safe_scale)
+        m_v, e_v = jnp.frexp(safe_value)
+        prod_m = (m_s * m_v) * m_v
+        total_e = e_s.astype(jnp.int32) + 2 * e_v.astype(jnp.int32)
+        step1 = jnp.clip(total_e, -126, 127)
+        rem1 = total_e - step1
+        step2 = jnp.clip(rem1, -126, 127)
+        rem2 = rem1 - step2
+        scaled = jnp.ldexp(jnp.ldexp(jnp.ldexp(prod_m, step1), step2), rem2)
+        return jnp.where(needs_rescale, scaled, direct)
+
+    return jnp.where(
+        zero_mask,
+        jnp.zeros_like(direct),
+        jax.lax.cond(jnp.any(needs_rescale), _rescale, lambda: direct),
+    )
+
+
 _INT32_MAX = 2**31 - 1
 _ACTUAL_INT_TYPES = frozenset({int, *(np.dtype(code).type for code in "bBhHiIlLqQpP")})
 
@@ -394,6 +480,78 @@ def _tuple_root_mean_square(values: tuple[Array, ...], epsilon: float) -> Array:
     )
     reduction_only_overflow = ~jnp.isfinite(direct) & all_finite
     return jnp.where(reduction_only_overflow, stable, direct)
+
+
+def _rescaled_sum_parts(terms: Array, extra_term: Array) -> tuple[Array, Array]:
+    """Return ``(scaled_sum, shift)`` with ``sum(terms) + extra_term`` recovered.
+
+    ``scaled_sum`` is the sum after every term is scaled by ``2**-shift``;
+    the true sum is ``ldexp(scaled_sum, shift)``. Terms are assumed finite.
+    The shift leaves headroom for the reduction, so the scaled sum stays
+    finite even when the direct sum overflows through cancellation.
+    """
+    peak = jnp.maximum(jnp.max(jnp.abs(terms)), jnp.abs(extra_term))
+    _, exponent = jnp.frexp(jnp.where(peak > 0.0, peak, jnp.ones_like(peak)))
+    headroom = max(terms.shape[0], 0).bit_length() + 2
+    shift = exponent.astype(jnp.int32) + headroom
+    scaled_sum = jnp.sum(jnp.ldexp(terms, -shift)) + jnp.ldexp(extra_term, -shift)
+    return scaled_sum, shift
+
+
+def _effective_step_log_normalization(
+    log_step_sizes: Array,
+    feature_diff: Array,
+    eligibility_traces: Array,
+    bias_log_step_size: Array,
+    bias_feature_diff: Array,
+    bias_eligibility_trace: Array,
+) -> Array:
+    """Return ``log(max(M, 1))`` for the AutoTDIDBD effective step size ``M``.
+
+    ``M = -sum(alpha_i * fd_i * e_i) - alpha_bias * fd_bias * e_bias``.
+    The direct sum is kept bit-for-bit whenever it is finite. When finite
+    terms cancel through an overflowing partial sum (or a term itself
+    overflows), ``M`` is recovered in scaled space and its logarithm is
+    formed as ``shift * ln2 + log(-scaled_sum)`` so a genuinely huge
+    ``M`` still yields a finite normalization instead of collapsing every
+    log step size to the clip floor.
+    """
+    terms = _finite_three_factor_product(
+        jnp.exp(log_step_sizes), feature_diff, eligibility_traces
+    )
+    bias_term = _finite_three_factor_product(
+        jnp.exp(bias_log_step_size), bias_feature_diff, bias_eligibility_trace
+    )
+    direct = -jnp.sum(terms) - bias_term
+    direct_log = jnp.log(jnp.maximum(direct, 1.0))
+    can_recover = (
+        ~jnp.isfinite(direct)
+        & jnp.all(jnp.isfinite(log_step_sizes))
+        & jnp.all(jnp.isfinite(feature_diff))
+        & jnp.all(jnp.isfinite(eligibility_traces))
+        & jnp.isfinite(bias_log_step_size)
+        & jnp.isfinite(bias_feature_diff)
+        & jnp.isfinite(bias_eligibility_trace)
+    )
+
+    def _recover() -> Array:
+        # Factor exp(max log step size) out of every term so no exponential
+        # overflows: M = exp(peak_log) * S with S the scaled signed sum.
+        peak_log = jnp.maximum(jnp.max(log_step_sizes), bias_log_step_size)
+        scaled_terms = _finite_three_factor_product(
+            jnp.exp(log_step_sizes - peak_log), feature_diff, eligibility_traces
+        )
+        scaled_bias_term = _finite_three_factor_product(
+            jnp.exp(bias_log_step_size - peak_log),
+            bias_feature_diff,
+            bias_eligibility_trace,
+        )
+        scaled_sum, shift = _rescaled_sum_parts(scaled_terms, scaled_bias_term)
+        ln2 = jnp.asarray(0.6931471805599453, dtype=jnp.float32)
+        log_m = peak_log + shift.astype(jnp.float32) * ln2 + jnp.log(-scaled_sum)
+        return jnp.where(scaled_sum < 0.0, jnp.maximum(log_m, 0.0), 0.0)
+
+    return cast(Array, jax.lax.cond(can_recover, _recover, lambda: direct_log))
 
 
 class AdaptiveObGDBounding(Bounder):
@@ -877,7 +1035,7 @@ class LMS(Optimizer[LMSState]):
         error_scalar = jnp.squeeze(error)
 
         # Weight update: alpha * error * x
-        weight_delta = alpha * error_scalar * observation
+        weight_delta = _finite_three_factor_product(alpha, error_scalar, observation)
 
         # Bias update: alpha * error
         bias_delta = alpha * error_scalar
@@ -1094,7 +1252,9 @@ class IDBD(Optimizer[IDBDState]):
         # gradient is -error * z here, z itself on the error=None trunk path).
         # Skip 0 * inf when meta-learning is disabled.
         if error is not None:
-            meta_gradient = -jnp.squeeze(error) * z * state.traces
+            meta_gradient = _finite_three_factor_product(
+                -jnp.squeeze(error), z, state.traces
+            )
         else:
             meta_gradient = z * state.traces
         meta_delta = _skip_zero_scale(beta, meta_gradient)
@@ -1116,12 +1276,26 @@ class IDBD(Optimizer[IDBDState]):
         # 6. Trace update: h = h * decay + alpha * loss_grads
         # Meyer uses loss_grads = -error * z when error is available;
         # when error is None (trunk path), z is already loss gradient direction.
-        decay = jnp.maximum(0.0, 1.0 - new_alphas * h_decay)
+        decay_term_direct = new_alphas * h_decay
+        if self._h_decay_mode == "loss_grads" and error is not None:
+            decay_term_recovered = _finite_three_factor_product(
+                _finite_three_factor_product(new_alphas, jnp.squeeze(error), z),
+                jnp.squeeze(error),
+                z,
+            )
+        else:
+            decay_term_recovered = _finite_scaled_square(new_alphas, z)
+        decay_term = jnp.where(
+            jnp.isfinite(decay_term_direct), decay_term_direct, decay_term_recovered
+        )
+        decay = jnp.maximum(0.0, 1.0 - decay_term)
         decayed_traces = _skip_zero_scale(decay, state.traces)
         if error is not None:
-            new_traces = decayed_traces - new_alphas * jnp.squeeze(error) * z
+            new_traces = decayed_traces - _finite_three_factor_product(
+                new_alphas, jnp.squeeze(error), z
+            )
         else:
-            new_traces = decayed_traces + new_alphas * z
+            new_traces = decayed_traces + step
 
         new_state = IDBDParamState(
             log_step_sizes=new_log_step_sizes,
@@ -1184,7 +1358,9 @@ class IDBD(Optimizer[IDBDState]):
         # 1. Meta-update: adapt step-sizes using OLD traces. The product is
         # textually unchanged so ordinary finite trajectories stay
         # bit-identical; the guard below is the only behavioral change.
-        gradient_correlation = error_scalar * observation * state.traces
+        gradient_correlation = _finite_three_factor_product(
+            error_scalar, observation, state.traces
+        )
         meta_delta = _skip_zero_scale(beta, gradient_correlation)
 
         # Clip log step-sizes to prevent numerical issues. clip(NaN) is NaN,
@@ -1201,12 +1377,12 @@ class IDBD(Optimizer[IDBDState]):
         new_alphas = jnp.exp(new_log_step_sizes)
 
         # 3. Weight updates using NEW alpha: alpha_i * error * x_i
-        weight_delta = new_alphas * error_scalar * observation
+        weight_delta = _finite_three_factor_product(new_alphas, error_scalar, observation)
 
         # 4. Update traces using NEW alpha: h_i = h_i * decay + alpha_i * error * x_i
         # decay = max(0, 1 - alpha_i * x_i^2)
-        decay = jnp.maximum(0.0, 1.0 - new_alphas * observation**2)
-        new_traces = _skip_zero_scale(decay, state.traces) + new_alphas * error_scalar * observation
+        decay = jnp.maximum(0.0, 1.0 - _finite_scaled_square(new_alphas, observation))
+        new_traces = _skip_zero_scale(decay, state.traces) + weight_delta
 
         # Bias updates (same ordering: meta-update first, then new alpha).
         # Same guard: a non-finite correlation keeps the previous step-size.
@@ -1434,7 +1610,7 @@ class Autostep(Optimizer[AutostepState]):
         # Compute meta-gradient: δ*z*h (or z*h if error is None)
         if error is not None:
             error_scalar = jnp.squeeze(error)
-            meta_gradient = error_scalar * z * state.traces
+            meta_gradient = _finite_three_factor_product(error_scalar, z, state.traces)
         else:
             meta_gradient = z * state.traces
 
@@ -1443,7 +1619,13 @@ class Autostep(Optimizer[AutostepState]):
         # Eq. 4: v_i = max(|meta_grad|, v_i + (1/τ)*α_i*z_i²*(|meta_grad| - v_i)).
         # max(NaN) is NaN, so a non-finite meta-gradient (inf*0 or overflow)
         # must keep the previous normalizer instead of poisoning v.
-        v_update = state.normalizers + (1.0 / tau) * state.step_sizes * z_sq * (
+        v_scale_direct = (1.0 / tau) * state.step_sizes * z_sq
+        v_scale = jnp.where(
+            jnp.isfinite(v_scale_direct),
+            v_scale_direct,
+            _finite_scaled_square(state.step_sizes, z) * (1.0 / tau),
+        )
+        v_update = state.normalizers + v_scale * (
             abs_meta_gradient - state.normalizers
         )
         normalizer_candidate = jnp.maximum(abs_meta_gradient, v_update)
@@ -1471,21 +1653,46 @@ class Autostep(Optimizer[AutostepState]):
         # Eq. 6-7: M = max(Σ α_i*z_i², 1); α_i /= M. Normalization is the
         # last operation on α so the overshoot bound Σ α_i*z_i² <= 1 holds
         # at update time (Algorithm 5 lines 8-10).
-        effective_terms = new_step_sizes * z_sq
+        effective_terms = _finite_scaled_square(new_step_sizes, z)
         effective_step = jnp.sum(effective_terms)
         m_factor = jnp.maximum(effective_step, 1.0)
-        new_step_sizes = new_step_sizes / m_factor
+        direct_step_sizes = new_step_sizes / m_factor
+        # Terms are nonnegative, so a non-finite direct sum means the true
+        # M exceeds float32: recover the division in scaled space instead
+        # of zeroing every step size through division by inf.
+        m_can_recover = (
+            ~jnp.isfinite(effective_step)
+            & jnp.all(jnp.isfinite(new_step_sizes))
+            & jnp.all(jnp.isfinite(z))
+        )
+
+        def _recover_m() -> Array:
+            m_s, e_s = jnp.frexp(new_step_sizes)
+            m_z, e_z = jnp.frexp(z)
+            term_mantissas = (m_s * m_z) * m_z
+            term_exponents = e_s.astype(jnp.int32) + 2 * e_z.astype(jnp.int32)
+            peak_exponent = jnp.max(term_exponents)
+            headroom = max(new_step_sizes.shape[0], 0).bit_length() + 2
+            shift = peak_exponent + headroom
+            scaled_sum = jnp.sum(jnp.ldexp(term_mantissas, term_exponents - shift))
+            return jnp.ldexp(new_step_sizes, -shift) / scaled_sum
+
+        new_step_sizes = jax.lax.cond(
+            m_can_recover, _recover_m, lambda: direct_step_sizes
+        )
 
         # Compute step: α_i * z_i (error applied externally)
         step = new_step_sizes * z
 
         # Trace update: h_i = h_i*(1 - α_i*z_i²) + α_i*δ*z_i
-        trace_decay = 1.0 - new_step_sizes * z_sq
+        trace_decay = 1.0 - _finite_scaled_square(new_step_sizes, z)
         decayed_traces = _skip_zero_scale(trace_decay, state.traces)
         if error is not None:
-            trace_candidate = decayed_traces + new_step_sizes * error_scalar * z
+            trace_candidate = decayed_traces + _finite_three_factor_product(
+                new_step_sizes, error_scalar, z
+            )
         else:
-            trace_candidate = decayed_traces + new_step_sizes * z
+            trace_candidate = decayed_traces + step
         new_traces = jnp.where(jnp.isfinite(trace_candidate), trace_candidate, state.traces)
 
         candidate_state = AutostepParamState(
@@ -1568,13 +1775,19 @@ class Autostep(Optimizer[AutostepState]):
 
         # --- Weights ---
         # Meta-gradient: δ*x_i*h_i
-        meta_gradient = error_scalar * x * state.traces
+        meta_gradient = _finite_three_factor_product(error_scalar, x, state.traces)
         abs_meta_gradient = jnp.abs(meta_gradient)
 
         # Eq. 4: v_i update (self-regulated EMA). A non-finite
         # meta-gradient must keep the previous normalizer instead of
         # poisoning v through max(NaN).
-        v_update = state.normalizers + (1.0 / tau) * state.step_sizes * x_sq * (
+        v_scale_direct = (1.0 / tau) * state.step_sizes * x_sq
+        v_scale = jnp.where(
+            jnp.isfinite(v_scale_direct),
+            v_scale_direct,
+            _finite_scaled_square(state.step_sizes, x) * (1.0 / tau),
+        )
+        v_update = state.normalizers + v_scale * (
             abs_meta_gradient - state.normalizers
         )
         normalizer_candidate = jnp.maximum(abs_meta_gradient, v_update)
@@ -1601,14 +1814,19 @@ class Autostep(Optimizer[AutostepState]):
         bias_meta_gradient = (
             error_scalar * state.bias_trace
             if bias_feature is None
-            else error_scalar * bias_feature * state.bias_trace
+            else _finite_three_factor_product(error_scalar, bias_feature, state.bias_trace)
         )
         abs_bias_meta_gradient = jnp.abs(bias_meta_gradient)
 
         # Eq. 4 for bias. Apply the same non-finite correlation guard.
         bias_v_scale = (1.0 / tau) * state.bias_step_size
         if bias_feature is not None:
-            bias_v_scale = bias_v_scale * bias_feature**2
+            bias_v_scale_direct = bias_v_scale * bias_feature**2
+            bias_v_scale = jnp.where(
+                jnp.isfinite(bias_v_scale_direct),
+                bias_v_scale_direct,
+                _finite_scaled_square(state.bias_step_size, bias_feature) * (1.0 / tau),
+            )
         bias_v_update = state.bias_normalizer + bias_v_scale * (
             abs_bias_meta_gradient - state.bias_normalizer
         )
@@ -1639,17 +1857,56 @@ class Autostep(Optimizer[AutostepState]):
         # M = max(Σ α_i*x_i² + α_bias*x_bias², 1). Normalization is the last
         # operation on α so the overshoot bound holds at update time
         # (Algorithm 5 lines 8-10).
-        effective_terms = new_step_sizes * x_sq
+        effective_terms = _finite_scaled_square(new_step_sizes, x)
         bias_effective_step = new_bias_step_size
         if bias_feature is not None:
-            bias_effective_step = bias_effective_step * bias_feature**2
+            bias_effective_step = _finite_scaled_square(new_bias_step_size, bias_feature)
         effective_step = jnp.sum(effective_terms) + bias_effective_step
         m_factor = jnp.maximum(effective_step, 1.0)
-        new_step_sizes = new_step_sizes / m_factor
-        new_bias_step_size = new_bias_step_size / m_factor
+        direct_step_sizes = new_step_sizes / m_factor
+        direct_bias_step_size = new_bias_step_size / m_factor
+        # Terms are nonnegative, so a non-finite direct sum means the true
+        # M exceeds float32: recover the division in scaled space instead
+        # of zeroing every step size through division by inf.
+        m_can_recover = (
+            ~jnp.isfinite(effective_step)
+            & jnp.all(jnp.isfinite(new_step_sizes))
+            & jnp.all(jnp.isfinite(x))
+            & jnp.isfinite(new_bias_step_size)
+            & (jnp.asarray(True) if bias_feature is None else jnp.isfinite(bias_feature))
+        )
+
+        def _recover_m() -> tuple[Array, Array]:
+            m_s, e_s = jnp.frexp(new_step_sizes)
+            m_x, e_x = jnp.frexp(x)
+            term_mantissas = (m_s * m_x) * m_x
+            term_exponents = e_s.astype(jnp.int32) + 2 * e_x.astype(jnp.int32)
+            m_b, e_b = jnp.frexp(new_bias_step_size)
+            if bias_feature is None:
+                bias_mantissa = m_b
+                bias_exponent = e_b.astype(jnp.int32)
+            else:
+                m_f, e_f = jnp.frexp(bias_feature)
+                bias_mantissa = (m_b * m_f) * m_f
+                bias_exponent = e_b.astype(jnp.int32) + 2 * e_f.astype(jnp.int32)
+            peak_exponent = jnp.maximum(jnp.max(term_exponents), bias_exponent)
+            headroom = max(new_step_sizes.shape[0], 0).bit_length() + 2
+            shift = peak_exponent + headroom
+            scaled_sum = jnp.sum(
+                jnp.ldexp(term_mantissas, term_exponents - shift)
+            ) + jnp.ldexp(bias_mantissa, bias_exponent - shift)
+            recovered_steps = jnp.ldexp(new_step_sizes, -shift) / scaled_sum
+            recovered_bias = jnp.ldexp(new_bias_step_size, -shift) / scaled_sum
+            return recovered_steps, recovered_bias
+
+        new_step_sizes, new_bias_step_size = jax.lax.cond(
+            m_can_recover,
+            _recover_m,
+            lambda: (direct_step_sizes, direct_bias_step_size),
+        )
 
         # Weight update with NEW alpha: α_i * δ * x_i
-        weight_delta = new_step_sizes * error_scalar * x
+        weight_delta = _finite_three_factor_product(new_step_sizes, error_scalar, x)
 
         # Bias update: α_bias * δ * x_bias, with the same NEW alpha.
         bias_delta = new_bias_step_size * error_scalar
@@ -1657,16 +1914,14 @@ class Autostep(Optimizer[AutostepState]):
             bias_delta = bias_delta * bias_feature
 
         # Trace update: h_i = h_i*(1 - α_i*x_i²) + α_i*δ*x_i
-        trace_decay = 1.0 - new_step_sizes * x_sq
-        trace_candidate = (
-            _skip_zero_scale(trace_decay, state.traces) + new_step_sizes * error_scalar * x
-        )
+        trace_decay = 1.0 - _finite_scaled_square(new_step_sizes, x)
+        trace_candidate = _skip_zero_scale(trace_decay, state.traces) + weight_delta
         new_traces = jnp.where(jnp.isfinite(trace_candidate), trace_candidate, state.traces)
 
         # Bias h uses the squared feature in its decay, as for every weight.
         bias_trace_step = new_bias_step_size
         if bias_feature is not None:
-            bias_trace_step = bias_trace_step * bias_feature**2
+            bias_trace_step = _finite_scaled_square(new_bias_step_size, bias_feature)
         bias_trace_decay = 1.0 - bias_trace_step
         bias_trace_candidate = _skip_zero_scale(bias_trace_decay, state.bias_trace) + bias_delta
         new_bias_trace = jnp.where(
@@ -2292,11 +2547,15 @@ class TDIDBD(TDOptimizer[TDIDBDState]):
         gamma_scalar = jnp.squeeze(gamma)
 
         if self._use_semi_gradient:
-            gradient_correlation = delta * observation * state.h_traces
+            gradient_correlation = _finite_three_factor_product(
+                delta, observation, state.h_traces
+            )
             meta_delta = theta * gradient_correlation
         else:
             feature_diff = _skip_zero_scale(gamma_scalar, next_observation) - observation
-            gradient_correlation = delta * feature_diff * state.h_traces
+            gradient_correlation = _finite_three_factor_product(
+                delta, feature_diff, state.h_traces
+            )
             meta_delta = -theta * gradient_correlation
 
         new_log_step_sizes = jnp.where(
@@ -2317,15 +2576,23 @@ class TDIDBD(TDOptimizer[TDIDBDState]):
         new_eligibility_traces = (
             _skip_zero_scale(decay_scale, state.eligibility_traces) + observation
         )
-        weight_delta = new_alphas * delta * new_eligibility_traces
+        weight_delta = _finite_three_factor_product(new_alphas, delta, new_eligibility_traces)
 
         if self._use_semi_gradient:
-            h_decay = jnp.maximum(0.0, 1.0 - new_alphas * observation * new_eligibility_traces)
-            new_h_traces = state.h_traces * h_decay + new_alphas * delta * new_eligibility_traces
+            h_decay = jnp.maximum(
+                0.0,
+                1.0
+                - _finite_three_factor_product(new_alphas, observation, new_eligibility_traces),
+            )
+            new_h_traces = state.h_traces * h_decay + weight_delta
         else:
             feature_diff = _skip_zero_scale(gamma_scalar, next_observation) - observation
-            h_decay = jnp.maximum(0.0, 1.0 + new_alphas * new_eligibility_traces * feature_diff)
-            new_h_traces = state.h_traces * h_decay + new_alphas * delta * new_eligibility_traces
+            h_decay = jnp.maximum(
+                0.0,
+                1.0
+                + _finite_three_factor_product(new_alphas, new_eligibility_traces, feature_diff),
+            )
+            new_h_traces = state.h_traces * h_decay + weight_delta
 
         # Bias updates
         if self._use_semi_gradient:
@@ -2333,7 +2600,9 @@ class TDIDBD(TDOptimizer[TDIDBDState]):
             bias_meta_delta = theta * bias_gradient_correlation
         else:
             bias_feature_diff = gamma_scalar - 1.0
-            bias_gradient_correlation = delta * bias_feature_diff * state.bias_h_trace
+            bias_gradient_correlation = _finite_three_factor_product(
+                delta, bias_feature_diff, state.bias_h_trace
+            )
             bias_meta_delta = -theta * bias_gradient_correlation
 
         new_bias_log_step_size = jnp.where(
@@ -2346,23 +2615,23 @@ class TDIDBD(TDOptimizer[TDIDBDState]):
         new_bias_eligibility_trace = (
             _skip_zero_scale(decay_scale, state.bias_eligibility_trace) + 1.0
         )
-        bias_delta = new_bias_alpha * delta * new_bias_eligibility_trace
+        bias_delta = _finite_three_factor_product(
+            new_bias_alpha, delta, new_bias_eligibility_trace
+        )
 
         if self._use_semi_gradient:
             bias_h_decay = jnp.maximum(0.0, 1.0 - new_bias_alpha * new_bias_eligibility_trace)
-            new_bias_h_trace = (
-                state.bias_h_trace * bias_h_decay
-                + new_bias_alpha * delta * new_bias_eligibility_trace
-            )
+            new_bias_h_trace = state.bias_h_trace * bias_h_decay + bias_delta
         else:
             bias_feature_diff = gamma_scalar - 1.0
             bias_h_decay = jnp.maximum(
-                0.0, 1.0 + new_bias_alpha * new_bias_eligibility_trace * bias_feature_diff
+                0.0,
+                1.0
+                + _finite_three_factor_product(
+                    new_bias_alpha, new_bias_eligibility_trace, bias_feature_diff
+                ),
             )
-            new_bias_h_trace = (
-                state.bias_h_trace * bias_h_decay
-                + new_bias_alpha * delta * new_bias_eligibility_trace
-            )
+            new_bias_h_trace = state.bias_h_trace * bias_h_decay + bias_delta
 
         candidate_state = TDIDBDState(
             log_step_sizes=new_log_step_sizes,
@@ -2523,19 +2792,37 @@ class AutoTDIDBD(TDOptimizer[AutoTDIDBDState]):
         alphas = jnp.exp(state.log_step_sizes)
 
         # Update normalizers
-        abs_weight_update = jnp.abs(delta * feature_diff * state.h_traces)
-        normalizer_decay_term = (
+        abs_weight_update = jnp.abs(
+            _finite_three_factor_product(delta, feature_diff, state.h_traces)
+        )
+        normalizer_decay_direct = (
             (1.0 / tau)
             * alphas
             * feature_diff
             * state.eligibility_traces
-            * (jnp.abs(delta * observation * state.h_traces) - state.normalizers)
+            * (
+                jnp.abs(_finite_three_factor_product(delta, observation, state.h_traces))
+                - state.normalizers
+            )
+        )
+        normalizer_decay_term = jnp.where(
+            jnp.isfinite(normalizer_decay_direct),
+            normalizer_decay_direct,
+            _finite_three_factor_product(
+                _finite_three_factor_product(alphas, feature_diff, state.eligibility_traces),
+                1.0 / tau,
+                jnp.abs(_finite_three_factor_product(delta, observation, state.h_traces))
+                - state.normalizers,
+            ),
         )
         new_normalizers = jnp.maximum(abs_weight_update, state.normalizers - normalizer_decay_term)
         new_normalizers = jnp.maximum(new_normalizers, 1e-8)
 
         # Normalized meta-update
-        normalized_gradient = delta * feature_diff * state.h_traces / new_normalizers
+        normalized_gradient = (
+            _finite_three_factor_product(delta, feature_diff, state.h_traces)
+            / new_normalizers
+        )
         new_log_step_sizes = state.log_step_sizes - theta * normalized_gradient
 
         # Bias normalizer and meta-update: the bias is the weight of a
@@ -2543,13 +2830,26 @@ class AutoTDIDBD(TDOptimizer[AutoTDIDBDState]):
         bias_alpha = jnp.exp(state.bias_log_step_size)
         bias_feature_diff = gamma_scalar - 1.0
 
-        abs_bias_weight_update = jnp.abs(delta * bias_feature_diff * state.bias_h_trace)
-        bias_normalizer_decay_term = (
+        abs_bias_weight_update = jnp.abs(
+            _finite_three_factor_product(delta, bias_feature_diff, state.bias_h_trace)
+        )
+        bias_normalizer_decay_direct = (
             (1.0 / tau)
             * bias_alpha
             * bias_feature_diff
             * state.bias_eligibility_trace
             * (jnp.abs(delta * state.bias_h_trace) - state.bias_normalizer)
+        )
+        bias_normalizer_decay_term = jnp.where(
+            jnp.isfinite(bias_normalizer_decay_direct),
+            bias_normalizer_decay_direct,
+            _finite_three_factor_product(
+                _finite_three_factor_product(
+                    bias_alpha, bias_feature_diff, state.bias_eligibility_trace
+                ),
+                1.0 / tau,
+                jnp.abs(delta * state.bias_h_trace) - state.bias_normalizer,
+            ),
         )
         new_bias_normalizer = jnp.maximum(
             abs_bias_weight_update, state.bias_normalizer - bias_normalizer_decay_term
@@ -2557,17 +2857,21 @@ class AutoTDIDBD(TDOptimizer[AutoTDIDBDState]):
         new_bias_normalizer = jnp.maximum(new_bias_normalizer, 1e-8)
 
         normalized_bias_gradient = (
-            delta * bias_feature_diff * state.bias_h_trace / new_bias_normalizer
+            _finite_three_factor_product(delta, bias_feature_diff, state.bias_h_trace)
+            / new_bias_normalizer
         )
         new_bias_log_step_size = state.bias_log_step_size - theta * normalized_bias_gradient
 
         # Effective step-size normalization (Algorithm 6 line 10): one M over
         # the weights and the bias, so together they cannot overshoot.
-        effective_step_size = (
-            -jnp.sum(jnp.exp(new_log_step_sizes) * feature_diff * state.eligibility_traces)
-            - jnp.exp(new_bias_log_step_size) * bias_feature_diff * state.bias_eligibility_trace
+        log_normalization = _effective_step_log_normalization(
+            new_log_step_sizes,
+            feature_diff,
+            state.eligibility_traces,
+            new_bias_log_step_size,
+            bias_feature_diff,
+            state.bias_eligibility_trace,
         )
-        log_normalization = jnp.log(jnp.maximum(effective_step_size, 1.0))
         new_log_step_sizes = new_log_step_sizes - log_normalization
         new_bias_log_step_size = new_bias_log_step_size - log_normalization
 
@@ -2585,11 +2889,14 @@ class AutoTDIDBD(TDOptimizer[AutoTDIDBDState]):
         new_eligibility_traces = (
             _skip_zero_scale(decay_scale, state.eligibility_traces) + observation
         )
-        weight_delta = new_alphas * delta * new_eligibility_traces
+        weight_delta = _finite_three_factor_product(new_alphas, delta, new_eligibility_traces)
 
         # Update h traces
-        h_decay = jnp.maximum(0.0, 1.0 + new_alphas * feature_diff * new_eligibility_traces)
-        new_h_traces = state.h_traces * h_decay + new_alphas * delta * new_eligibility_traces
+        h_decay = jnp.maximum(
+            0.0,
+            1.0 + _finite_three_factor_product(new_alphas, feature_diff, new_eligibility_traces),
+        )
+        new_h_traces = state.h_traces * h_decay + weight_delta
 
         # Bias updates
         new_bias_log_step_size = jnp.clip(new_bias_log_step_size, -10.0, 2.0)
@@ -2598,14 +2905,18 @@ class AutoTDIDBD(TDOptimizer[AutoTDIDBDState]):
         new_bias_eligibility_trace = (
             _skip_zero_scale(decay_scale, state.bias_eligibility_trace) + 1.0
         )
-        bias_delta = new_bias_alpha * delta * new_bias_eligibility_trace
+        bias_delta = _finite_three_factor_product(
+            new_bias_alpha, delta, new_bias_eligibility_trace
+        )
 
         bias_h_decay = jnp.maximum(
-            0.0, 1.0 + new_bias_alpha * bias_feature_diff * new_bias_eligibility_trace
+            0.0,
+            1.0
+            + _finite_three_factor_product(
+                new_bias_alpha, bias_feature_diff, new_bias_eligibility_trace
+            ),
         )
-        new_bias_h_trace = (
-            state.bias_h_trace * bias_h_decay + new_bias_alpha * delta * new_bias_eligibility_trace
-        )
+        new_bias_h_trace = state.bias_h_trace * bias_h_decay + bias_delta
 
         candidate_state = AutoTDIDBDState(
             log_step_sizes=new_log_step_sizes,

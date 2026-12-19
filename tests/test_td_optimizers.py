@@ -864,3 +864,40 @@ class TestTraceDecaysWithPriorTransitionDiscount:
             state = result.state
         np.testing.assert_allclose(state.weights, np.full(n_states, alpha), rtol=1e-6)
         np.testing.assert_allclose(float(state.bias), alpha * n_states, rtol=1e-6)
+
+
+def test_three_factor_product_recovers_ordering_overflow() -> None:
+    """(a*b)*c ordering must not lose a representable product."""
+    from alberta_framework.core.optimizers import _finite_three_factor_product
+
+    f32 = lambda v: jnp.array(v, dtype=jnp.float32)
+    chex.assert_trees_all_close(
+        _finite_three_factor_product(f32(1e30), f32(1e30), f32(1e-30)), f32(1e30)
+    )
+    chex.assert_trees_all_close(
+        _finite_three_factor_product(f32(1e-30), f32(1e-30), f32(1e30)), f32(1e-30)
+    )
+    # A zero factor yields exact zero, not NaN from an overflowed partial.
+    chex.assert_trees_all_close(
+        _finite_three_factor_product(f32(1e38), f32(1e38), f32(0.0)), f32(0.0)
+    )
+    # Ordinary products are bit-identical; genuine overflow stays inf.
+    chex.assert_trees_all_close(
+        _finite_three_factor_product(f32(2.0), f32(3.0), f32(4.0)), f32(24.0)
+    )
+    assert not bool(jnp.isfinite(_finite_three_factor_product(f32(1e30), f32(1e30), f32(1e30))))
+
+
+def test_effective_step_log_normalization_recovers_cancelling_sum() -> None:
+    """Cancelling M terms must not collapse log step sizes to the floor."""
+    from alberta_framework.core.optimizers import _effective_step_log_normalization
+
+    f32 = lambda v: jnp.array(v, dtype=jnp.float32)
+    log_steps = jnp.zeros(4, dtype=jnp.float32)
+    feature_diff = jnp.array([-3e38, -3e38, 3e38, 3e38], dtype=jnp.float32)
+    traces = jnp.ones(4, dtype=jnp.float32)
+    result = _effective_step_log_normalization(
+        log_steps, feature_diff, traces, f32(0.0), f32(0.0), f32(0.0)
+    )
+    # True M = 0, so no normalization: log(max(M, 1)) == 0.
+    chex.assert_trees_all_close(result, f32(0.0))
