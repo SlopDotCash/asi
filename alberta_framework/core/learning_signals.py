@@ -509,6 +509,29 @@ class LearningSignalEstimator:
     def __init__(self, config: LearningSignalEstimatorConfig):
         if type(config) is not LearningSignalEstimatorConfig:
             raise TypeError("config must be a LearningSignalEstimatorConfig")
+        # Re-run the config contract on the stored fields: a frozen dataclass
+        # can still be torn after construction (e.g. via
+        # ``object.__setattr__``), and an out-of-domain decay ordering, a
+        # non-finite variance floor, or a sub-minimum ensemble size must fail
+        # here by name instead of being consumed by observe().  The rebuilt
+        # config is also the canonicalized one this estimator retains.
+        config = LearningSignalEstimatorConfig(
+            ensemble_size=config.ensemble_size,
+            target_dim=config.target_dim,
+            variance_floor=config.variance_floor,
+            fast_loss_decay=config.fast_loss_decay,
+            slow_loss_decay=config.slow_loss_decay,
+            progress_warmup_steps=config.progress_warmup_steps,
+            change_calibration_steps=config.change_calibration_steps,
+            change_z_threshold=config.change_z_threshold,
+            change_temperature=config.change_temperature,
+            change_decay=config.change_decay,
+            calibration_scale_floor=config.calibration_scale_floor,
+            max_normalized_residual=config.max_normalized_residual,
+            max_input_magnitude=config.max_input_magnitude,
+            max_predicted_variance=config.max_predicted_variance,
+            max_observed_loss=config.max_observed_loss,
+        )
         self._config = config
 
     @property
