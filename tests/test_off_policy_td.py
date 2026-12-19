@@ -1728,3 +1728,63 @@ def test_gradient_td_scales_td_error_by_step_size_before_trace_product() -> None
         jnp.full_like(initial.weights, 1e15),
     )
 
+
+
+@pytest.mark.parametrize(
+    "learner_type",
+    [OffPolicyTDLinearLearner, ETDLinearLearner],
+)
+@pytest.mark.parametrize("rho", [1e-10, 1.0])
+def test_scaled_step_recovers_when_step_size_td_product_overflows(learner_type, rho) -> None:
+    # alpha * td_error = 1e40 overflows float32, but the rho-scaled trace
+    # brings the exact step back to 1e30 when rho = 1e-10; with rho = 1
+    # the step is genuinely unrepresentable and must still be rejected.
+    learner = learner_type(step_size=1e25)
+    state = learner.init(2)
+    result = learner.update(
+        state,
+        jnp.array([1.0, 0.0], dtype=jnp.float32),
+        jnp.asarray(1e15, dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.asarray(rho, dtype=jnp.float32),
+    )
+    if rho == 1.0:
+        assert not bool(result.update_applied)
+        chex.assert_trees_all_equal(result.state, state)
+    else:
+        assert bool(result.update_applied)
+        chex.assert_tree_all_finite(result.state)
+        chex.assert_trees_all_close(
+            result.state.weights,
+            jnp.array([1e30, 0.0], dtype=jnp.float32),
+            rtol=1e-5,
+        )
+        chex.assert_trees_all_close(
+            result.state.bias,
+            jnp.asarray(1e30, dtype=jnp.float32),
+            rtol=1e-5,
+        )
+
+
+@pytest.mark.parametrize("rho", [1e-10, 1.0])
+def test_gradient_td_scaled_steps_recover_when_step_size_td_product_overflows(rho) -> None:
+    learner = GradientTDLinearLearner(step_size=1e25, secondary_step_size=1e25)
+    state = learner.init(2)
+    result = learner.update(
+        state,
+        jnp.array([1.0, 0.0], dtype=jnp.float32),
+        jnp.asarray(1e15, dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.asarray(rho, dtype=jnp.float32),
+    )
+    if rho == 1.0:
+        assert not bool(result.update_applied)
+        chex.assert_trees_all_equal(result.state, state)
+    else:
+        assert bool(result.update_applied)
+        chex.assert_tree_all_finite(result.state)
+        expected = jnp.array([1e30, 0.0, 1e30], dtype=jnp.float32)
+        chex.assert_trees_all_close(result.state.weights, expected, rtol=1e-5)
+        chex.assert_trees_all_close(result.state.secondary_weights, expected, rtol=1e-5)
