@@ -1002,3 +1002,65 @@ def test_fresh_trace_extension_avoids_zero_times_inf_from_large_h_old_trace() ->
     )
     assert bool(result.update_applied)
     chex.assert_tree_all_finite(result.new_state)
+
+
+def test_meta_step_uses_exact_td_error_when_v_delta_quantizes_the_residual() -> None:
+    """A nonzero ulp-quantized ``delta - v_delta`` must not replace the TD error.
+
+    Three public-API steps build ``v_delta == -3e38`` with a nonzero meta
+    trace.  The third TD error (3e31) is about 1.48 ulps of ``v_delta``, so
+    the float32 sum ``delta = td_error + v_delta`` rounds it down to one
+    ulp (2.028e31).  The meta error ``delta - v_delta`` is exactly the
+    supplied TD error in real arithmetic; using the quantized residual
+    understates the step-size increase by a third (alpha 0.268 instead of
+    0.308) while the update still applies.
+    """
+    optimizer = SwiftTD(
+        initial_step_size=0.2,
+        meta_step_size=1.2e-38,
+        trace_decay=1.0,
+        eta=1.0,
+        eta_min=2.0e-38,
+    )
+    state = optimizer.init(1)
+    obs = jnp.array([2.0], dtype=jnp.float32)
+    update = jax.jit(optimizer.update)
+    for td_error in (3.0e5, -3.0e38):
+        result = update(state, jnp.float32(td_error), obs, obs, jnp.float32(1.0))
+        assert bool(result.update_applied)
+        state = result.new_state
+
+    result = update(state, jnp.float32(3.0e31), obs, obs, jnp.float32(1.0))
+    assert bool(result.update_applied)
+    log_alpha = float(result.new_state.log_step_sizes[0])
+    # Exact meta step: (1.2e-38 / 0.2) * 3e31 * 2.4e5 = 0.432 on log(0.2).
+    assert log_alpha == pytest.approx(-1.177438, abs=1e-4)
+    # The quantized-residual value would be -1.317371 (alpha 0.268).
+    assert log_alpha > -1.30
+
+
+def test_meta_step_absorbed_td_error_control_unchanged() -> None:
+    """Control: a TD error below half an ulp of ``v_delta`` already fell
+    back to the supplied TD error before this fix; its result is unchanged.
+    """
+    optimizer = SwiftTD(
+        initial_step_size=0.2,
+        meta_step_size=1.2e-38,
+        trace_decay=1.0,
+        eta=1.0,
+        eta_min=2.0e-38,
+    )
+    state = optimizer.init(1)
+    obs = jnp.array([2.0], dtype=jnp.float32)
+    update = jax.jit(optimizer.update)
+    for td_error in (3.0e5, -3.0e38):
+        result = update(state, jnp.float32(td_error), obs, obs, jnp.float32(1.0))
+        assert bool(result.update_applied)
+        state = result.new_state
+
+    result = update(state, jnp.float32(1.0e30), obs, obs, jnp.float32(1.0))
+    assert bool(result.update_applied)
+    # Exact meta step: (1.2e-38 / 0.2) * 1e30 * 2.4e5 = 0.0144 on log(0.2).
+    assert float(result.new_state.log_step_sizes[0]) == pytest.approx(
+        -1.595038, abs=1e-4
+    )
