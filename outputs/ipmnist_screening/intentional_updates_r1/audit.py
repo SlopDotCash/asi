@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
 import os
 import statistics
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -231,9 +231,16 @@ def build_audit() -> dict[str, object]:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: audit.py OUTPUT")
-    output = Path(sys.argv[1])
+    # One positional OUTPUT and no options: --help prints usage and an
+    # option-like or extra argument is a usage error, instead of being
+    # taken as the output path and spending the exclusive-create audit
+    # artifact on a file literally named e.g. --help.
+    parser = argparse.ArgumentParser(
+        description="Recompute and validate the Intentional Updates development result.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("output", type=Path, metavar="OUTPUT")
+    output = parser.parse_args().output
     payload = build_audit()
     encoded = (json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n").encode()
     descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
