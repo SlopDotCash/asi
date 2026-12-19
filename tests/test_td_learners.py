@@ -520,3 +520,28 @@ class TestTDLifecycleTracking:
 
         state, _ = run_td_learning_loop(learner, stream, num_steps=200, key=rng_key)
         assert int(state.step_count) == 200
+
+
+def test_td_error_recovered_when_partial_sum_overflows() -> None:
+    """reward + gamma*V' overflowing must not lose a finite TD error."""
+    learner = TDLinearLearner()
+    state = learner.init(1).replace(
+        weights=jnp.array([3e38], dtype=jnp.float32),
+        bias=jnp.array(0.0, dtype=jnp.float32),
+    )
+    obs = jnp.array([1.0], dtype=jnp.float32)
+    result = learner.update(
+        state, obs, jnp.array(3e38, dtype=jnp.float32), obs, jnp.array(1.0, dtype=jnp.float32)
+    )
+    chex.assert_trees_all_close(result.td_error[0], jnp.array(3e38, dtype=jnp.float32))
+
+    # A genuinely unrepresentable TD error still fails closed.
+    # V(s) = -3e38, V(s') = 3e38: true TD error 9e38 is unrepresentable.
+    rejected = learner.update(
+        state,
+        jnp.array([-1.0], dtype=jnp.float32),
+        jnp.array(3e38, dtype=jnp.float32),
+        obs,
+        jnp.array(1.0, dtype=jnp.float32),
+    )
+    assert not bool(jnp.isfinite(rejected.td_error[0]))
