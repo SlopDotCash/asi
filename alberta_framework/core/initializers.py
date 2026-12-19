@@ -64,6 +64,11 @@ def _require_init_type(value: object) -> str:
 
 def _canonical_threefry_key(value: object) -> Array:
     """Validate one Threefry key and return its typed scalar representation."""
+    if isinstance(value, np.ma.MaskedArray) and np.ma.is_masked(value):
+        # A masked key word is missing, not a word whose value happens to sit
+        # in the data buffer: jnp.asarray would drop the mask and silently
+        # seed the initializer from the hidden words.
+        raise ValueError("key must be a scalar threefry2x32 key")
     try:
         key = jnp.asarray(value)
     except Exception as error:
