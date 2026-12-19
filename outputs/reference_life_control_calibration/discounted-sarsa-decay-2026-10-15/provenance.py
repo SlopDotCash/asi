@@ -46,6 +46,19 @@ def require_record_sources(
 def source_blob_digests(repo_root: Path, commit: str, paths: list[str]) -> dict[str, str]:
     """Return the SHA-256 of every tracked path's committed blob content."""
 
+    # The request is one "commit:path" line per path, and the paths come
+    # from a record's source_sha256 keys: a newline in a path (or the
+    # commit) would inject extra request lines and desynchronise the
+    # replies, binding a path to another blob's digest. A repeated path
+    # would likewise collapse in the returned mapping. Refuse both
+    # before git is asked anything.
+    if not commit or "\n" in commit or "\r" in commit:
+        raise ValueError(f"commit {commit!r} is not a plain revision")
+    if len(set(paths)) != len(paths):
+        raise ValueError("source paths must not repeat")
+    for path in paths:
+        if not path or "\n" in path or "\r" in path:
+            raise ValueError(f"source path {path!r} is not a plain path")
     request = "".join(f"{commit}:{path}\n" for path in paths).encode("utf-8")
     try:
         completed = subprocess.run(
@@ -66,10 +79,17 @@ def source_blob_digests(repo_root: Path, commit: str, paths: list[str]) -> dict[
         if header_end < 0:
             raise ValueError(f"source path {path} is missing from commit {commit}")
         header = data[position:header_end].split()
-        if len(header) != 3 or header[1] != b"blob":
+        if len(header) != 3 or header[1] != b"blob" or not header[2].isdigit():
             raise ValueError(f"source path {path} is missing from commit {commit}")
         size = int(header[2])
         start = header_end + 1
+        # A truncated reply must not hash a partial blob as if it were the
+        # committed bytes: the declared size and its trailing newline
+        # have to be present in full.
+        if start + size >= len(data) or data[start + size : start + size + 1] != b"\n":
+            raise ValueError(f"source path {path} is truncated in commit {commit}")
         digests[path] = hashlib.sha256(data[start : start + size]).hexdigest()
         position = start + size + 1
+    if position != len(data):
+        raise ValueError(f"unexpected extra bytes reading commit {commit}")
     return digests
