@@ -320,3 +320,48 @@ def test_from_config_valid() -> None:
 def test_source_has_no_repr_leak() -> None:
     text = pathlib.Path("alberta_framework/core/normalizers.py").read_text()
     assert "!r" not in text
+
+
+def _exact_float32_bits(high: int, low: int) -> int:
+    """Correctly rounded float32 bits of ``high * 2**32 + low`` (ties to even)."""
+    import numpy as np
+
+    count = high * 2**32 + low
+    if count == 0:
+        return 0
+    exponent = count.bit_length() - 1
+    if exponent < 24:
+        return int(np.float32(count).view(np.uint32))
+    ulp = 1 << (exponent - 23)
+    kept, remainder = divmod(count, ulp)
+    if remainder > ulp // 2 or (remainder == ulp // 2 and kept % 2 == 1):
+        kept += 1
+    return int(np.float32(kept * ulp).view(np.uint32))
+
+
+@pytest.mark.parametrize(
+    ("high", "low"),
+    [
+        (0, 0),
+        (0, 2**24 + 1),
+        (1, 2**32 - 1),
+        # Exact count sits one integer above a float32 midpoint; rounding
+        # each word first lands one ulp low.
+        (65536, 16777217),
+        (131072, 33554433),
+        (16777217, 1),
+        (2**31 + 128, 1),
+        # Exact midpoint rounds ties-to-even.
+        (2**31 + 128, 0),
+        (2**32 - 1, 2**32 - 1),
+    ],
+)
+def test_lifetime_words_to_float32_rounds_exact_count_once(high: int, low: int) -> None:
+    """The word counter converts with a single ties-to-even rounding."""
+    import numpy as np
+
+    from alberta_framework.core.normalizers import _lifetime_words_to_float32
+
+    words = jnp.asarray([high, low], dtype=jnp.uint32)
+    result = _lifetime_words_to_float32(words)
+    assert int(np.asarray(result).view(np.uint32)) == _exact_float32_bits(high, low)
