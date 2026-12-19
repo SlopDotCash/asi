@@ -75,21 +75,26 @@ def _finite_three_factor_product(first: Array, second: Array, third: Array) -> A
 
     The direct left-to-right product is kept bit-for-bit whenever it is a
     normal finite float32 (or any factor is non-finite, so NaN/inf
-    propagation is untouched). A zero factor yields exact zero before any
-    product is formed. Only when finite nonzero factors overflow or flush
+    propagation is untouched). A zero factor beside only finite factors
+    yields exact zero before any product is formed; a zero beside an
+    inf/NaN factor keeps the IEEE result (NaN), so a genuinely invalid
+    update is not masked. Only when finite nonzero factors overflow or flush
     to a subnormal in the direct ordering is the product recomputed from
     frexp mantissas with the summed exponent applied in bounded ldexp
     steps, so a representable product is recovered instead of collapsing
     to inf or zero.
     """
     zero_mask = (first == 0.0) | (second == 0.0) | (third == 0.0)
-    safe_first = jnp.where(zero_mask, jnp.zeros_like(first), first)
-    safe_second = jnp.where(zero_mask, jnp.zeros_like(second), second)
-    safe_third = jnp.where(zero_mask, jnp.zeros_like(third), third)
+    finite_zero_mask = (
+        zero_mask & jnp.isfinite(first) & jnp.isfinite(second) & jnp.isfinite(third)
+    )
+    safe_first = jnp.where(finite_zero_mask, jnp.zeros_like(first), first)
+    safe_second = jnp.where(finite_zero_mask, jnp.zeros_like(second), second)
+    safe_third = jnp.where(finite_zero_mask, jnp.zeros_like(third), third)
     direct = (safe_first * safe_second) * safe_third
     min_normal = jnp.asarray(2.0**-126, dtype=jnp.float32)
     needs_rescale = (
-        (~zero_mask)
+        (~finite_zero_mask)
         & jnp.isfinite(safe_first)
         & jnp.isfinite(safe_second)
         & jnp.isfinite(safe_third)
@@ -110,7 +115,7 @@ def _finite_three_factor_product(first: Array, second: Array, third: Array) -> A
         return jnp.where(needs_rescale, scaled, direct)
 
     return jnp.where(
-        zero_mask,
+        finite_zero_mask,
         jnp.zeros_like(direct),
         jax.lax.cond(jnp.any(needs_rescale), _rescale, lambda: direct),
     )
@@ -121,17 +126,19 @@ def _finite_scaled_square(scale: Array, value: Array) -> Array:
 
     Same contract as :func:`_finite_three_factor_product`: the direct
     ``scale * (value * value)`` grouping is kept bit-for-bit for normal
-    finite results, a zero factor yields exact zero, and only a finite
+    finite results, a zero factor beside a finite partner yields exact
+    zero (a zero beside inf/NaN keeps the IEEE NaN), and only a finite
     nonzero pair whose square overflows or flushes is recomputed from
     frexp mantissas.
     """
     zero_mask = (scale == 0.0) | (value == 0.0)
-    safe_scale = jnp.where(zero_mask, jnp.zeros_like(scale), scale)
-    safe_value = jnp.where(zero_mask, jnp.zeros_like(value), value)
+    finite_zero_mask = zero_mask & jnp.isfinite(scale) & jnp.isfinite(value)
+    safe_scale = jnp.where(finite_zero_mask, jnp.zeros_like(scale), scale)
+    safe_value = jnp.where(finite_zero_mask, jnp.zeros_like(value), value)
     direct = safe_scale * (safe_value * safe_value)
     min_normal = jnp.asarray(2.0**-126, dtype=jnp.float32)
     needs_rescale = (
-        (~zero_mask)
+        (~finite_zero_mask)
         & jnp.isfinite(safe_scale)
         & jnp.isfinite(safe_value)
         & ((~jnp.isfinite(direct)) | (jnp.abs(direct) < min_normal))
@@ -150,7 +157,64 @@ def _finite_scaled_square(scale: Array, value: Array) -> Array:
         return jnp.where(needs_rescale, scaled, direct)
 
     return jnp.where(
-        zero_mask,
+        finite_zero_mask,
+        jnp.zeros_like(direct),
+        jax.lax.cond(jnp.any(needs_rescale), _rescale, lambda: direct),
+    )
+
+
+def _finite_scaled_square_over(scale: Array, value: Array, divisor: Array) -> Array:
+    """Compute ``scale * value**2 / divisor`` without premature overflow.
+
+    Folding the divisor into the frexp rescale (rather than multiplying a
+    recovered square by ``1 / divisor`` afterwards) recovers scales whose
+    square alone overflows but whose quotient is representable -- e.g.
+    ``scale=1, value=1e30, divisor=1e30`` gives ``1e30``, where the square
+    first collapses to inf. Same contract as
+    :func:`_finite_scaled_square`: the direct grouping is kept for normal
+    finite results, an all-finite zero yields exact zero, and non-finite
+    propagation is untouched.
+    """
+    zero_mask = (scale == 0.0) | (value == 0.0)
+    finite_zero_mask = (
+        zero_mask
+        & jnp.isfinite(scale)
+        & jnp.isfinite(value)
+        & jnp.isfinite(divisor)
+        & (divisor != 0.0)
+    )
+    safe_scale = jnp.where(finite_zero_mask, jnp.zeros_like(scale), scale)
+    safe_value = jnp.where(finite_zero_mask, jnp.zeros_like(value), value)
+    direct = (safe_scale * (safe_value * safe_value)) / divisor
+    min_normal = jnp.asarray(2.0**-126, dtype=jnp.float32)
+    needs_rescale = (
+        (~finite_zero_mask)
+        & jnp.isfinite(safe_scale)
+        & jnp.isfinite(safe_value)
+        & jnp.isfinite(divisor)
+        & (divisor != 0.0)
+        & ((~jnp.isfinite(direct)) | (jnp.abs(direct) < min_normal))
+    )
+
+    def _rescale() -> Array:
+        m_s, e_s = jnp.frexp(safe_scale)
+        m_v, e_v = jnp.frexp(safe_value)
+        m_d, e_d = jnp.frexp(divisor)
+        prod_m = ((m_s * m_v) * m_v) / m_d
+        total_e = (
+            e_s.astype(jnp.int32)
+            + 2 * e_v.astype(jnp.int32)
+            - e_d.astype(jnp.int32)
+        )
+        step1 = jnp.clip(total_e, -126, 127)
+        rem1 = total_e - step1
+        step2 = jnp.clip(rem1, -126, 127)
+        rem2 = rem1 - step2
+        scaled = jnp.ldexp(jnp.ldexp(jnp.ldexp(prod_m, step1), step2), rem2)
+        return jnp.where(needs_rescale, scaled, direct)
+
+    return jnp.where(
+        finite_zero_mask,
         jnp.zeros_like(direct),
         jax.lax.cond(jnp.any(needs_rescale), _rescale, lambda: direct),
     )
@@ -1623,7 +1687,7 @@ class Autostep(Optimizer[AutostepState]):
         v_scale = jnp.where(
             jnp.isfinite(v_scale_direct),
             v_scale_direct,
-            _finite_scaled_square(state.step_sizes, z) * (1.0 / tau),
+            _finite_scaled_square_over(state.step_sizes, z, tau),
         )
         v_update = state.normalizers + v_scale * (
             abs_meta_gradient - state.normalizers
@@ -1785,7 +1849,7 @@ class Autostep(Optimizer[AutostepState]):
         v_scale = jnp.where(
             jnp.isfinite(v_scale_direct),
             v_scale_direct,
-            _finite_scaled_square(state.step_sizes, x) * (1.0 / tau),
+            _finite_scaled_square_over(state.step_sizes, x, tau),
         )
         v_update = state.normalizers + v_scale * (
             abs_meta_gradient - state.normalizers
@@ -1825,7 +1889,7 @@ class Autostep(Optimizer[AutostepState]):
             bias_v_scale = jnp.where(
                 jnp.isfinite(bias_v_scale_direct),
                 bias_v_scale_direct,
-                _finite_scaled_square(state.bias_step_size, bias_feature) * (1.0 / tau),
+                _finite_scaled_square_over(state.bias_step_size, bias_feature, tau),
             )
         bias_v_update = state.bias_normalizer + bias_v_scale * (
             abs_bias_meta_gradient - state.bias_normalizer
