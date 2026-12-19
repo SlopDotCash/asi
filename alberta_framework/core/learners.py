@@ -258,6 +258,31 @@ def _reduction_safe_row_l2_norm(values: Array) -> Array:
     return jnp.where(reduction_only_overflow, stable, direct)
 
 
+def _finite_scaled_step_add(param: Array, scaled_step: Array, exponent: Array) -> Array:
+    """Return ``param + scaled_step * 2**exponent`` without a spurious overflow.
+
+    The restored step can overflow float32 on its own while the exact
+    sum is representable because the parameter cancels it. The direct
+    sum is kept wherever it is finite; otherwise both terms are aligned
+    to a common exponent before adding, so the cancellation survives.
+    A genuinely unrepresentable sum still comes out infinite.
+    """
+    direct = param + jnp.ldexp(scaled_step, exponent)
+    param_mantissa, param_exponent = jnp.frexp(param)
+    step_mantissa, step_exponent = jnp.frexp(scaled_step)
+    step_exponent = step_exponent + exponent
+    param_exponent = jnp.where(param_mantissa == 0.0, -1000000, param_exponent)
+    step_exponent = jnp.where(step_mantissa == 0.0, -1000000, step_exponent)
+    top = jnp.maximum(param_exponent, step_exponent)
+    recovered = jnp.ldexp(
+        jnp.ldexp(param_mantissa, param_exponent - top)
+        + jnp.ldexp(step_mantissa, step_exponent - top),
+        top,
+    )
+    recover = ~jnp.isfinite(direct) & jnp.isfinite(param) & jnp.isfinite(scaled_step)
+    return jnp.where(recover, recovered, direct)
+
+
 # Type variable for TD stream state
 StateT = TypeVar("StateT")
 
@@ -1702,6 +1727,8 @@ class MLPLearner:
         )
         step_error = jnp.ones_like(error) if direct_steps else error
         all_steps = []
+        raw_steps = []
+        step_is_delta = []
         new_opt_states = []
         optimizer_updates_applied = []
         for j in range(n_trace_entries):
@@ -1716,26 +1743,79 @@ class MLPLearner:
                     param=all_params[j],
                 )
             )
+            raw_steps.append(step)
+            step_is_delta.append(opt.gradient_update_returns_delta())
             if direct_steps and not opt.gradient_update_returns_delta():
                 step = error * step
             all_steps.append(step)
             new_opt_states.append(new_opt)
             optimizer_updates_applied.append(optimizer_update_applied)
 
+        # In direct mode the legacy entries above are pre-multiplied by
+        # the error. When that product overflows float32, the step that
+        # reaches the bounder is infinite, which defeats the bounders'
+        # finite-step recovery: the update is silently zeroed (or
+        # dropped) even though the exact bounded step is representable.
+        # Recover by factoring the error once: legacy steps are
+        # pre-multiplied by its mantissa only, delta steps are scaled
+        # down by the same power of two, the bounder sees that power of
+        # two as its error so its bound math is unchanged, and the apply
+        # step restores the scale with an exponent-aligned add. The
+        # ordinary path is untouched.
+        error_mantissa, error_exponent = jnp.frexp(jnp.squeeze(error))
+        premultiply_overflow = jnp.asarray(False)
+        for raw_step, premultiplied_step in zip(raw_steps, all_steps):
+            premultiply_overflow = premultiply_overflow | (
+                ~jnp.all(jnp.isfinite(premultiplied_step))
+                & jnp.all(jnp.isfinite(raw_step))
+            )
+        factored_steps = (
+            direct_steps & premultiply_overflow & jnp.isfinite(jnp.squeeze(error))
+        )
+        scaled_steps = [
+            jnp.ldexp(raw_step, -error_exponent)
+            if is_delta
+            else raw_step * error_mantissa
+            for raw_step, is_delta in zip(raw_steps, step_is_delta)
+        ]
+        bound_steps = [
+            jnp.where(factored_steps, scaled_step, step)
+            for scaled_step, step in zip(scaled_steps, all_steps)
+        ]
+        bound_error = jnp.where(
+            factored_steps,
+            jnp.ldexp(jnp.ones_like(error), error_exponent),
+            step_error,
+        )
+
         # Bounding (optional)
         bounding_metric = jnp.array(1.0, dtype=jnp.float32)
         if self._bounder is not None:
             bounded_steps, bounding_metric = self._bounder.bound(
-                tuple(all_steps), step_error, tuple(all_params)
+                tuple(bound_steps), bound_error, tuple(all_params)
             )
             all_steps = list(bounded_steps)
+        else:
+            all_steps = bound_steps
 
         new_weights = []
         new_biases = []
         for i in range(n_layers):
-            new_w = state.params.weights[i] + step_error * all_steps[2 * i]
+            new_w = jnp.where(
+                factored_steps,
+                _finite_scaled_step_add(
+                    state.params.weights[i], all_steps[2 * i], error_exponent
+                ),
+                state.params.weights[i] + step_error * all_steps[2 * i],
+            )
             new_weights.append(new_w)
-            new_b = state.params.biases[i] + step_error * all_steps[2 * i + 1]
+            new_b = jnp.where(
+                factored_steps,
+                _finite_scaled_step_add(
+                    state.params.biases[i], all_steps[2 * i + 1], error_exponent
+                ),
+                state.params.biases[i] + step_error * all_steps[2 * i + 1],
+            )
             new_biases.append(new_b)
 
         new_params = MLPParams(

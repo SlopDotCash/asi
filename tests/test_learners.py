@@ -12,6 +12,8 @@ import pytest
 from alberta_framework import (
     IDBD,
     LMS,
+    Adam,
+    ObGDBounding,
     TDIDBD,
     Autostep,
     BatchedLearningResult,
@@ -1177,3 +1179,51 @@ def test_linear_update_preserves_finite_normalizer_variance_means() -> None:
     assert bool(result.update_applied)
     assert np.all(np.isfinite(variances))
     assert float(result.metrics[3]) == pytest.approx(float(np.mean(variances)), rel=2e-6)
+
+
+def test_mlp_bounds_mixed_optimizer_steps_when_error_premultiply_overflows() -> None:
+    # Mixed optimizers: the Adam head returns complete deltas, so the
+    # legacy LMS trunk steps are pre-multiplied by the error. With
+    # error 1e20 and LMS step 1e20 that product is 1e40 = inf, and the
+    # infinite step defeats ObGD's finite-step recovery: the bounded
+    # steps collapse to zero and the trunk silently does not learn,
+    # although the exact bounded trunk step is 0.25 (L1 2e40, bound
+    # 4e40, scale 2.5e-41). The Adam head state stays finite at this
+    # error (its weighted square is 1e37), so the update must apply.
+    learner = MLPLearner(
+        hidden_sizes=(1,),
+        optimizer=LMS(1e20),
+        head_optimizer=Adam(step_size=0.5),
+        bounder=ObGDBounding(kappa=2.0),
+        use_layer_norm=False,
+        sparsity=0.0,
+    )
+    state = learner.init(1, jr.key(0))
+    state = state.replace(
+        params=state.params.replace(
+            weights=(
+                jnp.array([[1.0]], dtype=jnp.float32),
+                jnp.array([[1.0]], dtype=jnp.float32),
+            ),
+            biases=(
+                jnp.zeros(1, dtype=jnp.float32),
+                jnp.zeros(1, dtype=jnp.float32),
+            ),
+        )
+    )
+    result = learner.update(
+        state,
+        jnp.ones(1, dtype=jnp.float32),
+        jnp.asarray(1e20, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_trees_all_close(
+        result.state.params.weights[0],
+        jnp.array([[1.25]], dtype=jnp.float32),
+        rtol=1e-4,
+    )
+    chex.assert_trees_all_close(
+        result.state.params.biases[0],
+        jnp.array([0.25], dtype=jnp.float32),
+        rtol=1e-4,
+    )
