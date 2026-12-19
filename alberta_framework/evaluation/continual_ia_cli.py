@@ -59,19 +59,19 @@ def _resolved_new_output(path: Path) -> Path:
 
 
 class _SingleValueAction(argparse.Action):
-    """Store one value, refusing a repeated scalar option.
+    """Store one value; a repeated option is ambiguous, not an override."""
 
-    Plain ``store`` is last-wins, so a repeated scalar option silently
-    re-aims the run at the second value and drops the first. Each such
-    option names one value, so a second spelling is ambiguous, not an
-    override.
-    """
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        seen = getattr(namespace, "_seen_single_options", None)
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(parser, "_seen_single_value_options", None)
         if seen is None:
             seen = set()
-            namespace._seen_single_options = seen
+            parser._seen_single_value_options = seen  # type: ignore[attr-defined]
         if self.dest in seen:
             parser.error(f"argument {option_string}: may only be given once")
         seen.add(self.dest)
@@ -79,6 +79,9 @@ class _SingleValueAction(argparse.Action):
 
 
 def _parser() -> argparse.ArgumentParser:
+    # allow_abbrev=False: --out/--ver must not abbreviate --output/--verify,
+    # and each path option may be given once (plain store is last-wins, so
+    # a repeated --output silently re-aimed generation at the second path).
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description=("Run a nonpromoting consumed-seed replay or verify an IA artifact.")
