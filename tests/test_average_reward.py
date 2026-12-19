@@ -1983,3 +1983,63 @@ def test_differential_sarsa_epsilon_decay_keeps_float32_state_under_x64() -> Non
     # The decay arithmetic is float32 in both modes, so the leaves are bit-equal.
     np.testing.assert_array_equal(actual.epsilon, expected.epsilon)
     np.testing.assert_array_equal(actual.step_count, expected.step_count)
+
+
+def _overflow_differential_horde(next_weight: float) -> tuple[AverageRewardHordeLearner, object]:
+    learner = AverageRewardHordeLearner(
+        n_demons=1,
+        hidden_sizes=(),
+        step_size=2.0e-38,
+        average_reward_step_size=2.0e-38,
+        sparsity=0.0,
+        use_layer_norm=False,
+    )
+    state = learner.init(1, jr.key(0))
+    state = state.replace(
+        learner_state=state.learner_state.replace(
+            head_params=state.learner_state.head_params.replace(
+                weights=(jnp.array([[next_weight]], dtype=jnp.float32),)
+            )
+        ),
+        average_rewards=jnp.array([-1.7e38], dtype=jnp.float32),
+    )
+    return learner, state
+
+
+def test_average_reward_horde_recovers_finite_target_when_partial_sum_overflows() -> None:
+    """``3e38 - (-1.7e38) + (-1.7e38)`` is a representable target, not a rejection.
+
+    The left-to-right float32 sum overflows at the baseline subtraction even
+    though every term is finite and the exact differential target is ``3e38``.
+    The head must stay active and commit its finite step.
+    """
+    learner, state = _overflow_differential_horde(-8.5e37)
+    result = learner.update(
+        state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([3.0e38], dtype=jnp.float32),
+        jnp.array([2.0], dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    assert bool(result.head_updates_applied[0])
+    assert float(result.td_targets[0]) == pytest.approx(3.0e38, rel=1e-6)
+    assert float(result.td_errors[0]) == pytest.approx(3.0e38, rel=1e-6)
+    # Bias trace is 1, so the LMS bias step is 3e38 * 2e-38 = 6.
+    assert float(result.state.learner_state.head_params.biases[0][0]) == pytest.approx(
+        6.0, rel=1e-5
+    )
+
+
+def test_average_reward_horde_still_rejects_unrepresentable_target() -> None:
+    """Control: a differential target outside float32 stays rejected."""
+    learner, state = _overflow_differential_horde(8.5e37)
+    result = learner.update(
+        state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([3.0e38], dtype=jnp.float32),
+        jnp.array([2.0], dtype=jnp.float32),
+    )
+    # Exact target 3e38 + 1.7e38 + 1.7e38 = 6.4e38 is outside float32.
+    assert not bool(result.update_applied)
+    assert not bool(result.head_updates_applied[0])
+    assert int(result.state.step_count) == 0

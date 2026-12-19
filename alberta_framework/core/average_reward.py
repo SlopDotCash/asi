@@ -1187,6 +1187,44 @@ class AverageRewardHordeActorCriticAgent:
         )
 
 
+def _finite_differential_targets(
+    cumulants: Array,
+    average_rewards: Array,
+    next_predictions: Array,
+) -> Array:
+    """Form ``c - rbar + V(s')`` without dropping finite targets.
+
+    The direct left-to-right sum is kept bit-for-bit whenever it is finite.
+    When ``c - rbar`` overflows even though every term is finite, the same
+    three terms are summed after a shared power-of-two rescale, so a
+    representable differential target (e.g. ``3e38 + 1.7e38 - 1.7e38``) is
+    recovered instead of inactivating the head. A target genuinely outside
+    float32 stays non-finite and is rejected by the caller's finiteness gate.
+    """
+    direct = cumulants - average_rewards + next_predictions
+    terms_finite = (
+        jnp.isfinite(cumulants)
+        & jnp.isfinite(average_rewards)
+        & jnp.isfinite(next_predictions)
+    )
+    peak = jnp.maximum(
+        jnp.maximum(jnp.abs(cumulants), jnp.abs(average_rewards)),
+        jnp.abs(next_predictions),
+    )
+    _, exponent = jnp.frexp(jnp.where(peak > 0.0, peak, jnp.ones_like(peak)))
+    scaled_sum = (
+        jnp.ldexp(cumulants, -exponent)
+        - jnp.ldexp(average_rewards, -exponent)
+        + jnp.ldexp(next_predictions, -exponent)
+    )
+    recovered = jnp.ldexp(scaled_sum, exponent)
+    return jnp.where(
+        jnp.isfinite(direct) | ~terms_finite,
+        direct,
+        recovered,
+    )
+
+
 class AverageRewardHordeLearner:
     """Shared-trunk nonlinear Horde for differential GVF prediction.
 
@@ -1328,7 +1366,9 @@ class AverageRewardHordeLearner:
         # NaN remains the inactive-head sentinel. Other non-finite cumulants
         # are rejected per head and reported separately from inactivity.
         requested = ~jnp.isnan(cumulants)
-        raw_targets = cumulants - state.average_rewards + next_predictions
+        raw_targets = _finite_differential_targets(
+            cumulants, state.average_rewards, next_predictions
+        )
         active = requested & jnp.isfinite(cumulants) & jnp.isfinite(raw_targets)
         targets = jnp.where(active, raw_targets, jnp.nan)
         result = self._learner.update(state.learner_state, observation, targets)
@@ -1412,14 +1452,48 @@ def _finite_cancelled_differential_td(
     ``((reward - baseline) + bootstrap) - prediction`` is the ordinary
     association. When ``reward - baseline + bootstrap`` is non-finite but
     ``bootstrap - prediction`` cancels, the rearranged error can still be
-    finite. A TD error that remains outside float32 stays non-finite so the
-    caller rejects the update. A finite partial sum keeps the left-to-right
-    rounding.
+    finite. If the baseline subtraction itself overflows and only the
+    bootstrap cancels it, a shared power-of-two rescale of all four terms
+    recovers the error. A TD error that remains outside float32 stays
+    non-finite so the caller rejects the update. A finite partial sum keeps
+    the left-to-right rounding.
     """
     direct_partial = reward - baseline + bootstrap
     direct_td = direct_partial - prediction
     recovered_td = reward - baseline + (bootstrap - prediction)
-    return jnp.where(jnp.isfinite(direct_partial), direct_td, recovered_td)
+    # When the baseline subtraction itself overflows and only the bootstrap
+    # cancels it (e.g. ``3e38 + 1.7e38 - 1.7e38`` with a zero prediction),
+    # neither association above stays finite. Rescale all four terms by a
+    # shared power of two so a representable TD error is still recovered;
+    # an error genuinely outside float32 stays non-finite and the caller
+    # rejects the update.
+    terms_finite = (
+        jnp.isfinite(reward)
+        & jnp.isfinite(baseline)
+        & jnp.isfinite(bootstrap)
+        & jnp.isfinite(prediction)
+    )
+    peak = jnp.maximum(
+        jnp.maximum(jnp.abs(reward), jnp.abs(baseline)),
+        jnp.maximum(jnp.abs(bootstrap), jnp.abs(prediction)),
+    )
+    _, exponent = jnp.frexp(jnp.where(peak > 0.0, peak, jnp.ones_like(peak)))
+    scaled_sum = (
+        jnp.ldexp(reward, -exponent)
+        - jnp.ldexp(baseline, -exponent)
+        + jnp.ldexp(bootstrap, -exponent)
+        - jnp.ldexp(prediction, -exponent)
+    )
+    rescaled_td = jnp.ldexp(scaled_sum, exponent)
+    return jnp.where(
+        jnp.isfinite(direct_partial),
+        direct_td,
+        jnp.where(
+            jnp.isfinite(recovered_td) | ~terms_finite,
+            recovered_td,
+            rescaled_td,
+        ),
+    )
 
 
 class DifferentialGTDLearner:
