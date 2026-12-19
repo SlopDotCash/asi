@@ -342,6 +342,8 @@ def init_step4_state(
     initial_features: Array,
 ) -> SARSAState:
     """Initialize and prime a SARSA state with the first feature vector."""
+    if type(agent) is not SARSAAgent:
+        raise TypeError("agent must be an exact SARSAAgent")
     state = agent.init(feature_dim, key)
     action, next_key = agent.select_action(state, initial_features)
     return cast(
@@ -363,6 +365,10 @@ def step4_update(
     prediction_cumulants: Array | None = None,
 ) -> Step4OneStepResult:
     """Run one SARSA transition update and select the next action."""
+    if type(agent) is not SARSAAgent:
+        raise TypeError("agent must be an exact SARSAAgent")
+    if type(state) is not SARSAState:
+        raise TypeError("state must be an exact SARSAState")
     next_action, next_key = agent.select_action(state, next_features)
     ready_state = state.replace(rng_key=next_key)
     result: SARSAUpdateResult = agent.update(
