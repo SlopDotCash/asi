@@ -615,3 +615,19 @@ def test_rls_update_preserves_finite_cancelling_covariance_matvec() -> None:
     chex.assert_tree_all_finite(result.state.weights)
     chex.assert_tree_all_finite(result.state.covariance)
     chex.assert_tree_all_finite(result.gain)
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pytest.param(jnp.zeros((3,), dtype=jnp.float32), id="wrong-width"),
+        pytest.param(jnp.zeros((2, 2), dtype=jnp.float32), id="matrix"),
+        pytest.param(jnp.zeros((4,), dtype=jnp.int32), id="int32"),
+    ],
+)
+def test_rls_predict_rejects_state_weights_outside_its_geometry(weights) -> None:
+    model = RLSRewardModel(RLSRewardModelConfig(feature_dim=4))
+    state = model.init().replace(weights=weights)
+
+    with pytest.raises((TypeError, ValueError), match=r"state\.weights"):
+        model.predict(state, jnp.ones((4,), dtype=jnp.float32))
