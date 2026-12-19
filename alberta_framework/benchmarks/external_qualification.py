@@ -8,6 +8,7 @@ execution surface enforces its own explicit authorization.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 _FULL_COMMIT_LENGTH = 40
@@ -19,6 +20,15 @@ _MAX_PAPER_REVISIONS = 16
 _MAX_CODE_REVISIONS = 16
 _MAX_GATES = 32
 _MAX_PLAN_UTF8_BYTES = 8192
+# Canonical credential-free GitHub clone URL: exactly one owner segment
+# (GitHub usernames are alphanumerics and interior hyphens) and one
+# repository segment ending in .git -- no extra path segments, query,
+# fragment, whitespace, or dot-segment aliases.
+_GITHUB_REPOSITORY_URL = re.compile(
+    r"https://github\.com/"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/"
+    r"[A-Za-z0-9._-]+\.git"
+)
 
 
 def _bounded_exact_string(value: object, *, name: str, maximum_bytes: int) -> str:
@@ -40,7 +50,12 @@ def _validate_code_revision(revision: ExternalCodeRevision) -> int:
     commit = _bounded_exact_string(
         revision.commit, name="commit", maximum_bytes=_FULL_COMMIT_LENGTH
     )
-    if not repository.startswith("https://github.com/") or not repository.endswith(".git"):
+    repository_name = repository.rsplit("/", 1)[-1][:-4]
+    if (
+        _GITHUB_REPOSITORY_URL.fullmatch(repository) is None
+        or repository_name in {".", ".."}
+        or repository_name.endswith(".")
+    ):
         raise ValueError("repository must be a credential-free GitHub HTTPS clone URL")
     if len(commit) != _FULL_COMMIT_LENGTH or any(c not in "0123456789abcdef" for c in commit):
         raise ValueError("commit must be a full lowercase Git commit ID")

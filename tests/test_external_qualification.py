@@ -214,3 +214,37 @@ def test_plan_revalidates_forged_nested_revision() -> None:
     object.__setattr__(revision, "commit", "invalid-\ud800")
     with pytest.raises(ValueError, match="valid Unicode"):
         ExternalQualificationPlan(1, "lane", ("paper",), (revision,), ("gate",))
+
+
+@pytest.mark.parametrize(
+    "repository",
+    [
+        "https://github.com/.git",
+        "https://github.com/org/repo/extra.git",
+        "https://github.com/org/repo?download=.git",
+        "https://github.com/org/repo#.git",
+        "https://github.com/org/repo name.git",
+        "https://github.com/../repo.git",
+        "https://github.com/org/..git",
+        "https://github.com/-org/repo.git",
+        "https://github.com/org-/repo.git",
+        "https://github.com/org_name/repo.git",
+    ],
+)
+def test_code_revision_rejects_noncanonical_repository_urls(repository: str) -> None:
+    """Prefix/suffix lookalikes are not credential-free GitHub clone URLs."""
+    with pytest.raises(ValueError, match="credential-free"):
+        ExternalCodeRevision(repository, "a" * 40)
+
+
+@pytest.mark.parametrize(
+    "repository",
+    [
+        "https://github.com/org/repo.git",
+        "https://github.com/fmi-basel/Dreamer-CDP.git",
+        "https://github.com/org/.github.git",
+    ],
+)
+def test_code_revision_accepts_canonical_repository_urls(repository: str) -> None:
+    revision = ExternalCodeRevision(repository, "a" * 40)
+    assert revision.repository == repository
