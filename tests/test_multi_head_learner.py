@@ -2045,3 +2045,50 @@ def test_cotangent_overflow_recovers_when_trunk_jacobian_scales_it_back() -> Non
     learner, state = build(0.01)
     rejected = learner.update(state, observation, targets)
     assert not bool(rejected.update_applied)
+
+
+def test_cotangent_overflow_keeps_moderate_unit_gradient_at_mixed_scales() -> None:
+    # Two hidden units at mixed scales. Unit 0's cotangent term is
+    # error * head_w = 1e18 * 1e38 = 1e56 per head, which overflows
+    # float32; the trunk Jacobian scales it back by the leaky-ReLU
+    # slope 1e-20, so its exact gradient (about 2e36) is representable
+    # and recovered by the rescaled pass. Unit 1's term is
+    # 1e18 * 1e-8 = 1e10 per head: finite in the direct pass, but the
+    # scaled cotangent divides it by 2**187 (the largest term
+    # exponent), underflowing it to zero, so a global switch to the
+    # rescaled pass would silently zero unit 1's gradient. Per-element
+    # selection must keep unit 1's finite direct gradient: its bias
+    # starts at exactly 0.0 and only moves if that gradient survives.
+    learner = MultiHeadMLPLearner(
+        n_heads=2,
+        hidden_sizes=(2,),
+        sparsity=0.0,
+        leaky_relu_slope=1e-20,
+        use_layer_norm=False,
+    )
+    state = learner.init(feature_dim=1, key=jr.key(0))
+    head_w = jnp.array([[1e38, 1e-8]], dtype=jnp.float32)
+    state = state.replace(
+        trunk_params=state.trunk_params.replace(
+            weights=(jnp.array([[1.0, -1.0]], dtype=jnp.float32),),
+            biases=(jnp.array([-2.0, 0.0], dtype=jnp.float32),),
+        ),
+        head_params=state.head_params.replace(
+            weights=(head_w, head_w),
+            biases=(
+                jnp.zeros(1, dtype=jnp.float32),
+                jnp.zeros(1, dtype=jnp.float32),
+            ),
+        ),
+    )
+
+    result = learner.update(
+        state,
+        jnp.array([1.0], dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    new_biases = result.state.trunk_params.biases[0]
+    assert bool(new_biases[0] != state.trunk_params.biases[0][0])
+    assert bool(new_biases[1] != 0.0)

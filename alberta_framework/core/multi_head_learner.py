@@ -1449,17 +1449,19 @@ class MultiHeadMLPLearner:
         # 5. One backward pass through trunk
         trunk_weight_grads, trunk_bias_grads = trunk_vjp_fn(cotangent)
         # These grads are already error-weighted
-        direct_grads_finite = jnp.asarray(True, dtype=jnp.bool_)
-        for grad in (*trunk_weight_grads, *trunk_bias_grads):
-            direct_grads_finite = direct_grads_finite & jnp.all(jnp.isfinite(grad))
         # A per-head term (or the sum across heads) can overflow float32
         # while the exact trunk gradients stay representable, because the
         # trunk Jacobian scales the cotangent back down (for example a
         # tiny leaky-ReLU slope on the active branch). Recompute the
         # backward pass from a power-of-two-scaled cotangent -- the VJP is
         # linear, so rescaling its outputs by the same power of two
-        # recovers the exact gradients -- and keep it only when the direct
-        # pass produced a non-finite gradient. Gradients that are
+        # recovers the exact gradients. Selection is per element: a
+        # finite direct gradient is always kept, and the rescaled pass
+        # only fills elements the direct pass overflowed. A single global
+        # switch would lose real gradients at mixed scales, because the
+        # scaled cotangent divides a moderate unit's component by
+        # 2**max_term_exponent and can underflow it to zero where the
+        # direct pass had it finite and correct. Gradients that are
         # genuinely unrepresentable still come out infinite after the
         # rescale and are rejected by the candidate finite-state gate.
         max_term_exponent = jnp.max(cotangent_term_exponents[0])
@@ -1475,13 +1477,13 @@ class MultiHeadMLPLearner:
         scaled_weight_grads, scaled_bias_grads = trunk_vjp_fn(cotangent_scaled)
         trunk_weight_grads = tuple(
             jnp.where(
-                direct_grads_finite, direct, jnp.ldexp(scaled, max_term_exponent)
+                jnp.isfinite(direct), direct, jnp.ldexp(scaled, max_term_exponent)
             )
             for direct, scaled in zip(trunk_weight_grads, scaled_weight_grads)
         )
         trunk_bias_grads = tuple(
             jnp.where(
-                direct_grads_finite, direct, jnp.ldexp(scaled, max_term_exponent)
+                jnp.isfinite(direct), direct, jnp.ldexp(scaled, max_term_exponent)
             )
             for direct, scaled in zip(trunk_bias_grads, scaled_bias_grads)
         )
