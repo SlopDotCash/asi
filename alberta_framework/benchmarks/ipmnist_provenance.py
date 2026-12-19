@@ -13,13 +13,19 @@ from typing import Any
 import numpy as np
 
 
-def sha256_file(path: Path) -> str:
-    """Hash one regular input file without loading it all at once."""
+def _sha256_file_counted(path: Path) -> tuple[str, int]:
     digest = hashlib.sha256()
+    total = 0
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+            total += len(chunk)
+    return digest.hexdigest(), total
+
+
+def sha256_file(path: Path) -> str:
+    """Hash one regular input file without loading it all at once."""
+    return _sha256_file_counted(path)[0]
 
 
 def file_identity(path: Path, *, relative_to: Path | None = None) -> dict[str, Any]:
@@ -34,7 +40,16 @@ def file_identity(path: Path, *, relative_to: Path | None = None) -> dict[str, A
     metadata = resolved.stat()
     if not resolved.is_file():
         raise ValueError(f"provenance input is not a regular file: {resolved}")
-    return {"path": name, "bytes": metadata.st_size, "sha256": sha256_file(resolved)}
+    digest, counted = _sha256_file_counted(resolved)
+    after = resolved.stat()
+    if (
+        counted != metadata.st_size
+        or after.st_size != metadata.st_size
+        or after.st_mtime_ns != metadata.st_mtime_ns
+        or after.st_ino != metadata.st_ino
+    ):
+        raise ValueError(f"provenance input changed while hashing: {resolved}")
+    return {"path": name, "bytes": counted, "sha256": digest}
 
 
 def input_file_identities(
