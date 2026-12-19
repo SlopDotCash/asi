@@ -307,3 +307,19 @@ def test_export_cell_counter_rejects_signed_int32_overflow() -> None:
     assert _checked_export_cells(2**31 - 2, 1) == 2**31 - 1
     with pytest.raises(ValueError, match="fit signed int32"):
         _checked_export_cells(2**31 - 1, 1)
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["", "tab:bad label", "tab:bad}", "tab:50%off", "tab:back\\slash", "tab:a&b", "tab:a#b"],
+)
+def test_generate_latex_rejects_unsafe_label(label: str) -> None:
+    results = {"a": _constant_result("a")}
+    with pytest.raises(ValueError, match="non-empty LaTeX label"):
+        generate_latex_table(results, label=label)
+
+
+def test_generate_latex_accepts_safe_label() -> None:
+    results = {"a": _constant_result("a")}
+    table = generate_latex_table(results, label="tab:comparison_v1.2-final")
+    assert r"\label{tab:comparison_v1.2-final}" in table
