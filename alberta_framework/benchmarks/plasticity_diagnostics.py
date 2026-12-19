@@ -813,6 +813,18 @@ def validate_result(value: object) -> DiagnosticResult:
             or any(count > expected_steps for count in receipt.replacements_by_layer)
         ):
             raise ValueError("diagnostic curve or exact resource receipt mismatch")
+        accuracy_denominator = profile.examples_per_task
+        dead_denominator = 3 * profile.hidden_width
+        if any(
+            value != round(value * accuracy_denominator) / accuracy_denominator
+            for value in arm.task_accuracy
+        ) or any(
+            value != round(value * dead_denominator) / dead_denominator
+            for value in arm.dead_unit_fraction
+        ):
+            raise ValueError(
+                "diagnostic probability curves are off their producer count lattice"
+            )
     if (
         first.task_accuracy != mechanism_off.task_accuracy
         or first.task_loss != mechanism_off.task_loss
