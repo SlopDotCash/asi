@@ -185,10 +185,65 @@ def _lifetime_words_are_zero(words: Array) -> Bool[Array, ""]:
 
 
 def _lifetime_words_to_float32(words: Array) -> Float[Array, ""]:
-    """Return the best float32 representation of an exact word counter."""
+    """Return the best float32 representation of an exact word counter.
 
-    high_scale = jnp.asarray(2.0**32, dtype=jnp.float32)
-    return words[0].astype(jnp.float32) * high_scale + words[1].astype(jnp.float32)
+    The conversion rounds the exact 64-bit count once, ties to even.
+    Converting each word to float32 first would round twice: the high
+    word's own rounding can move an exact midpoint of the final float32
+    grid across the tie boundary, landing one ulp from the correctly
+    rounded count (for example words ``[2**31 + 128, 1]``).
+    """
+
+    high = words[0]
+    low = words[1]
+    zero = jnp.asarray(0, dtype=jnp.uint32)
+    one = jnp.asarray(1, dtype=jnp.uint32)
+    thirty_two = jnp.asarray(32, dtype=jnp.uint32)
+    # Bit length of ``high`` by binary search; ``remaining`` ends in {0, 1}.
+    bit_length = zero
+    remaining = high
+    for shift in (16, 8, 4, 2, 1):
+        shift_word = jnp.asarray(shift, dtype=jnp.uint32)
+        take = (remaining >> shift_word) != zero
+        bit_length = jnp.where(take, bit_length + shift_word, bit_length)
+        remaining = jnp.where(take, remaining >> shift_word, remaining)
+    bit_length = bit_length + remaining
+    # Bits of the exact count below its top 24; in 9..40 when high != 0.
+    drop = bit_length + jnp.asarray(8, dtype=jnp.uint32)
+    drop_at_least_32 = drop >= thirty_two
+    kept = jnp.where(
+        drop_at_least_32,
+        high >> jnp.where(drop_at_least_32, drop - thirty_two, zero),
+        (high << jnp.where(drop_at_least_32, zero, thirty_two - drop))
+        | (low >> jnp.where(drop_at_least_32, zero, drop)),
+    )
+    guard_position = drop - one
+    guard_at_least_32 = guard_position >= thirty_two
+    guard = jnp.where(
+        guard_at_least_32,
+        (high >> jnp.where(guard_at_least_32, guard_position - thirty_two, zero)) & one,
+        (low >> jnp.where(guard_at_least_32, zero, guard_position)) & one,
+    )
+    low_sticky_mask = jnp.where(
+        guard_at_least_32,
+        jnp.asarray(_UINT32_MAX, dtype=jnp.uint32),
+        (one << jnp.minimum(guard_position, jnp.asarray(31, dtype=jnp.uint32))) - one,
+    )
+    high_sticky_bits = jnp.where(
+        guard_at_least_32, guard_position - thirty_two, zero
+    )
+    sticky = ((low & low_sticky_mask) != zero) | (
+        (high & ((one << high_sticky_bits) - one)) != zero
+    )
+    round_up = (guard == one) & (sticky | ((kept & one) == one))
+    kept_rounded = kept + round_up.astype(jnp.uint32)
+    overflowed = kept_rounded == jnp.asarray(2**24, dtype=jnp.uint32)
+    kept_final = jnp.where(
+        overflowed, jnp.asarray(2**23, dtype=jnp.uint32), kept_rounded
+    )
+    scale_exponent = jnp.where(overflowed, drop + one, drop)
+    scaled = jnp.ldexp(kept_final.astype(jnp.float32), scale_exponent.astype(jnp.int32))
+    return jnp.where(high == zero, low.astype(jnp.float32), scaled)
 
 
 @chex.dataclass(frozen=True)
