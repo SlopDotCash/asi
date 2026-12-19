@@ -241,6 +241,24 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _saturated_squared_error(error: Array) -> Array:
+    """Return the squared-error metric, saturating only finite overflow.
+
+    A finite error above roughly ``sqrt(float32 max)`` has a true square
+    outside the float32 metric domain. Reporting infinity for that
+    diagnostic makes the finite-metrics gate reject an otherwise finite
+    update (and leaks a non-finite metric where no such gate runs), so
+    saturate the metric at float32 max instead. A non-finite error keeps
+    its non-finite square so genuinely invalid updates still fail closed.
+    """
+    squared = error**2
+    return jnp.where(
+        jnp.isfinite(error),
+        jnp.minimum(squared, jnp.finfo(jnp.float32).max),
+        squared,
+    )
+
+
 def _reduction_safe_row_l2_norm(values: Array) -> Array:
     """Keep representable row norms finite when their square sum overflows."""
 
@@ -476,7 +494,7 @@ class LinearLearner:
         )
 
         # Pack metrics as array for scan compatibility
-        squared_error = error**2
+        squared_error = _saturated_squared_error(error)
         mean_step_size = opt_update.metrics.get("mean_step_size", 0.0)
 
         if self._normalizer is not None and new_normalizer_state is not None:
@@ -1795,7 +1813,7 @@ class MLPLearner:
         )
         new_state = jax.lax.cond(update_applied, lambda: proposed_state, lambda: state)
 
-        squared_error = error**2
+        squared_error = _saturated_squared_error(error)
 
         if self._normalizer is not None and new_normalizer_state is not None:
             normalizer_mean_var = jnp.mean(new_normalizer_state.var)
@@ -2229,7 +2247,7 @@ class TDLinearLearner:
         )
 
         # Pack metrics as array for scan compatibility
-        squared_td_error = td_error**2
+        squared_td_error = _saturated_squared_error(td_error)
         mean_step_size = opt_update.metrics.get("mean_step_size", 0.0)
         mean_elig_trace = opt_update.metrics.get("mean_eligibility_trace", 0.0)
         metrics = jnp.array(
@@ -2470,7 +2488,7 @@ class TrueOnlineTDLearner:
         )
         metrics = jnp.array(
             [
-                td_error**2,
+                _saturated_squared_error(td_error),
                 td_error,
                 jnp.mean(jnp.abs(new_state.eligibility_traces)),
                 new_state.v_old,
