@@ -241,6 +241,182 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _exact_scaled_dot_sum(
+    w_scaled: Array, x_scaled: Array, bias_scaled: Array
+) -> Array:
+    """Exact ``sum(w_scaled * x_scaled) + bias_scaled`` as a float32.
+
+    Each product is decomposed into a signed 48-bit integer mantissa
+    (frexp mantissas are exact 24-bit integers scaled by 2**24) and an
+    exponent. Mantissas accumulate sign-magnitude into base-2**24
+    buckets spanning the full float32 exponent range, so no term can
+    be absorbed by a larger cancelling term whatever the summation
+    order -- an ordinary float32 reduction of the scaled products
+    loses a small term added before a large cancellation (products
+    2**121, 3*2**-79, -2**121 reduce to 0 instead of 3*2**-79). The
+    exact integer sum is rounded once to float32, round-to-nearest-even.
+    """
+    bucket_bits = 24
+    bucket_base = jnp.int64(1 << bucket_bits)
+    exp_min = -480
+    n_buckets = 40
+
+    mw, ew = jnp.frexp(w_scaled)
+    mx, ex = jnp.frexp(x_scaled)
+    prod_mant = (mw * 16777216.0).astype(jnp.int64) * (mx * 16777216.0).astype(
+        jnp.int64
+    )
+    prod_exp = ew.astype(jnp.int32) + ex.astype(jnp.int32) - 48
+    mb, eb = jnp.frexp(bias_scaled)
+    mants = jnp.concatenate(
+        [prod_mant, (mb * 16777216.0).astype(jnp.int64).reshape(1)]
+    )
+    exps = jnp.concatenate([prod_exp, (eb.astype(jnp.int32) - 24).reshape(1)])
+
+    def _add_term(carry, term):
+        pos, neg = carry
+        mant, exp = term
+        mag = jnp.abs(mant)
+        for chunk, chunk_exp in ((mag & jnp.int64(0xFFFFFF), exp), (mag >> 24, exp + 24)):
+            k = jnp.clip((chunk_exp - exp_min) // bucket_bits, 0, n_buckets - 1)
+            offset = (chunk_exp - exp_min) % bucket_bits
+            shifted = chunk << offset.astype(jnp.int64)
+            pos = pos.at[k].add(jnp.where(mant > 0, shifted, jnp.int64(0)))
+            neg = neg.at[k].add(jnp.where(mant < 0, shifted, jnp.int64(0)))
+        return (pos, neg), None
+
+    zeros = jnp.zeros(n_buckets, dtype=jnp.int64)
+    (pos, neg), _ = jax.lax.scan(_add_term, (zeros, zeros), (mants, exps))
+
+    def _normalize(buckets):
+        def _step(carry, bucket):
+            total = bucket + carry
+            return total // bucket_base, total % bucket_base
+
+        carry, digits = jax.lax.scan(_step, jnp.int64(0), buckets)
+        _, extra = jax.lax.scan(_step, carry, jnp.zeros(4, dtype=jnp.int64))
+        return jnp.concatenate([digits, extra])
+
+    def _subtract(a, b):
+        def _step(borrow, pair):
+            x_digit, y_digit = pair
+            diff = x_digit - y_digit - borrow
+            borrow_out = jnp.where(diff < 0, jnp.int64(1), jnp.int64(0))
+            return borrow_out, diff + borrow_out * bucket_base
+
+        borrow, digits = jax.lax.scan(_step, jnp.int64(0), (a, b))
+        return digits, borrow
+
+    diff, borrow = _subtract(_normalize(pos), _normalize(neg))
+    negative = borrow == 1
+    negated, _ = _subtract(jnp.zeros_like(diff), diff)
+    mag_digits = jnp.where(negative, negated, diff)
+
+    idx = jnp.arange(mag_digits.shape[0])
+    h = jnp.max(jnp.where(mag_digits != 0, idx, -1))
+    top = mag_digits[jnp.maximum(h, 0)]
+    next_digit = mag_digits[jnp.maximum(h - 1, 0)]
+    # bit length of top (1..24 when top > 0), by binary splitting
+    bl = jnp.int32(0)
+    v = top.astype(jnp.int32)
+    for shift_bits in (16, 8, 4, 2, 1):
+        take = v >= (1 << shift_bits)
+        bl = jnp.where(take, bl + shift_bits, bl)
+        v = jnp.where(take, v >> shift_bits, v)
+    bl = bl + jnp.where(top > 0, 1, 0)
+    top24 = (top << (24 - bl).astype(jnp.int64)) | (next_digit >> bl.astype(jnp.int64))
+    round_bit = (next_digit >> (bl - 1).astype(jnp.int64)) & jnp.int64(1)
+    sticky = ((next_digit & ((jnp.int64(1) << (bl - 1).astype(jnp.int64)) - 1)) != 0) | jnp.any(
+        (mag_digits != 0) & (idx < h - 1)
+    )
+    round_up = (round_bit == 1) & (sticky | ((top24 & jnp.int64(1)) == 1))
+    top24 = top24 + jnp.where(round_up, jnp.int64(1), jnp.int64(0))
+    mant_overflow = top24 == bucket_base
+    top24 = jnp.where(mant_overflow, top24 >> 1, top24)
+    shift = 24 * h + bl - 24 + jnp.where(mant_overflow, 1, 0)
+    rounded = jnp.ldexp(top24.astype(jnp.float32), exp_min + shift)
+    exact_small = jnp.ldexp(top.astype(jnp.float32), jnp.int32(exp_min))
+    result = jnp.where(h <= 0, exact_small, rounded)
+    result = jnp.where(h < 0, jnp.float32(0.0), result)
+    return jnp.where(negative, -result, result)
+
+
+def _finite_cancelling_dot(weights: Array, features: Array, bias: Array) -> Array:
+    """Compute ``weights @ features + bias``, recovering finite cancelling sums.
+
+    The direct dot is kept bit-for-bit whenever it is finite or any input
+    is non-finite. Only when finite inputs overflow in the pairwise
+    products or the reduction is the sum recomputed after a shared
+    power-of-two rescale, and only when that rescale is exact for every
+    active pair (each scaled factor round-trips). The scaled sum itself
+    is accumulated exactly in integer buckets (see
+    :func:`_exact_scaled_dot_sum`), so a small term cannot be absorbed
+    by a larger cancelling term in the reduction. A representable
+    prediction is recovered instead of collapsing to NaN/inf.
+    """
+    direct = jnp.dot(weights, features) + bias
+    can_recover = (
+        ~jnp.isfinite(direct)
+        & jnp.all(jnp.isfinite(weights))
+        & jnp.all(jnp.isfinite(features))
+        & jnp.isfinite(bias)
+    )
+
+    def _recover() -> Array:
+        _, w_exp = jnp.frexp(weights)
+        _, x_exp = jnp.frexp(features)
+        _, b_exp = jnp.frexp(bias)
+        magnitude_mask = jnp.uint32(0x7FFFFFFF)
+        weight_bits = jax.lax.bitcast_convert_type(weights, jnp.uint32)
+        feature_bits = jax.lax.bitcast_convert_type(features, jnp.uint32)
+        active = ((weight_bits & magnitude_mask) != 0) & (
+            (feature_bits & magnitude_mask) != 0
+        )
+        pair_exp = jnp.where(
+            active,
+            w_exp.astype(jnp.int32) + x_exp.astype(jnp.int32),
+            jnp.asarray(-1024, dtype=jnp.int32),
+        )
+        max_pair_exp = jnp.maximum(jnp.max(pair_exp), b_exp.astype(jnp.int32))
+        headroom = max(weights.shape[0] - 1, 0).bit_length() + 2
+        total_shift = jnp.maximum(max_pair_exp + headroom - 126, 0)
+        half_shift = total_shift // 2
+        rem_shift = total_shift - half_shift
+        w_scaled = jnp.where(active, jnp.ldexp(weights, -half_shift), 0.0)
+        x_scaled = jnp.where(active, jnp.ldexp(features, -rem_shift), 0.0)
+        restored_weights = jax.lax.bitcast_convert_type(
+            jnp.ldexp(w_scaled, half_shift), jnp.uint32
+        )
+        restored_features = jax.lax.bitcast_convert_type(
+            jnp.ldexp(x_scaled, rem_shift), jnp.uint32
+        )
+        # The rescale must be exact for every active factor; the scaled
+        # sum is then accumulated exactly, so no product-magnitude
+        # floor is needed to keep the reduction honest.
+        exact_scaling = jnp.all(
+            ~active
+            | (
+                (restored_weights == weight_bits)
+                & (restored_features == feature_bits)
+            )
+        )
+        bias_scaled = jnp.ldexp(bias, -total_shift)
+        bias_bits = jax.lax.bitcast_convert_type(bias, jnp.uint32)
+        bias_exact = (bias == 0.0) | (
+            jax.lax.bitcast_convert_type(jnp.ldexp(bias_scaled, total_shift), jnp.uint32)
+            == bias_bits
+        )
+        total_scaled = _exact_scaled_dot_sum(w_scaled, x_scaled, bias_scaled)
+        step1 = jnp.clip(total_shift, -126, 127)
+        rem1 = total_shift - step1
+        step2 = jnp.clip(rem1, -126, 127)
+        rem2 = rem1 - step2
+        recovered = jnp.ldexp(jnp.ldexp(jnp.ldexp(total_scaled, step1), step2), rem2)
+        return jnp.where(can_recover & exact_scaling & bias_exact, recovered, direct)
+
+    return cast(Array, jax.lax.cond(can_recover, _recover, lambda: direct))
+
+
 def _reduction_safe_row_l2_norm(values: Array) -> Array:
     """Keep representable row norms finite when their square sum overflows."""
 
@@ -415,7 +591,7 @@ class LinearLearner:
     @staticmethod
     def _predict_normalized(state: LearnerState, normalized: Observation) -> Prediction:
         """Affine map on an observation the normalizer has already processed."""
-        return jnp.atleast_1d(jnp.dot(state.weights, normalized) + state.bias)
+        return jnp.atleast_1d(_finite_cancelling_dot(state.weights, normalized, state.bias))
 
     def update(
         self,
@@ -2168,7 +2344,7 @@ class TDLinearLearner:
             Scalar value prediction ``V(s) = w @ phi(s) + b``
         """
         _require_prediction_observation(observation, state.weights.size)
-        return jnp.atleast_1d(jnp.dot(state.weights, observation) + state.bias)
+        return jnp.atleast_1d(_finite_cancelling_dot(state.weights, observation, state.bias))
 
     def update(
         self,
@@ -2352,7 +2528,7 @@ class TrueOnlineTDLearner:
     def predict(self, state: TrueOnlineTDState, observation: Observation) -> Prediction:
         """Compute scalar value prediction."""
         _require_prediction_observation(observation, state.weights.size)
-        return jnp.atleast_1d(jnp.dot(state.weights, observation) + state.bias)
+        return jnp.atleast_1d(_finite_cancelling_dot(state.weights, observation, state.bias))
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def update(
