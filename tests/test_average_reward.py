@@ -207,6 +207,34 @@ def test_differential_gtd_reports_finite_large_secondary_rms(
     assert float(result.metrics[5]) == pytest.approx(secondary_weight, rel=1e-6)
 
 
+@pytest.mark.parametrize("secondary_weight", [1e-25, 3e-23, 1e-30])
+def test_differential_gtd_reports_tiny_secondary_rms(
+    secondary_weight: float,
+) -> None:
+    learner = DifferentialGTDLearner(
+        DifferentialGTDConfig(
+            value_step_size=0.0,
+            secondary_step_size=0.0,
+            average_reward_step_size=0.0,
+        )
+    )
+    state = learner.init(8).replace(
+        secondary_weights=jnp.full((8,), secondary_weight, dtype=jnp.float32)
+    )
+    observation = jnp.zeros((8,), dtype=jnp.float32)
+
+    result = learner.update(
+        state,
+        observation,
+        jnp.asarray(0.0, dtype=jnp.float32),
+        observation,
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+
+    assert bool(result.update_applied)
+    assert float(result.metrics[5]) == pytest.approx(secondary_weight, rel=1e-5)
+
+
 def test_average_reward_horde_infinite_cumulant_does_not_poison_rbar() -> None:
     """Inf is not NaN, so it used to keep a demon 'active'.
 
