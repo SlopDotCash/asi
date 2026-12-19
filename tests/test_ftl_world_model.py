@@ -1177,3 +1177,19 @@ def test_sparse_features_clamps_indices_within_bin_bounds_on_nan_input() -> None
     assert bool(jnp.all(features.indices >= expected_offsets))
     assert bool(jnp.all(features.indices < expected_offsets + config.bins))
 
+
+def test_sparse_ftl_world_model_revalidates_torn_config() -> None:
+    """A config torn after construction must fail by name at construction."""
+    for field, value in (
+        ("observation_dim", 0),
+        ("bins", 1),
+        ("ridge", float("nan")),
+        ("statistics_decay", 2.0),
+    ):
+        torn = SparseFTLWorldModelConfig(observation_dim=2, action_dim=1)
+        object.__setattr__(torn, field, value)
+        with pytest.raises(ValueError):
+            SparseFTLWorldModel(torn)
+
+    config = SparseFTLWorldModelConfig(observation_dim=2, action_dim=1)
+    assert SparseFTLWorldModel(config).config == config
