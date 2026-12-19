@@ -495,13 +495,82 @@ def _finite_cancelled_gvf_td(
     When the cumulant and the bootstrap are both huge, their sum can leave
     float32 before the current prediction cancels the bootstrap. The
     rearranged error ``c + (bootstrap - V) + (1 - gamma) z`` can still be
-    finite. A TD error that remains outside float32 stays non-finite so the
-    caller rejects the update. A finite sum keeps the left-to-right rounding.
+    finite. If only the terminal term cancels the overflowing sum, a shared
+    power-of-two rescale of all four terms recovers the error. A TD error
+    that remains outside float32 stays non-finite so the caller rejects the
+    update. A finite sum keeps the left-to-right rounding.
     """
     direct_partial = cumulant + bootstrap + terminal
     direct_td = direct_partial - prediction
     recovered_td = cumulant + (bootstrap - prediction) + terminal
-    return jnp.where(jnp.isfinite(direct_partial), direct_td, recovered_td)
+    # When only the terminal term cancels the overflowing cumulant sum
+    # (e.g. ``3e38 + 1.7e38 - 1.7e38`` with a zero prediction), neither
+    # association above stays finite. Rescale all four terms by a shared
+    # power of two so a representable TD error is still recovered; an
+    # error genuinely outside float32 stays non-finite and the caller
+    # rejects the update.
+    terms_finite = (
+        jnp.isfinite(cumulant)
+        & jnp.isfinite(bootstrap)
+        & jnp.isfinite(terminal)
+        & jnp.isfinite(prediction)
+    )
+    peak = jnp.maximum(
+        jnp.maximum(jnp.abs(cumulant), jnp.abs(bootstrap)),
+        jnp.maximum(jnp.abs(terminal), jnp.abs(prediction)),
+    )
+    _, exponent = jnp.frexp(jnp.where(peak > 0.0, peak, jnp.ones_like(peak)))
+    scaled_sum = (
+        jnp.ldexp(cumulant, -exponent)
+        + jnp.ldexp(bootstrap, -exponent)
+        + jnp.ldexp(terminal, -exponent)
+        - jnp.ldexp(prediction, -exponent)
+    )
+    rescaled_td = jnp.ldexp(scaled_sum, exponent)
+    return jnp.where(
+        jnp.isfinite(direct_partial),
+        direct_td,
+        jnp.where(
+            jnp.isfinite(recovered_td) | ~terms_finite,
+            recovered_td,
+            rescaled_td,
+        ),
+    )
+
+
+def _finite_gvf_targets(
+    cumulants: Array,
+    bootstrap: Array,
+    terminal: Array,
+) -> Array:
+    """Form ``c + gamma * V(s') + (1 - gamma) * z`` for reporting.
+
+    The direct left-to-right sum is kept bit-for-bit whenever it is finite.
+    When it overflows even though every term is finite, the same three terms
+    are summed after a shared power-of-two rescale, so an applied update
+    reports its representable GVF target (e.g. ``3e38``) instead of ``inf``.
+    A target genuinely outside float32 stays non-finite.
+    """
+    direct = cumulants + bootstrap + terminal
+    terms_finite = (
+        jnp.isfinite(cumulants) & jnp.isfinite(bootstrap) & jnp.isfinite(terminal)
+    )
+    peak = jnp.maximum(
+        jnp.maximum(jnp.abs(cumulants), jnp.abs(bootstrap)),
+        jnp.abs(terminal),
+    )
+    _, exponent = jnp.frexp(jnp.where(peak > 0.0, peak, jnp.ones_like(peak)))
+    scaled_sum = (
+        jnp.ldexp(cumulants, -exponent)
+        + jnp.ldexp(bootstrap, -exponent)
+        + jnp.ldexp(terminal, -exponent)
+    )
+    recovered = jnp.ldexp(scaled_sum, exponent)
+    return jnp.where(
+        jnp.isfinite(direct) | ~terms_finite,
+        direct,
+        recovered,
+    )
 
 
 # =============================================================================
@@ -1190,7 +1259,7 @@ class IndependentDemonHorde:
         # multiply inf V(s'); z is the demon's terminal pseudo-reward.
         bootstrap = jnp.where(gammas == 0.0, 0.0, gammas * next_preds)
         terminal = (1.0 - gammas) * self._terminal_rewards
-        targets = cumulants + bootstrap + terminal
+        targets = _finite_gvf_targets(cumulants, bootstrap, terminal)
 
         # 3. NaN means inactive. An overflowing target sum is not rejected
         # here: the demon cancels that sum against V(s) and still rejects a

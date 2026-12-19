@@ -147,3 +147,82 @@ def test_unrepresentable_independent_horde_step_still_rejects(
             np.zeros((1,), dtype=np.float32),
         )
         assert int(result.state.step_count) == 0
+
+
+def _terminal_cancels_horde(terminal_reward: float) -> tuple[IndependentDemonHorde, object]:
+    spec = create_horde_spec(
+        [
+            GVFSpec(
+                name="wide",
+                demon_type=DemonType.PREDICTION,
+                gamma=0.5,
+                lamda=0.0,
+                cumulant_index=0,
+                terminal_reward=terminal_reward,
+            )
+        ]
+    )
+    horde = IndependentDemonHorde(
+        horde_spec=spec,
+        hidden_sizes=(),
+        step_size=2.0e-38,
+        sparsity=0.0,
+        use_layer_norm=False,
+    )
+    state = horde.init(1, jr.key(0))
+    demon = state.demon_states[0]
+    state = state.replace(
+        demon_states=(
+            demon.replace(
+                params=demon.params.replace(
+                    weights=(jnp.asarray([[1.7e38]], dtype=jnp.float32),),
+                    biases=(jnp.zeros((1,), dtype=jnp.float32),),
+                )
+            ),
+        )
+    )
+    return horde, state
+
+
+def test_terminal_term_cancels_overflowing_cumulant_sum() -> None:
+    """``3e38 + 1.7e38 - 1.7e38``: only the terminal term cancels the sum.
+
+    The current prediction is zero, so cancelling the bootstrap against it
+    cannot help: ``c + bootstrap`` is already ``inf``. The exact GVF target
+    and TD error are both the representable ``3e38``, so the demon must
+    commit and report that finite target instead of ``inf``.
+    """
+    horde, state = _terminal_cancels_horde(-3.4e38)
+    result = horde.update(
+        state,
+        jnp.zeros((1,), dtype=jnp.float32),
+        jnp.asarray([3.0e38], dtype=jnp.float32),
+        jnp.asarray([2.0], dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    assert bool(result.head_updates_applied[0])
+    assert float(result.td_targets[0]) == pytest.approx(3.0e38, rel=1e-6)
+    assert float(result.td_errors[0]) == pytest.approx(3.0e38, rel=1e-6)
+    demon = result.state.demon_states[0]
+    # Weight trace is the zero feature; the bias trace is 1, so the bias
+    # steps by 3e38 * 2e-38 = 6 and the weight is unchanged.
+    np.testing.assert_array_equal(
+        np.asarray(demon.params.weights[0]),
+        np.asarray([[1.7e38]], dtype=np.float32),
+    )
+    assert float(demon.params.biases[0][0]) == pytest.approx(6.0, rel=1e-5)
+
+
+def test_unrepresentable_terminal_sum_still_rejects() -> None:
+    """Control: an exact target outside float32 stays rejected."""
+    horde, state = _terminal_cancels_horde(3.4e38)
+    result = horde.update(
+        state,
+        jnp.zeros((1,), dtype=jnp.float32),
+        jnp.asarray([3.0e38], dtype=jnp.float32),
+        jnp.asarray([2.0], dtype=jnp.float32),
+    )
+    # Exact target 3e38 + 1.7e38 + 1.7e38 = 6.4e38 is outside float32.
+    assert not bool(result.update_applied)
+    assert not bool(result.head_updates_applied[0])
+    assert int(result.state.step_count) == 0
