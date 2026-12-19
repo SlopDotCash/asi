@@ -219,6 +219,45 @@ def _report_demon_values(
     )
 
 
+
+def _finite_td_targets(
+    cumulants: Array,
+    bootstrap_term: Array,
+    terminal_term: Array,
+) -> Array:
+    """Form ``c + gamma * V(s') + (1 - gamma) * z`` without dropping finite targets.
+
+    The direct left-to-right sum is kept bit-for-bit whenever it is finite.
+    When it overflows even though every term is finite, the same three terms
+    are summed after a shared power-of-two rescale, so a representable GVF
+    target (e.g. ``3e38 + 1.7e38 - 1.7e38``) is recovered instead of
+    inactivating the demon. A target genuinely outside float32 stays
+    non-finite and is rejected by the caller's finiteness gate.
+    """
+    direct = cumulants + bootstrap_term + terminal_term
+    terms_finite = (
+        jnp.isfinite(cumulants)
+        & jnp.isfinite(bootstrap_term)
+        & jnp.isfinite(terminal_term)
+    )
+    peak = jnp.maximum(
+        jnp.maximum(jnp.abs(cumulants), jnp.abs(bootstrap_term)),
+        jnp.abs(terminal_term),
+    )
+    _, exponent = jnp.frexp(jnp.where(peak > 0.0, peak, jnp.ones_like(peak)))
+    scaled_sum = (
+        jnp.ldexp(cumulants, -exponent)
+        + jnp.ldexp(bootstrap_term, -exponent)
+        + jnp.ldexp(terminal_term, -exponent)
+    )
+    recovered = jnp.ldexp(scaled_sum, exponent)
+    return jnp.where(
+        jnp.isfinite(direct) | ~terms_finite,
+        direct,
+        recovered,
+    )
+
+
 def _extract_mean_step_size(opt_state: Any) -> Array:
     """Extract a scalar mean step-size from an optimizer state."""
     if hasattr(opt_state, "step_sizes"):
@@ -669,10 +708,10 @@ class OffPolicyHordeLearner:
             jnp.zeros_like(next_predictions),
             next_predictions,
         )
-        td_targets = (
-            cumulants
-            + discounts * bootstrap_predictions
-            + (1.0 - discounts) * self._terminal_rewards
+        td_targets = _finite_td_targets(
+            cumulants,
+            discounts * bootstrap_predictions,
+            (1.0 - discounts) * self._terminal_rewards,
         )
         requested_mask = ~jnp.isnan(cumulants)
         checked_state = state
@@ -1508,10 +1547,10 @@ class NonlinearSharedGTDHordeLearner:
             jnp.zeros_like(next_predictions),
             next_predictions,
         )
-        td_targets = (
-            cumulants
-            + discounts * bootstrap_predictions
-            + (1.0 - discounts) * self._terminal_rewards
+        td_targets = _finite_td_targets(
+            cumulants,
+            discounts * bootstrap_predictions,
+            (1.0 - discounts) * self._terminal_rewards,
         )
         td_errors = td_targets - predictions
         requested = ~jnp.isnan(cumulants)
