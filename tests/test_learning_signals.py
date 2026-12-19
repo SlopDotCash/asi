@@ -789,3 +789,20 @@ def test_learning_signals_rejects_excessive_calibration_m2_and_nonexact_types() 
     next_state, signals = _observe_scalar(estimator, corrupt)
     assert not bool(signals.availability.input_valid)
     chex.assert_trees_all_equal(next_state, corrupt)
+
+
+def test_learning_signal_estimator_revalidates_torn_config() -> None:
+    """A config torn after construction must fail by name at construction."""
+    for field, value in (
+        ("ensemble_size", 1),
+        ("fast_loss_decay", 0.995),
+        ("variance_floor", float("nan")),
+        ("change_decay", 1.0),
+    ):
+        torn = LearningSignalEstimatorConfig(ensemble_size=2, target_dim=1)
+        object.__setattr__(torn, field, value)
+        with pytest.raises(ValueError):
+            LearningSignalEstimator(torn)
+
+    config = LearningSignalEstimatorConfig(ensemble_size=2, target_dim=1)
+    assert LearningSignalEstimator(config).config == config
