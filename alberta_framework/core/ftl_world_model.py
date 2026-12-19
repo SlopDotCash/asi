@@ -419,6 +419,22 @@ class SparseFTLWorldModel:
     def __init__(self, config: SparseFTLWorldModelConfig):
         if type(config) is not SparseFTLWorldModelConfig:
             raise TypeError("config must be an exact SparseFTLWorldModelConfig")
+        # Re-run the config contract on the stored fields: a frozen dataclass
+        # can still be torn after construction (e.g. via
+        # ``object.__setattr__``), and a sub-minimum bin count, a non-finite
+        # ridge, or an out-of-domain decay must fail here by name instead of
+        # sizing state or entering the local solves unchecked.  The rebuilt
+        # config is also the canonicalized one this model retains.
+        config = SparseFTLWorldModelConfig(
+            observation_dim=config.observation_dim,
+            action_dim=config.action_dim,
+            projection_dim=config.projection_dim,
+            bins=config.bins,
+            ridge=config.ridge,
+            statistics_decay=config.statistics_decay,
+            prediction_clip=config.prediction_clip,
+            error_decay=config.error_decay,
+        )
         self._config = config
 
     @property
