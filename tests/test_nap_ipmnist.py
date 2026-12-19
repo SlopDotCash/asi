@@ -412,8 +412,6 @@ def test_cli_rejects_compressed_oversize_members_before_materialize(
     with pytest.raises(ValueError, match="unbounded"):
         main(("--dataset", str(dataset), "--seed", str(FROZEN_SEEDS[0])))
 
-# Append to tests/test_nap_ipmnist.py (imports dataclasses/pytest/validate_result already present).
-
 def test_validator_refuses_probability_curves_off_the_producer_count_lattice() -> None:
     result = _result()
     arm = result.arms[0]
@@ -424,3 +422,26 @@ def test_validator_refuses_probability_curves_off_the_producer_count_lattice() -
     forged_dead = dataclasses.replace(arm, dead_unit_fraction=(0.1, *arm.dead_unit_fraction[1:]))
     with pytest.raises(ValueError, match="producer count lattice"):
         validate_result(dataclasses.replace(result, arms=(forged_dead, *result.arms[1:])))
+
+
+def test_validator_accepts_unmodified_producer_result() -> None:
+    result = _result()
+    assert validate_result(result) is result
+    # The producer divides integer counts in float64
+    # (float(correct / len(labels)) and
+    # float(dead_count / (2 * profile.hidden_width))), never a float32
+    # mean, so genuine curves sit exactly on the count lattice. Both
+    # frozen profiles use dyadic denominators (4/16 and 64/128), so pin
+    # the same producer-shaped float64 count arithmetic at non-dyadic
+    # denominators as well.
+    for denominator in (3, 7, 10, 12):
+        for count in range(denominator + 1):
+            for value in (
+                float(count / denominator),
+                float(np.int64(count) / denominator),
+            ):
+                assert value == round(value * denominator) / denominator
+    # A float32 mean widened to float64 would sit off this lattice
+    # (1/3 below), so the exact check also refuses float32 provenance.
+    widened = float(np.float32(1 / 3))
+    assert widened != round(widened * 3) / 3
