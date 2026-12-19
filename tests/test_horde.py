@@ -1264,3 +1264,102 @@ def test_horde_final_state_and_batched_loops_finish_device_work_before_stopping_
         for leaf in tracked_outputs
     )
     assert batched.per_demon_metrics.shape == (2, 64, 2, 3)
+
+
+def _overflow_target_horde() -> tuple[HordeLearner, MultiHeadMLPState]:
+    spec = create_horde_spec(
+        [
+            GVFSpec(
+                name="wide",
+                demon_type=DemonType.PREDICTION,
+                gamma=0.5,
+                lamda=0.0,
+                cumulant_index=0,
+                terminal_reward=-3.4e38,
+            )
+        ]
+    )
+    horde = HordeLearner(
+        horde_spec=spec,
+        hidden_sizes=(),
+        step_size=2.0e-38,
+        sparsity=0.0,
+    )
+    state = horde.init(1, jr.key(0))
+    state = state.replace(
+        head_params=state.head_params.replace(
+            weights=(jnp.array([[1.7e38]], dtype=jnp.float32),)
+        )
+    )
+    return horde, state
+
+
+def test_horde_recovers_finite_target_when_partial_sum_overflows() -> None:
+    """``3e38 + 1.7e38 - 1.7e38`` is a representable target, not a rejection.
+
+    The left-to-right float32 sum overflows at the first addition even
+    though every term is finite and the exact GVF target is ``3e38``.
+    The demon must stay active and commit its (finite) LMS step.
+    """
+    horde, state = _overflow_target_horde()
+    result = horde.update(
+        state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([3.0e38], dtype=jnp.float32),
+        jnp.array([2.0], dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    assert bool(result.head_updates_applied[0])
+    assert float(result.td_targets[0]) == pytest.approx(3.0e38, rel=1e-6)
+    # Bias trace is 1, so the LMS bias step is 3e38 * 2e-38 = 6.
+    assert float(result.state.head_params.biases[0][0]) == pytest.approx(
+        6.0, rel=1e-5
+    )
+
+    discounted = horde.update_with_discounts(
+        state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([3.0e38], dtype=jnp.float32),
+        jnp.array([2.0], dtype=jnp.float32),
+        jnp.array([0.5], dtype=jnp.float32),
+    )
+    assert bool(discounted.update_applied)
+    assert float(discounted.td_targets[0]) == pytest.approx(3.0e38, rel=1e-6)
+
+
+def test_horde_still_rejects_genuinely_unrepresentable_target() -> None:
+    """Control: a target outside float32 stays rejected, state unchanged."""
+    spec = create_horde_spec(
+        [
+            GVFSpec(
+                name="wide",
+                demon_type=DemonType.PREDICTION,
+                gamma=1.0,
+                lamda=0.0,
+                cumulant_index=0,
+            )
+        ]
+    )
+    horde = HordeLearner(
+        horde_spec=spec,
+        hidden_sizes=(),
+        step_size=2.0e-38,
+        sparsity=0.0,
+    )
+    state = horde.init(1, jr.key(0))
+    state = state.replace(
+        head_params=state.head_params.replace(
+            weights=(jnp.array([[1.5e38]], dtype=jnp.float32),)
+        )
+    )
+    result = horde.update(
+        state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([3.0e38], dtype=jnp.float32),
+        jnp.array([2.0], dtype=jnp.float32),
+    )
+    # Exact target 3e38 + 3e38 = 6e38 is outside float32.
+    assert not bool(result.update_applied)
+    assert not bool(result.head_updates_applied[0])
+    chex.assert_trees_all_close(result.state.head_params.weights, state.head_params.weights)
+    chex.assert_trees_all_close(result.state.head_params.biases, state.head_params.biases)

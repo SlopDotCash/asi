@@ -207,6 +207,44 @@ def _report_head_values(
     )
 
 
+def _finite_td_targets(
+    cumulants: Array,
+    bootstrap: Array,
+    terminal_term: Array,
+) -> Array:
+    """Form ``c + gamma * V(s') + (1 - gamma) * z`` without dropping finite targets.
+
+    The direct left-to-right sum is kept bit-for-bit whenever it is finite.
+    When it overflows even though every term is finite, the same three terms
+    are summed after a shared power-of-two rescale, so a representable GVF
+    target (e.g. ``3e38 + 1.7e38 - 1.7e38``) is recovered instead of
+    inactivating the demon.  A target that is genuinely outside float32
+    stays non-finite and is rejected by the caller's finiteness gate.
+    """
+    direct = cumulants + bootstrap + terminal_term
+    terms_finite = (
+        jnp.isfinite(cumulants)
+        & jnp.isfinite(bootstrap)
+        & jnp.isfinite(terminal_term)
+    )
+    peak = jnp.maximum(
+        jnp.maximum(jnp.abs(cumulants), jnp.abs(bootstrap)),
+        jnp.abs(terminal_term),
+    )
+    _, exponent = jnp.frexp(jnp.where(peak > 0.0, peak, jnp.ones_like(peak)))
+    scaled_sum = (
+        jnp.ldexp(cumulants, -exponent)
+        + jnp.ldexp(bootstrap, -exponent)
+        + jnp.ldexp(terminal_term, -exponent)
+    )
+    recovered = jnp.ldexp(scaled_sum, exponent)
+    return jnp.where(
+        jnp.isfinite(direct) | ~terms_finite,
+        direct,
+        recovered,
+    )
+
+
 @chex.dataclass(frozen=True)
 class BatchedHordeResult:
     """Result from batched Horde learning loop.
@@ -644,7 +682,9 @@ class HordeLearner:
         # NaN cumulants stay NaN (inactive demons)
         gammas = self._horde_spec.gammas
         bootstrap = jnp.where(gammas == 0.0, 0.0, gammas * next_preds)
-        targets = cumulants + bootstrap + (1.0 - gammas) * self._terminal_rewards
+        targets = _finite_td_targets(
+            cumulants, bootstrap, (1.0 - gammas) * self._terminal_rewards
+        )
         requested = ~jnp.isnan(cumulants)
         head_inputs_valid = requested & jnp.isfinite(cumulants) & jnp.isfinite(targets)
         safe_targets = jnp.where(head_inputs_valid, targets, jnp.nan)
@@ -763,7 +803,9 @@ class HordeLearner:
 
         next_preds = self._learner.predict(state, next_observation)
         bootstrap = jnp.where(discounts == 0.0, 0.0, discounts * next_preds)
-        targets = cumulants + bootstrap + (1.0 - discounts) * self._terminal_rewards
+        targets = _finite_td_targets(
+            cumulants, bootstrap, (1.0 - discounts) * self._terminal_rewards
+        )
         requested = ~jnp.isnan(cumulants)
         head_inputs_valid = (
             requested
