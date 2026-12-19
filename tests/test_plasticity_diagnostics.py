@@ -394,3 +394,20 @@ def test_cli_accepts_bounded_hardlinked_dataset_on_portable_runtime(
         monkeypatch.delattr(os, "O_CLOEXEC", raising=False)
     assert main(("--dataset", str(dataset), "--seed", str(FROZEN_SEEDS[0]))) == 0
     assert observed == [True]
+
+
+# Append to tests/test_plasticity_diagnostics.py (dataclasses/pytest/run_diagnostic/
+# validate_result/FROZEN_SEEDS already imported; _fixture() already defined there).
+
+def test_validator_refuses_probability_curves_off_the_producer_count_lattice() -> None:
+    images, labels = _fixture()
+    result = run_diagnostic(images, labels, seed=FROZEN_SEEDS[0])
+    arm = result.arms[0]
+    # contract-smoke: accuracy is k/4 (examples_per_task), dead fraction is k/24
+    # (3 hidden layers x width 8); 0.7 and 0.1 are unreachable producer values.
+    forged_accuracy = dataclasses.replace(arm, task_accuracy=(0.7, *arm.task_accuracy[1:]))
+    with pytest.raises(ValueError, match="producer count lattice"):
+        validate_result(dataclasses.replace(result, arms=(forged_accuracy, *result.arms[1:])))
+    forged_dead = dataclasses.replace(arm, dead_unit_fraction=(0.1, *arm.dead_unit_fraction[1:]))
+    with pytest.raises(ValueError, match="producer count lattice"):
+        validate_result(dataclasses.replace(result, arms=(forged_dead, *result.arms[1:])))
