@@ -196,3 +196,20 @@ def test_sparse_init_rejects_exact_sparsity_above_one(sparsity):
     """Out-of-range host values must not round into the valid float32 interval."""
     with pytest.raises(ValueError, match="sparsity"):
         sparse_init(jr.key(0), (2, 3), sparsity=sparsity)
+
+
+def test_sparse_init_rejects_masked_key_words() -> None:
+    """Masked (missing) key words must not seed from the hidden data buffer."""
+    words = np.asarray(jr.key_data(jr.key(0)))
+    masked = np.ma.masked_array(words, mask=[True, False])
+    with pytest.raises(ValueError, match="scalar threefry2x32 key"):
+        sparse_init(masked, (2, 4), sparsity=0.5)  # type: ignore[arg-type]
+
+
+def test_sparse_init_accepts_unmasked_masked_array_key_words() -> None:
+    """An unmasked MaskedArray container carries no missing key words."""
+    words = np.asarray(jr.key_data(jr.key(0)))
+    unmasked = np.ma.masked_array(words, mask=[False, False])
+    from_words = sparse_init(unmasked, (2, 4), sparsity=0.5)  # type: ignore[arg-type]
+    typed = sparse_init(jr.key(0), (2, 4), sparsity=0.5)
+    chex.assert_trees_all_equal(from_words, typed)
