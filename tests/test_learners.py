@@ -1177,3 +1177,37 @@ def test_linear_update_preserves_finite_normalizer_variance_means() -> None:
     assert bool(result.update_applied)
     assert np.all(np.isfinite(variances))
     assert float(result.metrics[3]) == pytest.approx(float(np.mean(variances)), rel=2e-6)
+
+
+def test_true_online_recovers_step_when_alpha_td_product_overflows() -> None:
+    # alpha * td_error = 1e40 overflows float32, but the Dutch traces here
+    # are about -2**-23, so the exact weight and bias steps are about
+    # -1.1920929e33 and representable. The recovered form must not reject
+    # the update for the intermediate product alone. With zero initial
+    # traces the bias trace is 1, the same step is genuinely
+    # unrepresentable, and the update must still be rejected.
+    learner = TrueOnlineTDLearner(step_size=1e20)
+    observation = jnp.array([1.0, 0.0], dtype=jnp.float32)
+    reward = jnp.asarray(1e20, dtype=jnp.float32)
+    terminal = jnp.asarray(0.0, dtype=jnp.float32)
+    state = learner.init(2).replace(
+        bias_eligibility_trace=jnp.asarray(1.1111112e-20, dtype=jnp.float32)
+    )
+    result = learner.update(state, observation, reward, jnp.zeros(2, dtype=jnp.float32), terminal)
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    chex.assert_trees_all_close(
+        result.state.weights,
+        jnp.array([-1.1920929e33, 0.0], dtype=jnp.float32),
+        rtol=1e-5,
+    )
+    chex.assert_trees_all_close(
+        result.state.bias, jnp.asarray(-1.1920929e33, dtype=jnp.float32), rtol=1e-5
+    )
+
+    rejected = learner.update(
+        learner.init(2), observation, reward, jnp.zeros(2, dtype=jnp.float32), terminal
+    )
+    assert not bool(rejected.update_applied)
+    chex.assert_trees_all_equal(rejected.state.weights, jnp.zeros(2, dtype=jnp.float32))
+    chex.assert_trees_all_equal(rejected.state.bias, jnp.asarray(0.0, dtype=jnp.float32))

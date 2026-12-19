@@ -241,6 +241,39 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _finite_scaled_step(scale: Array, factor: Array, traces: Array) -> Array:
+    """Return ``(scale * factor) * traces`` without a spurious overflow.
+
+    The direct association is preserved bit-for-bit whenever it is finite,
+    including the zero-scale guard (a zero ``scale * factor`` yields 0
+    even against an infinite trace). Only when every factor is finite but
+    the direct product is not -- ``scale * factor`` overflows float32
+    while a small trace brings the exact step back into range, or the
+    two-factor product underflows to zero against a large trace -- is the
+    product recomputed from the power-of-two decompositions of the three
+    factors, whose mantissas multiply inside [0.125, 1) and therefore
+    cannot overflow. A step that is genuinely unrepresentable still comes
+    out infinite and is rejected by the caller's finite-state gate.
+    """
+    scaled = scale * factor
+    direct = _skip_zero_scale(scaled, traces)
+    scale_mantissa, scale_exponent = jnp.frexp(scale)
+    factor_mantissa, factor_exponent = jnp.frexp(factor)
+    trace_mantissa, trace_exponent = jnp.frexp(traces)
+    rescaled = jnp.ldexp(
+        scale_mantissa * factor_mantissa * trace_mantissa,
+        scale_exponent + factor_exponent + trace_exponent,
+    )
+    underflowed = (scaled == 0.0) & (scale != 0.0) & (factor != 0.0) & (traces != 0.0)
+    recoverable = (
+        (~jnp.isfinite(direct) | underflowed)
+        & jnp.isfinite(scale)
+        & jnp.isfinite(factor)
+        & jnp.isfinite(traces)
+    )
+    return jnp.where(recoverable, rescaled, direct)
+
+
 def _reduction_safe_row_l2_norm(values: Array) -> Array:
     """Keep representable row norms finite when their square sum overflows."""
 
@@ -2411,12 +2444,16 @@ class TrueOnlineTDLearner:
             - alpha * correction * observation
         )
         direct_bias = state.bias + direct_scale * new_bias_trace - alpha * correction
-        recovered_weights = state.weights + (alpha * td_error) * new_traces + (
-            alpha * correction
-        ) * (new_traces - observation)
-        recovered_bias = state.bias + (alpha * td_error) * new_bias_trace + (
-            alpha * correction
-        ) * (new_bias_trace - 1.0)
+        recovered_weights = (
+            state.weights
+            + _finite_scaled_step(alpha, td_error, new_traces)
+            + _finite_scaled_step(alpha, correction, new_traces - observation)
+        )
+        recovered_bias = (
+            state.bias
+            + _finite_scaled_step(alpha, td_error, new_bias_trace)
+            + _finite_scaled_step(alpha, correction, new_bias_trace - 1.0)
+        )
         direct_update_finite = (
             jnp.isfinite(direct_scale)
             & jnp.all(jnp.isfinite(direct_weights))
