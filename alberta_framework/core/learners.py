@@ -258,6 +258,39 @@ def _reduction_safe_row_l2_norm(values: Array) -> Array:
     return jnp.where(reduction_only_overflow, stable, direct)
 
 
+def _finite_layer_norm(values: Array) -> Array:
+    """Layer-normalize finite activations even when their reductions overflow.
+
+    Mirrors ``UPGDLearner``'s guard: the direct form runs unchanged unless
+    the mean/variance reduction overflows on finite input, in which case an
+    exact power-of-two rescaling (which layer norm is invariant to, up to
+    the negligible ``1e-5`` variance floor at overflow magnitudes) keeps
+    the normalized activations finite instead of collapsing them to zero
+    or NaN.
+    """
+    stopped = jax.lax.stop_gradient(values)
+    reduction_overflowed = (
+        (~jnp.isfinite(jnp.mean(stopped)) | ~jnp.isfinite(jnp.var(stopped)))
+        & jnp.all(jnp.isfinite(stopped))
+    )
+
+    def direct(x: Array) -> Array:
+        return (x - jnp.mean(x)) / jnp.sqrt(jnp.var(x) + 1e-5)
+
+    def rescaled(x: Array) -> Array:
+        _, exponent = jnp.frexp(jnp.max(jnp.abs(jax.lax.stop_gradient(x))))
+        scaled = jnp.ldexp(x, -exponent)
+        centered = scaled - jnp.mean(scaled)
+        variance = jnp.mean(jnp.square(centered))
+        has_spread = (jnp.max(scaled) > jnp.min(scaled)) & (variance > 0.0)
+        safe_variance = jnp.where(has_spread, variance, 1.0)
+        normalized = centered * jax.lax.rsqrt(safe_variance)
+        constant = direct(x - jax.lax.stop_gradient(x))
+        return jnp.where(has_spread, normalized, constant)
+
+    return cast(Array, jax.lax.cond(reduction_overflowed, rescaled, direct, values))
+
+
 # Type variable for TD stream state
 StateT = TypeVar("StateT")
 
@@ -1559,9 +1592,7 @@ class MLPLearner:
             x = weights[i] @ x + biases[i]
             if use_layer_norm:
                 # Parameterless layer normalization
-                mean = jnp.mean(x)
-                var = jnp.var(x)
-                x = (x - mean) / jnp.sqrt(var + 1e-5)
+                x = _finite_layer_norm(x)
             # LeakyReLU
             x = jnp.where(x >= 0, x, leaky_relu_slope * x)
         # Output layer (no activation)
