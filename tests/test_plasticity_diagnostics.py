@@ -396,12 +396,12 @@ def test_cli_accepts_bounded_hardlinked_dataset_on_portable_runtime(
     assert observed == [True]
 
 
-# Append to tests/test_plasticity_diagnostics.py (dataclasses/pytest/run_diagnostic/
-# validate_result/FROZEN_SEEDS already imported; _fixture() already defined there).
-
 def test_validator_refuses_probability_curves_off_the_producer_count_lattice() -> None:
     images, labels = _fixture()
     result = run_diagnostic(images, labels, seed=FROZEN_SEEDS[0])
+    # Valid case: the unmodified producer result passes validation, so the
+    # lattice check below is refusing forged curves, not genuine ones.
+    assert validate_result(result) is result
     arm = result.arms[0]
     # contract-smoke: accuracy is k/4 (examples_per_task), dead fraction is k/24
     # (3 hidden layers x width 8); 0.7 and 0.1 are unreachable producer values.
