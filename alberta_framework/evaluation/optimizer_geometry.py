@@ -126,12 +126,28 @@ def orthogonal_correction_transaction(update: Array, protected_basis: Array) -> 
     coordinates = basis @ vector
     projection = basis.T @ coordinates
     candidate = vector - projection
+    # The subtraction above is the orthogonal projection only when the basis
+    # rows are orthonormal. A scaled, duplicated, or mutually tilted row
+    # leaves a finite candidate that still carries the protected component
+    # (a 2x row triples it with the sign flipped), so finiteness alone would
+    # certify a correction that never happened. The Gram deviation gate
+    # fails closed on such bases; its tolerance scales with width and dtype
+    # epsilon so float32-rounded orthonormal rows stay valid, and the empty
+    # basis (mechanism off) has an empty Gram matrix and remains valid.
+    gram = basis @ basis.T
+    gram_deviation = jnp.abs(gram - jnp.eye(gram.shape[0], dtype=gram.dtype))
+    gram_tolerance = 32.0 * basis.shape[1] * jnp.finfo(gram.dtype).eps
+    orthonormal = (
+        jnp.all(jnp.isfinite(gram))
+        & jnp.all(gram_deviation <= gram_tolerance * jnp.maximum(1.0, jnp.abs(gram)))
+    )
     valid = (
         jnp.all(jnp.isfinite(vector))
         & jnp.all(jnp.isfinite(basis))
         & jnp.all(jnp.isfinite(coordinates))
         & jnp.all(jnp.isfinite(projection))
         & jnp.all(jnp.isfinite(candidate))
+        & orthonormal
     )
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
     return safe, valid

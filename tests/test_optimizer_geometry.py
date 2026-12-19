@@ -18,6 +18,7 @@ from alberta_framework.evaluation.optimizer_geometry import (
     muon_ogd_dual_update,
     muon_ogd_dual_update_transaction,
     orthogonal_correction,
+    orthogonal_correction_transaction,
     retain_streaming_matrix_result,
     run_streaming_matrix_evaluation,
     spectral_matrix_sign,
@@ -41,6 +42,53 @@ def test_orthogonal_correction_removes_protected_direction() -> None:
     basis = jnp.array([[1.0, 0.0]])
     np.testing.assert_allclose(orthogonal_correction(update, basis), [0.0, 3.0])
     np.testing.assert_array_equal(orthogonal_correction(update, jnp.zeros((0, 2))), update)
+
+
+@pytest.mark.parametrize(
+    "basis",
+    [
+        jnp.array([[2.0, 0.0]], dtype=jnp.float32),
+        jnp.array([[1.0, 0.0], [1.0, 0.0]], dtype=jnp.float32),
+        jnp.array([[1.0, 0.0], [0.70710677, 0.70710677]], dtype=jnp.float32),
+        jnp.array([[1e-40, 0.0]], dtype=jnp.float32),
+        jnp.array([[0.0, 0.0]], dtype=jnp.float32),
+        jnp.array([[1e19, 0.0]], dtype=jnp.float32),
+    ],
+)
+def test_orthogonal_correction_rejects_nonorthonormal_basis(basis: jax.Array) -> None:
+    update = jnp.array([1.0, 3.0], dtype=jnp.float32)
+    safe, valid = orthogonal_correction_transaction(update, basis)
+    assert not bool(valid)
+    np.testing.assert_array_equal(safe, jnp.zeros_like(update))
+    with pytest.raises(ValueError, match="orthogonal correction"):
+        orthogonal_correction(update, basis)
+
+
+def test_orthogonal_correction_keeps_float32_orthonormal_rows_valid() -> None:
+    update = jnp.array([1.0, 2.0, 3.0], dtype=jnp.float32)
+    basis = jnp.array([[0.6, 0.8, 0.0], [-0.8, 0.6, 0.0]], dtype=jnp.float32)
+    safe, valid = orthogonal_correction_transaction(update, basis)
+    assert bool(valid)
+    np.testing.assert_allclose(safe, [0.0, 0.0, 3.0], atol=1e-6)
+    np.testing.assert_allclose(basis @ safe, jnp.zeros(2), atol=1e-6)
+    diagonal = jnp.array([[0.70710677, 0.70710677, 0.0]], dtype=jnp.float32)
+    safe, valid = orthogonal_correction_transaction(update, diagonal)
+    assert bool(valid)
+    np.testing.assert_allclose(diagonal @ safe, jnp.zeros(1), atol=1e-6)
+    safe, valid = orthogonal_correction_transaction(
+        update, jnp.zeros((0, 3), dtype=jnp.float32)
+    )
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, update)
+
+
+def test_orthogonal_correction_jit_rejects_scaled_basis() -> None:
+    safe, valid = jax.jit(orthogonal_correction_transaction)(
+        jnp.array([1.0, 3.0], dtype=jnp.float32),
+        jnp.array([[2.0, 0.0]], dtype=jnp.float32),
+    )
+    assert not bool(valid)
+    np.testing.assert_array_equal(safe, jnp.zeros(2, dtype=jnp.float32))
 
 
 @pytest.mark.parametrize("shape", [(2, 2), (2, 3), (3, 2)])
