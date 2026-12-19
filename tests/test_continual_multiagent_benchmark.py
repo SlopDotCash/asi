@@ -12,6 +12,9 @@ import pytest
 
 from alberta_framework.evaluation.continual_multiagent import (
     AcceptanceThresholds,
+    _ControllerState,
+    _initial_controller,
+    _select_actions,
     ContinualMultiAgentConfig,
     aggregate_evidence,
     evaluate_acceptance,
@@ -687,3 +690,29 @@ def test_cli_rejects_weaker_than_canonical_thresholds_without_rerun(
     assert emitted["accepted"] is False
     assert emitted["valid"] is False
     assert not path.exists()
+
+def _exploration_actions(seed: int, step: int) -> tuple[int, int]:
+    controller = _initial_controller(seed)
+    controller = _ControllerState(
+        action_values=controller.action_values,
+        random_state=np.asarray((seed, step), dtype=np.uint64),
+    )
+    observation = np.zeros((2, 10), dtype=np.float32)
+    _, action_indices, _ = _select_actions(controller, observation, 1.0)
+    return int(action_indices[0]), int(action_indices[1])
+
+
+def test_exploration_streams_do_not_collide_across_seeds_on_long_lives():
+    # A seed * 100_003 + step packing makes seed 30 at step 100_003 replay
+    # seed 31 at step 0 once a valid life runs past 100_003 steps
+    # (phase_steps >= 33_335), breaking cross-seed independence.
+    long_life = [_exploration_actions(30, 100_003 + i) for i in range(8)]
+    next_seed = [_exploration_actions(31, i) for i in range(8)]
+    assert long_life != next_seed
+
+
+def test_exploration_stream_is_a_pure_function_of_seed_and_step():
+    # Common random numbers: identical (seed, step) still draws identically,
+    # so the three conditions of one seed share exploration randomness.
+    assert _exploration_actions(30, 100_003) == _exploration_actions(30, 100_003)
+

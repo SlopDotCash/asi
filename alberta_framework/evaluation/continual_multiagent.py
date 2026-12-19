@@ -787,10 +787,13 @@ def _select_actions(
     # Counter-based stream: draws are a pure function of (seed, step), so all
     # three conditions of one seed see identical exploration randomness (the
     # common random numbers the paired bootstrap relies on) at a fixed
-    # two-scalar state cost.  Distinct (seed, step) pairs map to distinct
-    # stream seeds because the multiplier 100_003 (prime) exceeds any life
-    # length used here (3 * phase_steps = 192 at the defaults).
-    generator = np.random.default_rng(seed * 100_003 + step)
+    # two-scalar state cost.  The (seed, step) pair enters through a
+    # SeedSequence so distinct pairs always map to distinct streams: a
+    # ``seed * 100_003 + step`` packing collides once a life runs past
+    # 100_003 steps (valid configs allow 3 * phase_steps up to ~16.7M),
+    # which would make seed s at step 100_003 replay seed s + 1 at step 0
+    # and break the cross-seed independence the paired bootstrap assumes.
+    generator = np.random.default_rng(np.random.SeedSequence([seed, step]))
     explore_draws = generator.random(2)
     random_actions = generator.integers(0, 2, size=2, dtype=np.int64)
 
