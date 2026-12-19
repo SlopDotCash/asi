@@ -761,13 +761,20 @@ def _score_planning_actions(
 
 
 def _root_mean_square(values: Array) -> Array:
-    """Return an RMS without overflowing solely in the square reduction."""
+    """Return an RMS without overflowing or underflowing in the square reduction."""
     direct = jnp.sqrt(jnp.mean(values * values))
     scale = jnp.max(jnp.abs(values))
     _, exponent = jnp.frexp(scale)
     scaled = jnp.ldexp(values, -exponent)
     stable = jnp.ldexp(jnp.sqrt(jnp.mean(scaled * scaled)), exponent)
-    return jnp.where(jnp.isfinite(direct), direct, stable)
+    all_finite = jnp.all(jnp.isfinite(values))
+    # Below 2**-63 the mean square is subnormal (or flushed to zero), so a
+    # nonzero transition magnitude would collapse to 0.0 and tie every
+    # planning priority; the rescaled path stays exact.
+    use_stable = all_finite & (
+        ~jnp.isfinite(direct) | ((scale > 0.0) & (direct < 2.0**-63))
+    )
+    return jnp.where(use_stable, stable, direct)
 
 
 def _divide_by_one_plus_mean_square(

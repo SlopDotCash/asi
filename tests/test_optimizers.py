@@ -14,6 +14,7 @@ from alberta_framework import (
     IDBD,
     LMS,
     AdaptiveObGDBounding,
+    AGCBounding,
     Autostep,
     AutostepGTDLambda,
     ObGD,
@@ -1629,3 +1630,19 @@ def test_optimizer_vector_state_resource_formulas_are_exact(
     state = optimizer.init(4)  # type: ignore[attr-defined]
     assert sum(int(leaf.size) for leaf in jax.tree.leaves(state)) == expected_scalars
     assert sum(int(leaf.nbytes) for leaf in jax.tree.leaves(state)) == 4 * expected_scalars
+
+
+def test_agc_clips_tiny_step_row_under_huge_error() -> None:
+    bounder = AGCBounding()
+    step = jnp.full((1, 2), 1e-25, dtype=jnp.float32)
+    param = jnp.zeros((1, 2), dtype=jnp.float32)
+
+    clipped, frac_clipped = bounder.bound(
+        (step,), jnp.asarray(1e30, dtype=jnp.float32), (param,)
+    )
+
+    # ||step|| = sqrt(2)e-25 is representable, so |error| * ||step|| ~ 1.4e5
+    # exceeds clip_factor * eps = 1e-5 and the unit must clip; the direct
+    # squared-sum reduction used to flush the norm to 0.0 and skip clipping.
+    assert float(frac_clipped) == 1.0
+    assert float(jnp.max(jnp.abs(clipped[0]))) < 1e-30

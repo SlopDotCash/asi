@@ -105,14 +105,19 @@ def _actor_temperature_logits(logits: Array, temperature: float) -> Array:
 
 
 def _root_mean_square(values: Array) -> Array:
-    """Keep a representable RMS finite when only its square reduction overflows."""
+    """Keep a representable RMS exact when only its square reduction leaves range."""
     direct = jnp.sqrt(jnp.mean(values * values))
     scale = jnp.max(jnp.abs(values))
     _, scale_exponent = jnp.frexp(scale)
     normalized = jnp.ldexp(values, -scale_exponent)
     stable = jnp.ldexp(jnp.sqrt(jnp.mean(normalized * normalized)), scale_exponent)
-    reduction_only_overflow = ~jnp.isfinite(direct) & jnp.all(jnp.isfinite(values))
-    return jnp.where(reduction_only_overflow, stable, direct)
+    all_finite = jnp.all(jnp.isfinite(values))
+    reduction_only_overflow = ~jnp.isfinite(direct) & all_finite
+    # Below 2**-63 the mean square is subnormal (or flushed to zero), so the
+    # direct RMS collapses to 0.0 or loses most of its precision even though
+    # the true RMS is representable; the rescaled path stays exact.
+    reduction_underflow = all_finite & (scale > 0.0) & (direct < 2.0**-63)
+    return jnp.where(reduction_only_overflow | reduction_underflow, stable, direct)
 
 
 # Matches the class of ceiling already established for other scan-driven
