@@ -9,6 +9,7 @@ evidence.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -21,11 +22,33 @@ OUT = Path("/home/shaw/milady/research/alberta/outputs/rule_discovery/real_scree
 SEEDS = (0, 1, 2)
 
 
+def _accuracies(payload: object, where: str) -> list[float]:
+    if not isinstance(payload, dict):
+        raise ValueError(f"{where}: shard is not a JSON object")
+    raw = payload.get("per_task_accuracy")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"{where}: per_task_accuracy must be a non-empty list")
+    values = []
+    for value in raw:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{where}: accuracy {value!r} is not a number")
+        value = float(value)
+        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise ValueError(f"{where}: accuracy {value!r} is outside [0, 1]")
+        values.append(value)
+    return values
+
+
 def _arm(directory: Path, name: str) -> dict[str, object]:
     values = []
+    lengths = set()
     for seed in SEEDS:
-        payload = json.loads((directory / f"{name}_seed{seed}.json").read_text())
-        values.append(float(np.mean(payload["per_task_accuracy"])))
+        shard = directory / f"{name}_seed{seed}.json"
+        accuracies = _accuracies(json.loads(shard.read_text()), str(shard))
+        lengths.add(len(accuracies))
+        values.append(float(np.mean(accuracies)))
+    if len(lengths) != 1:
+        raise ValueError(f"{name}: seed shards disagree on task count {sorted(lengths)}")
     return {"per_seed": values, "mean": float(np.mean(values))}
 
 
