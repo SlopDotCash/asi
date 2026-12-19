@@ -1,4 +1,5 @@
 """Bounded real-data qualification through existing ASI runners."""
+import argparse
 from dataclasses import asdict
 import gzip
 import hashlib
@@ -78,18 +79,31 @@ def worker(kind, seed, label):
             del x, y
         publish(f'native-{seed}-{label}.json', {'identity': identity(), 'results': rows,
                                               'scientific_promotion_allowed': False})
-    else:
+    elif kind == 'diagnostic':
         from alberta_framework.benchmarks.plasticity_diagnostics import run_diagnostic
         x, y = arrays('mnist')
         result = run_diagnostic(x.reshape(60000, 784), y, seed=seed,
                                 profile_id='bounded-development')
         publish(f'diagnostic-{seed}.json', {'identity': identity(), 'result': asdict(result),
                                            'scientific_promotion_allowed': False})
+    else:
+        raise ValueError(f'unknown worker kind: {kind!r}')
+
+
+def parse_worker_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('kind', choices=('native', 'diagnostic'))
+    parser.add_argument('seed', type=int)
+    parser.add_argument('label', choices=('run', 'replay'))
+    args = parser.parse_args(argv)
+    if args.seed < 0:
+        parser.error('seed must be non-negative')
+    return args.kind, args.seed, args.label
 
 
 if __name__ == '__main__':
     if len(sys.argv) > 1:
-        worker(sys.argv[1], int(sys.argv[2]), sys.argv[3])
+        worker(*parse_worker_args(sys.argv[1:]))
     else:
         publish('reservation.json', {'native_seeds': list(range(15780, 15784)),
                                     'diagnostic_seeds': list(range(15830, 15834)),
