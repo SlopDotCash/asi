@@ -1,4 +1,5 @@
 """Execute the prospectively fixed, nonpromoting corrected-clock CPR panel."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,9 @@ ARMS = ('cpr_off', 'cpr_ipmnist', 'cpr_utility_free', 'cpr_l2_init', 'cpr_hard_r
 SEEDS = range(15639000, 15639005)
 
 if __name__ == '__main__':
+    # No options: refuse unknown arguments (and let --help print usage)
+    # before reserving the roster or dispatching any learner run.
+    argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args()
     # Reserve the entire roster before any learner dispatch. Existing reservation
     # and result files prohibit retries through this retained driver.
     with (HERE / 'reservation.json').open('x') as f:
