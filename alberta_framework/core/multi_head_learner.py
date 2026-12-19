@@ -1413,6 +1413,8 @@ class MultiHeadMLPLearner:
         # 4. Per-head forward + compute errors + accumulate cotangent
         h_last = hidden.shape[0]
         cotangent = jnp.zeros(h_last, dtype=jnp.float32)
+        cotangent_term_mantissas: list[Array] = []
+        cotangent_term_exponents: list[Array] = []
         predictions_list: list[Array] = []
         errors_list: list[Array] = []
 
@@ -1434,9 +1436,12 @@ class MultiHeadMLPLearner:
             # gradients are error-weighted. This is safe because trunk
             # gamma*lamda=0 (validated in __init__), so traces reset each
             # step and the error-gradient coupling doesn't accumulate.
-            cotangent = cotangent + masked_error_i * jnp.squeeze(
-                state.head_params.weights[i]
-            )
+            head_w_i = jnp.squeeze(state.head_params.weights[i])
+            cotangent = cotangent + masked_error_i * head_w_i
+            error_mantissa, error_exponent = jnp.frexp(masked_error_i)
+            head_mantissa, head_exponent = jnp.frexp(head_w_i)
+            cotangent_term_mantissas.append(error_mantissa * head_mantissa)
+            cotangent_term_exponents.append(error_exponent + head_exponent)
 
         predictions_arr = jnp.array(predictions_list)
         errors_arr = jnp.array(errors_list)
@@ -1444,6 +1449,42 @@ class MultiHeadMLPLearner:
         # 5. One backward pass through trunk
         trunk_weight_grads, trunk_bias_grads = trunk_vjp_fn(cotangent)
         # These grads are already error-weighted
+        direct_grads_finite = jnp.asarray(True, dtype=jnp.bool_)
+        for grad in (*trunk_weight_grads, *trunk_bias_grads):
+            direct_grads_finite = direct_grads_finite & jnp.all(jnp.isfinite(grad))
+        # A per-head term (or the sum across heads) can overflow float32
+        # while the exact trunk gradients stay representable, because the
+        # trunk Jacobian scales the cotangent back down (for example a
+        # tiny leaky-ReLU slope on the active branch). Recompute the
+        # backward pass from a power-of-two-scaled cotangent -- the VJP is
+        # linear, so rescaling its outputs by the same power of two
+        # recovers the exact gradients -- and keep it only when the direct
+        # pass produced a non-finite gradient. Gradients that are
+        # genuinely unrepresentable still come out infinite after the
+        # rescale and are rejected by the candidate finite-state gate.
+        max_term_exponent = jnp.max(cotangent_term_exponents[0])
+        for term_exponent in cotangent_term_exponents[1:]:
+            max_term_exponent = jnp.maximum(max_term_exponent, jnp.max(term_exponent))
+        cotangent_scaled = jnp.zeros(h_last, dtype=jnp.float32)
+        for term_mantissa, term_exponent in zip(
+            cotangent_term_mantissas, cotangent_term_exponents
+        ):
+            cotangent_scaled = cotangent_scaled + jnp.ldexp(
+                term_mantissa, term_exponent - max_term_exponent
+            )
+        scaled_weight_grads, scaled_bias_grads = trunk_vjp_fn(cotangent_scaled)
+        trunk_weight_grads = tuple(
+            jnp.where(
+                direct_grads_finite, direct, jnp.ldexp(scaled, max_term_exponent)
+            )
+            for direct, scaled in zip(trunk_weight_grads, scaled_weight_grads)
+        )
+        trunk_bias_grads = tuple(
+            jnp.where(
+                direct_grads_finite, direct, jnp.ldexp(scaled, max_term_exponent)
+            )
+            for direct, scaled in zip(trunk_bias_grads, scaled_bias_grads)
+        )
 
         # Hidden-unit utility diagnostics track the instantaneous contribution
         # ``|activation * downstream_gradient|`` as an EMA.  This is used by

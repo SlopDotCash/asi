@@ -1995,3 +1995,53 @@ def test_float64_observation_under_x64_keeps_float32_compute_dtype(with_normaliz
     for leaf in jax.tree.leaves(result):
         if jnp.issubdtype(leaf.dtype, jnp.floating):
             assert leaf.dtype == jnp.float32
+
+
+def test_cotangent_overflow_recovers_when_trunk_jacobian_scales_it_back() -> None:
+    # Each head's cotangent term is error * head_w = 1e18 * 1e38 = 1e56,
+    # which overflows float32, and so does the sum across heads. The
+    # trunk Jacobian multiplies the cotangent by the leaky-ReLU slope
+    # 1e-20 on this branch, so the exact trunk gradients are about 2e36
+    # and representable: the update must commit instead of being
+    # rejected for the intermediate cotangent alone. With slope 0.01 the
+    # same gradients are genuinely unrepresentable and must still be
+    # rejected.
+    def build(slope: float):
+        learner = MultiHeadMLPLearner(
+            n_heads=2,
+            hidden_sizes=(1,),
+            sparsity=0.0,
+            leaky_relu_slope=slope,
+            use_layer_norm=False,
+        )
+        state = learner.init(feature_dim=1, key=jr.key(0))
+        head_w = jnp.array([[1e38]], dtype=jnp.float32)
+        state = state.replace(
+            trunk_params=state.trunk_params.replace(
+                weights=(jnp.array([[1.0]], dtype=jnp.float32),),
+                biases=(jnp.array([-2.0], dtype=jnp.float32),),
+            ),
+            head_params=state.head_params.replace(
+                weights=(head_w, head_w),
+                biases=(
+                    jnp.zeros(1, dtype=jnp.float32),
+                    jnp.zeros(1, dtype=jnp.float32),
+                ),
+            ),
+        )
+        return learner, state
+
+    observation = jnp.array([1.0], dtype=jnp.float32)
+    targets = jnp.zeros(2, dtype=jnp.float32)
+
+    learner, state = build(1e-20)
+    result = learner.update(state, observation, targets)
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    assert not bool(
+        jnp.all(result.state.trunk_params.biases[0] == state.trunk_params.biases[0])
+    )
+
+    learner, state = build(0.01)
+    rejected = learner.update(state, observation, targets)
+    assert not bool(rejected.update_applied)
