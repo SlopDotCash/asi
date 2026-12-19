@@ -1,3 +1,15 @@
+import argparse
+
+if __name__ == '__main__':
+    # No options: refuse unknown arguments (and let --help print usage)
+    # before importing the screening stack, merging shards, or creating
+    # the one-shot merged/audit artifacts, so a mistyped invocation
+    # cannot run the audit or report acceptance as if invoked correctly.
+    argparse.ArgumentParser(
+        description='Corrected-clock CPR audit/verification (no options).',
+        allow_abbrev=False,
+    ).parse_args()
+
 import json,statistics,math,hashlib
 import numpy as np
 from pathlib import Path
