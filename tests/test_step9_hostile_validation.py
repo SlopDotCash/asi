@@ -17,6 +17,7 @@ from alberta_framework.steps.step9 import (
     make_step9_components,
     run_step9_scan,
     run_step9_smoke,
+    step9_update,
 )
 
 
@@ -409,3 +410,25 @@ def test_run_step9_scan_accepts_a_small_in_bounds_sequence() -> None:
     cfg, agent, model, buffer, state, rewards, next_observations = _step9_scan_components(4)
     result = run_step9_scan(cfg, agent, model, buffer, state, rewards, next_observations)
     assert result.real_td_errors.shape == (4,)
+
+
+def test_init_and_update_require_exact_components_before_dispatch() -> None:
+    class _Hostile:
+        calls = 0
+
+        def init(self, *args: object, **kwargs: object) -> None:
+            type(self).calls += 1
+
+        def start(self, *args: object, **kwargs: object) -> None:
+            type(self).calls += 1
+
+        def update(self, *args: object, **kwargs: object) -> None:
+            type(self).calls += 1
+
+    hostile = cast(Any, _Hostile())
+    obs = jnp.zeros(4, dtype=jnp.float32)
+    with pytest.raises(TypeError, match="agent must be an exact DifferentialSARSAAgent"):
+        init_step9_state(hostile, hostile, hostile, key=jr.key(0), initial_observation=obs)
+    with pytest.raises(TypeError, match="config must be an exact Step9DreamingConfig"):
+        step9_update(hostile, hostile, hostile, hostile, hostile, obs, obs)
+    assert _Hostile.calls == 0

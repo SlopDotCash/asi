@@ -595,6 +595,12 @@ def init_step9_state(
     initial_observation: Array,
 ) -> Step9DreamingState:
     """Initialize and prime the Step 9 state."""
+    if type(agent) is not DifferentialSARSAAgent:
+        raise TypeError("agent must be an exact DifferentialSARSAAgent")
+    if type(model) is not ActionConditionedWorldModel:
+        raise TypeError("model must be an exact ActionConditionedWorldModel")
+    if type(buffer) is not RecentObservationBuffer:
+        raise TypeError("buffer must be an exact RecentObservationBuffer")
     control_key, model_key, behavior_key = jr.split(key, 3)
     feature_dim = int(jnp.ravel(initial_observation).shape[0])
     control_init = agent.init(feature_dim, control_key)
@@ -698,6 +704,16 @@ def step9_update(
     predicted transition is numerically finite AND every rollout control
     transaction applies.
     """
+    if type(config) is not Step9DreamingConfig:
+        raise TypeError("config must be an exact Step9DreamingConfig")
+    if type(agent) is not DifferentialSARSAAgent:
+        raise TypeError("agent must be an exact DifferentialSARSAAgent")
+    if type(model) is not ActionConditionedWorldModel:
+        raise TypeError("model must be an exact ActionConditionedWorldModel")
+    if type(buffer) is not RecentObservationBuffer:
+        raise TypeError("buffer must be an exact RecentObservationBuffer")
+    if type(state) is not Step9DreamingState:
+        raise TypeError("state must be an exact Step9DreamingState")
     result = _step9_update(config, agent, model, buffer, state, reward, next_observation)
     # The update is jitted, so the host-only lifecycle clocks come back
     # narrowed to float32. One foreground transition advances neither clock,
