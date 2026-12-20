@@ -181,3 +181,59 @@ def test_unrepresentable_actor_critic_step_still_rejects(
         np.testing.assert_array_equal(np.asarray(result.state.critic_weights), weight)
         assert float(result.state.critic_bias) == 0.0
         assert int(result.state.step_count) == 0
+
+
+def test_overflowing_td_step_product_keeps_the_critic_bias_step() -> None:
+    """``delta * step`` overflows; cancelling it against the bias stays finite.
+
+    The critic bias is 3.4e38 and the fresh bias step is 1.8 against a
+    TD error of -2e38, so the product -3.6e38 leaves float32 while the
+    exact new bias -2e37 is representable. The apply formation must
+    not reject the update for the intermediate product alone. The
+    previous observation is 1e-30, so the critic weight step stays
+    finite, and a one-action softmax has a zero policy gradient.
+    """
+    agent = _discrete_agent(1.8)
+    state = agent.init(1, jr.key(0)).replace(
+        critic_bias=jnp.asarray(3.4e38, dtype=jnp.float32),
+        last_observation=jnp.asarray([1e-30], dtype=jnp.float32),
+        last_action=jnp.int32(0),
+    )
+    result = agent.update(
+        state,
+        jnp.asarray(1.4e38, dtype=jnp.float32),
+        jnp.ones((1,), dtype=jnp.float32),
+        discount=jnp.asarray(0.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    expected = np.float32(
+        np.float64(np.float32(3.4e38))
+        + np.float64(np.float32(1.4e38) - np.float32(3.4e38)) * np.float64(np.float32(1.8))
+    )
+    np.testing.assert_allclose(np.asarray(result.state.critic_bias), expected, rtol=1e-5)
+
+
+def test_overflowing_td_step_product_keeps_the_continuous_critic_bias_step() -> None:
+    """The diagonal-Gaussian critic has the same cancelling apply step."""
+    agent = _continuous_agent(1.8)
+    state = agent.init(1, jr.key(0)).replace(
+        critic_bias=jnp.asarray(3.4e38, dtype=jnp.float32),
+        last_observation=jnp.asarray([1e-30], dtype=jnp.float32),
+        last_sample=jnp.zeros((1,), dtype=jnp.float32),
+    )
+    result = agent.update(
+        state,
+        jnp.asarray(1.4e38, dtype=jnp.float32),
+        jnp.ones((1,), dtype=jnp.float32),
+        discount=jnp.asarray(0.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    expected = np.float32(
+        np.float64(np.float32(3.4e38))
+        + np.float64(np.float32(1.4e38) - np.float32(3.4e38)) * np.float64(np.float32(1.8))
+    )
+    np.testing.assert_allclose(np.asarray(result.state.critic_bias), expected, rtol=1e-5)
+    np.testing.assert_array_equal(
+        np.asarray(result.state.log_sigma),
+        np.float32(agent._config.log_sigma_max),
+    )
