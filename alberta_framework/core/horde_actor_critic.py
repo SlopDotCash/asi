@@ -77,6 +77,40 @@ _ACTUAL_FLOAT_TYPES = frozenset(
 )
 
 
+def _finite_cancelling_matvec(weights: Array, vector: Array) -> Array:
+    """Matrix-vector product that recovers finite rows when products cancel.
+
+    The direct product overflows float32 when a row's products are large
+    and cancelling (``2**64 * 2**64 - 2**64 * 2**64`` is NaN, not 0), so
+    the softmax policy is NaN and the step is rejected even though the
+    exact logit is representable. Rows whose direct result is non-finite
+    are recomputed from power-of-two-scaled operands (exact scaling, so
+    the recovered row keeps the direct rounding); rows whose exact value
+    stays outside float32 remain non-finite and the caller still rejects
+    them. The scaling exponents are integers, so gradients through the
+    recovered rows stay the exact matvec gradients.
+    """
+    direct = weights @ vector
+    all_finite = jnp.all(jnp.isfinite(weights)) & jnp.all(jnp.isfinite(vector))
+    row_scale = jnp.max(jnp.abs(weights), axis=1)
+    _, row_exp = jnp.frexp(
+        jnp.where(all_finite & (row_scale > 0.0), row_scale, jnp.float32(1.0))
+    )
+    vector_scale = jnp.max(jnp.abs(vector))
+    _, vector_exp = jnp.frexp(
+        jnp.where(
+            all_finite & (vector_scale > 0.0), vector_scale, jnp.float32(1.0)
+        )
+    )
+    row_shift = jnp.maximum(row_exp - jnp.int32(30), jnp.int32(0))
+    vector_shift = jnp.maximum(vector_exp - jnp.int32(30), jnp.int32(0))
+    scaled = jnp.ldexp(weights, -row_shift[:, None]) @ jnp.ldexp(
+        vector, -vector_shift
+    )
+    rescaled = jnp.ldexp(scaled, row_shift + vector_shift)
+    return jnp.where((~jnp.isfinite(direct)) & all_finite, rescaled, direct)
+
+
 def _temperature_scaled_logits(logits: Array, temperature: float) -> Array:
     """Scale logits for softmax without exposing a rounded argmax to fusion.
 
@@ -776,7 +810,7 @@ class QHordeActorCriticAgent:
         observation: Array,
     ) -> Float[Array, " n_actions"]:
         """Compute softmax action probabilities for one observation."""
-        logits = state.actor_weights @ observation + state.actor_bias
+        logits = _finite_cancelling_matvec(state.actor_weights, observation) + state.actor_bias
         return jax.nn.softmax(
             _temperature_scaled_logits(logits, self._config.temperature)
         )
@@ -1145,7 +1179,7 @@ class HordeActorCriticAgent:
         observation: Array,
     ) -> Float[Array, " n_actions"]:
         """Compute softmax action probabilities for one observation."""
-        logits = state.actor_weights @ observation + state.actor_bias
+        logits = _finite_cancelling_matvec(state.actor_weights, observation) + state.actor_bias
         return jax.nn.softmax(
             _temperature_scaled_logits(logits, self._config.temperature)
         )
@@ -1581,7 +1615,7 @@ def _nlhac_log_prob(
     hidden = MultiHeadMLPLearner._trunk_forward(
         trunk_weights, trunk_biases, obs, leaky_relu_slope, use_layer_norm
     )
-    logits = head_w @ hidden + head_b
+    logits = _finite_cancelling_matvec(head_w, hidden) + head_b
     # Keep the score in log space so finite extreme logits retain finite gradients.
     log_probs = jax.nn.log_softmax(
         _temperature_scaled_logits(logits, temperature)
@@ -1617,7 +1651,7 @@ def _nlqhac_expected_advantage_objective(
     hidden = MultiHeadMLPLearner._trunk_forward(
         trunk_weights, trunk_biases, obs, leaky_relu_slope, use_layer_norm
     )
-    logits = head_w @ hidden + head_b
+    logits = _finite_cancelling_matvec(head_w, hidden) + head_b
     probs = jax.nn.softmax(_temperature_scaled_logits(logits, temperature))
     return jnp.dot(probs, advantages)
 
@@ -2083,7 +2117,7 @@ class NonlinearHordeActorCriticAgent:
             cfg.leaky_relu_slope,
             cfg.use_layer_norm,
         )
-        logits = state.actor_head_w @ hidden + state.actor_head_b
+        logits = _finite_cancelling_matvec(state.actor_head_w, hidden) + state.actor_head_b
         probs = jax.nn.softmax(
             _temperature_scaled_logits(logits, cfg.temperature)
         )
@@ -2850,7 +2884,7 @@ class NonlinearQHordeActorCriticAgent:
             cfg.leaky_relu_slope,
             cfg.use_layer_norm,
         )
-        logits = state.actor_head_w @ hidden + state.actor_head_b
+        logits = _finite_cancelling_matvec(state.actor_head_w, hidden) + state.actor_head_b
         return jax.nn.softmax(
             _temperature_scaled_logits(logits, cfg.temperature)
         )

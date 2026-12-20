@@ -148,6 +148,43 @@ def test_horde_actor_critic_value_head_updates_actor_and_critic() -> None:
     )
 
 
+def test_horde_actor_logits_recover_cancelling_products() -> None:
+    big = 2.0**64
+    observation = jnp.full(2, big, dtype=jnp.float32)
+    for agent in (_make_agent(), _make_qhorde_agent()):
+        state = agent.init(feature_dim=2, key=jr.key(0)).replace(  # type: ignore[attr-defined]
+            actor_weights=jnp.array(
+                [[3.0 * 2.0**63, -big], [big, -big]], dtype=jnp.float32
+            ),
+            actor_bias=jnp.zeros(2, dtype=jnp.float32),
+        )
+
+        # Direct products overflow (3*2**127 and -2**128) although the
+        # exact logits are 2**127 and 0.
+        policy = agent.policy(state, observation)
+        assert bool(jnp.all(jnp.isfinite(policy)))
+        assert int(jnp.argmax(policy)) == 0
+        assert float(policy[0]) > 0.999999
+
+        # A row whose exact value stays outside float32 remains
+        # non-finite, so the policy is still rejected downstream.
+        genuine = state.replace(  # type: ignore[attr-defined]
+            actor_weights=jnp.array(
+                [[2.0**100, 2.0**100], [-2.0**100, -2.0**100]],
+                dtype=jnp.float32,
+            )
+        )
+        assert not bool(
+            jnp.all(
+                jnp.isfinite(
+                    agent.policy(
+                        genuine, jnp.full(2, 2.0**100, dtype=jnp.float32)
+                    )
+                )
+            )
+        )
+
+
 def test_horde_actor_critic_auxiliary_prediction_demon_updates() -> None:
     agent = _make_agent(n_demons=2)
     state = agent.init(feature_dim=2, key=jr.key(1)).replace(  # type: ignore[attr-defined]
@@ -883,6 +920,26 @@ def test_all_horde_actor_samplers_preserve_reported_rare_policy(
         chex.assert_trees_all_close(observed_logits[-1], jnp.log(policy))
 
     assert observed_modes == ["high"] * len(cases)
+
+
+def test_nonlinear_horde_actor_head_logits_recover_cancelling_products() -> None:
+    agent = _make_nlhac_agent(hidden_sizes=())
+    big = 2.0**64
+    state = agent.init(feature_dim=2, key=jr.key(0)).replace(  # type: ignore[attr-defined]
+        actor_head_w=jnp.array(
+            [[3.0 * 2.0**63, -big], [big, -big], [0.0, 0.0]],
+            dtype=jnp.float32,
+        ),
+        actor_head_b=jnp.zeros(N_ACTIONS, dtype=jnp.float32),
+    )
+
+    # With no trunk the hidden vector is the observation itself; the
+    # exact head logits are 2**127, 0 and 0, while the direct products
+    # overflow to NaN.
+    policy = agent.policy(state, jnp.full(2, big, dtype=jnp.float32))
+    assert bool(jnp.all(jnp.isfinite(policy)))
+    assert int(jnp.argmax(policy)) == 0
+    assert float(policy[0]) > 0.5
 
 
 @pytest.mark.parametrize("rare_bias", [-10.0, -100.0])
