@@ -582,6 +582,70 @@ class ActorCriticArrayResult:
     updates_applied: Bool[Array, " num_steps"]
 
 
+def _finite_cancelling_matvec(weights: Array, vector: Array) -> Array:
+    """Matrix-vector product that recovers finite rows when products cancel.
+
+    The direct product overflows float32 when a row's products are large
+    and cancelling (``2**64 * 2**64 - 2**64 * 2**64`` is NaN, not 0), so
+    the caller reports a non-finite policy or mean and rejects the step
+    even though the exact row is representable. Rows whose direct result
+    is non-finite are recomputed from power-of-two-scaled operands (exact
+    scaling, so the recovered row keeps the direct rounding); rows whose
+    exact value stays outside float32 remain non-finite and the caller
+    still rejects them. The scaling exponents are integers, so gradients
+    through the recovered rows stay the exact matvec gradients.
+    """
+    direct = weights @ vector
+    all_finite = jnp.all(jnp.isfinite(weights)) & jnp.all(jnp.isfinite(vector))
+    row_scale = jnp.max(jnp.abs(weights), axis=1)
+    _, row_exp = jnp.frexp(
+        jnp.where(all_finite & (row_scale > 0.0), row_scale, jnp.float32(1.0))
+    )
+    vector_scale = jnp.max(jnp.abs(vector))
+    _, vector_exp = jnp.frexp(
+        jnp.where(
+            all_finite & (vector_scale > 0.0), vector_scale, jnp.float32(1.0)
+        )
+    )
+    row_shift = jnp.maximum(row_exp - jnp.int32(30), jnp.int32(0))
+    vector_shift = jnp.maximum(vector_exp - jnp.int32(30), jnp.int32(0))
+    scaled = jnp.ldexp(weights, -row_shift[:, None]) @ jnp.ldexp(
+        vector, -vector_shift
+    )
+    rescaled = jnp.ldexp(scaled, row_shift + vector_shift)
+    return jnp.where((~jnp.isfinite(direct)) & all_finite, rescaled, direct)
+
+
+def _finite_cancelling_dot(left: Array, right: Array) -> Array:
+    """Dot product that recovers finite results when products cancel.
+
+    The direct dot overflows float32 when its products are large and
+    cancelling (``3 * 2**127 - 2**128`` is NaN, not ``2**127``), so the
+    critic value is non-finite and the TD error it feeds is rejected even
+    though the exact value is representable. A non-finite direct result
+    with finite operands is recomputed from power-of-two-scaled operands
+    (exact scaling); a result that stays outside float32 remains
+    non-finite.
+    """
+    direct = jnp.dot(left, right)
+    all_finite = jnp.all(jnp.isfinite(left)) & jnp.all(jnp.isfinite(right))
+    left_scale = jnp.max(jnp.abs(left))
+    _, left_exp = jnp.frexp(
+        jnp.where(all_finite & (left_scale > 0.0), left_scale, jnp.float32(1.0))
+    )
+    right_scale = jnp.max(jnp.abs(right))
+    _, right_exp = jnp.frexp(
+        jnp.where(
+            all_finite & (right_scale > 0.0), right_scale, jnp.float32(1.0)
+        )
+    )
+    left_shift = jnp.maximum(left_exp - jnp.int32(30), jnp.int32(0))
+    right_shift = jnp.maximum(right_exp - jnp.int32(30), jnp.int32(0))
+    scaled = jnp.dot(jnp.ldexp(left, -left_shift), jnp.ldexp(right, -right_shift))
+    rescaled = jnp.ldexp(scaled, left_shift + right_shift)
+    return jnp.where((~jnp.isfinite(direct)) & all_finite, rescaled, direct)
+
+
 def _finite_cancelled_td(reward: Array, bootstrap: Array, prediction: Array) -> Array:
     """Keep ``(reward + bootstrap) - prediction`` unless that sum overflows.
 
@@ -744,14 +808,14 @@ class ActorCriticAgent:
     ) -> Float[Array, " n_actions"]:
         """Compute softmax action probabilities for one observation."""
         observation = self._observation(state, observation)
-        logits = state.actor_weights @ observation + state.actor_bias
+        logits = _finite_cancelling_matvec(state.actor_weights, observation) + state.actor_bias
         return jax.nn.softmax(_temperature_scaled_logits(logits, self._config.temperature))
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def value(self, state: ActorCriticState, observation: Array) -> Float[Array, ""]:
         """Compute the critic value estimate for one observation."""
         observation = self._observation(state, observation)
-        return jnp.dot(state.critic_weights, observation) + state.critic_bias
+        return _finite_cancelling_dot(state.critic_weights, observation) + state.critic_bias
 
     def select_action(
         self,
@@ -1632,7 +1696,7 @@ class ContinuousActorCriticAgent:
     ) -> tuple[Float[Array, " action_dim"], Float[Array, " action_dim"]]:
         """Compute Gaussian policy mean and standard deviation for one observation."""
         observation = self._observation(state, observation)
-        mean = state.mean_weights @ observation + state.mean_bias
+        mean = _finite_cancelling_matvec(state.mean_weights, observation) + state.mean_bias
         sigma = jnp.exp(state.log_sigma)
         return mean, sigma
 
@@ -1644,7 +1708,7 @@ class ContinuousActorCriticAgent:
     ) -> Float[Array, ""]:
         """Compute the critic value estimate for one observation."""
         observation = self._observation(state, observation)
-        return jnp.dot(state.critic_weights, observation) + state.critic_bias
+        return _finite_cancelling_dot(state.critic_weights, observation) + state.critic_bias
 
     def _maybe_clip_action(self, action: Array) -> Array:
         cfg = self._config
