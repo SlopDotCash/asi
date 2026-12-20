@@ -1461,32 +1461,105 @@ class MultiHeadMLPLearner:
         # switch would lose real gradients at mixed scales, because the
         # scaled cotangent divides a moderate unit's component by
         # 2**max_term_exponent and can underflow it to zero where the
-        # direct pass had it finite and correct. Gradients that are
-        # genuinely unrepresentable still come out infinite after the
-        # rescale and are rejected by the candidate finite-state gate.
-        max_term_exponent = jnp.max(cotangent_term_exponents[0])
-        for term_exponent in cotangent_term_exponents[1:]:
-            max_term_exponent = jnp.maximum(max_term_exponent, jnp.max(term_exponent))
-        cotangent_scaled = jnp.zeros(h_last, dtype=jnp.float32)
-        for term_mantissa, term_exponent in zip(
-            cotangent_term_mantissas, cotangent_term_exponents
-        ):
-            cotangent_scaled = cotangent_scaled + jnp.ldexp(
-                term_mantissa, term_exponent - max_term_exponent
+        # direct pass had it finite and correct.
+        #
+        # Per-element selection is only sound when each trunk gradient
+        # element depends on a single cotangent element: a single hidden
+        # layer without layer norm, where bias grads are
+        # cotangent * activation' and weight grads are that times one
+        # input. With more layers or layer norm the VJP mixes cotangent
+        # elements, one infinite element poisons every direct gradient,
+        # and the scaled pass would silently drop moderate elements it
+        # underflowed -- so mixing trunks keep the direct gradients and
+        # the candidate finite-state gate rejects the update as before.
+        # The recovery also runs only when some direct gradient is
+        # non-finite; the common finite case pays no second backward
+        # pass. A fill that reaches zero through scaling underflow is
+        # treated as unrepresentable (infinite), never applied as a
+        # silent zero: a scaled gradient of zero is trusted only when
+        # the unit's scaled cotangent is zero with no term underflowed
+        # and no wide exponent gap, which means the exact cotangent
+        # cancelled to zero.
+        if len(self._hidden_sizes) == 1 and not ln:
+
+            def _recover_overflowed_trunk_grads(
+                _: None,
+            ) -> tuple[tuple[Array, ...], tuple[Array, ...]]:
+                max_term_exponent = jnp.max(cotangent_term_exponents[0])
+                for term_exponent in cotangent_term_exponents[1:]:
+                    max_term_exponent = jnp.maximum(
+                        max_term_exponent, jnp.max(term_exponent)
+                    )
+                cotangent_scaled = jnp.zeros(h_last, dtype=jnp.float32)
+                term_underflowed = jnp.zeros(h_last, dtype=jnp.bool_)
+                unit_max_exponent = jnp.full(
+                    h_last, -2**30, dtype=cotangent_term_exponents[0].dtype
+                )
+                for term_mantissa, term_exponent in zip(
+                    cotangent_term_mantissas, cotangent_term_exponents
+                ):
+                    scaled_term = jnp.ldexp(
+                        term_mantissa, term_exponent - max_term_exponent
+                    )
+                    cotangent_scaled = cotangent_scaled + scaled_term
+                    term_underflowed = term_underflowed | (
+                        (term_mantissa != 0.0) & (scaled_term == 0.0)
+                    )
+                    unit_max_exponent = jnp.maximum(
+                        unit_max_exponent,
+                        jnp.where(term_mantissa != 0.0, term_exponent, -2**30),
+                    )
+                # A zero scaled cotangent is an exact cancellation only
+                # when no term underflowed on the way and the unit's own
+                # exponent is close to the global one; with a wider gap
+                # the float32 sum could round a tiny nonzero exact
+                # cotangent to zero.
+                unit_exact_zero = (cotangent_scaled == 0.0) & ~term_underflowed & (
+                    (max_term_exponent - unit_max_exponent <= 120)
+                    | (unit_max_exponent == -2**30)
+                )
+                scaled_weight_grads, scaled_bias_grads = trunk_vjp_fn(
+                    cotangent_scaled
+                )
+
+                def _fill(direct: Array, scaled: Array, exact_zero: Array) -> Array:
+                    recovered = jnp.ldexp(scaled, max_term_exponent)
+                    recovered = jnp.where(
+                        (scaled == 0.0) & ~exact_zero, jnp.inf, recovered
+                    )
+                    recovered = jnp.where(
+                        (scaled != 0.0) & (recovered == 0.0), jnp.inf, recovered
+                    )
+                    return jnp.where(jnp.isfinite(direct), direct, recovered)
+
+                # Weight grads are (fan_out, fan_in): the unit axis is
+                # the row axis, so the per-unit mask needs a column.
+                return (
+                    tuple(
+                        _fill(direct, scaled, unit_exact_zero[:, None])
+                        for direct, scaled in zip(
+                            trunk_weight_grads, scaled_weight_grads
+                        )
+                    ),
+                    tuple(
+                        _fill(direct, scaled, unit_exact_zero)
+                        for direct, scaled in zip(
+                            trunk_bias_grads, scaled_bias_grads
+                        )
+                    ),
+                )
+
+            any_nonfinite_grad = jnp.asarray(False, dtype=jnp.bool_)
+            for grad in (*trunk_weight_grads, *trunk_bias_grads):
+                any_nonfinite_grad = any_nonfinite_grad | jnp.any(
+                    ~jnp.isfinite(grad)
+                )
+            trunk_weight_grads, trunk_bias_grads = jax.lax.cond(
+                any_nonfinite_grad,
+                _recover_overflowed_trunk_grads,
+                lambda _: (trunk_weight_grads, trunk_bias_grads),
+                operand=None,
             )
-        scaled_weight_grads, scaled_bias_grads = trunk_vjp_fn(cotangent_scaled)
-        trunk_weight_grads = tuple(
-            jnp.where(
-                jnp.isfinite(direct), direct, jnp.ldexp(scaled, max_term_exponent)
-            )
-            for direct, scaled in zip(trunk_weight_grads, scaled_weight_grads)
-        )
-        trunk_bias_grads = tuple(
-            jnp.where(
-                jnp.isfinite(direct), direct, jnp.ldexp(scaled, max_term_exponent)
-            )
-            for direct, scaled in zip(trunk_bias_grads, scaled_bias_grads)
-        )
 
         # Hidden-unit utility diagnostics track the instantaneous contribution
         # ``|activation * downstream_gradient|`` as an EMA.  This is used by

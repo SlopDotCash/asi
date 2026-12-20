@@ -2070,7 +2070,7 @@ def test_cotangent_overflow_keeps_moderate_unit_gradient_at_mixed_scales() -> No
     head_w = jnp.array([[1e38, 1e-8]], dtype=jnp.float32)
     state = state.replace(
         trunk_params=state.trunk_params.replace(
-            weights=(jnp.array([[1.0, -1.0]], dtype=jnp.float32),),
+            weights=(jnp.array([[1.0], [-1.0]], dtype=jnp.float32),),
             biases=(jnp.array([-2.0, 0.0], dtype=jnp.float32),),
         ),
         head_params=state.head_params.replace(
@@ -2092,3 +2092,135 @@ def test_cotangent_overflow_keeps_moderate_unit_gradient_at_mixed_scales() -> No
     new_biases = result.state.trunk_params.biases[0]
     assert bool(new_biases[0] != state.trunk_params.biases[0][0])
     assert bool(new_biases[1] != 0.0)
+
+
+def test_cotangent_overflow_is_not_recovered_when_the_trunk_vjp_mixes() -> None:
+    # Per-element recovery is only sound when each trunk gradient
+    # element depends on one cotangent element. A two-layer trunk and a
+    # layer-norm trunk both mix cotangent elements in the VJP: one
+    # infinite cotangent element poisons every direct gradient, and a
+    # scaled pass would underflow the moderate unit's component to zero
+    # and commit a silently partial gradient. Those trunks must keep
+    # the direct gradients, so the finite-state gate rejects the update
+    # exactly as it did before the recovery existed.
+    observation = jnp.array([1.0], dtype=jnp.float32)
+    targets = jnp.zeros(2, dtype=jnp.float32)
+    head_w = jnp.array([[1e38, 1e-8]], dtype=jnp.float32)
+    head_biases = (jnp.zeros(1, dtype=jnp.float32), jnp.zeros(1, dtype=jnp.float32))
+
+    deep = MultiHeadMLPLearner(
+        n_heads=2,
+        hidden_sizes=(2, 2),
+        sparsity=0.0,
+        leaky_relu_slope=1e-20,
+        use_layer_norm=False,
+    )
+    deep_state = deep.init(feature_dim=1, key=jr.key(0))
+    deep_state = deep_state.replace(
+        trunk_params=deep_state.trunk_params.replace(
+            weights=(
+                jnp.array([[1.0], [-1.0]], dtype=jnp.float32),
+                jnp.eye(2, dtype=jnp.float32),
+            ),
+            biases=(
+                jnp.array([-2.0, 0.0], dtype=jnp.float32),
+                jnp.array([-2.0, 0.0], dtype=jnp.float32),
+            ),
+        ),
+        head_params=deep_state.head_params.replace(
+            weights=(head_w, head_w), biases=head_biases
+        ),
+    )
+    assert not bool(deep.update(deep_state, observation, targets).update_applied)
+
+    normed = MultiHeadMLPLearner(
+        n_heads=2,
+        hidden_sizes=(2,),
+        sparsity=0.0,
+        leaky_relu_slope=1e-20,
+        use_layer_norm=True,
+    )
+    normed_state = normed.init(feature_dim=1, key=jr.key(0))
+    # Biases [-2, 1] give pre-activations [-1, 0], which layer norm
+    # maps to [-1, 1]: the prediction is about -1e18, so unit 0's
+    # cotangent term overflows exactly as in the deep case.
+    normed_state = normed_state.replace(
+        trunk_params=normed_state.trunk_params.replace(
+            weights=(jnp.array([[1.0], [-1.0]], dtype=jnp.float32),),
+            biases=(jnp.array([-2.0, 1.0], dtype=jnp.float32),),
+        ),
+        head_params=normed_state.head_params.replace(
+            weights=(head_w, head_w), biases=head_biases
+        ),
+    )
+    assert not bool(normed.update(normed_state, observation, targets).update_applied)
+
+
+def test_cotangent_overflow_exact_cancellation_still_recovers() -> None:
+    # The two heads' cotangent terms are +1e56 and -1e56: each overflows
+    # float32 and their direct sum is inf + -inf = NaN, but the exact
+    # cotangent is zero, so the trunk gradients are exactly zero and
+    # the update must commit. The scaled cotangent is zero with no term
+    # underflowed, which is how the recovery tells an exact
+    # cancellation from a zero reached by underflow.
+    learner = MultiHeadMLPLearner(
+        n_heads=2,
+        hidden_sizes=(1,),
+        sparsity=0.0,
+        leaky_relu_slope=1e-20,
+        use_layer_norm=False,
+    )
+    state = learner.init(feature_dim=1, key=jr.key(0))
+    head_w = jnp.array([[1e38]], dtype=jnp.float32)
+    state = state.replace(
+        trunk_params=state.trunk_params.replace(
+            weights=(jnp.array([[1.0]], dtype=jnp.float32),),
+            biases=(jnp.array([-2.0], dtype=jnp.float32),),
+        ),
+        head_params=state.head_params.replace(
+            weights=(head_w, head_w),
+            biases=(jnp.zeros(1, dtype=jnp.float32), jnp.zeros(1, dtype=jnp.float32)),
+        ),
+    )
+    result = learner.update(
+        state,
+        jnp.array([1.0], dtype=jnp.float32),
+        jnp.array([0.0, -2e18], dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+
+
+def test_cotangent_overflow_zero_fill_from_a_dead_unit_is_rejected() -> None:
+    # A dead ReLU unit (slope 0, negative pre-activation) has an exact
+    # trunk gradient of zero, but its direct gradient is inf * 0 = NaN
+    # and the scaled pass also returns zero -- the same shape a
+    # Jacobian product underflowing to zero would produce. The two
+    # cannot be told apart from the scaled pass alone, so the fill is
+    # treated as unrepresentable and the update is rejected rather
+    # than committing a possibly underflowed zero.
+    learner = MultiHeadMLPLearner(
+        n_heads=2,
+        hidden_sizes=(1,),
+        sparsity=0.0,
+        leaky_relu_slope=0.0,
+        use_layer_norm=False,
+    )
+    state = learner.init(feature_dim=1, key=jr.key(0))
+    head_w = jnp.array([[1e38]], dtype=jnp.float32)
+    state = state.replace(
+        trunk_params=state.trunk_params.replace(
+            weights=(jnp.array([[1.0]], dtype=jnp.float32),),
+            biases=(jnp.array([-2.0], dtype=jnp.float32),),
+        ),
+        head_params=state.head_params.replace(
+            weights=(head_w, head_w),
+            biases=(jnp.zeros(1, dtype=jnp.float32), jnp.zeros(1, dtype=jnp.float32)),
+        ),
+    )
+    result = learner.update(
+        state,
+        jnp.array([1.0], dtype=jnp.float32),
+        jnp.array([1e18, 1e18], dtype=jnp.float32),
+    )
+    assert not bool(result.update_applied)
