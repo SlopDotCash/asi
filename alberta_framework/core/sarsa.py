@@ -438,6 +438,27 @@ class SARSAArrayResult:
 # =============================================================================
 
 
+
+def _finite_trace_credit_apply(param: Array, step_error: Array, step: Array) -> Array:
+    """``param + step_error * step`` for one trace credit, recovering the
+    finite sum when the product alone overflows float32.
+
+    The product overflows for a large TD error times a step above one, and
+    the candidate gate then rolls the whole SARSA step back even when the
+    credited parameter cancels the product back inside float32. Only that
+    case is recomputed, from power-of-two-scaled operands (exact in
+    float32); a sum that stays outside float32 keeps the direct
+    non-finite result and still rejects.
+    """
+    direct = param + step_error * step
+    operands_finite = jnp.isfinite(param) & jnp.isfinite(step_error) & jnp.isfinite(step)
+    _, error_exp = jnp.frexp(step_error)
+    _, step_exp = jnp.frexp(step)
+    shift = error_exp + step_exp
+    scaled = jnp.ldexp(param, -shift) + jnp.ldexp(step_error, -error_exp) * jnp.ldexp(step, -step_exp)
+    recovered = jnp.ldexp(scaled, shift)
+    return jnp.where(jnp.isfinite(direct) | ~operands_finite, direct, recovered)
+
 def _make_control_demons(
     n_actions: int,
     gamma: float,
@@ -928,8 +949,8 @@ class SARSAAgent:
                 (w_step, b_step), step_error, (weights, biases)
             )
         return (
-            weights + step_error * w_step,
-            biases + step_error * b_step,
+            _finite_trace_credit_apply(weights, step_error, w_step),
+            _finite_trace_credit_apply(biases, step_error, b_step),
             (w_trace, b_trace),
             (w_opt, b_opt),
             w_applied & b_applied,
