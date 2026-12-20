@@ -207,6 +207,66 @@ def test_differential_gtd_reports_finite_large_secondary_rms(
     assert float(result.metrics[5]) == pytest.approx(secondary_weight, rel=1e-6)
 
 
+def test_differential_predict_recovers_cancelling_products() -> None:
+    observation = jnp.full(2, 2.0**64, dtype=jnp.float32)
+    cancelling = jnp.array([3.0 * 2.0**63, -(2.0**64)], dtype=jnp.float32)
+
+    gtd = DifferentialGTDLearner()
+    gtd_state = gtd.init(2).replace(weights=cancelling)
+    assert float(gtd.predict(gtd_state, observation)) == pytest.approx(
+        2.0**127, rel=1e-6
+    )
+
+    td = DifferentialTDLearner()
+    td_state = td.init(2).replace(weights=cancelling)
+    assert float(td.predict(td_state, observation)) == pytest.approx(
+        2.0**127, rel=1e-6
+    )
+
+    # A dot whose exact value stays outside float32 remains non-finite.
+    genuine = gtd.init(2).replace(
+        weights=jnp.full(2, 2.0**100, dtype=jnp.float32)
+    )
+    assert not bool(
+        jnp.isfinite(
+            gtd.predict(genuine, jnp.full(2, 2.0**100, dtype=jnp.float32))
+        )
+    )
+
+
+def test_differential_gtd_update_commits_when_secondary_dots_cancel() -> None:
+    learner = DifferentialGTDLearner(
+        DifferentialGTDConfig(
+            value_step_size=0.1,
+            secondary_step_size=0.01,
+            average_reward_step_size=0.0,
+            trace_decay=0.5,
+        )
+    )
+    state = learner.init(2).replace(
+        secondary_weights=jnp.array([2.0**63, 2.0**63], dtype=jnp.float32),
+        secondary_bias=jnp.array(-(2.0**64), dtype=jnp.float32),
+        eligibility_traces=jnp.array([2.0**65, 2.0**65], dtype=jnp.float32),
+        bias_eligibility_trace=jnp.array(2.0**65, dtype=jnp.float32),
+    )
+
+    # Traces become [2**64, 2**64] and the bias trace 2**64, so the
+    # secondary trace dot is 2**127 + 2**127 - 2**128 = 0: the direct
+    # dot and bias product overflow separately although the exact
+    # correction is finite.
+    result = learner.update(
+        state,
+        jnp.array([1.0, 0.0], dtype=jnp.float32),
+        jnp.array(0.0, dtype=jnp.float32),
+        jnp.array([1.0, 0.0], dtype=jnp.float32),
+        jnp.array(1.0, dtype=jnp.float32),
+    )
+
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state.secondary_weights)
+    chex.assert_tree_all_finite(result.state.weights)
+
+
 def test_average_reward_horde_infinite_cumulant_does_not_poison_rbar() -> None:
     """Inf is not NaN, so it used to keep a demon 'active'.
 
