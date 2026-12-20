@@ -241,6 +241,40 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _finite_cancelling_matvec(weights: Array, vector: Array) -> Array:
+    """Matrix-vector product that recovers finite rows when products cancel.
+
+    The direct product overflows float32 when a row's products are large
+    and cancelling (``2**64 * 2**64 - 2**64 * 2**64`` is NaN, not 0), so
+    the caller reports a non-finite value and rejects the step even though
+    the exact row is representable. Rows whose direct result is non-finite
+    are recomputed from power-of-two-scaled operands (exact scaling, so
+    the recovered row keeps the direct rounding); rows whose exact value
+    stays outside float32 remain non-finite and the caller still rejects
+    them. The scaling exponents are integers, so gradients through the
+    recovered rows stay the exact matvec gradients.
+    """
+    direct = weights @ vector
+    all_finite = jnp.all(jnp.isfinite(weights)) & jnp.all(jnp.isfinite(vector))
+    row_scale = jnp.max(jnp.abs(weights), axis=1)
+    _, row_exp = jnp.frexp(
+        jnp.where(all_finite & (row_scale > 0.0), row_scale, jnp.float32(1.0))
+    )
+    vector_scale = jnp.max(jnp.abs(vector))
+    _, vector_exp = jnp.frexp(
+        jnp.where(
+            all_finite & (vector_scale > 0.0), vector_scale, jnp.float32(1.0)
+        )
+    )
+    row_shift = jnp.maximum(row_exp - jnp.int32(30), jnp.int32(0))
+    vector_shift = jnp.maximum(vector_exp - jnp.int32(30), jnp.int32(0))
+    scaled = jnp.ldexp(weights, -row_shift[:, None]) @ jnp.ldexp(
+        vector, -vector_shift
+    )
+    rescaled = jnp.ldexp(scaled, row_shift + vector_shift)
+    return jnp.where((~jnp.isfinite(direct)) & all_finite, rescaled, direct)
+
+
 def _reduction_safe_row_l2_norm(values: Array) -> Array:
     """Keep representable row norms finite when their square sum overflows."""
 
@@ -1556,7 +1590,7 @@ class MLPLearner:
         x = observation
         num_layers = len(weights)
         for i in range(num_layers - 1):
-            x = weights[i] @ x + biases[i]
+            x = _finite_cancelling_matvec(weights[i], x) + biases[i]
             if use_layer_norm:
                 # Parameterless layer normalization
                 mean = jnp.mean(x)
@@ -1565,7 +1599,7 @@ class MLPLearner:
             # LeakyReLU
             x = jnp.where(x >= 0, x, leaky_relu_slope * x)
         # Output layer (no activation)
-        x = weights[-1] @ x + biases[-1]
+        x = _finite_cancelling_matvec(weights[-1], x) + biases[-1]
         return jnp.squeeze(x)
 
     @functools.partial(jax.jit, static_argnums=(0,))
