@@ -823,6 +823,73 @@ def test_differential_sarsa_config_roundtrip_and_exact_td_error() -> None:
     chex.assert_trees_all_close(result.average_reward, state.average_reward)
 
 
+def test_differential_sarsa_q_values_recover_cancelling_products() -> None:
+    agent = DifferentialSARSAAgent(
+        DifferentialSARSAConfig(n_actions=2, epsilon_start=0.0, epsilon_end=0.0)
+    )
+    big = 2.0**64
+    state = agent.init(2, jr.key(0)).replace(  # type: ignore[attr-defined]
+        q_weights=jnp.array(
+            [[3.0 * 2.0**63, -big], [big, -big]], dtype=jnp.float32
+        ),
+        q_bias=jnp.zeros(2, dtype=jnp.float32),
+    )
+    observation = jnp.full(2, big, dtype=jnp.float32)
+
+    # Direct products overflow (3*2**127 and -2**128) although the exact
+    # Q-values are 2**127 and 0.
+    chex.assert_trees_all_equal(
+        agent.q_values(state, observation),
+        jnp.array([2.0**127, 0.0], dtype=jnp.float32),
+    )
+    started, action = agent.start(state, observation)
+    assert int(action) == 0
+    chex.assert_trees_all_equal(started.last_observation, observation)
+
+    # A row whose exact value stays outside float32 remains non-finite.
+    genuine = state.replace(  # type: ignore[attr-defined]
+        q_weights=jnp.full((2, 2), 2.0**100, dtype=jnp.float32)
+    )
+    assert not bool(
+        jnp.all(
+            jnp.isfinite(
+                agent.q_values(
+                    genuine, jnp.full(2, 2.0**100, dtype=jnp.float32)
+                )
+            )
+        )
+    )
+
+
+def test_average_reward_actor_logits_recover_cancelling_products() -> None:
+    config = AverageRewardHordeActorCriticConfig(n_actions=2, hidden_sizes=(2,))
+    agent = AverageRewardHordeActorCriticAgent(config)
+    big = 2.0**64
+    base = agent.init(2, jr.key(0))
+    learner_state = base.critic_state.learner_state
+    state = base.replace(
+        critic_state=base.critic_state.replace(
+            learner_state=learner_state.replace(
+                trunk_params=learner_state.trunk_params.replace(
+                    weights=(jnp.eye(2, dtype=jnp.float32),),
+                    biases=(jnp.zeros(2, dtype=jnp.float32),),
+                )
+            )
+        ),
+        actor_weights=jnp.array(
+            [[3.0 * 2.0**63, -big], [0.0, 0.0]], dtype=jnp.float32
+        ),
+        actor_bias=jnp.zeros(2, dtype=jnp.float32),
+    )
+
+    # The exact first logit is 2**127 (clipped to logit_clip); the direct
+    # product is NaN, which clipping cannot rescue.
+    policy = agent.policy(state, jnp.full(2, big, dtype=jnp.float32))
+    assert bool(jnp.all(jnp.isfinite(policy)))
+    assert int(jnp.argmax(policy)) == 0
+    assert float(policy[0]) > 0.999999
+
+
 def test_differential_sarsa_start_with_action_rejects_fractional_action() -> None:
     agent = DifferentialSARSAAgent(DifferentialSARSAConfig(n_actions=3))
     state = agent.init(2, jr.key(0))
