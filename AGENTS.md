@@ -1,5 +1,8 @@
 # ASI — agent guide
 
+Before selecting or submitting work, follow the
+[pull request rules](CONTRIBUTING.md#before-opening-a-pull-request).
+
 ASI is SlopDotCash's JAX continual-learning research and hillclimbing project. Its
 north star is one end-to-end agent that keeps learning through an operational
 life, retains and reuses useful knowledge, adapts without whole-agent or
