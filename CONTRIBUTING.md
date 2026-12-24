@@ -18,6 +18,35 @@ Before starting, read the [research roadmap](docs/research/asi-roadmap.md),
 the private channel in [SECURITY.md](SECURITY.md); security findings are never posted as a
 public issue, pull request, or comment.
 
+## Before opening a pull request
+
+Check current issues and open PRs for overlap. Link the maintainer request, show a reproduced
+failure and its regression test, or explain which research question the matched experiment
+answers. Include commands, results and limitations. Keep the mechanism, its tests and the
+evidence for one hypothesis together. A well-supported negative result is welcome.
+
+The hard limit is **50 open PRs per author in this repository**, counting drafts and all
+manual and automated submissions. It applies to regular contributors regardless of past
+merges. Only maintainers and team members are exempt. At 50, stop opening PRs. When 50
+earlier PRs are still open, the repository closes the new submission and leaves those
+earlier PRs alone. Consolidate related work or ask a maintainer to reconsider on the
+closed PR. Follow any stricter limits for the work.
+
+Everyone should extend an existing PR wherever possible. A hundred related changes to one
+experiment belong in one PR. Respond to feedback and update the PR or withdraw it if you
+cannot continue.
+
+For automated submissions, follow this guide and the applicable project skill. Name the exact
+provider, model and client. Custom submission prompts and scheduled PR loops are prohibited.
+
+Maintainers may close excess PRs, duplicates, split submissions, unsupported claims and
+abandoned work. While ASI is paused on Slop, do not start Slop work here. When ASI and
+automatic closure are active, [Slop's published rules][penalties] allow debits on eligible
+submissions for confirmed spam (30 Points) or a clear violation of a quoted project rule (10 Points).
+Delay or closure alone carries no debit. Appeal on the PR with `/slopbot appeal`.
+
+[penalties]: https://github.com/SlopDotCash/slopdotcash/blob/main/docs/slop-product-requirements.md#penalties
+
 ## Choose an uphill contribution
 
 The strongest contributions do at least one of the following:
