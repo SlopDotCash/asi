@@ -375,6 +375,15 @@ def _require_probability(value: object, *, name: str, strict: bool) -> float:
     message = f"{name} must be a finite real {domain}"
     if type(value) not in _ALLOWED_REAL_TYPES:
         raise ValueError(message)
+    # Check the domain on the exact input before float64 conversion:
+    # Fraction(-1, 10**400) converts to -0.0 and 1 + Fraction(1, 10**400)
+    # converts to 1.0, so both would pass the converted-value check below.
+    exact = cast(Any, value)
+    if strict:
+        if not 0 < exact < 1:
+            raise ValueError(message)
+    elif not 0 <= exact <= 1:
+        raise ValueError(message)
     try:
         converted = float(cast(Any, value))
     except (OverflowError, ValueError):
