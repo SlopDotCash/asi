@@ -377,7 +377,7 @@ def _legal_step6_smoke_result(**overrides: object) -> Step6SmokeResult:
         "average_rewards_shape": (8,),
         "actions_shape": (8,),
         "finite": True,
-        "agent_config": {"ok": True},
+        "agent_config": make_step6_differential_sarsa_agent().to_config(),
     }
     payload.update(overrides)
     return Step6SmokeResult(**payload)  # type: ignore[arg-type]
@@ -411,6 +411,36 @@ def test_step6_smoke_result_rejects_leftover_identities() -> None:
     assert '"seed": true' not in dumped
     assert '"finite": 1' not in dumped
 
+
+def test_step6_smoke_result_binds_agent_config_to_its_config() -> None:
+    legal = _legal_step6_smoke_result()
+    assert legal.agent_config == make_step6_differential_sarsa_agent().to_config()
+
+    other = make_step6_differential_sarsa_agent(
+        Step6DifferentialSARSAConfig(n_actions=3)
+    ).to_config()
+    bool_alias = make_step6_differential_sarsa_agent().to_config()
+    bool_alias["config"]["use_bias"] = 1
+    signed_zero = make_step6_differential_sarsa_agent().to_config()
+    signed_zero["config"]["trace_decay"] = -0.0
+    cyclic: dict[str, object] = {}
+    cyclic["self"] = cyclic
+    for payload in (
+        {},
+        {"ok": True},
+        other,
+        bool_alias,
+        signed_zero,
+        {"config": object()},
+        cyclic,
+    ):
+        with pytest.raises(ValueError, match="agent_config"):
+            _legal_step6_smoke_result(agent_config=payload)
+
+    caller = make_step6_differential_sarsa_agent().to_config()
+    record = _legal_step6_smoke_result(agent_config=caller)
+    caller["config"]["n_actions"] = 999
+    assert record.agent_config["config"]["n_actions"] == 2
 
 @pytest.mark.parametrize("feature_dim", [0, 2**31, True, np.int64(2**31)])
 def test_init_step6_state_rejects_invalid_feature_dim(feature_dim: Any) -> None:
