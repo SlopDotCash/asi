@@ -140,3 +140,36 @@ def test_verify_treats_missing_validator_dependency_as_invalid(
     assert emitted["valid"] is False
     assert emitted["accepted"] is False
     assert emitted["errors"] == ["registered source dependency is missing"]
+
+def test_output_under_existing_file_is_refused_before_benchmark(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    blocker = tmp_path / "blocker"
+    sentinel = b"regular file, not a directory"
+    blocker.write_bytes(sentinel)
+    monkeypatch.setattr(
+        continual_ia_cli,
+        "run_continual_ia_benchmark",
+        _forbidden_run,
+    )
+
+    status = continual_ia_cli.main(
+        ["--output", str(blocker / "nested" / "evidence.json")]
+    )
+    emitted = json.loads(capsys.readouterr().out)
+
+    assert status == 2
+    assert emitted["valid"] is False
+    assert emitted["accepted"] is False
+    assert "non-directory ancestor" in emitted["errors"][0]
+    assert blocker.read_bytes() == sentinel
+
+
+def test_output_under_missing_directories_is_still_accepted(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "new" / "nested" / "evidence.json"
+
+    assert continual_ia_cli._resolved_new_output(output) == output.resolve()
