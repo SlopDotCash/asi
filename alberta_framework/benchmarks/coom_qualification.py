@@ -642,11 +642,59 @@ def validate_coom_smoke_payload(payload: object) -> COOMSmokeResult:
     )
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override. Seen options are tracked on the parser, not the namespace,
+    so ``vars(args)`` stays exactly the declared options.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
+class _SingleFlagAction(argparse.Action):
+    """Store ``True``, refusing a repeated flag.
+
+    Plain ``store_true`` silently accepts a duplicated flag, so a
+    duplicated flag in a scripted invocation is indistinguishable from
+    a single deliberate one. The flag names one switch, so a second
+    spelling is ambiguous, not an override.
+    """
+
+    def __init__(self, option_strings, dest, default=False, required=False,
+                 help=None):
+        super().__init__(
+            option_strings=option_strings, dest=dest, nargs=0,
+            const=True, default=default, required=required, help=help,
+        )
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, True)
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sequence", choices=("CD8", "CO8"), default="CO8")
-    parser.add_argument("--steps-per-task", type=int, default=4)
-    parser.add_argument("--catalog-only", action="store_true")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--sequence", action=_SingleValueAction, choices=("CD8", "CO8"), default="CO8")
+    parser.add_argument("--steps-per-task", action=_SingleValueAction, type=int, default=4)
+    parser.add_argument("--catalog-only", action=_SingleFlagAction)
     args = parser.parse_args(argv)
     if args.catalog_only:
         print(json.dumps(dataclasses.asdict(COOMCatalogEntry()), sort_keys=True))
