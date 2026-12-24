@@ -2344,22 +2344,46 @@ def _parse_actions_argument(value: str) -> tuple[int, ...]:
     return actions
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override. Seen options are tracked on the parser, not the namespace,
+    so ``vars(args)`` stays exactly the declared options.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Compare the exact upstream wrapper and direct Foragax environment under "
             "one fixed action sequence. Output is hash-only content identity."
         )
     )
-    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--seed", action=_SingleValueAction, type=int, required=True)
     parser.add_argument(
         "--actions",
+        action=_SingleValueAction,
         type=_parse_actions_argument,
         required=True,
         help="comma-separated action integers in [0,3]",
     )
     parser.add_argument(
         "--collector",
+        action=_SingleValueAction,
         choices=("wrapper", "direct"),
         help=(
             "emit one isolated collector trace for host-side qualification; "
