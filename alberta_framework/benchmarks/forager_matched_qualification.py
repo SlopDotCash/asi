@@ -327,6 +327,12 @@ class ProbeInvocation:
     def __post_init__(self) -> None:
         if type(self.candidate_id) is not str or not self.candidate_id:
             raise ForagerMatchedQualificationError("candidate_id must be a non-empty string")
+        try:
+            self.candidate_id.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerMatchedQualificationError(
+                "candidate_id must be valid UTF-8"
+            ) from error
         if type(self.source_key) is not str or self.source_key not in (
             "alberta",
             "upstream",
@@ -362,6 +368,12 @@ class ProbeInvocation:
             val = getattr(self, name)
             if type(val) is not str or not val:
                 raise ForagerMatchedQualificationError(f"{name} must be a non-empty string")
+            try:
+                val.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ForagerMatchedQualificationError(
+                    f"{name} must be valid UTF-8"
+                ) from error
         if (
             type(self.entrypoint_sha256) is not str
             or _SHA256.fullmatch(self.entrypoint_sha256) is None
