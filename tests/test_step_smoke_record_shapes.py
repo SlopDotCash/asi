@@ -13,6 +13,8 @@ from alberta_framework.steps.step2 import (
     Step2AssociativeSmokeResult,
     Step2KernelConfig,
     Step2SmokeResult,
+    make_step2_associative_learner,
+    make_step2_learner,
 )
 from alberta_framework.steps.step4 import Step4SARSAConfig, Step4SmokeResult
 from alberta_framework.steps.step5 import Step5AverageRewardTDConfig, Step5SmokeResult
@@ -35,12 +37,27 @@ def _records_and_shape_fields() -> tuple[tuple[object, tuple[str, ...]], ...]:
     return (
         (Step1SmokeResult(Step1KernelConfig(), 8, 0, 0.0, (8, 4), True), ("metrics_shape",)),
         (
-            Step2SmokeResult(Step2KernelConfig(), 8, 0, 0.0, (8,), True, {}),
+            Step2SmokeResult(
+                Step2KernelConfig(),
+                8,
+                0,
+                0.0,
+                (8,),
+                True,
+                make_step2_learner(Step2KernelConfig()).to_config(),
+            ),
             ("metrics_shape",),
         ),
         (
             Step2AssociativeSmokeResult(
-                Step2AssociativeConfig(), 8, 0, 1.0, 0.5, (8,), True, {}
+                Step2AssociativeConfig(),
+                8,
+                0,
+                1.0,
+                0.5,
+                (8,),
+                True,
+                make_step2_associative_learner(Step2AssociativeConfig()).to_config(),
             ),
             ("metrics_shape",),
         ),
