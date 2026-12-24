@@ -3538,10 +3538,39 @@ def subtasks_from_feature_scores(
         descending feature score. May be shorter than ``top_k`` if fewer
         features exceed ``min_score``.
 
+    Raises:
+        ValueError: If ``top_k`` is not a non-negative integer, ``min_score``
+            or the subtask scalars are not finite float32 values in their
+            declared domains, or ``feature_scores`` is not a one-dimensional
+            finite numeric vector. A negative ``top_k`` previously sliced
+            from the end of the eligible list, silently creating almost
+            every subtask instead of none.
     """
-    import numpy as _np
-
-    scores = _np.asarray(feature_scores, dtype=_np.float32)
+    top_k = _require_int32("top_k", top_k, minimum=0)
+    min_score = validated_float32_scalar("min_score", min_score)
+    threshold = validated_float32_scalar("threshold", threshold, positive=True)
+    pseudo_reward_scale = validated_float32_scalar(
+        "pseudo_reward_scale", pseudo_reward_scale, positive=True
+    )
+    max_option_steps = _require_int32(
+        "max_option_steps", max_option_steps, minimum=1
+    )
+    try:
+        raw_scores = np.asarray(feature_scores)
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            "feature_scores must be a one-dimensional finite numeric vector"
+        ) from error
+    if raw_scores.ndim != 1 or raw_scores.dtype.kind not in "fiu":
+        raise ValueError(
+            "feature_scores must be a one-dimensional finite numeric vector"
+        )
+    with np.errstate(over="ignore", invalid="ignore"):
+        scores = raw_scores.astype(np.float32)
+    if not bool(np.all(np.isfinite(scores))):
+        raise ValueError(
+            "feature_scores must be a one-dimensional finite numeric vector"
+        )
     eligible = [i for i in range(len(scores)) if float(scores[i]) >= min_score]
     eligible.sort(key=lambda i: float(scores[i]), reverse=True)
     selected = eligible[:top_k]
