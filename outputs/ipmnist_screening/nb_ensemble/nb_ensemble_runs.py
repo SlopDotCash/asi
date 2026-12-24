@@ -116,11 +116,31 @@ def run_arm_per_step(
     return per_step, per_w, per_task, time.monotonic() - started
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each option
+    here names one value, so a second spelling is ambiguous, not an
+    override.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            namespace._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arm", required=True)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--n-tasks", type=int, default=60)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--arm", action=_SingleValueAction, required=True)
+    parser.add_argument("--seed", action=_SingleValueAction, type=int, default=0)
+    parser.add_argument("--n-tasks", action=_SingleValueAction, type=int, default=60)
     args = parser.parse_args()
 
     per_step, per_w, per_task, wall = run_arm_per_step(
