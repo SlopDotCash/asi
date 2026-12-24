@@ -338,7 +338,10 @@ def _strict_json_object_with_sha256(path: Path) -> tuple[dict[str, object], str]
 def _finite_number(value: object) -> float | None:
     if type(value) not in (int, float):
         return None
-    number = float(value)  # type: ignore[arg-type]
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except OverflowError:
+        return None
     return number if math.isfinite(number) else None
 
 
