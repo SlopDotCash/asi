@@ -386,3 +386,39 @@ def test_prol_sequential_updates_match_differentiated_loss(compiled: bool) -> No
             )
         assert int(result.update_count) == index
         state = result
+
+def test_out_of_range_label_is_rejected_without_wedging_the_learner() -> None:
+    from alberta_framework.benchmarks.replay_frozen_ipmnist import (
+        frozen_hyperparameters,
+        replay_hyperparameters,
+    )
+
+    params = init_mlp_params(jr.key(4), _config())
+    x = jnp.asarray([1.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+    # _config() has two classes, so label 2 is out of range. Storing it in
+    # the replay buffer would fail the stored-label invariant on every later
+    # step and wedge the learner; the step must be rejected whole instead.
+    replay_init, replay_step = make_replay_context_learner(
+        replay_hyperparameters(replay_update=1.0, context=1.0)
+    )
+    replay_state = replay_init(params)
+    _, rejected, _ = replay_step(params, replay_state, x, jnp.asarray(2), jr.key(5))
+    assert int(rejected.update_count) == 0
+    assert int(rejected.count) == 0
+    _, accepted, _ = replay_step(params, rejected, x, jnp.asarray(1), jr.key(6))
+    assert int(accepted.update_count) == 1
+    assert int(accepted.labels[0]) == 1
+
+    frozen_init, frozen_step = make_frozen_feature_learner(
+        frozen_hyperparameters(method=0.0, mechanism=1.0)
+    )
+    frozen_state = frozen_init(params)
+    _, frozen_rejected, _ = frozen_step(
+        params, frozen_state, x, jnp.asarray(2), jr.key(5)
+    )
+    assert int(frozen_rejected.update_count) == 0
+    assert not bool(jnp.any(frozen_rejected.readout))
+    _, frozen_accepted, _ = frozen_step(
+        params, frozen_rejected, x, jnp.asarray(1), jr.key(6)
+    )
+    assert int(frozen_accepted.update_count) == 1
