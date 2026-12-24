@@ -139,6 +139,63 @@ class TestMLPLearner:
             assert bool(jnp.all(jnp.isfinite(new_w)))
         assert bool(recovered.update_applied)
 
+    def test_forward_recovers_cancelling_products(self):
+        learner = MLPLearner(hidden_sizes=(2,), sparsity=0.0, optimizer=LMS(0.1))
+        base = learner.init(feature_dim=2, key=jr.key(0))
+        big = 2.0**64
+        state = base.replace(
+            params=base.params.replace(
+                weights=(
+                    jnp.array([[big, -big], [0.0, 1.0]], dtype=jnp.float32),
+                    jnp.array([[3.0 * 2.0**63, -big]], dtype=jnp.float32),
+                ),
+                biases=(
+                    jnp.zeros(2, dtype=jnp.float32),
+                    jnp.zeros(1, dtype=jnp.float32),
+                ),
+            )
+        )
+        observation = jnp.full(2, big, dtype=jnp.float32)
+
+        # Hidden row 0 cancels to exactly 0; the direct product is NaN,
+        # which layer norm cannot rescue, so the old forward predicts NaN.
+        # The recovered forward is finite and an update on its own
+        # prediction commits with zero error.
+        prediction = learner.predict(state, observation)
+        assert bool(jnp.all(jnp.isfinite(prediction)))
+
+        result = learner.update(state, observation, prediction[0])
+        assert bool(result.update_applied)
+        chex.assert_trees_all_close(result.error, jnp.zeros_like(result.error))
+
+        # An output row whose exact value stays outside float32 remains
+        # non-finite: identity hidden layer, no layer norm rescue needed.
+        no_norm = MLPLearner(
+            hidden_sizes=(2,), sparsity=0.0, optimizer=LMS(0.1),
+            use_layer_norm=False,
+        )
+        genuine = no_norm.init(feature_dim=2, key=jr.key(0)).replace(
+            params=base.params.replace(
+                weights=(
+                    jnp.eye(2, dtype=jnp.float32),
+                    jnp.full((1, 2), 2.0**100, dtype=jnp.float32),
+                ),
+                biases=(
+                    jnp.zeros(2, dtype=jnp.float32),
+                    jnp.zeros(1, dtype=jnp.float32),
+                ),
+            )
+        )
+        assert not bool(
+            jnp.all(
+                jnp.isfinite(
+                    no_norm.predict(
+                        genuine, jnp.full(2, 2.0**100, dtype=jnp.float32)
+                    )
+                )
+            )
+        )
+
     def test_zero_trace_decay_does_not_multiply_inf_traces(self) -> None:
         """Default gamma*lamda is 0; 0 * inf traces is NaN and would freeze."""
         learner = MLPLearner(hidden_sizes=(4,), sparsity=0.0, optimizer=LMS(0.1))
