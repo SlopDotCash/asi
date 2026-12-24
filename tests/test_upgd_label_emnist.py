@@ -1262,3 +1262,15 @@ def test_label_emnist_result_rejects_hostile_scalar_and_seed_containers() -> Non
         _legal_label_emnist_run_result(seeds=())
     with pytest.raises(ValueError, match="unique"):
         _legal_label_emnist_run_result(seeds=(0, 0))
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        upgd_label_emnist.main(
+            ["plan", "--plan-out", "x.json", "--seed-list", "0",
+             "--plan-o", "y.json"]
+        )
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --plan-o" in capsys.readouterr().err
