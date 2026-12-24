@@ -543,5 +543,8 @@ def checkpoint_exists(path: str | Path) -> bool:
         True if a checkpoint directory exists at the path.
     """
     path = _require_path(path)
-    # Orbax checkpoints are directories containing a state/ subdirectory
-    return path.is_dir() and (path / "state").is_dir()
+    # Orbax checkpoints are directories containing a state/ subdirectory.
+    # Load preflight rejects a symlinked state directory, so existence must
+    # not report one as a checkpoint either.
+    state = path / "state"
+    return path.is_dir() and state.is_dir() and not state.is_symlink()
