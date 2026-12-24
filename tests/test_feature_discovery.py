@@ -301,6 +301,39 @@ class TestInteractionFeatureDiscoveryStream:
         chex.assert_tree_all_finite(timestep.target)
         assert int(new_state.step_count) == 1
 
+    def test_step_keeps_finite_target_when_pair_product_underflows(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stream = InteractionFeatureDiscoveryStream(
+            feature_dim=2,
+            n_tasks=1,
+            n_contexts=1,
+            active_pairs_per_context=1,
+            linear_scale=0.0,
+            noise_std=0.0,
+        )
+        state = stream.init(jr.key(0)).replace(
+            context_weights=jnp.full((1, 1, 1), 1.0e38, dtype=jnp.float32),
+            linear_weights=jnp.zeros((1, 2), dtype=jnp.float32),
+        )
+
+        def fixed_normal(key, shape, dtype=jnp.float32, **kwargs):
+            del key, kwargs
+            if shape == (2,):
+                return jnp.full(shape, 1.0e-30, dtype=dtype)
+            return jnp.zeros(shape, dtype=dtype)
+
+        monkeypatch.setattr(
+            "alberta_framework.streams.feature_discovery.jr.normal", fixed_normal
+        )
+
+        timestep, _ = stream.step(state, jnp.array(0, dtype=jnp.int32))
+
+        assert float(timestep.target[0]) > 0.0
+        np.testing.assert_allclose(
+            float(timestep.target[0]), 1.0e-22, rtol=1.0e-5, atol=0.0
+        )
+
 
 class TestFixedBudgetFeatureLearner:
     """Tests for explicit feature construction, utility, and replacement."""
