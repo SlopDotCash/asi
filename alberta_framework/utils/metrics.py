@@ -551,6 +551,10 @@ def compute_stability_gap(
     if values.ndim != 1 or values.size == 0:
         raise ValueError("online_performance must be a non-empty one-dimensional trace")
     reference = _numeric_array(reference_performance, name="reference_performance")
+    if reference.ndim != 0 and reference.shape != values.shape:
+        raise ValueError(
+            "reference_performance must be scalar or match online_performance"
+        )
     try:
         broadcast_reference = np.broadcast_to(reference, values.shape)
     except ValueError as exc:
