@@ -539,3 +539,15 @@ def test_relative_checkpoint_round_trip_pins_absolute_target(tmp_path, monkeypat
     chex.assert_trees_all_equal(restored, state)
     assert metadata == {"epoch": 7}
     assert load_checkpoint_metadata(relative) == {"epoch": 7}
+
+
+@pytest.mark.parametrize("reserved_key", ["_format_version", "_empty_array_leaves"])
+def test_save_checkpoint_rejects_reserved_metadata_keys(tmp_path, reserved_key):
+    state = {"weights": jnp.arange(3, dtype=jnp.float32)}
+    with pytest.raises(ValueError, match="reserved"):
+        save_checkpoint(
+            state,
+            tmp_path / "reserved",
+            metadata={reserved_key: "mine", "epoch": 1},
+        )
+    assert not checkpoint_exists(tmp_path / "reserved")
