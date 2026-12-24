@@ -339,14 +339,22 @@ def _summarize(paths: list[Path]) -> dict[str, Any]:
     }
 
 
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    run_parser = subparsers.add_parser("run")
+    run_parser = subparsers.add_parser("run", allow_abbrev=False)
     run_parser.add_argument("--arm", choices=tuple(ARMS), required=True)
-    run_parser.add_argument("--seed", type=int, required=True)
+    run_parser.add_argument("--seed", type=_plain_int, required=True)
     run_parser.add_argument("--out", type=Path, required=True)
-    summary_parser = subparsers.add_parser("summarize")
+    summary_parser = subparsers.add_parser("summarize", allow_abbrev=False)
     summary_parser.add_argument("--shards", type=Path, nargs="+", required=True)
     summary_parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
