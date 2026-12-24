@@ -435,6 +435,7 @@ _INVALID_TEMPORAL_CONTEXT_CONFIGS: tuple[dict[str, object], ...] = (
     {"input_dim": 4, "periods": (1e100,)},
     {"input_dim": 4, "periods": (float("nan"),)},
     {"input_dim": 4, "periods": (True,)},
+    {"input_dim": 4, "include_phase_products": True, "periods": ()},
 )
 
 
