@@ -290,7 +290,19 @@ def verify_dataset_manifest(raw: bytes, *, root: Path) -> ClearDatasetReceipt:
         raise ClearQualificationError("dataset identity drift")
     if payload["protocol"] != "streaming-near-future":
         raise ClearQualificationError("only the streaming protocol is qualified")
-    if payload["buckets"] != list(BUCKETS) or payload["years"] != list(YEARS):
+    # Exact-type gate before equality: JSON ``1.0``/``true`` compare equal to
+    # bucket ``1`` (and ``2005.0`` to year ``2005``), so a plain list
+    # comparison would bind an aliased manifest to the exact receipt.
+    buckets = payload["buckets"]
+    years = payload["years"]
+    if (
+        type(buckets) is not list
+        or any(type(bucket) is not int for bucket in buckets)
+        or buckets != list(BUCKETS)
+        or type(years) is not list
+        or any(type(year) is not int for year in years)
+        or years != list(YEARS)
+    ):
         raise ClearQualificationError("temporal bucket identity drift")
     if payload["provider_archive_checksums_published"] is not False:
         raise ClearQualificationError("provider checksum disclosure must not be invented")
