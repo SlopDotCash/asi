@@ -281,3 +281,18 @@ def test_cli_executes_and_round_trips() -> None:
     payload = json.loads(process.stdout)
     validate_result(payload)
     assert len(payload["records"]) == 12
+
+
+def test_json_preflight_rejects_surrogate_strings_as_value_errors() -> None:
+    # A lone surrogate is not valid Unicode and cannot be UTF-8 encoded.
+    # The preflight must report it with its own ValueError contract instead
+    # of leaking the codec's UnicodeEncodeError out of _bounded_json_bytes,
+    # whose serializer guard only wraps the json.dumps call.
+    with pytest.raises(ValueError, match="JSON strings must contain valid Unicode"):
+        _preflight_json_tree("\ud800")
+    with pytest.raises(ValueError, match="JSON strings must contain valid Unicode"):
+        _bounded_json_bytes(["\udcff"])
+    with pytest.raises(
+        ValueError, match="JSON object keys must contain valid Unicode"
+    ):
+        _preflight_json_tree({"\ud800": 1})
