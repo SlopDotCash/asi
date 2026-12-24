@@ -119,3 +119,18 @@ def test_tuning_rule_rejects_hostile_confidence_before_float() -> None:
             }
         )
     assert _HostileFloat.calls == 0
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    from alberta_framework.benchmarks import forager_matrix
+    for argv in (
+        ["m.json", "--output", "x"],
+        ["m.json", "--output-dir", "x", "--dry"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            forager_matrix._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = forager_matrix._parser().parse_args(["m.json", "--output-dir", "x", "--dry-run"])
+    assert args.dry_run is True
