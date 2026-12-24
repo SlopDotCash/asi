@@ -35,7 +35,10 @@ import numpy as np
 from jax import Array
 
 from alberta_framework._seed_validation import require_jax_seed
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.learners import LinearLearner
 from alberta_framework.core.types import LearnerState, TimeStep
 
@@ -94,6 +97,23 @@ class PredictionMode(Enum):
     REWARD = "reward"
     NEXT_STATE = "next_state"
     VALUE = "value"
+
+
+def _validated_gamma(value: object) -> float:
+    """Validate a discount factor without erasing a nonzero value.
+
+    A positive host scalar at or below ``2**-150`` narrows to float32
+    zero, so float32 consumers would see no bootstrapping while the
+    host-side zero check in :func:`_discounted_bootstrap` still treats
+    it as nonzero (and lets ``gamma * inf`` through); reject it instead
+    of silently changing its meaning. Exact zero stays legal.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "gamma", value, lower=0.0, upper=1.0
+    )
+    if numerator > 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError("gamma must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _discounted_bootstrap(gamma: float, next_value: float) -> float:
@@ -526,7 +546,7 @@ def collect_trajectory(
         "include_action_in_features", include_action_in_features
     )
     seed = require_jax_seed(seed)
-    gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+    gamma = _validated_gamma(gamma)
     if policy is not None and not callable(policy):
         raise ValueError("policy must be callable or None")
     if value_estimator is not None and not callable(value_estimator):
@@ -767,7 +787,7 @@ class GymnasiumStream:
         seed = require_jax_seed(seed)
         if policy is not None and not callable(policy):
             raise ValueError("policy must be callable or None")
-        gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+        gamma = _validated_gamma(gamma)
         observation_dim = _flatten_space(env.observation_space)
         action_dim = _flatten_space(env.action_space)
         feature_dim = (
@@ -943,7 +963,7 @@ class TDStream:
         seed = require_jax_seed(seed)
         if policy is not None and not callable(policy):
             raise ValueError("policy must be callable or None")
-        gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+        gamma = _validated_gamma(gamma)
         observation_dim = _flatten_space(env.observation_space)
         action_dim = _flatten_space(env.action_space)
         feature_dim = (
@@ -1083,7 +1103,7 @@ def make_gymnasium_stream(
         "include_action_in_features", include_action_in_features
     )
     seed = require_jax_seed(seed)
-    gamma = validated_float32_scalar("gamma", gamma, lower=0.0, upper=1.0)
+    gamma = _validated_gamma(gamma)
     if policy is not None and not callable(policy):
         raise ValueError("policy must be callable or None")
 
