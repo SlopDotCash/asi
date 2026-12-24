@@ -56,3 +56,25 @@ def test_array_gate_binds_rank_budget_and_matching_length() -> None:
         require_matching_jax_leading_length(
             "mismatch", jnp.zeros((2,), dtype=jnp.float32), expected=3
         )
+
+
+@pytest.mark.parametrize("label", ["", "   ", "\t", "budget\nforged", "budget\x7f"])
+def test_budget_label_must_identify_the_budget(label: str) -> None:
+    with pytest.raises(ValueError, match="scan budget label"):
+        ScanBudget(label, maximum_steps=4)
+
+
+@pytest.mark.parametrize("name", ["", "  ", "steps\nforged", "steps\x00"])
+def test_check_names_must_identify_the_check(name: str) -> None:
+    budget = ScanBudget("test", maximum_steps=4, maximum_parallel=2)
+    with pytest.raises(ValueError, match="scan step name"):
+        require_scan_steps(name, 1, budget)
+    with pytest.raises(ValueError, match="parallel count name"):
+        require_parallel_count(name, 1, budget)
+    with pytest.raises(ValueError, match="name must be"):
+        require_jax_leading_length(name, jnp.zeros((1,)), budget)
+    with pytest.raises(ValueError, match="name must be"):
+        require_matching_jax_leading_length(name, jnp.zeros((1,)), expected=1)
+    # Ordinary identities, including multi-word labels, still pass.
+    assert require_scan_steps("window size", 1, budget) == 1
+    assert ScanBudget("visualization smoothing window", maximum_steps=4).label
