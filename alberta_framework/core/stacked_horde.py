@@ -560,6 +560,22 @@ class StackedLinearHorde:
 
     def __init__(self, config: StackedHordeConfig):
         """Initialize the horde around a static config."""
+        if not isinstance(config, StackedHordeConfig):
+            raise TypeError("config must be a StackedHordeConfig")
+        # Re-run the config contract on the stored fields: a frozen dataclass
+        # can still be torn after construction (e.g. via
+        # ``object.__setattr__``), and out-of-domain gammas, a negative
+        # cumulant index, or a non-finite step size must fail here by name
+        # instead of being baked into the static arrays below.  The rebuilt
+        # config is also the canonicalized one this horde retains.
+        config = StackedHordeConfig(
+            n_demons=config.n_demons,
+            feature_dim=config.feature_dim,
+            gammas=config.gammas,
+            lamdas=config.lamdas,
+            cumulant_indices=config.cumulant_indices,
+            step_size=config.step_size,
+        )
         self._config = config
         self._gammas = jnp.asarray(config.gammas, dtype=jnp.float32)
         self._lamdas = jnp.asarray(config.lamdas, dtype=jnp.float32)

@@ -1184,3 +1184,35 @@ def test_stacked_horde_cancelling_matvec_and_negative_float64_rho_array() -> Non
         neg_underflow_rho,
     )
     chex.assert_trees_all_equal(res_rho.head_updates_applied, jnp.asarray([False, True]))
+
+
+def test_stacked_horde_rejects_wrong_type_and_torn_configs() -> None:
+    """A non-config or post-construction-torn config must fail by name."""
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(TypeError, match="config must be a StackedHordeConfig"):
+            StackedLinearHorde(bad)  # type: ignore[arg-type]
+
+    class _DuckConfig:
+        n_demons = 2
+        feature_dim = 3
+        gammas = (0.9, 0.9)
+        lamdas = (0.5, 0.5)
+        cumulant_indices = (0, 1)
+        step_size = 0.1
+
+    with pytest.raises(TypeError, match="config must be a StackedHordeConfig"):
+        StackedLinearHorde(_DuckConfig())  # type: ignore[arg-type]
+
+    for field, value in (
+        ("gammas", (2.0, 0.9)),
+        ("cumulant_indices", (-1, 1)),
+        ("step_size", float("nan")),
+        ("n_demons", 3),
+    ):
+        torn = _simple_config()
+        object.__setattr__(torn, field, value)
+        with pytest.raises(ValueError):
+            StackedLinearHorde(torn)
+
+    config = _simple_config()
+    assert StackedLinearHorde(config).config == config
