@@ -1177,3 +1177,20 @@ def test_linear_update_preserves_finite_normalizer_variance_means() -> None:
     assert bool(result.update_applied)
     assert np.all(np.isfinite(variances))
     assert float(result.metrics[3]) == pytest.approx(float(np.mean(variances)), rel=2e-6)
+
+
+def test_squared_error_metric_saturates_on_finite_overflow() -> None:
+    """A finite error above sqrt(float32 max) saturates, not inf."""
+    from alberta_framework.core.learners import _saturated_squared_error
+
+    f32max = jnp.finfo(jnp.float32).max
+    chex.assert_trees_all_close(
+        _saturated_squared_error(jnp.array(1e20, dtype=jnp.float32)), f32max
+    )
+    chex.assert_trees_all_close(
+        _saturated_squared_error(jnp.array(2.0, dtype=jnp.float32)),
+        jnp.array(4.0, dtype=jnp.float32),
+    )
+    # Non-finite errors keep non-finite squares so gates still fail closed.
+    assert not bool(jnp.isfinite(_saturated_squared_error(jnp.array(jnp.inf, dtype=jnp.float32))))
+    assert bool(jnp.isnan(_saturated_squared_error(jnp.array(jnp.nan, dtype=jnp.float32))))
