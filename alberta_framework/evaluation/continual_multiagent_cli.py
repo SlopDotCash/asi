@@ -62,6 +62,15 @@ def _resolved_new_output(path: Path) -> Path:
     return resolved
 
 
+def _plain_int(value: str) -> int:
+    """argparse type: plain decimal spelling only (optional '-', ASCII digits)."""
+    text = value[1:] if value.startswith("-") else value
+    if not text or not text.isascii() or not text.isdigit():
+        raise argparse.ArgumentTypeError(
+            f"expected plain decimal integer, got {value!r}")
+    return int(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     defaults = AcceptanceThresholds()
     parser = argparse.ArgumentParser(
@@ -83,10 +92,10 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="validate an existing artifact instead of running the benchmark",
     )
-    parser.add_argument("--seed-start", type=int, default=30)
-    parser.add_argument("--seed-count", type=int, default=30)
-    parser.add_argument("--bootstrap-resamples", type=int, default=10_000)
-    parser.add_argument("--bootstrap-seed", type=int, default=2_026_073_000)
+    parser.add_argument("--seed-start", type=_plain_int, default=30)
+    parser.add_argument("--seed-count", type=_plain_int, default=30)
+    parser.add_argument("--bootstrap-resamples", type=_plain_int, default=10_000)
+    parser.add_argument("--bootstrap-seed", type=_plain_int, default=2_026_073_000)
     parser.add_argument(
         "--minimum-reward-uplift-over-frozen",
         type=float,
