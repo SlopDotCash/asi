@@ -19,7 +19,10 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.baseline_optimizers import Adam, AdamParamState
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite,
@@ -47,6 +50,7 @@ ADAMO_PROTOCOL = MappingProxyType({
     "scientific_promotion_allowed": False,
 })
 
+_FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR = 1 << 150
 _INT32_MAX = (1 << 31) - 1
 _MAX_ARRAY_ELEMENTS = 1_000_000
 _MAX_WORKING_BYTES = 256 * 1024 * 1024
@@ -78,6 +82,38 @@ def _gram_bytes(rows: int, columns: int, dtype_bytes: int) -> int:
     return count * dtype_bytes
 
 
+def _validated_nonnegative_float32_scalar(
+    name: str,
+    value: object,
+    *,
+    upper: float | None = None,
+    upper_inclusive: bool = True,
+) -> float:
+    """Validate a nonnegative float32 sink without erasing a nonzero.
+
+    Exact zero disables the decay. A positive host value that rounds to
+    binary32 zero is not the same configuration: the beta leaves are stored
+    as float32 state, so accepting it would silently turn an enabled decay
+    into the disabled one. ``isometry_strength`` deliberately does not use
+    this helper: it only enters a host float64 scale whose exponent is
+    restored with ``frexp``/``ldexp``, so a sub-float32 strength still
+    contributes.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name,
+        value,
+        lower=0.0,
+        upper=upper,
+        upper_inclusive=upper_inclusive,
+    )
+    if (
+        numerator != 0
+        and numerator * _FLOAT32_HALF_MIN_SUBNORMAL_DENOMINATOR <= denominator
+    ):
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
+
+
 @dataclass(frozen=True, slots=True)
 class AdamOConfig:
     """Validated AdamO hyperparameters."""
@@ -96,15 +132,15 @@ class AdamOConfig:
         object.__setattr__(
             self,
             "beta1",
-            validated_float32_scalar(
-                "beta1", self.beta1, lower=0.0, upper=1.0, upper_inclusive=False
+            _validated_nonnegative_float32_scalar(
+                "beta1", self.beta1, upper=1.0, upper_inclusive=False
             ),
         )
         object.__setattr__(
             self,
             "beta2",
-            validated_float32_scalar(
-                "beta2", self.beta2, lower=0.0, upper=1.0, upper_inclusive=False
+            _validated_nonnegative_float32_scalar(
+                "beta2", self.beta2, upper=1.0, upper_inclusive=False
             ),
         )
         object.__setattr__(self, "eps", validated_float32_scalar("eps", self.eps, positive=True))
