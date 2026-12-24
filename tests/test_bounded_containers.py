@@ -72,6 +72,11 @@ def test_json_text_scanner_ignores_brackets_inside_escaped_strings() -> None:
         require_json_text_nesting("[[[[]]]]", max_depth=3, name="payload")
 
 
+def test_json_text_scanner_rejects_closing_brackets_offsetting_depth() -> None:
+    with pytest.raises(ValueError, match="unbalanced"):
+        require_json_text_nesting("]]][[[[[[", max_depth=3, name="payload")
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [

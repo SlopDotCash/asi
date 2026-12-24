@@ -77,6 +77,10 @@ def _scan_json_nesting(text: str) -> None:
                 raise ValueError("JSON payload exceeds the nesting-depth limit")
         elif character in "]}":
             depth -= 1
+            if depth < 0:
+                # As in _bounded_containers: a closing-bracket prefix must
+                # not offset the depth of the nesting that follows it.
+                raise ValueError("JSON payload has unbalanced brackets")
 
 
 def _decode_bounded_utf8_json(path: Path) -> str:
