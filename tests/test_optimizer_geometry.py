@@ -596,3 +596,33 @@ def test_flad_noise_component_scale_freedom() -> None:
     )
     assert bool(valid_zero)
     np.testing.assert_array_equal(safe_zero, jnp.asarray(delta))
+
+
+def test_muon_ogd_zero_dual_learning_rate_ignores_overflowing_conflicts() -> None:
+    # The conflict sum 3e38 * 0.707... + 3e38 * 0.707... overflows float32,
+    # but a zero dual learning rate never applies it: the multipliers stay
+    # at zero and the update is the plain matrix sign of the momentum.
+    # Forming ``0.0 * inf`` instead would poison the dual with NaN and
+    # reject the whole transaction.
+    momentum = jnp.asarray([[1.0, 1.0]], dtype=jnp.float32)
+    constraints = jnp.asarray([[[3e38, 3e38]]], dtype=jnp.float32)
+    dual = jnp.zeros((1,), dtype=jnp.float32)
+    update, next_dual, valid = muon_ogd_dual_update_transaction(
+        momentum,
+        constraints,
+        dual,
+        dual_learning_rate=0.0,
+        dual_steps=2,
+    )
+    assert bool(valid)
+    np.testing.assert_array_equal(next_dual, dual)
+    np.testing.assert_allclose(update, spectral_matrix_sign(momentum), rtol=1e-6)
+    wrapped_update, wrapped_dual = muon_ogd_dual_update(
+        momentum,
+        constraints,
+        dual,
+        dual_learning_rate=0.0,
+        dual_steps=2,
+    )
+    np.testing.assert_array_equal(wrapped_dual, dual)
+    np.testing.assert_allclose(wrapped_update, update, rtol=1e-6)
