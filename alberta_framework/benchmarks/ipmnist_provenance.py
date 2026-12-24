@@ -50,7 +50,9 @@ def array_identity(array: np.ndarray[Any, Any]) -> dict[str, Any]:
     if not isinstance(array, np.ndarray):
         raise ValueError("array identity requires a NumPy array")
     # Object cells are process-local pointers, and a void dtype string omits its fields.
-    if array.dtype.kind in "OV":
+    # A subarray dtype string likewise omits its sub-shape: (2, 3) and (3, 2)
+    # float64 subarrays both report "<f8", so identical bytes would collide.
+    if array.dtype.kind in "OV" or array.dtype.subdtype is not None:
         raise ValueError(f"array identity cannot bind dtype {array.dtype}")
     # ``ascontiguousarray`` promotes 0-d arrays, so the shape comes from the input.
     contiguous = np.ascontiguousarray(array)
