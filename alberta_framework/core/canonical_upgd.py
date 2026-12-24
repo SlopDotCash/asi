@@ -506,6 +506,17 @@ def _local_normalize(
         denominator = jnp.abs(active_denominator)
         if epsilon is not None:
             denominator = jnp.maximum(denominator, epsilon)
+        else:
+            # A zero denominator carries no utility signal: the literal
+            # profile divides the corrected utility by the raw-EMA norm, a
+            # positive rescale, so the numerator is zero wherever the
+            # denominator is zero. Define that 0/0 as 0 (gate 0.5) instead
+            # of NaN, gating the operand so reverse-mode stays finite.
+            # Everywhere the literal equation is defined the value is
+            # unchanged.
+            denominator = jnp.where(
+                denominator == 0, jnp.ones_like(denominator), denominator
+            )
         normalized = numerator / denominator
     else:
         denominator = jnp.linalg.norm(
@@ -527,6 +538,15 @@ def _local_normalize(
         )
         if epsilon is not None:
             denominator = jnp.maximum(denominator, epsilon)
+        else:
+            # As in the scalar branch: a zero row norm carries no utility
+            # signal, so define 0/0 as 0 instead of NaN. Only the literal
+            # profile passes epsilon=None, and its numerator is a positive
+            # rescale of the denominator utility, so the numerator is zero
+            # wherever this fires.
+            denominator = jnp.where(
+                denominator == 0, jnp.ones_like(denominator), denominator
+            )
         normalized = numerator / denominator
         scaled_numerator = jnp.ldexp(numerator, -scale_exponent)
         # Gate both division operands before the outer where: jnp.where hides
