@@ -149,3 +149,37 @@ def test_write_site_never_overwrites_a_concurrently_created_path(
             evaluation_wall_seconds=0.0,
         )
     assert path.read_bytes() == sentinel
+
+
+def test_output_under_existing_file_is_refused_before_protocol(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    blocker = tmp_path / "blocker"
+    sentinel = b"existing file must survive"
+    blocker.write_bytes(sentinel)
+    monkeypatch.setattr(
+        ftl_decision_cli,
+        "run_ftl_decision_fidelity_evaluation",
+        _forbidden_run,
+    )
+
+    status = ftl_decision_cli.main(
+        ["--output", str(blocker / "nested" / "evidence.json")]
+    )
+    emitted = json.loads(capsys.readouterr().out)
+
+    assert status == 2
+    assert emitted["valid"] is False
+    assert emitted["accepted"] is False
+    assert "non-directory ancestor" in emitted["errors"][0]
+    assert blocker.read_bytes() == sentinel
+
+
+def test_output_under_missing_directories_is_still_accepted(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "new" / "nested" / "evidence.json"
+
+    assert ftl_decision_cli._resolved_new_output(path) == path.resolve()
