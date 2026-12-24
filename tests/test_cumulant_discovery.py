@@ -661,3 +661,15 @@ def test_step_recovers_weight_update_after_intermediate_underflow(compiled: bool
     np.testing.assert_array_equal(np.asarray(updated.weights), expected_weights)
     np.testing.assert_array_equal(np.asarray(updated.biases), np.asarray(state.biases))
     assert int(updated.ages[0]) == 1
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    bad = 1.0 - 2**-30
+    for kwargs in ({"replacement_rate": bad}, {"gamma": bad}):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            CumulantDiscovery(raw_dim=2, **kwargs)
+    for legal in (1.0, 1.0 - 2**-24):
+        discovery = CumulantDiscovery(
+            raw_dim=2, replacement_rate=legal, gamma=legal
+        )
+        assert discovery._replacement_rate == discovery._gamma == legal
