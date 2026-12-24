@@ -382,3 +382,13 @@ def test_duplicate_key_error_does_not_leak_the_key(tmp_path: Path) -> None:
     with pytest.raises(ValueError) as excinfo:
         load_strict_json(path)
     assert "SECRET123" not in str(excinfo.value)
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    from alberta_framework.benchmarks import new_directions_v5_v6_audit as _lane
+    with pytest.raises(SystemExit) as excinfo:
+        _lane.main(["--roo", "/tmp"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --roo" in capsys.readouterr().err
