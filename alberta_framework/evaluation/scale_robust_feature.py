@@ -112,6 +112,7 @@ FROZEN_STREAM_CONFIGURATION: dict[str, int | float] = {
 }
 
 _COMMON_LEARNER_CONFIGURATION: dict[str, object] = {
+    "state_schema": "alberta.interaction-feature-state.v2",
     "n_features": 24,
     "n_tasks": 1,
     "step_size_output": 0.03,
@@ -127,8 +128,20 @@ _COMMON_LEARNER_CONFIGURATION: dict[str, object] = {
     "utility_aggregation": "mean",
     "utility_top_k": 1,
     "utility_task_balancing": "none",
+    "task_utility_weights": None,
     "task_activity_decay": 0.995,
     "future_utility_mix": 0.0,
+    "utility_retention_grace_steps": None,
+    "utility_evidence_threshold": 0.0,
+    "evidence_gated_active_output_memory": False,
+    "utility_evidence_confirmation_steps": 1,
+    "independent_relevance_probe": False,
+    "relevance_probe_mode": "conditional_v1",
+    "retire_stale_features": False,
+    "stale_retirement_interval": None,
+    "candidate_promotion_floor": 0.0,
+    "candidate_promotion_confirmation_steps": 1,
+    "candidate_reacquisition_confirmation_steps": 1,
     "candidate_utility_retention_decay": None,
     "refresh_candidates": False,
     "refresh_promoted_candidate": False,
