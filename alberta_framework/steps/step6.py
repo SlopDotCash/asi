@@ -353,6 +353,8 @@ def step6_update(
     next_features: Array,
 ) -> DifferentialSARSAUpdateResult:
     """Run one continuing differential SARSA transition update."""
+    if type(agent) is not DifferentialSARSAAgent:
+        raise TypeError("agent must be an exact DifferentialSARSAAgent")
     return agent.update(state, reward, next_features)
 
 
