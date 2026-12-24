@@ -592,3 +592,22 @@ def test_from_config_validates_mapping_contract_and_supported_fields() -> None:
     )
     assert minimal.raw_dim == 3
     assert minimal.channels == (0, 1, 2)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize(
+    ("trace", "observation_value"),
+    [(-0.0, 0.0), (-0.0, -0.0), (0.0, -0.0)],
+)
+def test_zero_history_trace_is_canonical_positive_zero(
+    trace: float, observation_value: float, compiled: bool
+) -> None:
+    extractor = HistoryFeatureExtractor(raw_dim=1, decay_rates=(0.5,), include_raw=False)
+    state = HistoryFeatureState(
+        traces=jnp.asarray([[trace]], dtype=jnp.float32)
+    )
+    observation = jnp.asarray([observation_value], dtype=jnp.float32)
+    with jax.disable_jit(not compiled):
+        augmented, updated = extractor.step(state, observation)
+    assert not bool(np.signbit(np.asarray(updated.traces))[0, 0])
+    assert not bool(np.signbit(np.asarray(augmented))[0])

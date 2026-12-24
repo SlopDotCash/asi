@@ -387,6 +387,12 @@ class HistoryFeatureExtractor:
         proposed_traces = jnp.where(
             state.traces == obs_tracked[None, :], state.traces, proposed_traces
         )
+        # The fixed-point shortcut above also fires for -0.0 == 0.0, which
+        # would preserve a negative-zero trace sign indefinitely. Zero is
+        # one trace value; store it canonically.
+        proposed_traces = jnp.where(
+            proposed_traces == 0.0, jnp.zeros_like(proposed_traces), proposed_traces
+        )
         traces_finite = jnp.all(jnp.isfinite(proposed_traces))
         new_traces = jnp.where(
             observation_valid & traces_finite, proposed_traces, state.traces
