@@ -55,8 +55,16 @@ def _extract() -> None:
         members = archive.getmembers()
         if not 1 <= len(members) <= _MAX_MEMBERS:
             raise ValueError("source archive member count differs from its bounded contract")
+        seen_paths: set[tuple[str, ...]] = set()
         for member in members:
             path = PurePosixPath(member.name)
+            # A repeated path would silently overwrite the earlier member
+            # during extractall, so the unpacked tree would not be the tree
+            # this validation loop approved. Reject duplicates up front;
+            # comparing parts also catches "dir" vs "dir/" spellings.
+            if path.parts in seen_paths:
+                raise ValueError("source archive contains a duplicate member path")
+            seen_paths.add(path.parts)
             if (
                 path.is_absolute()
                 or not path.parts
