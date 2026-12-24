@@ -3707,17 +3707,19 @@ def _print_json(value: Any) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "PERMANENTLY NONPROMOTING matched reference-life development scorecard"
         )
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    plan_parser = subparsers.add_parser("plan", help="write the immutable canonical plan")
+    plan_parser = subparsers.add_parser("plan", allow_abbrev=False, help="write the immutable canonical plan")
     plan_parser.add_argument("--output", type=Path, required=True)
 
     shard_parser = subparsers.add_parser(
         "run-shard",
+        allow_abbrev=False,
         help="run exactly one canonical shard in this fresh Python process",
     )
     shard_parser.add_argument("--plan", type=Path)
@@ -3727,14 +3729,14 @@ def _parser() -> argparse.ArgumentParser:
     shard_parser.add_argument("--output", type=Path, required=True)
 
     summarize_parser = subparsers.add_parser(
-        "summarize", help="strictly combine all canonical fresh-process shards"
+        "summarize", allow_abbrev=False, help="strictly combine all canonical fresh-process shards"
     )
     summarize_parser.add_argument("--plan", type=Path)
     summarize_parser.add_argument("--output", type=Path, required=True)
     summarize_parser.add_argument("shards", type=Path, nargs="+")
 
     validate_parser = subparsers.add_parser(
-        "validate", help="validate one shard or one aggregate"
+        "validate", allow_abbrev=False, help="validate one shard or one aggregate"
     )
     validate_parser.add_argument("input", type=Path)
     return parser
