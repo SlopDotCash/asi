@@ -1078,6 +1078,18 @@ def test_get_final_performance_rejects_nonfinite_samples() -> None:
         get_final_performance({"candidate": poisoned}, window=1)
 
 
+@pytest.mark.parametrize("metric", ["typo", 123, ["squared_error"]])
+def test_metric_lookups_reject_unknown_metric(metric: object) -> None:
+    """An unknown metric is a ValueError naming it, not a bare KeyError/TypeError."""
+    aggregate = _two_seed_trace()
+    with pytest.raises(ValueError, match="metric"):
+        get_metric_timeseries(aggregate, metric=metric)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="metric"):
+        get_final_performance(
+            {"candidate": aggregate}, metric=metric, window=1  # type: ignore[arg-type]
+        )
+
+
 @pytest.mark.parametrize("seeds", [True, False, 0, -1, np.bool_(True)])
 def test_run_multi_seed_experiment_rejects_invalid_seed_counts(seeds: object) -> None:
     with pytest.raises(ValueError, match="seeds"):
