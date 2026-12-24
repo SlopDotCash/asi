@@ -364,6 +364,32 @@ class TestAdam:
             )
             assert float(state.t) == pytest.approx(expected_t)
 
+    def test_t_counter_counts_past_float32_exact_integer_limit(self):
+        """``t`` must not freeze at 2**24, where float32 ``t + 1 == t``.
+
+        With the largest float32 beta below one, a frozen counter pins
+        bias correction at ``1 - beta**(2**24) ~= 0.632`` forever, so a
+        constant unit gradient keeps stepping ~1.26x too far instead of
+        converging to ``step_size``.
+        """
+        beta = 0.99999994  # largest float32 below 1
+        optimizer = Adam(step_size=0.01, beta1=beta, beta2=beta, eps=1e-8)
+        state = optimizer.init_for_shape((1,)).replace(
+            t=jnp.array(2**24, dtype=jnp.int32),
+            m=jnp.ones((1,), dtype=jnp.float32),
+            v=jnp.ones((1,), dtype=jnp.float32),
+        )
+
+        step, new_state = optimizer.update_from_gradient(
+            state, jnp.ones((1,), dtype=jnp.float32), error=None
+        )
+
+        assert int(new_state.t) == 2**24 + 1
+        correction = 1.0 - beta ** (2**24 + 1)
+        # Steady-state moments are 1, so m_hat = 1/correction and
+        # sqrt(v_hat) = 1/sqrt(correction).
+        assert float(step[0]) == pytest.approx(0.01 / math.sqrt(correction), rel=1e-5)
+
     def test_decoupled_weight_decay_zero_gradient_is_pure_decay(self):
         """With zero gradient, ``param - step`` must equal ``(1 - lr*wd) * param``.
 
