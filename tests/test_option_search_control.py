@@ -1085,3 +1085,24 @@ def test_apply_preserves_base_learner_host_clocks() -> None:
     assert type(result.state.base_learner_state.uptime_s) is float
     assert result.state.base_learner_state.birth_timestamp == birth_ts
     assert result.state.base_learner_state.uptime_s == uptime
+
+
+def test_option_search_control_rejects_falsy_non_none_configs() -> None:
+    """Falsy non-None configs must not silently become the defaults."""
+    import dataclasses
+
+    @dataclasses.dataclass(frozen=True)
+    class FalsyConfig(OptionSearchControlConfig):
+        def __bool__(self) -> bool:
+            return False
+
+    agent = STOMPAgent(_stomp_config())
+    falsy = FalsyConfig(backup_budget=3)
+    assert OptionSearchControl(agent, falsy).config is falsy
+    for bad in (False, 0, "", {}):
+        with pytest.raises(
+            TypeError, match="config must be an OptionSearchControlConfig"
+        ):
+            OptionSearchControl(agent, bad)  # type: ignore[arg-type]
+    assert OptionSearchControl(agent).config == OptionSearchControlConfig()
+    assert OptionSearchControl(agent, None).config == OptionSearchControlConfig()
