@@ -148,6 +148,12 @@ _INIT_DOMAIN = 202
 _STEP_DOMAIN = 303
 _BAYES_DOMAIN = 404
 
+# A positive float32 scale below 2**-126 is subnormal: ``frexp`` flushes it
+# to (0, 0) on this backend, and so does every other float32 arithmetic op,
+# including comparisons. Its exact value k * 2**-149 is recovered from the
+# raw bits instead (see ``bayes_predict``).
+_FLOAT32_SUBNORMAL_SHIFT = 149
+
 
 def _is_registered_subclass(cls: type, abc: type) -> bool:
     """Run one ABC subclass check, normalizing metaclass hook failures to False."""
@@ -700,10 +706,39 @@ def bayes_predict(component_means: Array, dim_sigma: Array, x: Array) -> Array:
     for opposite-sign extremes.  A finite direct sum of squares still feeds
     that rule.  When every class sum overflows, the scaled log distance
     selects the nearer class.
+
+    ``dim_sigma`` must be finite and strictly positive: a zero scale divides
+    by zero while whitening, and a float32-subnormal scale is flushed to
+    zero by ``frexp``.  Either poisoned every distance and silently selected
+    class 0, so subnormal scales are recovered exactly from their raw bits
+    (their integer significand is exactly representable) and a non-positive
+    scale fails closed on concrete inputs.
     """
     c, k, d = component_means.shape
     means = component_means.reshape(c * k, d)
-    sigma_mantissa, sigma_exponent = jnp.frexp(dim_sigma)
+    sigma = jnp.asarray(dim_sigma, dtype=jnp.float32)
+    if not isinstance(sigma, jax.core.Tracer):
+        host_sigma = np.asarray(sigma)
+        if not bool(np.isfinite(host_sigma).all() and (host_sigma > 0.0).all()):
+            raise ValueError("dim_sigma must be finite and strictly positive")
+    bits = jax.lax.bitcast_convert_type(sigma, jnp.int32)
+    # Float comparisons flush a subnormal to zero on this backend, so the
+    # subnormal test reads the raw bits instead: a positive scale with a
+    # zero exponent field and a nonzero significand.
+    subnormal = (
+        (bits > 0) & ((bits & 0x7F800000) == 0) & ((bits & 0x7FFFFF) != 0)
+    )
+    # Float32 arithmetic flushes a subnormal operand to zero on this backend,
+    # so neither frexp nor rescaling can recover it. Its raw bits hold the
+    # exact integer significand k with value k * 2**-149, and frexp(k) is
+    # exact because k < 2**23. Only the exponent needs the -149 shift.
+    significand = (bits & 0x7FFFFF).astype(jnp.float32)
+    sub_mantissa, sub_exponent = jnp.frexp(significand)
+    mantissa, exponent = jnp.frexp(sigma)
+    sigma_mantissa = jnp.where(subnormal, sub_mantissa, mantissa)
+    sigma_exponent = jnp.where(
+        subnormal, sub_exponent - _FLOAT32_SUBNORMAL_SHIFT, exponent
+    )
 
     def squared_distances(mean: Array) -> tuple[Array, Array]:
         # Subtract in a shared power-of-two scale to avoid overflow and
