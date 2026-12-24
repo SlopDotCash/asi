@@ -299,7 +299,10 @@ def _protocol_evaluation_seeds(protocol: Any) -> tuple[int, ...]:
 
 
 def _parser() -> argparse.ArgumentParser:
+    # allow_abbrev=False: a mistyped prefix such as --step/--out must not be
+    # silently accepted as --steps/--output and launch a benchmark run.
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Evaluate Alberta on the Forager testbed and compare paired seed-level "
             "outputs from the official DQN/PPO/RTU-PPO repository."
