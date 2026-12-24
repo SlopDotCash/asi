@@ -2735,3 +2735,119 @@ def test_validated_scalar_and_finite_array_reject_complex_dtypes() -> None:
             jnp.asarray([1.0 + 2.0j], dtype=jnp.complex64),
             expected_shape=(1,),
         )
+
+def test_forward_products_recover_finite_cancelling_rows() -> None:
+    """Encoder, RTU-input, output and head rows survive cancelling overflow.
+
+    Each witness row's products overflow float32 individually or in
+    partial sums while the exact row is representable, so the direct
+    product is NaN or inf and the finite input is rejected downstream.
+    """
+    maximum = jnp.float32(3.4028235e38)
+    encoder_params = RTUNetworkParameters(
+        encoder_weights=jnp.array(
+            [[3.0 * 2.0**63, -(2.0**64)], [2.0**64, -(2.0**64)]],
+            dtype=jnp.float32,
+        ),
+        encoder_bias=jnp.zeros((2,), dtype=jnp.float32),
+        rtu=RTUParameters(
+            nu_log=jnp.zeros((1,), dtype=jnp.float32),
+            theta_log=jnp.zeros((1,), dtype=jnp.float32),
+            b_real=jnp.zeros((1, 2), dtype=jnp.float32),
+            b_imag=jnp.zeros((1, 2), dtype=jnp.float32),
+        ),
+        output_weights=jnp.zeros((2, 2), dtype=jnp.float32),
+        output_bias=jnp.zeros((2,), dtype=jnp.float32),
+        head_weights=jnp.zeros((1, 2), dtype=jnp.float32),
+        head_bias=jnp.zeros((1,), dtype=jnp.float32),
+    )
+    encoded = rtu_network_encode(
+        encoder_params,
+        jnp.array([2.0**64, 2.0**64], dtype=jnp.float32),
+    )
+    # The recovered preactivations are [2**127, 0], which layer norm maps
+    # to [1, -1] before the leaky slope on the negative entry.
+    assert bool(jnp.all(jnp.isfinite(encoded)))
+    assert jnp.allclose(encoded, jnp.array([1.0, -0.01]), atol=1e-6)
+
+    rtu_params = RTUParameters(
+        nu_log=jnp.zeros((1,), dtype=jnp.float32),
+        theta_log=jnp.zeros((1,), dtype=jnp.float32),
+        b_real=jnp.array([[2.0**127, -(2.0**127)]], dtype=jnp.float32),
+        b_imag=jnp.zeros((1, 2), dtype=jnp.float32),
+    )
+    advanced = rtu_forward(
+        rtu_params,
+        zero_rtu_state(1),
+        jnp.array([2.0, 2.0], dtype=jnp.float32),
+    )
+    assert bool(jnp.all(jnp.isfinite(advanced.real)))
+    assert float(advanced.real[0]) == 0.0
+
+    output_params = encoder_params._replace(
+        output_weights=jnp.array(
+            [[3.0, 0.0], [3.0, 0.0], [-2.0, 0.0], [-2.0, 0.0], [-2.0, 0.0]],
+            dtype=jnp.float32,
+        ),
+        output_bias=jnp.zeros((5,), dtype=jnp.float32),
+        head_weights=jnp.array(
+            [[maximum, -maximum, 0.0, 0.0, 0.0], [maximum, maximum, 0.0, 0.0, 0.0]],
+            dtype=jnp.float32,
+        ),
+        head_bias=jnp.zeros((2,), dtype=jnp.float32),
+    )
+    output = rtu_network_output(
+        output_params,
+        RTUState(
+            real=jnp.array([1.0], dtype=jnp.float32),
+            imaginary=jnp.array([0.0], dtype=jnp.float32),
+        ),
+    )
+    # Features are [1.2247, 1.2247, -0.0082, -0.0082, -0.0082]: the first
+    # head row cancels to exactly 0, the second genuinely overflows.
+    assert float(output[0]) == 0.0
+    assert not bool(jnp.isfinite(output[1]))
+
+
+def test_policy_and_value_recover_cancelling_head_rows() -> None:
+    """A cancelling actor head yields a finite policy; the critic reads 0."""
+    maximum = jnp.float32(3.4028235e38)
+    agent = RecurrentTraceActorCriticAgent(
+        _small_config(n_actions=2, hidden_size=1, output_width=5)
+    )
+    state = agent.init(2, jr.key(7))
+    output_weights = jnp.array(
+        [[3.0, 0.0], [3.0, 0.0], [-2.0, 0.0], [-2.0, 0.0], [-2.0, 0.0]],
+        dtype=jnp.float32,
+    )
+    actor_params = state.actor_params._replace(
+        output_weights=output_weights,
+        output_bias=jnp.zeros((5,), dtype=jnp.float32),
+        head_weights=jnp.array(
+            [[maximum, -maximum, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0]],
+            dtype=jnp.float32,
+        ),
+        head_bias=jnp.zeros((2,), dtype=jnp.float32),
+    )
+    critic_params = state.critic_params._replace(
+        output_weights=output_weights,
+        output_bias=jnp.zeros((5,), dtype=jnp.float32),
+        head_weights=jnp.array(
+            [[maximum, -maximum, 0.0, 0.0, 0.0]], dtype=jnp.float32
+        ),
+        head_bias=jnp.zeros((1,), dtype=jnp.float32),
+    )
+    rtu_state = RTUState(
+        real=jnp.array([1.0], dtype=jnp.float32),
+        imaginary=jnp.array([0.0], dtype=jnp.float32),
+    )
+    state = state.replace(
+        actor_params=actor_params,
+        critic_params=critic_params,
+        actor_rtu_state=rtu_state,
+        critic_rtu_state=rtu_state,
+    )
+    policy = agent.policy(state)
+    assert bool(jnp.all(jnp.isfinite(policy)))
+    assert jnp.allclose(policy, jnp.array([0.5, 0.5]), atol=1e-6)
+    assert float(agent.value(state)) == 0.0

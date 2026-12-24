@@ -647,6 +647,40 @@ class RecurrentTraceActorCriticConfig:
             raise ValueError("config fields do not match the serialized schema") from error
 
 
+def _finite_cancelling_matvec(weights: Array, vector: Array) -> Array:
+    """Matrix-vector product that recovers finite rows when products cancel.
+
+    The direct product overflows float32 when a row's products are large
+    and cancelling (``2**64 * 2**64 - 2**64 * 2**64`` is NaN, not 0), so
+    a finite observation or hidden state yields a NaN encoder input, RTU
+    input, logit or value even though the exact row is representable.
+    Rows whose direct result is non-finite are recomputed from
+    power-of-two-scaled operands (exact scaling, so the recovered row
+    keeps the direct rounding); rows whose exact value stays outside
+    float32 remain non-finite and the caller's validity gates still
+    reject them. The scaling exponents are integers, so gradients
+    through the recovered rows stay the exact matvec gradients.
+    """
+    direct = weights @ vector
+    all_finite = jnp.all(jnp.isfinite(weights)) & jnp.all(jnp.isfinite(vector))
+    row_scale = jnp.max(jnp.abs(weights), axis=1)
+    _, row_exp = jnp.frexp(
+        jnp.where(all_finite & (row_scale > 0.0), row_scale, jnp.float32(1.0))
+    )
+    vector_scale = jnp.max(jnp.abs(vector))
+    _, vector_exp = jnp.frexp(
+        jnp.where(
+            all_finite & (vector_scale > 0.0), vector_scale, jnp.float32(1.0)
+        )
+    )
+    row_shift = jnp.maximum(row_exp - jnp.int32(30), jnp.int32(0))
+    vector_shift = jnp.maximum(vector_exp - jnp.int32(30), jnp.int32(0))
+    scaled = jnp.ldexp(weights, -row_shift[:, None]) @ jnp.ldexp(
+        vector, -vector_shift
+    )
+    rescaled = jnp.ldexp(scaled, row_shift + vector_shift)
+    return jnp.where((~jnp.isfinite(direct)) & all_finite, rescaled, direct)
+
 def parameterless_layer_norm(inputs: Array, epsilon: float = 1e-5) -> Array:
     """Normalize the final axis without learned scale or offset parameters."""
     mean = jnp.mean(inputs, axis=-1, keepdims=True)
@@ -819,8 +853,8 @@ def rtu_forward(
 ) -> RTUState:
     """Advance the nonlinear diagonal complex recurrence by one sample."""
     g, phi, norm, _, _, _ = _rtu_coefficients(params, epsilon)
-    input_real = params.b_real @ inputs
-    input_imaginary = params.b_imag @ inputs
+    input_real = _finite_cancelling_matvec(params.b_real, inputs)
+    input_imaginary = _finite_cancelling_matvec(params.b_imag, inputs)
     pre_real = g * state.real - phi * state.imaginary + norm * input_real
     pre_imaginary = g * state.imaginary + phi * state.real + norm * input_imaginary
     return RTUState(
@@ -1004,8 +1038,8 @@ def rtu_step(
         params,
         epsilon,
     )
-    input_real = params.b_real @ inputs
-    input_imaginary = params.b_imag @ inputs
+    input_real = _finite_cancelling_matvec(params.b_real, inputs)
+    input_imaginary = _finite_cancelling_matvec(params.b_imag, inputs)
     pre_real = g * state.real - phi * state.imaginary + norm * input_real
     pre_imaginary = g * state.imaginary + phi * state.real + norm * input_imaginary
     next_state = RTUState(
@@ -1153,8 +1187,8 @@ def rtu_taylor_step(
     derivative_imaginary = 1.0 - jnp.square(next_state.imaginary)
     second_derivative_real = -2.0 * next_state.real * derivative_real
     second_derivative_imaginary = -2.0 * next_state.imaginary * derivative_imaginary
-    input_real = params.b_real @ inputs
-    input_imaginary = params.b_imag @ inputs
+    input_real = _finite_cancelling_matvec(params.b_real, inputs)
+    input_imaginary = _finite_cancelling_matvec(params.b_imag, inputs)
 
     dg_d_nu_log = -d_exp_nu_d_nu_log * g
     dphi_d_nu_log = -d_exp_nu_d_nu_log * phi
@@ -1297,7 +1331,10 @@ def rtu_network_encode(
     negative_slope: float = 0.01,
 ) -> Array:
     """Apply the sparse input block that supplies one RTU input vector."""
-    preactivation = params.encoder_weights @ observation + params.encoder_bias
+    preactivation = (
+        _finite_cancelling_matvec(params.encoder_weights, observation)
+        + params.encoder_bias
+    )
     return leaky_relu(
         parameterless_layer_norm(preactivation, layer_norm_epsilon),
         negative_slope,
@@ -1315,12 +1352,13 @@ def rtu_network_output(
     hidden = jnp.concatenate((state.real, state.imaginary), axis=-1)
     features = leaky_relu(
         parameterless_layer_norm(
-            params.output_weights @ hidden + params.output_bias,
+            _finite_cancelling_matvec(params.output_weights, hidden)
+            + params.output_bias,
             layer_norm_epsilon,
         ),
         negative_slope,
     )
-    return params.head_weights @ features + params.head_bias
+    return _finite_cancelling_matvec(params.head_weights, features) + params.head_bias
 
 
 def exact_rtrl_gradient(
@@ -1424,7 +1462,10 @@ def exact_rtrl_gradient(
             encoder_weights: Array,
             encoder_bias: Array,
         ) -> Array:
-            preactivation = encoder_weights @ encoder_input + encoder_bias
+            preactivation = (
+                _finite_cancelling_matvec(encoder_weights, encoder_input)
+                + encoder_bias
+            )
             return leaky_relu(
                 parameterless_layer_norm(
                     preactivation,
