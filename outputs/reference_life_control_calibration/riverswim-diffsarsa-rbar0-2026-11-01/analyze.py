@@ -13,7 +13,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from alberta_framework.benchmarks import reference_life_scorecard as sc
+# Refuse extra arguments before the heavy imports: silently dropping one
+# meant `analyze.py evidence --dry-run` printed the verdict for a run the
+# caller thought was a preview.
+if __name__ == "__main__" and len(sys.argv) > 2:
+    print("usage: analyze.py [evidence-dir]", file=sys.stderr)
+    sys.exit(2)
+
+from alberta_framework.benchmarks import reference_life_scorecard as sc  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -146,6 +153,9 @@ def analyze(packed: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) > 2:
+        print("usage: analyze.py [evidence-dir]", file=sys.stderr)
+        return 2
     evidence = Path(argv[1]) if len(argv) > 1 else HERE / "evidence"
     packed = [json.loads(p.read_text()) for p in sorted(evidence.glob("seed*.json"))]
     result = analyze(packed)
