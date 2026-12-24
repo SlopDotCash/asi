@@ -128,10 +128,19 @@ def _compute_meta_delta(
 ) -> Array:
     """Compute ``(theta / exp(log_alphas)) * (delta - v_delta) * p_ext`` safely."""
     raw_diff = delta - v_delta
+    # The caller constructs ``delta = td_error + v_delta``, so the exact
+    # meta error ``delta - v_delta`` is the supplied TD error.  Recomputing
+    # it as a float32 difference quantizes it to a multiple of
+    # ``ulp(v_delta)`` whenever ``v_delta`` dwarfs the TD error: a nonzero
+    # quantized residual (e.g. one ulp of a 3e38 ``v_delta`` in place of a
+    # 3e31 TD error) is not the meta error the reference algorithm uses.
+    # Prefer the exact TD error whenever it is finite; the recomputed
+    # difference remains only as the non-finite diagnostic path, where the
+    # update is rejected anyway.
     effective_error = jnp.where(
-        jnp.isfinite(raw_diff) & ((raw_diff != 0.0) | (td_error_scalar == 0.0)),
-        raw_diff,
+        jnp.isfinite(td_error_scalar),
         td_error_scalar,
+        raw_diff,
     )
     alphas = jnp.exp(log_alphas)
     direct = _skip_zero_scale(p_ext, (theta / alphas) * effective_error)
