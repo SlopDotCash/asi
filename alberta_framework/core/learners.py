@@ -2202,11 +2202,14 @@ class TDLinearLearner:
 
         gamma_scalar = jnp.squeeze(gamma)
         next_value = jnp.squeeze(next_prediction)
-        td_error = (
-            jnp.squeeze(reward)
-            + _skip_zero_scale(gamma_scalar, next_value)
-            - jnp.squeeze(prediction)
-        )
+        # Keep ordinary rounding. Recover only an overflowing partial sum
+        # whose cancellation against V(s) is a finite TD error.
+        reward_scalar = jnp.squeeze(reward)
+        bootstrap = _skip_zero_scale(gamma_scalar, next_value)
+        direct_partial = reward_scalar + bootstrap
+        direct_td = direct_partial - jnp.squeeze(prediction)
+        recovered_td = reward_scalar + (bootstrap - jnp.squeeze(prediction))
+        td_error = jnp.where(jnp.isfinite(direct_partial), direct_td, recovered_td)
 
         opt_update = self._optimizer.update(
             state.optimizer_state,
