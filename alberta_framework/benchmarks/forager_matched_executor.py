@@ -1261,6 +1261,15 @@ def _canonical_sha256(value: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
 
 
+def _json_exact_equal(left: Any, right: Any) -> bool:
+    try:
+        return canonical_json_bytes({"value": left}) == canonical_json_bytes(
+            {"value": right}
+        )
+    except ForagerMatchedExecutorError:
+        return False
+
+
 def _freeze(value: Any) -> Any:
     if type(value) is dict:
         return MappingProxyType({key: _freeze(item) for key, item in value.items()})
@@ -2207,7 +2216,11 @@ def _parse_capability_receipt(
         "environment_key_shared": candidate.agent_rng.environment_key_shared,
     }
     actual = {key: payload[key] for key in expected}
-    drifted = [key for key, expected_value in expected.items() if actual[key] != expected_value]
+    drifted = [
+        key
+        for key, expected_value in expected.items()
+        if not _json_exact_equal(actual[key], expected_value)
+    ]
     if drifted:
         raise ForagerMatchedExecutorError(
             f"candidate {candidate.candidate_id!r} capability receipt drift: {drifted}"
