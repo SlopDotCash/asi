@@ -273,6 +273,19 @@ def _require_result_scalar(value: Any, *, name: str) -> float:
     return converted
 
 
+def _is_finite_number(value: int | float) -> bool:
+    """Return finiteness without leaking OverflowError for huge ints.
+
+    ``math.isfinite`` converts ints through binary64, so an exact int
+    past the float64 range raises ``OverflowError`` instead of simply
+    being non-finite for these configuration/state gates.
+    """
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _finite_jax_float32(value: int | float) -> bool:
     """Return whether a scalar remains finite in the benchmark's JAX dtype."""
     with np.errstate(over="ignore", invalid="ignore"):
@@ -626,7 +639,7 @@ class ForagerFeatureConfig:
             raise ValueError("reward_trace_decays must be a tuple")
         if any(
             type(decay) not in (int, float)
-            or not math.isfinite(decay)
+            or not _is_finite_number(decay)
             or not _finite_jax_float32(decay)
             or decay < 0.0
             or decay >= 1.0
@@ -636,7 +649,7 @@ class ForagerFeatureConfig:
             raise ValueError("reward_trace_decays must lie in [0, 1)")
         if (
             type(self.reward_scale) not in (int, float)
-            or not math.isfinite(self.reward_scale)
+            or not _is_finite_number(self.reward_scale)
             or self.reward_scale <= 0.0
             or not _positive_jax_float32(self.reward_scale)
         ):
@@ -663,12 +676,14 @@ class ForagerFeatureState:
         if (
             type(self.last_reward) is not int
             and type(self.last_reward) is not float
-        ) or not math.isfinite(self.last_reward):
+        ) or not _is_finite_number(self.last_reward):
             raise ValueError("last_reward must be a finite float")
         if type(self.reward_traces) is not tuple:
             raise ValueError("reward_traces must be a tuple")
         for trace in self.reward_traces:
-            if (type(trace) is not int and type(trace) is not float) or not math.isfinite(trace):
+            if (type(trace) is not int and type(trace) is not float) or not _is_finite_number(
+                trace
+            ):
                 raise ValueError("reward_traces values must be finite floats")
 
 
@@ -975,14 +990,14 @@ class AlbertaForagerConfig:
         for name, value in unit_interval.items():
             if (
                 type(value) not in (int, float)
-                or not math.isfinite(value)
+                or not _is_finite_number(value)
                 or not _finite_jax_float32(value)
                 or not 0.0 <= value <= 1.0
             ):
                 raise ValueError(f"{name} must be finite and lie in [0, 1]")
         if (
             type(self.actor_epsilon) not in (int, float)
-            or not math.isfinite(self.actor_epsilon)
+            or not _is_finite_number(self.actor_epsilon)
             or not _finite_jax_float32(self.actor_epsilon)
             or not 0.0 <= self.actor_epsilon < 1.0
             or not _below_one_jax_float32(self.actor_epsilon)
@@ -999,14 +1014,14 @@ class AlbertaForagerConfig:
         for name, value in positive_finite.items():
             if (
                 type(value) not in (int, float)
-                or not math.isfinite(value)
+                or not _is_finite_number(value)
                 or value <= 0.0
                 or not _positive_jax_float32(value)
             ):
                 raise ValueError(f"{name} must be finite and positive")
         if (
             type(self.sparsity) not in (int, float)
-            or not math.isfinite(self.sparsity)
+            or not _is_finite_number(self.sparsity)
             or not _finite_jax_float32(self.sparsity)
             or not 0.0 <= self.sparsity <= 1.0
         ):
@@ -1015,7 +1030,7 @@ class AlbertaForagerConfig:
             self.td_error_normalizer_decay is not None
             and (
                 type(self.td_error_normalizer_decay) not in (int, float)
-                or not math.isfinite(self.td_error_normalizer_decay)
+                or not _is_finite_number(self.td_error_normalizer_decay)
                 or not _finite_jax_float32(self.td_error_normalizer_decay)
                 or not 0.0 <= self.td_error_normalizer_decay < 1.0
                 or not _below_one_jax_float32(self.td_error_normalizer_decay)
@@ -1028,7 +1043,7 @@ class AlbertaForagerConfig:
         ):
             if optional_value is not None and (
                 type(optional_value) not in (int, float)
-                or not math.isfinite(optional_value)
+                or not _is_finite_number(optional_value)
                 or optional_value <= 0.0
                 or not _positive_jax_float32(optional_value)
             ):
@@ -1045,14 +1060,14 @@ class AlbertaForagerConfig:
             raise ValueError("recurrent_hidden_size must be a non-negative integer")
         if (
             type(self.recurrent_input_scale) not in (int, float)
-            or not math.isfinite(self.recurrent_input_scale)
+            or not _is_finite_number(self.recurrent_input_scale)
             or self.recurrent_input_scale <= 0.0
             or not _positive_jax_float32(self.recurrent_input_scale)
         ):
             raise ValueError("recurrent_input_scale must be finite and positive")
         if (
             type(self.recurrent_scale) not in (int, float)
-            or not math.isfinite(self.recurrent_scale)
+            or not _is_finite_number(self.recurrent_scale)
             or not _finite_jax_float32(self.recurrent_scale)
             or not 0.0 <= self.recurrent_scale < 1.0
             or not _below_one_jax_float32(self.recurrent_scale)
@@ -1060,7 +1075,7 @@ class AlbertaForagerConfig:
             raise ValueError("recurrent_scale must be finite and lie in [0, 1)")
         if (
             type(self.recurrent_update_bias) not in (int, float)
-            or not math.isfinite(self.recurrent_update_bias)
+            or not _is_finite_number(self.recurrent_update_bias)
             or not _finite_jax_float32(self.recurrent_update_bias)
         ):
             raise ValueError("recurrent_update_bias must be finite")
