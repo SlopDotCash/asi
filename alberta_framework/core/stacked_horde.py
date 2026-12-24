@@ -560,6 +560,8 @@ class StackedLinearHorde:
 
     def __init__(self, config: StackedHordeConfig):
         """Initialize the horde around a static config."""
+        if type(config) is not StackedHordeConfig:
+            raise TypeError("config must be an exact StackedHordeConfig")
         self._config = config
         self._gammas = jnp.asarray(config.gammas, dtype=jnp.float32)
         self._lamdas = jnp.asarray(config.lamdas, dtype=jnp.float32)
