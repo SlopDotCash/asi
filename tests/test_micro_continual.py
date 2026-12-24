@@ -1495,8 +1495,8 @@ class TestShards:
             with pytest.raises(ValueError, match=message):
                 load_micro_shard(path)
 
-    @pytest.mark.parametrize("wall_clock", [0, 0.0, 1, 1.25, 1e308])
-    def test_load_preserves_valid_wall_clock(self, tmp_path: Path, wall_clock: int | float):
+    @pytest.mark.parametrize("wall_clock", [0.0, 1.25, 1e308])
+    def test_load_preserves_valid_wall_clock(self, tmp_path: Path, wall_clock: float):
         payload = micro_shard_payload(self._result())
         payload["wall_clock_seconds"] = wall_clock
         path = tmp_path / "valid-wall-clock.json"
@@ -1506,10 +1506,37 @@ class TestShards:
         assert type(loaded) is float
         assert loaded == float(wall_clock)
 
+    @pytest.mark.parametrize("wall_clock", [0, 1, -0.0, 1.2345, 0.0001])
+    def test_load_refuses_wall_clock_spellings_no_producer_emits(
+        self, tmp_path: Path, wall_clock: int | float
+    ):
+        # The producer emits round(..., 3) floats: int spellings, -0.0, and
+        # off-grid values are respellings, not producer wall clocks.
+        payload = micro_shard_payload(self._result())
+        payload["wall_clock_seconds"] = wall_clock
+        path = tmp_path / "respelled-wall-clock.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+        with pytest.raises(ValueError, match="wall_clock_seconds"):
+            load_micro_shard(path)
+
+    @pytest.mark.parametrize("created_unix", [0, 1_700_000_000, -0.0])
+    def test_load_refuses_created_unix_spellings_no_producer_emits(
+        self, tmp_path: Path, created_unix: int | float
+    ):
+        # The producer emits time.time() floats.
+        payload = micro_shard_payload(self._result())
+        payload["created_unix"] = created_unix
+        path = tmp_path / "respelled-created-unix.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+        with pytest.raises(ValueError, match="created_unix"):
+            load_micro_shard(path)
+
     def test_merge_preserves_valid_wall_clock_summary(self, tmp_path: Path):
         payload = micro_shard_payload(self._result())
         paths = []
-        for seed, wall_clock in enumerate((0, 1.25)):
+        for seed, wall_clock in enumerate((0.0, 1.25)):
             shard = json.loads(json.dumps(payload))
             shard["seed"] = seed
             shard["wall_clock_seconds"] = wall_clock
