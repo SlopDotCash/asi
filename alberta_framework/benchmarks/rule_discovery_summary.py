@@ -225,10 +225,22 @@ def build_rule_discovery_summary(
     return maintained
 
 
+def _directory_path(value: str) -> Path:
+    """Reject an empty directory instead of silently using the cwd.
+
+    ``Path("")`` is ``Path(".")``, so an unset shell variable passed as
+    ``--screen-dir ""`` would read campaign shards from whatever directory
+    the command happens to run in instead of failing as a usage error.
+    """
+    if value == "":
+        raise argparse.ArgumentTypeError("directory path must not be empty")
+    return Path(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--screen-dir", type=Path, required=True)
-    parser.add_argument("--confirm-dir", type=Path, required=True)
+    parser.add_argument("--screen-dir", type=_directory_path, required=True)
+    parser.add_argument("--confirm-dir", type=_directory_path, required=True)
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     return parser
 
