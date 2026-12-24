@@ -99,10 +99,16 @@ def _finite_three_factor_product(first: Array, second: Array, third: Array) -> A
         | (second == jnp.float32(0.0))
         | (third == jnp.float32(0.0))
     )
+    # A nonzero subnormal ``ab`` has already lost mantissa bits to the
+    # subnormal spacing; multiplying it by a large third factor cannot
+    # recover them, so rescale before that quantization happens.
+    ab_subnormal = (ab != jnp.float32(0.0)) & (
+        jnp.abs(ab) < jnp.asarray(_FLOAT32_MIN_NORMAL, dtype=jnp.float32)
+    )
     need_rescaled = (
         factors_finite
         & (~any_zero)
-        & ((~jnp.isfinite(ab)) | (ab == jnp.float32(0.0)))
+        & ((~jnp.isfinite(ab)) | (ab == jnp.float32(0.0)) | ab_subnormal)
     )
     safe_first = jnp.where(need_rescaled, first, jnp.float32(1.0))
     safe_second = jnp.where(need_rescaled, second, jnp.float32(1.0))
@@ -134,7 +140,8 @@ def _compute_meta_delta(
         td_error_scalar,
     )
     alphas = jnp.exp(log_alphas)
-    direct = _skip_zero_scale(p_ext, (theta / alphas) * effective_error)
+    inner = (theta / alphas) * effective_error
+    direct = _skip_zero_scale(p_ext, inner)
     scalars_finite = (
         jnp.isfinite(theta)
         & jnp.isfinite(effective_error)
@@ -145,10 +152,16 @@ def _compute_meta_delta(
     zero_factor = (
         (p_ext == 0.0) | (theta == 0.0) | (effective_error == 0.0)
     )
+    # A nonzero subnormal ``inner`` has already lost mantissa bits to the
+    # subnormal spacing; multiplying it by a large ``p_ext`` cannot recover
+    # them, so rescale before that quantization happens.
+    inner_subnormal = (inner != jnp.float32(0.0)) & (
+        jnp.abs(inner) < jnp.asarray(_FLOAT32_MIN_NORMAL, dtype=jnp.float32)
+    )
     need_rescaled = (
         all_finite
         & (~zero_factor)
-        & ((~jnp.isfinite(direct)) | (direct == 0.0))
+        & ((~jnp.isfinite(direct)) | (direct == 0.0) | inner_subnormal)
     )
     safe_p = jnp.where(need_rescaled, p_ext, jnp.float32(1.0))
     safe_theta = jnp.where(need_rescaled, theta, jnp.float32(1.0))

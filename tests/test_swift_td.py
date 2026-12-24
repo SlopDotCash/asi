@@ -29,7 +29,11 @@ from alberta_framework.core import (
     optimizer_from_config,
 )
 from alberta_framework.core.optimizers import LMS
-from alberta_framework.core.swift_td import _require_float32_resource
+from alberta_framework.core.swift_td import (
+    _compute_meta_delta,
+    _finite_three_factor_product,
+    _require_float32_resource,
+)
 from alberta_framework.streams.alberta_plan_step1 import XDistShiftStream
 
 # ======================================================================
@@ -1002,3 +1006,46 @@ def test_fresh_trace_extension_avoids_zero_times_inf_from_large_h_old_trace() ->
     )
     assert bool(result.update_applied)
     chex.assert_tree_all_finite(result.new_state)
+
+
+def test_three_factor_product_rescales_subnormal_intermediate() -> None:
+    """A subnormal ``first * second`` must not quantize the product.
+
+    Both small factors are ``(1 + 2**-12) * 2**-70``; their exact product
+    ``(1 + 2**-11 + 2**-24) * 2**-140`` is subnormal and rounds to
+    ``2**-140`` at subnormal spacing, dropping the ``2**-11`` relative
+    term.  Against the ``2**127`` third factor that is a ~0.05% error.
+    """
+    factor = jnp.float32((1.0 + 2.0**-12) * 2.0**-70)
+    result = _finite_three_factor_product(
+        jnp.asarray(factor), jnp.asarray(factor), jnp.float32(2.0**127)
+    )
+    chex.assert_trees_all_close(
+        result,
+        jnp.float32((1.0 + 2.0**-11) * 2.0**-13),
+        rtol=1e-6,
+    )
+
+
+def test_meta_delta_rescales_subnormal_inner_product() -> None:
+    """A subnormal ``(theta / alpha) * error`` must not quantize meta_delta.
+
+    With ``alpha == 1``, ``theta`` and the effective error are both
+    ``(1 + 2**-12) * 2**-70``; their exact product is subnormal and rounds
+    to ``2**-140``, dropping the ``2**-11`` relative term before the
+    ``2**127`` meta trace scales it back up.
+    """
+    factor = jnp.float32((1.0 + 2.0**-12) * 2.0**-70)
+    result = _compute_meta_delta(
+        jnp.asarray([2.0**127], dtype=jnp.float32),
+        jnp.asarray(factor),
+        jnp.zeros(1, dtype=jnp.float32),
+        jnp.asarray(factor),
+        jnp.asarray(factor),
+        jnp.zeros((), dtype=jnp.float32),
+    )
+    chex.assert_trees_all_close(
+        result,
+        jnp.asarray([(1.0 + 2.0**-11) * 2.0**-13], dtype=jnp.float32),
+        rtol=1e-6,
+    )
