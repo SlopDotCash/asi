@@ -557,6 +557,20 @@ class FeatureBankRouter:
         arrays: list[Array] = []
         normalized_axes: list[int] = []
         for index, (leaf, raw_axis) in enumerate(zip(leaves, raw_axes, strict=True)):
+            # Check the source dtype before JAX can narrow a wide host leaf:
+            # with x64 disabled, float64/int64 consumer columns would silently
+            # become float32/int32 (1e40 -> inf, 2**32 + 1 -> 1) even though
+            # routing promises the stable prefix is copied without arithmetic
+            # and resource_budget accounts the leaf at its source itemsize.
+            source_dtype = getattr(leaf, "dtype", None)
+            if source_dtype is not None and not jax.config.x64_enabled:
+                dtype = np.dtype(source_dtype)
+                widest = 8 if dtype.kind == "c" else 4
+                if dtype.kind in "fiuc" and dtype.itemsize > widest:
+                    raise TypeError(
+                        f"consumer leaf {index} dtype {dtype} would narrow "
+                        "with JAX x64 disabled; cast it explicitly first"
+                    )
             value = jnp.asarray(leaf)
             if not any(type(raw_axis) is allowed_type for allowed_type in _ACTUAL_INT_TYPES):
                 raise TypeError(f"feature axis for consumer leaf {index} must be an integer")
