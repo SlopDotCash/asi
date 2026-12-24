@@ -99,6 +99,19 @@ def test_flad_overflowing_coefficient_keeps_the_orthogonal_component() -> None:
     assert bool(valid)
 
 
+def test_flad_overflowing_numerator_keeps_the_zero_residual() -> None:
+    # The scaled numerator is 2 * float32_max = inf, but the perturbation is
+    # exactly gradient-aligned, so the exact noise component is zero.
+    perturbation = jnp.full((4,), jnp.finfo(jnp.float32).max, dtype=jnp.float32)
+    gradient = jnp.ones(4, dtype=jnp.float32)
+    expected = jnp.zeros(4, dtype=jnp.float32)
+    result = flad_noise_component(perturbation, gradient)
+    np.testing.assert_array_equal(result, expected)
+    safe, valid = jax.jit(flad_noise_component_transaction)(perturbation, gradient)
+    np.testing.assert_array_equal(safe, expected)
+    assert bool(valid)
+
+
 def test_streaming_matrix_evaluation_is_frozen_matched_and_nonpromoting() -> None:
     result = run_streaming_matrix_evaluation()
     assert result["schema"] == GEOMETRY_RESULT_SCHEMA
