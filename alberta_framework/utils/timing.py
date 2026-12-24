@@ -56,6 +56,8 @@ def _has_exact_type(value: object, allowed: frozenset[type]) -> bool:
 def _require_exact_str(name: str, value: object) -> str:
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
+    if not value.strip():
+        raise ValueError(f"{name} must be a non-blank exact string")
     return value
 
 
