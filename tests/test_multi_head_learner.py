@@ -442,6 +442,107 @@ class TestMultiHeadPredict:
             atol=0.0,
         )
 
+    def test_head_dot_recovers_cancelling_products(self):
+        learner = MultiHeadMLPLearner(
+            n_heads=1,
+            hidden_sizes=(2,),
+            sparsity=0.0,
+            use_layer_norm=False,
+        )
+        base = learner.init(feature_dim=2, key=jr.key(0))
+        state = base.replace(
+            trunk_params=base.trunk_params.replace(
+                weights=(jnp.eye(2, dtype=jnp.float32),),
+                biases=(jnp.zeros(2, dtype=jnp.float32),),
+            ),
+            head_params=base.head_params.replace(
+                weights=(
+                    jnp.array([[3.0 * 2.0**63, -(2.0**64)]], dtype=jnp.float32),
+                ),
+                biases=(jnp.zeros(1, dtype=jnp.float32),),
+            ),
+        )
+        observation = jnp.full(2, 2.0**64, dtype=jnp.float32)
+
+        # Direct products overflow (3*2**127 and -2**128) although the
+        # exact head dot is 2**127.
+        prediction = learner.predict(state, observation)
+        np.testing.assert_array_equal(
+            np.asarray(prediction),
+            np.array([2.0**127], dtype=np.float32),
+        )
+
+        result = learner.update(
+            state,
+            observation,
+            jnp.array([2.0**127], dtype=jnp.float32),
+        )
+        assert bool(result.update_applied)
+        np.testing.assert_array_equal(
+            np.asarray(result.predictions),
+            np.array([2.0**127], dtype=np.float32),
+        )
+
+        # A head dot whose exact value stays outside float32 remains
+        # non-finite.
+        genuine = state.replace(
+            head_params=state.head_params.replace(
+                weights=(jnp.full((1, 2), 2.0**100, dtype=jnp.float32),),
+            ),
+        )
+        assert not bool(
+            jnp.isfinite(
+                learner.predict(
+                    genuine,
+                    jnp.full(2, 2.0**100, dtype=jnp.float32),
+                )[0]
+            )
+        )
+
+    def test_trunk_matvec_recovers_cancelling_rows(self):
+        learner = MultiHeadMLPLearner(
+            n_heads=1,
+            hidden_sizes=(2,),
+            sparsity=0.0,
+            use_layer_norm=False,
+        )
+        base = learner.init(feature_dim=2, key=jr.key(0))
+        state = base.replace(
+            trunk_params=base.trunk_params.replace(
+                weights=(
+                    jnp.array(
+                        [[2.0**64, -(2.0**64)], [1.0, 1.0]],
+                        dtype=jnp.float32,
+                    ),
+                ),
+                biases=(jnp.zeros(2, dtype=jnp.float32),),
+            ),
+            head_params=base.head_params.replace(
+                weights=(jnp.ones((1, 2), dtype=jnp.float32),),
+                biases=(jnp.zeros(1, dtype=jnp.float32),),
+            ),
+        )
+        observation = jnp.full(2, 2.0**64, dtype=jnp.float32)
+
+        # The first trunk row cancels to 0 and the second is 2**65, so
+        # the head reads 2**65 instead of NaN.
+        prediction = learner.predict(state, observation)
+        np.testing.assert_array_equal(
+            np.asarray(prediction),
+            np.array([2.0**65], dtype=np.float32),
+        )
+
+        result = learner.update(
+            state,
+            observation,
+            jnp.array([2.0**65], dtype=jnp.float32),
+        )
+        assert bool(result.update_applied)
+        np.testing.assert_array_equal(
+            np.asarray(result.errors),
+            np.zeros(1, dtype=np.float32),
+        )
+
     def test_returns_n_heads_scalars(self):
         """predict should return array of shape (n_heads,)."""
         learner = MultiHeadMLPLearner(
