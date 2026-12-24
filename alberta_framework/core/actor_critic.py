@@ -596,6 +596,30 @@ def _finite_cancelled_td(reward: Array, bootstrap: Array, prediction: Array) -> 
     recovered_td = reward + (bootstrap - prediction)
     return jnp.where(jnp.isfinite(direct_partial), direct_td, recovered_td)
 
+def _finite_standardized_diff(sample: Array, prev_mean: Array, sigma: Array) -> Array:
+    """Keep ``(sample - prev_mean) / sigma`` unless the subtraction overflows.
+
+    A sample and a mean of opposite signs near the float32 ceiling sum past
+    float32 even when a large ``sigma`` keeps the standardized score (and
+    both Gaussian scores derived from it) representable. The recovered
+    score subtracts exponent-scaled operands first, which is exact in
+    float32, and divides by the equally scaled ``sigma``. A score that
+    remains outside float32 stays non-finite so the caller rejects the
+    update.
+    """
+    diff = sample - prev_mean
+    direct = diff / sigma
+    _, exponent = jnp.frexp(jnp.maximum(jnp.abs(sample), jnp.abs(prev_mean)))
+    scaled_diff = jnp.ldexp(sample, -exponent) - jnp.ldexp(prev_mean, -exponent)
+    recovered = scaled_diff / jnp.ldexp(sigma, -exponent)
+    recoverable = (
+        jnp.isfinite(sample)
+        & jnp.isfinite(prev_mean)
+        & jnp.isfinite(sigma)
+        & (sigma > 0.0)
+    )
+    return jnp.where(jnp.isfinite(diff), direct, jnp.where(recoverable, recovered, direct))
+
 
 class ActorCriticAgent:
     """Linear actor-critic agent with a discrete softmax policy.
@@ -1820,14 +1844,16 @@ class ContinuousActorCriticAgent:
         bootstrap = jnp.where(discount == 0.0, jnp.zeros_like(next_value), discount * next_value)
         td_error = _finite_cancelled_td(reward, bootstrap, value)
 
-        diff = sample - prev_mean
         # Gaussian score function (per-dimension):
         #   grad log pi w.r.t. mean   = diff / sigma^2
         #   grad log pi w.r.t. log_sigma = diff^2 / sigma^2 - 1
         # Standardize first: squaring sigma can underflow/overflow even when
         # both scores are representable. A fixed variance floor would change
         # the policy gradient and can reverse the log-sigma update's sign.
-        standardized_diff = diff / prev_sigma
+        # The subtraction itself can overflow first (opposite-signed sample
+        # and mean near the float32 ceiling) while a large sigma keeps the
+        # standardized score representable, so recover that case by scaling.
+        standardized_diff = _finite_standardized_diff(sample, prev_mean, prev_sigma)
         mean_grad_bias = standardized_diff / prev_sigma
         mean_grad_weights = mean_grad_bias[:, None] * prev_obs[None, :]
         log_sigma_grad = standardized_diff * standardized_diff - 1.0
