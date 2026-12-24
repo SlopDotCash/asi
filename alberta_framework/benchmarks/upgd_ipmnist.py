@@ -1800,14 +1800,14 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="LEGACY DEVELOPMENT ONLY: UPGD IPMNIST v2 compatibility"
     )
-    parser.add_argument("--learners", default="upgd_w,adamw",
+    parser.add_argument("--learners", default=None,
                         help="comma-separated subset of: upgd_w, adamw")
-    parser.add_argument("--seeds", type=int, default=10, help="number of seeds")
-    parser.add_argument("--seed-start", type=int, default=0, help="first seed value")
+    parser.add_argument("--seeds", type=int, default=None, help="number of seeds (default 10)")
+    parser.add_argument("--seed-start", type=int, default=None, help="first seed value (default 0)")
     parser.add_argument("--seed-list", default=None,
                         help="explicit comma-separated seeds (overrides --seeds/--seed-start)")
-    parser.add_argument("--n-tasks", type=int, default=200)
-    parser.add_argument("--task-length", type=int, default=5000)
+    parser.add_argument("--n-tasks", type=int, default=None)
+    parser.add_argument("--task-length", type=int, default=None)
     parser.add_argument("--data-home", type=Path, default=None,
                         help="fetch_openml data_home (defaults to the step2 cache when present)")
     parser.add_argument("--output", type=Path,
@@ -1816,10 +1816,40 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
                         help="write a mergeable per-seed shard JSON here instead of an artifact")
     parser.add_argument("--merge-partials", type=Path, nargs="+", default=None,
                         help="skip running; merge strict v2 shard JSONs into --output")
-    parser.add_argument("--progress-every", type=int, default=10)
+    parser.add_argument("--progress-every", type=int, default=None)
     parser.add_argument("--note", action="append", default=[],
                         help="free-form provenance note recorded in the artifact")
     args = parser.parse_args(argv)
+
+    if args.merge_partials is not None:
+        run_options = (
+            ("--learners", args.learners),
+            ("--seeds", args.seeds),
+            ("--seed-start", args.seed_start),
+            ("--seed-list", args.seed_list),
+            ("--n-tasks", args.n_tasks),
+            ("--task-length", args.task_length),
+            ("--partial-out", args.partial_out),
+            ("--progress-every", args.progress_every),
+        )
+        supplied = [name for name, value in run_options if value is not None]
+        if supplied:
+            parser.error(
+                "--merge-partials cannot be combined with run options: "
+                + ", ".join(supplied)
+            )
+    if args.learners is None:
+        args.learners = "upgd_w,adamw"
+    if args.seeds is None:
+        args.seeds = 10
+    if args.seed_start is None:
+        args.seed_start = 0
+    if args.n_tasks is None:
+        args.n_tasks = 200
+    if args.task_length is None:
+        args.task_length = 5000
+    if args.progress_every is None:
+        args.progress_every = 10
 
     if args.partial_out is None and args.merge_partials is None:
         parser.error(
