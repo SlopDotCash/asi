@@ -1070,6 +1070,33 @@ def _gradient_step_error(optimizer: Any, error: Array) -> Array:
     return jnp.ones_like(error) if optimizer.gradient_update_returns_delta() else error
 
 
+def _finite_param_step(param: Array, error: Array, step: Array) -> Array:
+    """Return ``param + error * step`` without a spurious product overflow.
+
+    The direct product overflows float32 while the exact sum stays
+    representable when the parameter cancels the product (a large
+    output bias against an opposite-signed error step). The direct
+    sum is preserved bit-for-bit whenever it is finite; only a
+    non-finite direct result with finite factors is recomputed by
+    aligning the parameter to the product's power-of-two exponent
+    before adding. A genuinely unrepresentable sum still comes out
+    infinite and is rejected by the caller's finite-state gate.
+    """
+    direct = param + error * step
+    error_m, error_e = jnp.frexp(error)
+    step_m, step_e = jnp.frexp(step)
+    product_m = error_m * step_m
+    product_e = error_e + step_e
+    recovered = jnp.ldexp(jnp.ldexp(param, -product_e) + product_m, product_e)
+    recoverable = (
+        ~jnp.isfinite(direct)
+        & jnp.isfinite(param)
+        & jnp.isfinite(error)
+        & jnp.isfinite(step)
+    )
+    return jnp.where(recoverable, recovered, direct)
+
+
 class MLPLearner:
     """Multi-layer perceptron with composable optimizer, bounder, and normalizer.
 
@@ -1733,9 +1760,13 @@ class MLPLearner:
         new_weights = []
         new_biases = []
         for i in range(n_layers):
-            new_w = state.params.weights[i] + step_error * all_steps[2 * i]
+            new_w = _finite_param_step(
+                state.params.weights[i], step_error, all_steps[2 * i]
+            )
             new_weights.append(new_w)
-            new_b = state.params.biases[i] + step_error * all_steps[2 * i + 1]
+            new_b = _finite_param_step(
+                state.params.biases[i], step_error, all_steps[2 * i + 1]
+            )
             new_biases.append(new_b)
 
         new_params = MLPParams(

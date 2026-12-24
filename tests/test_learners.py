@@ -1177,3 +1177,46 @@ def test_linear_update_preserves_finite_normalizer_variance_means() -> None:
     assert bool(result.update_applied)
     assert np.all(np.isfinite(variances))
     assert float(result.metrics[3]) == pytest.approx(float(np.mean(variances)), rel=2e-6)
+
+
+def test_mlp_recovers_output_bias_when_error_step_product_overflows() -> None:
+    # The output bias is 3.4e38 and the head step is 1.8 against an
+    # error of -2e38, so error * step = -3.6e38 overflows float32 while
+    # the exact new bias 3.4e38 - 3.6e38 = -2e37 is representable. The
+    # apply formation must not reject the update for the intermediate
+    # product alone. Every other step stays finite: the hidden unit is
+    # -1e-30 (bias-only), so the output weight barely moves and the
+    # trunk steps are scaled by a 1e-32 step size.
+    learner = MLPLearner(
+        hidden_sizes=(1,),
+        optimizer=LMS(step_size=1e-32),
+        head_optimizer=LMS(step_size=1.8),
+        sparsity=0.0,
+        leaky_relu_slope=1.0,
+        use_layer_norm=False,
+    )
+    state = learner.init(1, jr.key(0))
+    state = state.replace(
+        params=state.params.replace(
+            weights=(
+                jnp.array([[0.0]], dtype=jnp.float32),
+                jnp.array([[3.4e30]], dtype=jnp.float32),
+            ),
+            biases=(
+                jnp.array([-1e-30], dtype=jnp.float32),
+                jnp.array([3.4e38], dtype=jnp.float32),
+            ),
+        )
+    )
+    result = learner.update(
+        state,
+        jnp.array([1e-30], dtype=jnp.float32),
+        jnp.array([1.4e38], dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    chex.assert_trees_all_close(
+        result.state.params.biases[1],
+        jnp.array([-2e37], dtype=jnp.float32),
+        rtol=1e-5,
+    )
