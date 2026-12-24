@@ -514,7 +514,8 @@ def collect_feature_discovery_stream(
 def _weighted_pair_product(weight: Array, left: Array, right: Array) -> Array:
     # ``weight * (left * right)`` overflows when the raw pair exceeds float32,
     # even though the three-factor product is finite and representable.
-    direct = weight * (left * right)
+    pair = left * right
+    direct = weight * pair
     weight_mantissa, weight_exponent = jnp.frexp(weight)
     left_mantissa, left_exponent = jnp.frexp(left)
     right_mantissa, right_exponent = jnp.frexp(right)
@@ -522,7 +523,13 @@ def _weighted_pair_product(weight: Array, left: Array, right: Array) -> Array:
         weight_mantissa * left_mantissa * right_mantissa,
         weight_exponent + left_exponent + right_exponent,
     )
-    use_stable = jnp.isfinite(stable) & ~jnp.isfinite(direct)
+    # A nonzero subnormal pair has already lost mantissa bits to the
+    # subnormal spacing; a large weight scales that quantization error
+    # into a normal-sized term, so rescale from the factors instead.
+    # (Exact-zero pair underflow is the separate ``pair == 0.0`` case.)
+    min_normal = jnp.asarray(jnp.finfo(direct.dtype).tiny, dtype=direct.dtype)
+    subnormal_pair = (pair != 0.0) & (jnp.abs(pair) < min_normal)
+    use_stable = jnp.isfinite(stable) & (~jnp.isfinite(direct) | subnormal_pair)
     return jnp.where(use_stable, stable, direct)
 
 
@@ -767,18 +774,29 @@ class InteractionFeatureDiscoveryStream:
         context_idx = (state.step_count // self._context_length) % self._n_contexts
         task_weights = state.context_weights[context_idx]
         direct_pair = task_weights @ interactions
-        stable_pair = jnp.sum(
-            _weighted_pair_product(
-                task_weights, x[state.pair_left], x[state.pair_right]
-            ),
+        weighted_terms = _weighted_pair_product(
+            task_weights, x[state.pair_left], x[state.pair_right]
+        )
+        stable_pair = jnp.sum(weighted_terms, axis=-1)
+        # A finite direct dot stays bit-exact. Replace it only when a raw
+        # pair overflowed and the scaled sum is finite, or when a nonzero
+        # subnormal pair was quantized before a large task weight scaled
+        # it back into a normal-sized term.
+        min_normal = jnp.asarray(
+            jnp.finfo(interactions.dtype).tiny, dtype=interactions.dtype
+        )
+        quantized_pair = jnp.any(
+            (interactions != 0.0)
+            & (jnp.abs(interactions) < min_normal)
+            & (jnp.abs(weighted_terms) >= min_normal),
             axis=-1,
         )
-        # A finite direct dot stays bit-exact. Replace it only when a raw
-        # pair overflowed and the scaled sum is finite.
-        use_stable = (
-            jnp.any(~jnp.isfinite(interactions))
-            & jnp.isfinite(stable_pair)
-            & ~jnp.isfinite(direct_pair)
+        use_stable = jnp.isfinite(stable_pair) & (
+            (
+                jnp.any(~jnp.isfinite(interactions))
+                & ~jnp.isfinite(direct_pair)
+            )
+            | quantized_pair
         )
         pair_target = jnp.where(use_stable, stable_pair, direct_pair)
         target = pair_target + state.linear_weights @ x
