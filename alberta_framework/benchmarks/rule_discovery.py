@@ -1584,42 +1584,74 @@ def run_search(
     return payload
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI: ``search`` runs the discovery loop and writes one result JSON."""
     parser = argparse.ArgumentParser(description="update-rule discovery search")
     sub = parser.add_subparsers(dest="command", required=True)
     search_p = sub.add_parser("search", help="run random + evolutionary search")
-    search_p.add_argument("--out", type=Path, required=True)
-    search_p.add_argument("--n-random", type=int, default=3072)
-    search_p.add_argument("--population", type=int, default=256)
-    search_p.add_argument("--generations", type=int, default=12)
-    search_p.add_argument("--elite", type=int, default=32)
-    search_p.add_argument("--eval-seeds", type=int, nargs="+", default=[0, 1])
+    search_p.add_argument("--out", type=Path, required=True, action=_SingleValueAction)
+    search_p.add_argument("--n-random", type=int, default=3072, action=_SingleValueAction)
+    search_p.add_argument("--population", type=int, default=256, action=_SingleValueAction)
+    search_p.add_argument("--generations", type=int, default=12, action=_SingleValueAction)
+    search_p.add_argument("--elite", type=int, default=32, action=_SingleValueAction)
     search_p.add_argument(
-        "--holdout-seeds", type=int, nargs="+", default=[101, 102, 103]
+        "--eval-seeds", type=int, nargs="+", default=[0, 1], action=_SingleValueAction,
     )
-    search_p.add_argument("--top-k", type=int, default=12)
-    search_p.add_argument("--batch-size", type=int, default=256)
-    search_p.add_argument("--search-seed", type=int, default=0)
+    search_p.add_argument(
+        "--holdout-seeds", type=int, nargs="+", default=[101, 102, 103],
+        action=_SingleValueAction,
+    )
+    search_p.add_argument("--top-k", type=int, default=12, action=_SingleValueAction)
+    search_p.add_argument("--batch-size", type=int, default=256, action=_SingleValueAction)
+    search_p.add_argument("--search-seed", type=int, default=0, action=_SingleValueAction)
     search_p.add_argument(
         "--suite", choices=("digits", "gauss"), default="digits",
         help=(
             "fitness suite: the provisional digits tasks (M1..M1p) or the "
             "transfer-validated gauss-v1 streams (G1/G3 search, G4/G1p holdout)"
         ),
+        action=_SingleValueAction,
     )
-    search_p.add_argument("--tasks", nargs="+", default=None)
-    search_p.add_argument("--holdout-tasks", nargs="+", default=None)
+    search_p.add_argument("--tasks", nargs="+", default=None, action=_SingleValueAction)
+    search_p.add_argument("--holdout-tasks", nargs="+", default=None, action=_SingleValueAction)
     search_p.add_argument(
         "--micro-n-tasks", type=int, default=None,
         help=(
             "override every micro task's n_tasks/n_regimes (gauss-lane "
             "budget knob per SUITE.md; smoke-only on the digits lane)"
         ),
+        action=_SingleValueAction,
     )
     search_p.add_argument(
         "--micro-task-length", type=int, default=None,
         help="override every micro task's task/regime length (smoke runs only)",
+        action=_SingleValueAction,
     )
     args = parser.parse_args(argv)
     logging.basicConfig(
