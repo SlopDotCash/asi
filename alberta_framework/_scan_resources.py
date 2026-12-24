@@ -35,11 +35,33 @@ class ScanBudget:
             raise ValueError("maximum_step_units must be a positive exact integer")
 
 
+def _require_budget(budget: object) -> ScanBudget:
+    """Reject hostile budget identities instead of dereferencing them."""
+    if type(budget) is not ScanBudget:
+        raise ValueError("budget must be an exact ScanBudget")
+    if type(budget.label) is not str or not budget.label:
+        raise ValueError("budget must be an exact ScanBudget")
+    for value in (budget.maximum_steps, budget.maximum_parallel):
+        if type(value) is not int or value < 1:
+            raise ValueError("budget must be an exact ScanBudget")
+    units = budget.maximum_step_units
+    if units is not None and (type(units) is not int or units < 1):
+        raise ValueError("budget must be an exact ScanBudget")
+    return budget
+
+
+def _require_positive_exact_int(name: str, value: object) -> int:
+    if type(value) is not int or value < 1:
+        raise ValueError(f"{name} must be a positive exact integer")
+    return value
+
+
 def require_scan_steps(name: str, value: object, budget: ScanBudget) -> int:
     """Return an exact host step count within ``budget`` without coercion."""
 
     if type(name) is not str or not name:
         raise ValueError("scan step name must be a nonempty exact string")
+    budget = _require_budget(budget)
     if type(value) is not int or not 1 <= value <= budget.maximum_steps:
         raise ValueError(
             f"{name} must be an integer in [1, {budget.maximum_steps}] "
@@ -53,6 +75,7 @@ def require_parallel_count(name: str, value: object, budget: ScanBudget) -> int:
 
     if type(name) is not str or not name:
         raise ValueError("parallel count name must be a nonempty exact string")
+    budget = _require_budget(budget)
     if type(value) is not int or not 1 <= value <= budget.maximum_parallel:
         raise ValueError(
             f"{name} must be an integer in [1, {budget.maximum_parallel}] "
@@ -64,6 +87,9 @@ def require_parallel_count(name: str, value: object, budget: ScanBudget) -> int:
 def require_step_units(steps: int, parallel: int, budget: ScanBudget) -> None:
     """Reject a valid-axis combination whose total declared work is too large."""
 
+    budget = _require_budget(budget)
+    steps = _require_positive_exact_int("steps", steps)
+    parallel = _require_positive_exact_int("parallel", parallel)
     maximum = budget.maximum_step_units
     if maximum is not None and steps * parallel > maximum:
         raise ValueError(
@@ -82,8 +108,17 @@ def require_jax_leading_length(
 
     if type(name) is not str or not name:
         raise ValueError("name must be a nonempty exact string")
+    budget = _require_budget(budget)
+    if ranks is not None and (
+        type(ranks) is not tuple
+        or not ranks
+        or any(type(rank) is not int or rank < 1 for rank in ranks)
+    ):
+        raise ValueError("ranks must be None or a nonempty exact tuple of positive exact integers")
     if not isinstance(value, jax.Array):
         raise TypeError(f"{name} must be a JAX array")
+    if value.ndim < 1:
+        raise ValueError(f"{name} must have a leading axis")
     if ranks is not None and value.ndim not in ranks:
         raise ValueError(f"{name} must have rank in {ranks}")
     return require_scan_steps(f"{name} length", value.shape[0], budget)
@@ -99,7 +134,10 @@ def require_matching_jax_leading_length(
 
     if type(name) is not str or not name:
         raise ValueError("name must be a nonempty exact string")
+    expected = _require_positive_exact_int("expected", expected)
     if not isinstance(value, jax.Array):
         raise TypeError(f"{name} must be a JAX array")
+    if value.ndim < 1:
+        raise ValueError(f"{name} must have a leading axis")
     if value.shape[0] != expected:
         raise ValueError(f"{name} must share the primary sequence length")
