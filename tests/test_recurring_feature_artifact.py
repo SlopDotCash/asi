@@ -533,3 +533,17 @@ def test_cli_exposes_no_seed_or_threshold_retuning_options(
             ["--minimum-retained-all-critical-rate", "0"],
             result=frozen_result,
         )
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["--out", "x.json"],
+        ["--ver", "x.json"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            recurring_cli_module._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = recurring_cli_module._parser().parse_args(["--output", "x.json"])
+    assert args.output == Path('x.json')
