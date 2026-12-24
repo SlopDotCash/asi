@@ -283,6 +283,14 @@ class PavlovianPhase:
     def __post_init__(self) -> None:
         if type(self.name) is not str or not self.name:
             raise ValueError("phase name must be a non-empty exact string")
+        try:
+            self.name.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError("phase name must be valid UTF-8") from error
+        try:
+            self.name.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError("phase name must be valid UTF-8") from error
         _require_builtin_int(self.n_steps, name="n_steps", minimum=1)
         try:
             contingency = _require_unit_interval(
