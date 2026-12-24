@@ -965,6 +965,10 @@ def crossover(key: Array, first: Array, second: Array) -> Array:
 
 
 def _require_unique_task_names(task_names: Sequence[str], *, name: str) -> tuple[str, ...]:
+    if type(task_names) not in (list, tuple) or any(
+        type(item) is not str for item in task_names
+    ):
+        raise ValueError(f"{name} must be an exact list/tuple of exact strings")
     names = tuple(task_names)
     if not names:
         raise ValueError(f"{name} must be non-empty")
@@ -1109,7 +1113,14 @@ def evaluate_suite(
             silently turn the equal-weight task mean into a weighted one.
     """
     task_names = _require_unique_task_names(task_names, name="task_names")
+    if suite is not None and (
+        type(suite) is not dict or any(type(key) is not str for key in suite)
+    ):
+        raise ValueError("suite must be None or an exact dict with exact string keys")
     registry = MICRO_SUITE if suite is None else suite
+    for name in task_names:
+        if name not in registry:
+            raise ValueError("task name is absent from the selected suite")
     per_task: dict[str, np.ndarray] = {}
     for name in task_names:
         per_task[name] = evaluate_population(
