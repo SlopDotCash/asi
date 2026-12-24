@@ -202,3 +202,16 @@ def test_permuted_encoder_control_is_not_a_latent_relabeling() -> None:
             jnp.sort(jnp.asarray(transfer.encoder_bias)),  # type: ignore[attr-defined]
         )
     )
+
+
+@pytest.mark.parametrize(
+    "field", ["return_sum", "late_return_sum", "mean_prediction_loss"]
+)
+def test_arm_receipt_rejects_negative_zero(
+    result: lane.JEPATransferResult, field: str
+) -> None:
+    # The producers sum from int 0 / mean of squared errors, so a genuine
+    # zero outcome is +0.0. A forged -0.0 would mint a second receipt
+    # identity (JSON "-0.0") for the same zero outcome.
+    with pytest.raises(ValueError, match="canonical \+0\.0|nonnegative"):
+        dataclasses.replace(result.arms[0], **{field: -0.0})
