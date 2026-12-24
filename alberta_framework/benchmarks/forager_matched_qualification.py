@@ -5437,9 +5437,21 @@ def _cli(argv: Sequence[str]) -> int:
     return 0
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint, including the private in-container probe operation."""
-    arguments = tuple(sys.argv[1:] if argv is None else argv)
+    validated = _require_argv(argparse.ArgumentParser(allow_abbrev=False), argv)
+    arguments = tuple(sys.argv[1:] if validated is None else validated)
     try:
         if arguments and arguments[0] == "container-probe":
             return _container_probe(arguments[1:])

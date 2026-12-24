@@ -1562,6 +1562,17 @@ def _cli(argv: Sequence[str]) -> int:
     return 0
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the prepare/run/verify/status/load sealed-evaluation CLI.
 
@@ -1576,7 +1587,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
-        return _cli(tuple(argv) if argv is not None else tuple(sys.argv[1:]))
+        validated = _require_argv(argparse.ArgumentParser(allow_abbrev=False), argv)
+        return _cli(tuple(validated) if validated is not None else tuple(sys.argv[1:]))
     except PublishedSealedEvaluationCampaignUncertainError as exc:
         _write_cli_error("published_uncertain", exc, destination=exc.destination)
         return _EXIT_PUBLISHED_UNCERTAIN
