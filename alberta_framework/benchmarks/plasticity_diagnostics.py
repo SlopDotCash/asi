@@ -919,10 +919,18 @@ def _preflight_dataset_npz(source: IO[bytes]) -> None:
         raise ValueError("MNIST dataset size is empty or unbounded")
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path)
-    parser.add_argument("--seed", type=int, default=FROZEN_SEEDS[0])
+    parser.add_argument("--seed", type=_plain_int, default=FROZEN_SEEDS[0])
     parser.add_argument("--profile", choices=tuple(PROFILES), default="contract-smoke")
     parser.add_argument("--catalog", action="store_true")
     args = parser.parse_args(argv)
