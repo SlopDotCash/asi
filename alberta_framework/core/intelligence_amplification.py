@@ -286,6 +286,36 @@ class ExoCerebellumUpdateResult:
     update_applied: Bool[Array, ""]
 
 
+def _require_float32_observation(
+    name: str,
+    value: object,
+    *,
+    shape: tuple[int, ...],
+) -> Array:
+    """Require one exact float32 observation array without narrowing casts.
+
+    Casting a wider observation to float32 before validation silently
+    rewrites it: a float64 ``1e-50`` becomes exactly ``0.0``, so the
+    update commits (and its counters advance) as if the observation had
+    been zero.  The documented contract is a float32 array, so any other
+    dtype is rejected instead of narrowed.
+    """
+
+    actual_type = type(value)
+    if not (
+        issubclass(actual_type, jax.Array)
+        or issubclass(actual_type, jax.core.Tracer)
+        or actual_type is np.ndarray
+    ):
+        raise TypeError(f"{name} must be a float32 array")
+    trusted = cast(Array, value)
+    if trusted.shape != shape:
+        raise ValueError(f"{name} must have shape {shape}, got {trusted.shape}")
+    if trusted.dtype != jnp.float32:
+        raise TypeError(f"{name} must have dtype float32, got {trusted.dtype}")
+    return jnp.asarray(trusted, dtype=jnp.float32)
+
+
 class ExoCerebellumAgent:
     """Online multi-output linear predictor for Step 12 IA.
 
@@ -350,11 +380,11 @@ class ExoCerebellumAgent:
             Shape ``(n_demons,)`` predictions.
         """
         self._require_state_contract(state)
-        obs = jnp.asarray(observation, dtype=jnp.float32)
-        if obs.shape != (self._config.obs_dim,):
-            raise ValueError(
-                f"observation must have shape {(self._config.obs_dim,)}, got {obs.shape}"
-            )
+        obs = _require_float32_observation(
+            "observation",
+            observation,
+            shape=(self._config.obs_dim,),
+        )
         return state.weights @ obs
 
     def update_result(
@@ -366,15 +396,17 @@ class ExoCerebellumAgent:
         """Stage and atomically commit one exact-identity predictor update."""
 
         self._require_state_contract(state)
-        obs = jnp.asarray(observation, dtype=jnp.float32)
-        next_obs = jnp.asarray(next_observation, dtype=jnp.float32)
         expected_shape = (self._config.obs_dim,)
-        if obs.shape != expected_shape:
-            raise ValueError(f"observation must have shape {expected_shape}, got {obs.shape}")
-        if next_obs.shape != expected_shape:
-            raise ValueError(
-                f"next_observation must have shape {expected_shape}, got {next_obs.shape}"
-            )
+        obs = _require_float32_observation(
+            "observation",
+            observation,
+            shape=expected_shape,
+        )
+        next_obs = _require_float32_observation(
+            "next_observation",
+            next_observation,
+            shape=expected_shape,
+        )
 
         source_state_valid = self.state_is_valid(state)
         input_valid = jnp.all(jnp.isfinite(obs)) & jnp.all(jnp.isfinite(next_obs))
