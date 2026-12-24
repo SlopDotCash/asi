@@ -100,6 +100,10 @@ def run_arm(environment: str, arm: str, seed: int) -> dict[str, Any]:
     """One uninterrupted, fixed-budget development life in an existing MDP."""
     if type(environment) is not str or environment not in ENVIRONMENTS:
         raise ValueError(f"unknown development environment: {environment!r}")
+    if type(arm) is not str or arm not in ARMS:
+        raise ValueError(f"unknown development arm: {arm!r}")
+    if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
+        raise ValueError("seed must be an integer in [0, 4294967295]")
     config = ARMS[arm]
     env: Any = (
         SwitchingTwoStateMDP(SwitchingTwoStateConfig(phase_length=PHASE_LENGTH))  # type: ignore[call-arg]
