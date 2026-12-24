@@ -444,6 +444,8 @@ class ExactDispatchAdapter:
     __slots__ = ("_config",)
 
     def __init__(self, config: ExactDispatchConfig | None = None) -> None:
+        if config is not None and not isinstance(config, ExactDispatchConfig):
+            raise TypeError("config must be an ExactDispatchConfig")
         self._config = ExactDispatchConfig() if config is None else config
 
     @property
@@ -612,6 +614,8 @@ class ReferenceLifeMetricsAdapter:
     __slots__ = ("_config",)
 
     def __init__(self, config: ReferenceLifeMetricsConfig | None = None) -> None:
+        if config is not None and not isinstance(config, ReferenceLifeMetricsConfig):
+            raise TypeError("config must be a ReferenceLifeMetricsConfig")
         self._config = ReferenceLifeMetricsConfig() if config is None else config
 
     @property
@@ -3470,6 +3474,14 @@ def build_prototype_switching_life(
     """Build, but do not initialize, the canonical primitive switching slice."""
 
     _require_prototype_lifecycle_id(lifecycle_id)
+    if dispatch_config is not None and not isinstance(
+        dispatch_config, ExactDispatchConfig
+    ):
+        raise TypeError("dispatch_config must be an ExactDispatchConfig")
+    if metrics_config is not None and not isinstance(
+        metrics_config, ReferenceLifeMetricsConfig
+    ):
+        raise TypeError("metrics_config must be a ReferenceLifeMetricsConfig")
     agent_adapter = PrototypeReferenceAdapter.from_config(agent_config)
     effective_dispatch = ExactDispatchConfig() if dispatch_config is None else dispatch_config
     effective_metrics = (
@@ -3510,6 +3522,14 @@ def build_prototype_riverswim_life(
     """Build, but do not initialize, the canonical stochastic RiverSwim slice."""
 
     _require_prototype_lifecycle_id(lifecycle_id)
+    if dispatch_config is not None and not isinstance(
+        dispatch_config, ExactDispatchConfig
+    ):
+        raise TypeError("dispatch_config must be an ExactDispatchConfig")
+    if metrics_config is not None and not isinstance(
+        metrics_config, ReferenceLifeMetricsConfig
+    ):
+        raise TypeError("metrics_config must be a ReferenceLifeMetricsConfig")
     agent_adapter = PrototypeReferenceAdapter.from_config(agent_config)
     effective_dispatch = (
         ExactDispatchConfig(
