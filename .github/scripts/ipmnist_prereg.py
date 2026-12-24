@@ -210,12 +210,23 @@ def registration_amendment_line(
     return f"ASI_PREREG_AMENDMENT_V1 {binding} compute=uncompensated"
 
 
+def _is_finite_number(value: float) -> bool:
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError):
+        return False
+
+
 def classify_outcome(
     protocol_key: str, *, mean_diff: float, stderr_diff: float, per_seed_diff: tuple[float, ...]
 ) -> str:
-    if not math.isfinite(mean_diff) or not math.isfinite(stderr_diff) or stderr_diff < 0.0:
+    if (
+        not _is_finite_number(mean_diff)
+        or not _is_finite_number(stderr_diff)
+        or stderr_diff < 0.0
+    ):
         raise ValueError("paired summary statistics must be finite and stderr non-negative")
-    if not per_seed_diff or not all(math.isfinite(value) for value in per_seed_diff):
+    if not per_seed_diff or not all(_is_finite_number(value) for value in per_seed_diff):
         raise ValueError("paired per-seed differences must be non-empty and finite")
     protocol = protocol_for(protocol_key)
     if len(per_seed_diff) != len(protocol.seeds):
@@ -1027,9 +1038,12 @@ def validate_result_bundle(
     raw_diffs = paired.get("per_seed_diff")
     if not isinstance(raw_diffs, list) or len(raw_diffs) != len(protocol.seeds):
         raise ValueError("paired per-seed difference coverage mismatch")
-    diffs = tuple(float(value) for value in raw_diffs)
-    mean_diff = float(paired["mean_diff"])
-    stderr_diff = float(paired["stderr_diff"])
+    try:
+        diffs = tuple(float(value) for value in raw_diffs)
+        mean_diff = float(paired["mean_diff"])
+        stderr_diff = float(paired["stderr_diff"])
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError("paired summary statistics must be finite numbers") from exc
     outcome = classify_outcome(
         protocol.key,
         mean_diff=mean_diff,
