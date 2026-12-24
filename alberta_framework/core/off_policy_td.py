@@ -144,6 +144,69 @@ def _zero_if_unused(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), value)
 
 
+def _finite_cancelling_dot(left: Array, right: Array) -> Array:
+    """Dot product that recovers finite results when intermediate products cancel.
+
+    Finite weights and features can still overflow float32 in the pairwise
+    products (``2e30 * 2e30``) even when their exact sum is representable:
+    opposite-sign infinities then collapse the direct dot to NaN, so a
+    transition whose prediction, TD error, and weight step are all finite
+    is rejected as if it were poisoned. A single power-of-two rescale is
+    not enough to recover the sum at large exponent spreads: with weights
+    ``[2**120, 2**120, 1]`` and features ``[2**120, -2**120, 3]`` the
+    residual product scales to ``3 * 2**-182``, underflows float32 to 0,
+    and the rescaled dot returns a wrong finite ``0.0`` instead of ``3.0``.
+    The recovery path therefore decomposes every product into mantissa and
+    exponent, sums mantissas inside 24-exponent windows (wide enough that
+    terms in a window cannot round each other away beyond float32
+    epsilon), and recombines the windows with a renormalizing accumulator
+    so residuals survive exact cancellation of the large terms across the
+    full float32 exponent spread. The direct dot is returned unchanged
+    whenever it is already finite, so ordinary predictions stay bitwise
+    identical.
+    """
+    direct = jnp.dot(left, right)
+    all_finite = jnp.all(jnp.isfinite(left)) & jnp.all(jnp.isfinite(right))
+    safe_left = jnp.where(all_finite, left, jnp.zeros_like(left))
+    safe_right = jnp.where(all_finite, right, jnp.zeros_like(right))
+    mant_l, exp_l = jnp.frexp(safe_left)
+    mant_r, exp_r = jnp.frexp(safe_right)
+    term_mantissa = mant_l * mant_r
+    nonzero = (safe_left != 0.0) & (safe_right != 0.0)
+    term_exp = jnp.where(nonzero, exp_l + exp_r, jnp.int32(-1000000))
+    max_exp = jnp.max(term_exp)
+    partials: list[Array] = []
+    for bucket in range(24):
+        base = max_exp - jnp.int32(24 * bucket)
+        in_bucket = nonzero & (term_exp <= base) & (term_exp > base - jnp.int32(24))
+        partials.append(
+            jnp.sum(
+                jnp.where(
+                    in_bucket,
+                    jnp.ldexp(term_mantissa, term_exp - base),
+                    jnp.float32(0.0),
+                )
+            )
+        )
+    acc = jnp.float32(0.0)
+    acc_base = max_exp
+    for bucket in range(24):
+        base = max_exp - jnp.int32(24 * bucket)
+        take_partial = acc == 0.0
+        acc = jnp.where(
+            take_partial,
+            partials[bucket],
+            acc + jnp.ldexp(partials[bucket], base - acc_base),
+        )
+        acc_base = jnp.where(take_partial, base, acc_base)
+        for _ in range(7):
+            renormalize = (acc != 0.0) & (jnp.abs(acc) < jnp.float32(2.0**-24))
+            acc = jnp.where(renormalize, jnp.ldexp(acc, jnp.int32(24)), acc)
+            acc_base = jnp.where(renormalize, acc_base - jnp.int32(24), acc_base)
+    recovered = jnp.ldexp(acc, acc_base)
+    return jnp.where((~jnp.isfinite(direct)) & all_finite, recovered, direct)
+
+
 def _array_metadata(name: str, value: object, shape: tuple[int, ...]) -> Array:
     """Require exact float32 host metadata before a value reaches JAX."""
     actual_type = type(value)
@@ -553,7 +616,7 @@ class OffPolicyTDLinearLearner:
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def _predict_jit(self, state: OffPolicyTDState, observation: Observation) -> Float[Array, " 1"]:
-        return jnp.atleast_1d(jnp.dot(state.weights, observation) + state.bias)
+        return jnp.atleast_1d(_finite_cancelling_dot(state.weights, observation) + state.bias)
 
     def update(
         self,
@@ -615,8 +678,8 @@ class OffPolicyTDLinearLearner:
 
         rho_clipped = jnp.minimum(rho_s, clip)
 
-        v_t = jnp.dot(state.weights, observation) + state.bias
-        v_next = jnp.dot(state.weights, next_observation) + state.bias
+        v_t = _finite_cancelling_dot(state.weights, observation) + state.bias
+        v_next = _finite_cancelling_dot(state.weights, next_observation) + state.bias
         td_error = reward_s + _skip_zero_scale(gamma_s, v_next) - v_t
 
         # Canonical per-decision IS trace.  Each transition's ratio enters once:
@@ -786,7 +849,7 @@ class ETDLinearLearner:
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def _predict_jit(self, state: ETDState, observation: Observation) -> Float[Array, " 1"]:
-        return jnp.atleast_1d(jnp.dot(state.weights, observation) + state.bias)
+        return jnp.atleast_1d(_finite_cancelling_dot(state.weights, observation) + state.bias)
 
     def update(
         self,
@@ -851,8 +914,8 @@ class ETDLinearLearner:
         rho_s = jnp.squeeze(rho).astype(jnp.float32)
         interest_s = jnp.squeeze(jnp.asarray(interest, dtype=jnp.float32))
 
-        v_t = jnp.dot(state.weights, observation) + state.bias
-        v_next = jnp.dot(state.weights, next_observation) + state.bias
+        v_t = _finite_cancelling_dot(state.weights, observation) + state.bias
+        v_next = _finite_cancelling_dot(state.weights, next_observation) + state.bias
         td_error = reward_s + _skip_zero_scale(gamma_s, v_next) - v_t
 
         # F_t = rho_{t-1} * gamma_t * F_{t-1} + i_t (Sutton, Mahmood & White
@@ -1052,7 +1115,7 @@ class GradientTDLinearLearner:
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def _predict_jit(self, state: GradientTDState, observation: Observation) -> Float[Array, " 1"]:
-        return jnp.atleast_1d(jnp.dot(state.weights, self._augment(observation)))
+        return jnp.atleast_1d(_finite_cancelling_dot(state.weights, self._augment(observation)))
 
     def update(
         self,
@@ -1102,16 +1165,16 @@ class GradientTDLinearLearner:
 
         phi = self._augment(observation)
         next_phi = self._augment(next_observation)
-        prediction = jnp.dot(state.weights, phi)
-        next_prediction = jnp.dot(state.weights, next_phi)
+        prediction = _finite_cancelling_dot(state.weights, phi)
+        next_prediction = _finite_cancelling_dot(state.weights, next_phi)
         td_error = reward_s + _skip_zero_scale(gamma_s, next_prediction) - prediction
 
         traces = _skip_zero_scale(
             rho_clipped,
             phi + _skip_zero_scale(state.previous_gamma * lam, state.eligibility_traces),
         )
-        secondary_dot_trace = jnp.dot(state.secondary_weights, traces)
-        secondary_dot_phi = jnp.dot(state.secondary_weights, phi)
+        secondary_dot_trace = _finite_cancelling_dot(state.secondary_weights, traces)
+        secondary_dot_phi = _finite_cancelling_dot(state.secondary_weights, phi)
 
         correction_coefficient = gamma_s * (1.0 - lam)
         scaled_secondary_trace = _skip_zero_scale(

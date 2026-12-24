@@ -1728,3 +1728,118 @@ def test_gradient_td_scales_td_error_by_step_size_before_trace_product() -> None
         jnp.full_like(initial.weights, 1e15),
     )
 
+
+class TestCancellingDotRecovery:
+    """Finite cancelling predictions must not collapse to NaN in the dot.
+
+    Weights and features near ``2**100`` overflow float32 pairwise
+    (``2**200``) while their exact dot is the small residual ``3.0``.
+    The direct ``jnp.dot`` returns NaN (``inf - inf``), which used to
+    reject the whole update transaction as if the transition were
+    poisoned.
+    """
+
+    _BIG = jnp.float32(2.0**100)
+    _OBS = jnp.array([2.0**100, -(2.0**100), 3.0], dtype=jnp.float32)
+
+    def test_off_policy_td_predict_and_update_recover(self) -> None:
+        learner = OffPolicyTDLinearLearner(step_size=0.1, trace_decay=0.0)
+        state = learner.init(3).replace(  # type: ignore[attr-defined]
+            weights=jnp.array([self._BIG, self._BIG, 1.0], dtype=jnp.float32)
+        )
+        chex.assert_trees_all_close(learner.predict(state, self._OBS), jnp.array([3.0]))
+        result = learner.update(
+            state,
+            self._OBS,
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.zeros(3, dtype=jnp.float32),
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.asarray(1.0, dtype=jnp.float32),
+        )
+        assert bool(result.update_applied)
+        assert float(result.td_error) == -3.0
+        chex.assert_tree_all_finite(result.state)
+
+    def test_etd_predict_and_update_recover(self) -> None:
+        learner = ETDLinearLearner(step_size=0.1, trace_decay=0.0)
+        state = learner.init(3).replace(  # type: ignore[attr-defined]
+            weights=jnp.array([self._BIG, self._BIG, 1.0], dtype=jnp.float32)
+        )
+        chex.assert_trees_all_close(learner.predict(state, self._OBS), jnp.array([3.0]))
+        result = learner.update(
+            state,
+            self._OBS,
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.zeros(3, dtype=jnp.float32),
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.asarray(1.0, dtype=jnp.float32),
+        )
+        assert bool(result.update_applied)
+        assert float(result.td_error) == -3.0
+        chex.assert_tree_all_finite(result.state)
+
+    def test_gradient_td_predict_and_update_recover(self) -> None:
+        learner = GradientTDLinearLearner(step_size=0.1, trace_decay=0.0)
+        state = learner.init(2).replace(  # type: ignore[attr-defined]
+            weights=jnp.array([self._BIG, self._BIG, 1.0], dtype=jnp.float32)
+        )
+        obs = jnp.array([2.0**100, -(2.0**100)], dtype=jnp.float32)
+        chex.assert_trees_all_close(learner.predict(state, obs), jnp.array([1.0]))
+        result = learner.update(
+            state,
+            obs,
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.zeros(2, dtype=jnp.float32),
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.asarray(1.0, dtype=jnp.float32),
+        )
+        assert bool(result.update_applied)
+        assert float(result.td_error) == -1.0
+        chex.assert_tree_all_finite(result.state)
+
+    def test_extreme_spread_residual_recovered(self) -> None:
+        # At a 2**120 spread the single-rescale recovery scaled the
+        # residual product to 3 * 2**-182, which underflows float32 to
+        # 0: the cancelling terms summed to a wrong finite 0.0, the
+        # prediction passed the finite checks, and the update applied
+        # a wrong TD step instead of recovering the exact 3.0.
+        for exponent in (120, 127):
+            big = jnp.float32(2.0**exponent)
+            obs = jnp.array(
+                [2.0**exponent, -(2.0**exponent), 3.0], dtype=jnp.float32
+            )
+            learner = OffPolicyTDLinearLearner(step_size=0.1, trace_decay=0.0)
+            state = learner.init(3).replace(  # type: ignore[attr-defined]
+                weights=jnp.array([big, big, 1.0], dtype=jnp.float32)
+            )
+            chex.assert_trees_all_close(learner.predict(state, obs), jnp.array([3.0]))
+            result = learner.update(
+                state,
+                obs,
+                jnp.asarray(0.0, dtype=jnp.float32),
+                jnp.zeros(3, dtype=jnp.float32),
+                jnp.asarray(0.0, dtype=jnp.float32),
+                jnp.asarray(1.0, dtype=jnp.float32),
+            )
+            assert bool(result.update_applied)
+            assert float(result.td_error) == -3.0
+            chex.assert_tree_all_finite(result.state)
+
+    def test_unrepresentable_dot_still_rejected(self) -> None:
+        learner = OffPolicyTDLinearLearner(step_size=0.1, trace_decay=0.0)
+        state = learner.init(2).replace(  # type: ignore[attr-defined]
+            weights=jnp.array([self._BIG, self._BIG], dtype=jnp.float32)
+        )
+        obs = jnp.array([self._BIG, self._BIG], dtype=jnp.float32)
+        prediction = learner.predict(state, obs)
+        assert not bool(jnp.isfinite(prediction[0]))
+        result = learner.update(
+            state,
+            obs,
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.zeros(2, dtype=jnp.float32),
+            jnp.asarray(0.0, dtype=jnp.float32),
+            jnp.asarray(1.0, dtype=jnp.float32),
+        )
+        assert not bool(result.update_applied)
+        chex.assert_trees_all_equal(result.state.weights, state.weights)
