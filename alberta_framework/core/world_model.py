@@ -28,10 +28,7 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import (
-    validated_float32_scalar,
-    validated_float32_scalar_with_ratio,
-)
+from alberta_framework.core._float32_scalars import validated_float32_scalar_with_ratio
 from alberta_framework.core.multi_head_learner import (
     AnyOptimizer,
     MultiHeadMLPLearner,
@@ -75,23 +72,26 @@ def _require_bool(name: str, value: object) -> bool:
 
 
 def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
+    """Validate a config scalar, rejecting nonzero values float32 flushes to zero.
+
+    Every consumer reads these scalars as float32, so a positive value at or
+    below half the smallest binary32 subnormal (the exact halfway case ties
+    to the even zero significand) would be recorded as positive while
+    behaving exactly like an explicit zero. Exact zero stays valid.
+    """
     if type(value) not in (_ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
         raise ValueError(f"{name} must be a finite real scalar")
-    return validated_float32_scalar(name, value, **bounds)
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, **bounds
+    )
+    if numerator != 0 and abs(numerator) * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain positive once narrowed to float32 or be exact zero")
+    return stored
 
 
 def _validated_step_size(name: str, value: object) -> float:
     """Accept an exact zero freeze without silently underflowing learning to zero."""
-    if type(value) not in (_ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
-        raise ValueError(f"{name} must be a finite real scalar")
-    stored, numerator, denominator = validated_float32_scalar_with_ratio(
-        name, value, lower=0.0
-    )
-    # Values at or below half the smallest binary32 subnormal round to zero
-    # (the exact halfway case ties to the even zero significand).
-    if numerator > 0 and numerator * (1 << 150) <= denominator:
-        raise ValueError(f"{name} must remain positive once narrowed to float32 or be exact zero")
-    return stored
+    return _validated_config_float(name, value, lower=0.0)
 
 
 def _finite_nanmean_square(values: Array) -> Array:
