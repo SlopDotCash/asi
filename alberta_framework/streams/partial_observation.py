@@ -31,7 +31,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, PRNGKeyArray
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.types import TimeStep
 from alberta_framework.streams.base import ScanStream
 
@@ -76,8 +79,32 @@ def _trusted_boolean_mask(name: str, value: object, feature_dim: int) -> Array:
 
 
 def _require_unit_interval_probability(name: str, value: object) -> float:
-    """Return a canonical probability valid at the float32 execution sink."""
-    return validated_float32_scalar(name, value, lower=0.0, upper=1.0)
+    """Return a canonical probability valid at the float32 execution sink.
+
+    Exact ``0``/``1`` are legal keep-nothing/keep-everything endpoints, but an
+    interior probability must stay interior once narrowed to float32: the
+    step kernel compares a float32 uniform draw against this value, so an
+    interior probability that narrows to an endpoint would silently execute
+    as keep-everything (``1 - 1e-9`` narrows to ``1.0``) or keep-nothing
+    (``1e-50`` narrows to ``0.0``) instead of the configured masking rate.
+    The exact host ratio decides, so ``Fraction`` inputs are judged exactly:
+    narrowing to ``0.0`` happens at or below the ``2**-150`` midpoint under
+    the smallest float32 subnormal, and narrowing to ``1.0`` happens at or
+    above the ``1 - 2**-25`` midpoint under ``1.0`` (both midpoints tie to
+    the even endpoint).
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if 0 < numerator < denominator and (
+        numerator * (1 << 150) <= denominator
+        or numerator * (1 << 25) >= denominator * ((1 << 25) - 1)
+    ):
+        raise ValueError(
+            f"{name} must not be an interior probability that narrows to a "
+            "float32 endpoint"
+        )
+    return stored
 
 
 def _require_mode(mode: object) -> MaskMode:
