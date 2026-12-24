@@ -1375,3 +1375,104 @@ def test_float64_caller_inputs_match_float32_inputs_under_x64() -> None:
 
     chex.assert_trees_all_equal_dtypes(actual, expected)
     chex.assert_trees_all_close(actual, expected)
+
+def _overflow_target_spec(gamma: float) -> HordeSpec:
+    return create_horde_spec(
+        [
+            GVFSpec(
+                name="wide",
+                demon_type=DemonType.PREDICTION,
+                gamma=gamma,
+                lamda=0.0,
+                cumulant_index=0,
+                terminal_reward=-3.4e38,
+            )
+        ]
+    )
+
+
+def test_off_policy_horde_recovers_finite_target_when_partial_sum_overflows() -> None:
+    """``3e38 + 1.7e38 - 1.7e38`` is a representable target, not a rejection.
+
+    The left-to-right float32 sum overflows at the first addition even
+    though every term is finite and the exact GVF target is ``3e38``.
+    The demon must stay active and commit its finite LMS step.
+    """
+    learner = OffPolicyHordeLearner(
+        _overflow_target_spec(0.5),
+        hidden_sizes=(),
+        optimizer=LMS(step_size=2.0e-38),
+        ratio_clip=2.0,
+        sparsity=0.0,
+    )
+    state = learner.init(1, jax.random.key(0))
+    state = state.replace(
+        head_params=state.head_params.replace(
+            weights=(jnp.array([[1.7e38]], dtype=jnp.float32),)
+        )
+    )
+    result = learner.update_with_ratios(
+        state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([3.0e38], dtype=jnp.float32),
+        jnp.array([2.0], dtype=jnp.float32),
+        jnp.array([1.0], dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    assert bool(result.head_updates_applied[0])
+    assert float(result.td_targets[0]) == pytest.approx(3.0e38, rel=1e-6)
+    assert float(result.td_errors[0]) == pytest.approx(3.0e38, rel=1e-6)
+
+
+def test_off_policy_horde_still_rejects_unrepresentable_target() -> None:
+    """Control: a target outside float32 stays rejected, state unchanged."""
+    learner = OffPolicyHordeLearner(
+        _overflow_target_spec(1.0),
+        hidden_sizes=(),
+        optimizer=LMS(step_size=2.0e-38),
+        ratio_clip=2.0,
+        sparsity=0.0,
+    )
+    state = learner.init(1, jax.random.key(0))
+    state = state.replace(
+        head_params=state.head_params.replace(
+            weights=(jnp.array([[1.7e38]], dtype=jnp.float32),)
+        )
+    )
+    result = learner.update_with_ratios(
+        state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([3.0e38], dtype=jnp.float32),
+        jnp.array([2.0], dtype=jnp.float32),
+        jnp.array([1.0], dtype=jnp.float32),
+    )
+    assert not bool(result.update_applied)
+    assert not bool(result.head_updates_applied[0])
+
+
+def test_nonlinear_gtd_horde_recovers_finite_target_when_partial_sum_overflows() -> None:
+    """The nonlinear GTD backend forms the same three-term target."""
+    learner = NonlinearSharedGTDHordeLearner(
+        _overflow_target_spec(0.5),
+        hidden_size=1,
+        primary_step_size=2.0e-38,
+        secondary_step_size=2.0e-38,
+        ratio_clip=2.0,
+    )
+    state = learner.init(1, jax.random.key(0))
+    state = state.replace(
+        head_w=jnp.zeros((1, 1), dtype=jnp.float32),
+        head_b=jnp.array([3.4e38], dtype=jnp.float32),
+    )
+    result = learner.update_with_ratios_and_discounts(
+        state,
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([3.0e38], dtype=jnp.float32),
+        jnp.array([0.0], dtype=jnp.float32),
+        jnp.array([1.0], dtype=jnp.float32),
+        jnp.array([0.5], dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    assert bool(result.head_updates_applied[0])
+    assert float(result.td_targets[0]) == pytest.approx(3.0e38, rel=1e-6)
+    assert float(result.td_errors[0]) == pytest.approx(-4.0e37, rel=1e-5)
