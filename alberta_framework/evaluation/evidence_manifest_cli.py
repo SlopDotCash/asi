@@ -32,6 +32,14 @@ def _resolved_new_output(path: Path) -> Path:
             f"refusing to overwrite existing output path: {resolved}; "
             "pass --output with a new path"
         )
+    for ancestor in resolved.parents:
+        if os.path.lexists(ancestor):
+            if not ancestor.is_dir():
+                raise FileExistsError(
+                    f"refusing output under a non-directory ancestor: {ancestor}; "
+                    "pass --output with a new path"
+                )
+            break
     return resolved
 
 
