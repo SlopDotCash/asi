@@ -669,8 +669,10 @@ def cohens_d(
     # seed-row permutations (including paired callers that align their rows).
     a = np.sort(a)
     b = np.sort(b)
-    mean_a = np.mean(a) * ratio_a
-    mean_b = np.mean(b) * ratio_b
+    # Compensated means keep a small residual beside cancelling large
+    # values that np.mean on the scaled samples would erase.
+    mean_a = _compensated_mean(a, name="values_a") * ratio_a
+    mean_b = _compensated_mean(b, name="values_b") * ratio_b
 
     # Pooled standard deviation
     std_a = np.std(a, ddof=1) * ratio_a if n_a > 1 else 0.0
@@ -708,7 +710,7 @@ def _paired_cohens_d(values_a: NDArray[np.float64], values_b: NDArray[np.float64
         scaled_a, scaled_b = _common_binary_scaled(a, b)
         differences = scaled_a - scaled_b
     differences, _ = _common_binary_scaled(differences, np.zeros_like(differences))
-    mean_difference = float(np.mean(differences))
+    mean_difference = _compensated_mean(differences, name="differences")
     difference_std = float(np.std(differences, ddof=1))
     if difference_std == 0.0:
         if mean_difference == 0.0:
