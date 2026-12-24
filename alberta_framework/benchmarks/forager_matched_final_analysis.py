@@ -361,6 +361,10 @@ def _require_sha256(value: Any, label: str) -> str:
 def _require_identifier(value: Any, label: str) -> str:
     if type(value) is not str or not value:
         raise ForagerMatchedFinalAnalysisError(f"{label} must be a non-empty string")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ForagerMatchedFinalAnalysisError(f"{label} must be valid UTF-8") from error
     return value
 
 
