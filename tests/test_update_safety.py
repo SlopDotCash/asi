@@ -292,3 +292,45 @@ def test_actor_critic_narrow_actions_match_int32_scan(dtype) -> None:
             if jax.dtypes.issubdtype(actual.dtype, jax.dtypes.prng_key):
                 actual, reference = jax.random.key_data(actual), jax.random.key_data(reference)
             np.testing.assert_array_equal(actual, reference)
+
+
+def test_masked_scalar_action_is_rejected_not_read_from_hidden_data() -> None:
+    # np.asarray/jnp.asarray drop the mask, so the value under it (1) would
+    # otherwise validate as a legal action even though it is missing.
+    action = np.ma.masked_array(1, mask=True)
+
+    with pytest.raises(ValueError, match="masked"):
+        safe_discrete_action(action, 3)
+
+
+def test_masked_action_array_is_rejected_not_read_from_hidden_data() -> None:
+    from alberta_framework.core.update_safety import checked_integer_action_array
+
+    actions = np.ma.masked_array([0, 1], mask=[True, False])
+
+    with pytest.raises(ValueError, match="masked"):
+        checked_integer_action_array(
+            actions,
+            3,
+            name="actions",
+            expected_shape=(2,),
+            range_message="bad action",
+        )
+
+
+def test_unmasked_masked_array_container_remains_legal() -> None:
+    from alberta_framework.core.update_safety import checked_integer_action_array
+
+    safe, valid = safe_discrete_action(np.ma.masked_array(1), 3)
+    assert int(safe) == 1
+    assert bool(valid)
+
+    safe, valid = checked_integer_action_array(
+        np.ma.masked_array([0, 1], mask=[False, False]),
+        3,
+        name="actions",
+        expected_shape=(2,),
+        range_message="bad action",
+    )
+    np.testing.assert_array_equal(safe, [0, 1])
+    np.testing.assert_array_equal(valid, [True, True])
