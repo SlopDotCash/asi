@@ -3344,3 +3344,19 @@ def test_horde_actor_critic_preserves_critic_host_clocks() -> None:
         assert type(critic_state.birth_timestamp) is float
         assert critic_state.birth_timestamp == birth
         assert critic_state.uptime_s == uptime
+
+
+def test_horde_ac_agents_reject_wrong_type_config() -> None:
+    critic = _make_agent().critic
+    cases = [
+        (QHordeActorCriticAgent, "QHordeActorCriticConfig"),
+        (HordeActorCriticAgent, "HordeActorCriticConfig"),
+        (NonlinearHordeActorCriticAgent, "NonlinearHordeActorCriticConfig"),
+        (NonlinearQHordeActorCriticAgent, "NonlinearQHordeActorCriticConfig"),
+    ]
+    for agent_cls, config_name in cases:
+        for bad in (False, 0, "", "x", {}, None):
+            with pytest.raises(TypeError, match=f"config must be a {config_name}"):
+                agent_cls(bad, critic=critic)  # type: ignore[arg-type]
+    config = HordeActorCriticConfig(n_actions=2)
+    assert HordeActorCriticAgent(config, critic=critic).config is config
