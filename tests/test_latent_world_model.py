@@ -346,6 +346,51 @@ def test_latent_config_rejects_scalars_that_leave_the_float32_domain(
             )
 
 
+@pytest.mark.parametrize(
+    "field",
+    [
+        "gamma",
+        "encoder_bias_scale",
+        "sparsity",
+        "leaky_relu_slope",
+        "utility_decay",
+        "surprise_decay",
+        "collapse_decay",
+        "min_latent_std",
+        "encoder_collapse_gate_threshold",
+    ],
+)
+def test_latent_config_rejects_nonnegative_scalars_that_narrow_to_float32_zero(
+    field: str,
+) -> None:
+    # 1e-50 is a positive host value inside every field's domain, but it is
+    # below half the smallest float32 subnormal, so each float32 sink would
+    # execute it as exactly 0.0 while the config recorded a nonzero value.
+    with pytest.raises(
+        ValueError, match=f"{field} must remain nonzero once narrowed to float32"
+    ):
+        LatentWorldModelConfig(
+            observation_dim=2,
+            n_actions=2,
+            latent_dim=4,
+            hidden_sizes=(8,),
+            **{field: 1e-50},  # type: ignore[arg-type]
+        )
+
+
+def test_latent_config_keeps_exact_zero_and_minimum_float32_subnormal() -> None:
+    config = LatentWorldModelConfig(
+        observation_dim=2,
+        n_actions=2,
+        latent_dim=4,
+        hidden_sizes=(8,),
+        gamma=0.0,
+        surprise_decay=2.0**-149,
+    )
+    assert config.gamma == 0.0
+    assert config.surprise_decay == 2.0**-149
+
+
 def test_latent_config_canonicalizes_real_scalars() -> None:
     from fractions import Fraction
 
