@@ -1021,7 +1021,7 @@ def validate_matched_activation_feature_campaign_results(
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--arm", required=True, choices=tuple(ACTIVATION_FEATURE_SPECS))
     parser.add_argument("--seed", required=True, type=int, choices=DEVELOPMENT_SEEDS)
     parser.add_argument("--output", required=True, type=Path)
