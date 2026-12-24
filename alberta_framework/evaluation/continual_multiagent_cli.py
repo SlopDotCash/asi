@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -60,6 +61,38 @@ def _resolved_new_output(path: Path) -> Path:
             "pass --output with a new path"
         )
     return resolved
+
+
+def _atomic_create_text(path: Path, contents: str) -> None:
+    """Publish complete text at a new path, or leave no file there.
+
+    Writing directly to the requested path would leave a truncated artifact
+    behind on a failed write, and the no-overwrite rule would then refuse
+    every retry to that path. Stage beside it and hard-link into place:
+    the link fails if the path appeared meanwhile, so an existing file is
+    still never overwritten. Mirrors ``scale_robust_feature_cli``.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        dir=path.parent,
+        text=True,
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(contents)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(temporary, path, follow_symlinks=False)
+        except FileExistsError as error:
+            raise FileExistsError(
+                f"refusing to overwrite concurrently created output path: {path}"
+            ) from error
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -351,9 +384,7 @@ def main(
     # Rejected runs are still useful parseable diagnostics.  Only the exit
     # status and validator decide promotion; writing never upgrades a failure.
     try:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        with output_path.open("x", encoding="utf-8") as handle:
-            handle.write(artifact_json(artifact))
+        _atomic_create_text(output_path, artifact_json(artifact))
     except OSError as error:
         _emit(
             {
