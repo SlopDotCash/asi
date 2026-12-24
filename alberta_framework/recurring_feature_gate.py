@@ -31,7 +31,10 @@ import numpy.typing as npt
 from jax import Array
 
 from alberta_framework._seed_validation import require_jax_seed, require_unique_jax_seeds
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.interaction_features import (
     FixedBudgetInteractionLearner,
     InteractionFeatureState,
@@ -151,6 +154,28 @@ def _preflight_seed_array_resources(
         raise ValueError("per-seed arrays must fit the 256 MiB resource budget")
 
 
+def _validated_nonnegative_float32_scalar(
+    name: str,
+    value: object,
+    *,
+    lower: float = 0.0,
+    upper: float | None = None,
+    upper_inclusive: bool = True,
+) -> float:
+    """Validate a nonnegative float32 sink without erasing a nonzero value.
+
+    A positive host scalar at or below ``2**-150`` narrows to float32 zero,
+    so the stored/serialized config would disagree with every float32
+    consumer; reject it instead of silently changing its meaning.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=lower, upper=upper, upper_inclusive=upper_inclusive
+    )
+    if numerator > 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
+
+
 @dataclass(frozen=True, slots=True)
 class RecurringFeatureProtocol:
     """Fully specified stream and learner settings for the recurring probe."""
@@ -223,17 +248,16 @@ class RecurringFeatureProtocol:
         recovery_nmse_threshold = validated_float32_scalar(
             "recovery_nmse_threshold", self.recovery_nmse_threshold, positive=True
         )
-        step_size_output = validated_float32_scalar(
-            "step_size_output", self.step_size_output, lower=0.0
+        step_size_output = _validated_nonnegative_float32_scalar(
+            "step_size_output", self.step_size_output
         )
-        utility_decay = validated_float32_scalar(
+        utility_decay = _validated_nonnegative_float32_scalar(
             "utility_decay",
             self.utility_decay,
-            lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
-        retained_utility_decay = validated_float32_scalar(
+        retained_utility_decay = _validated_nonnegative_float32_scalar(
             "retained_utility_decay",
             self.retained_utility_decay,
             lower=utility_decay,
@@ -243,16 +267,16 @@ class RecurringFeatureProtocol:
         promotion_margin = validated_float32_scalar(
             "promotion_margin", self.promotion_margin, positive=True
         )
-        promotion_blend = validated_float32_scalar(
-            "promotion_blend", self.promotion_blend, lower=0.0, upper=1.0
+        promotion_blend = _validated_nonnegative_float32_scalar(
+            "promotion_blend", self.promotion_blend, upper=1.0
         )
-        future_utility_mix = validated_float32_scalar(
-            "future_utility_mix", self.future_utility_mix, lower=0.0, upper=1.0
+        future_utility_mix = _validated_nonnegative_float32_scalar(
+            "future_utility_mix", self.future_utility_mix, upper=1.0
         )
         obgd_kappa = validated_float32_scalar("obgd_kappa", self.obgd_kappa, positive=True)
         candidate_utility_retention_decay = None
         if self.candidate_utility_retention_decay is not None:
-            candidate_utility_retention_decay = validated_float32_scalar(
+            candidate_utility_retention_decay = _validated_nonnegative_float32_scalar(
                 "candidate_utility_retention_decay",
                 self.candidate_utility_retention_decay,
                 lower=utility_decay,
@@ -557,27 +581,23 @@ class RecurringFeatureGateCriteria:
         _require_builtin_int(
             "minimum_heldout_samples", self.minimum_heldout_samples, minimum=1
         )
-        minimum_retained_all_critical_rate = validated_float32_scalar(
+        minimum_retained_all_critical_rate = _validated_nonnegative_float32_scalar(
             "minimum_retained_all_critical_rate",
             self.minimum_retained_all_critical_rate,
-            lower=0.0,
             upper=1.0,
         )
-        minimum_obsolete_eviction_rate = validated_float32_scalar(
+        minimum_obsolete_eviction_rate = _validated_nonnegative_float32_scalar(
             "minimum_obsolete_eviction_rate",
             self.minimum_obsolete_eviction_rate,
-            lower=0.0,
             upper=1.0,
         )
-        maximum_median_critical_nmse = validated_float32_scalar(
+        maximum_median_critical_nmse = _validated_nonnegative_float32_scalar(
             "maximum_median_critical_nmse",
             self.maximum_median_critical_nmse,
-            lower=0.0,
         )
-        minimum_median_obsolete_nmse = validated_float32_scalar(
+        minimum_median_obsolete_nmse = _validated_nonnegative_float32_scalar(
             "minimum_median_obsolete_nmse",
             self.minimum_median_obsolete_nmse,
-            lower=0.0,
         )
         minimum_retention_rate_gain_over_baseline = validated_float32_scalar(
             "minimum_retention_rate_gain_over_baseline",
