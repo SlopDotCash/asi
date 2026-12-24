@@ -167,3 +167,40 @@ def test_lazy_entrypoints_delegate_to_original_commands(
 
     assert getattr(entrypoints, wrapper_name)() == 37
     assert calls == 1
+
+
+def test_official_foragax_oci_subcommand_help_delegates_to_original_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``build --help`` is subcommand help, not the wrapper's top-level help."""
+    entrypoints = importlib.import_module("alberta_framework.console_entrypoints")
+    module_name = "alberta_framework.benchmarks.official_foragax_oci"
+    target_module = ModuleType(module_name)
+    calls = 0
+
+    def target() -> int:
+        nonlocal calls
+        calls += 1
+        return 37
+
+    target_module.main = target  # type: ignore[attr-defined]
+    parent_name, child_name = module_name.rsplit(".", 1)
+    parent = importlib.import_module(parent_name)
+    monkeypatch.setitem(sys.modules, module_name, target_module)
+    monkeypatch.setattr(parent, child_name, target_module, raising=False)
+    monkeypatch.setattr(sys, "argv", ["alberta-foragax-oci", "build", "--help"])
+
+    assert entrypoints.official_foragax_oci_main() == 37
+    assert calls == 1
+
+
+def test_official_foragax_oci_top_level_help_stays_lazy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entrypoints = importlib.import_module("alberta_framework.console_entrypoints")
+    monkeypatch.setattr(sys, "argv", ["alberta-foragax-oci", "--help"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        entrypoints.official_foragax_oci_main()
+
+    assert excinfo.value.code == 0
