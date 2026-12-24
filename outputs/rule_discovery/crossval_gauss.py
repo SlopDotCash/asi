@@ -12,7 +12,9 @@ Usage: .venv/bin/python outputs/rule_discovery/crossval_gauss.py \
 from __future__ import annotations
 
 import json
+import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import jax.numpy as jnp
@@ -36,8 +38,43 @@ SEEDS = (201, 202, 203)
 GEOMETRY = dict(n_regimes=12, regime_length=500, dim=32, n_classes=10)
 
 
-def main() -> int:
-    search_path, out_path = Path(sys.argv[1]), Path(sys.argv[2])
+def _paths(argv: Sequence[str]) -> tuple[Path, Path]:
+    """The search artifact to read and the crossval artifact to write.
+
+    The output is written with an atomic replace, so naming the search
+    artifact itself as the output would destroy the source evidence the
+    payload cites. Refuse that (including symlink and hardlink aliases)
+    before any evaluation runs, and refuse a wrong argument count instead
+    of crashing on a missing path or silently ignoring an extra one. An
+    output path that is already occupied (an existing file or a dangling
+    symlink) is likewise refused upfront, so a rerun against a previous
+    run's output does not burn the full evaluation before the immutable
+    write preflight rejects it at the end.
+    """
+    if len(argv) != 2:
+        raise SystemExit(
+            "usage: crossval_gauss.py <search.json> <crossval-output.json>"
+        )
+    search_path, out_path = Path(argv[0]), Path(argv[1])
+    if search_path.resolve() == out_path.resolve() or (
+        search_path.exists()
+        and out_path.exists()
+        and os.path.samefile(search_path, out_path)
+    ):
+        raise SystemExit(
+            "crossval output path must differ from the search artifact path: "
+            f"{search_path}"
+        )
+    if out_path.exists() or out_path.is_symlink():
+        raise SystemExit(
+            "crossval output path already exists, refusing to overwrite "
+            f"immutable output: {out_path}"
+        )
+    return search_path, out_path
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    search_path, out_path = _paths(sys.argv[1:] if argv is None else argv)
     search = json.loads(search_path.read_text())
     rows = [("tuned_baseline", search["baseline"]["genome"])]
     rows += [
