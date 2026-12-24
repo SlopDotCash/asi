@@ -12,6 +12,7 @@ Usage: .venv/bin/python outputs/rule_discovery/crossval_gauss.py \
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -36,14 +37,43 @@ SEEDS = (201, 202, 203)
 GEOMETRY = dict(n_regimes=12, regime_length=500, dim=32, n_classes=10)
 
 
+def _genome(value: object, where: str) -> list[float]:
+    if not isinstance(value, list) or not value or any(
+        isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+        for v in value
+    ):
+        raise ValueError(f"{where} genome must be a non-empty list of finite numbers")
+    return [float(v) for v in value]
+
+
+def _rows(search: dict) -> list[tuple[str, list[float]]]:
+    """The baseline and candidate rows, refusing a torn search artifact.
+
+    Results are keyed by row name, so two candidates sharing a
+    rank_by_search_fitness would silently share (overwrite) one result
+    row; a ragged or non-finite genome would only surface deep in the
+    batched run. Refuse both before any evaluation.
+    """
+    rows = [("tuned_baseline", _genome(search["baseline"]["genome"], "baseline"))]
+    seen_ranks: set[int] = set()
+    for row in search["candidates"]:
+        rank = row["rank_by_search_fitness"]
+        if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+            raise ValueError(f"rank_by_search_fitness must be a positive integer, got {rank!r}")
+        if rank in seen_ranks:
+            raise ValueError(f"duplicate rank_by_search_fitness {rank}")
+        seen_ranks.add(rank)
+        rows.append((f"cand_{rank}", _genome(row["genome"], f"cand_{rank}")))
+    lengths = {len(genome) for _, genome in rows}
+    if len(lengths) != 1:
+        raise ValueError(f"genome lengths differ across rows: {sorted(lengths)}")
+    return rows
+
+
 def main() -> int:
     search_path, out_path = Path(sys.argv[1]), Path(sys.argv[2])
     search = json.loads(search_path.read_text())
-    rows = [("tuned_baseline", search["baseline"]["genome"])]
-    rows += [
-        (f"cand_{row['rank_by_search_fitness']}", row["genome"])
-        for row in search["candidates"]
-    ]
+    rows = _rows(search)
     genomes = jnp.asarray(np.asarray([g for _, g in rows], dtype=np.float32))
     net = IPMNISTConfig(
         n_tasks=GEOMETRY["n_regimes"],
