@@ -149,6 +149,27 @@ def intentional_td_update(
     """
     if gradient.shape != weights.shape or gradient.dtype != weights.dtype:
         raise ValueError("gradient must match weights")
+    # A vector td_error / terminated flag or a wrong-shaped state field would
+    # otherwise broadcast the delta (and the returned weights) into a
+    # different geometry instead of failing closed. Shapes are static under
+    # jit, so this gate is trace-safe.
+    if jnp.asarray(td_error).shape != ():
+        raise ValueError("td_error must be a scalar")
+    if jnp.asarray(terminated).shape != ():
+        raise ValueError("terminated must be a scalar")
+    for field_name, field_value, expected_shape in (
+        ("trace", state.trace, weights.shape),
+        ("squared_gradient", state.squared_gradient, weights.shape),
+        ("sigma", state.sigma, ()),
+        ("clip_squared_error", state.clip_squared_error, ()),
+        ("step", state.step, ()),
+    ):
+        actual_shape = getattr(field_value, "shape", None)
+        if actual_shape is None or tuple(actual_shape) != tuple(expected_shape):
+            raise ValueError(
+                f"state.{field_name} must have shape {tuple(expected_shape)}; "
+                f"got {actual_shape}"
+            )
     decay = config.gamma * config.lamda
     if float(np.float32(decay)) == 1.0:
         decrement = (1.0 - decay) * state.trace
