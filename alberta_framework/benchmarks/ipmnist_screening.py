@@ -14346,34 +14346,48 @@ def _require_v2_derivation_context(
         )
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store an option, rejecting a repeated occurrence instead of last-wins."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # type: ignore[override]
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Screening CLI: ``run`` one (config, seed); ``merge``; ``validate-proxy``."""
     parser = argparse.ArgumentParser(description="IPMNIST mechanism-combination screening")
     sub = parser.add_subparsers(dest="command", required=True)
 
     run_p = sub.add_parser("run", help="run one (config, seed) shard")
-    run_p.add_argument("--config-name", required=True, choices=sorted(SCREENING_REGISTRY))
-    run_p.add_argument("--seed", type=int, required=True)
-    run_p.add_argument("--n-tasks", type=int, default=PROXY_N_TASKS)
-    run_p.add_argument("--task-length", type=int, default=5000)
-    run_p.add_argument("--data-home", type=Path, default=None)
-    run_p.add_argument("--out", type=Path, required=True)
-    run_p.add_argument("--progress-every", type=int, default=10)
+    run_p.add_argument("--config-name", required=True, choices=sorted(SCREENING_REGISTRY), action=_SingleValueAction)
+    run_p.add_argument("--seed", type=int, required=True, action=_SingleValueAction)
+    run_p.add_argument("--n-tasks", type=int, default=PROXY_N_TASKS, action=_SingleValueAction)
+    run_p.add_argument("--task-length", type=int, default=5000, action=_SingleValueAction)
+    run_p.add_argument("--data-home", type=Path, default=None, action=_SingleValueAction)
+    run_p.add_argument("--out", type=Path, required=True, action=_SingleValueAction)
+    run_p.add_argument("--progress-every", type=int, default=10, action=_SingleValueAction)
     run_p.add_argument(
-        "--noise-mode", choices=("step", "pool", "gradual"), default="step",
+        "--noise-mode", action=_SingleValueAction, choices=("step", "pool", "gradual"), default="step",
         help="'pool' = screening-only pool-noise approximation "
              "(lean-UPGD-family arms only; never mergeable with exact shards); "
              "'gradual' = deterministic gradual input-transition protocol "
              "(#1569; never mergeable with exact shards, no mechanism receipt)",
     )
     run_p.add_argument(
-        "--noise-pool-steps",
+        "--noise-pool-steps", action=_SingleValueAction,
         type=int,
         default=64,
         help="effective pool size recorded in pool-mode shards (must be >= 2)",
     )
     run_p.add_argument(
-        "--noise-gradual-steps",
+        "--noise-gradual-steps", action=_SingleValueAction,
         type=int,
         default=64,
         help="input-transition window recorded in gradual-mode shards "
@@ -14381,17 +14395,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     merge_p = sub.add_parser("merge", help="merge shards into a ranked summary")
-    merge_p.add_argument("--shards", type=Path, nargs="+", required=True)
-    merge_p.add_argument("--control-name", default="upgd_w_control")
-    merge_p.add_argument("--slope-window", type=int, default=15)
-    merge_p.add_argument("--output", type=Path, required=True)
+    merge_p.add_argument("--shards", type=Path, nargs="+", required=True, action=_SingleValueAction)
+    merge_p.add_argument("--control-name", default="upgd_w_control", action=_SingleValueAction)
+    merge_p.add_argument("--slope-window", type=int, default=15, action=_SingleValueAction)
+    merge_p.add_argument("--output", type=Path, required=True, action=_SingleValueAction)
 
     val_p = sub.add_parser("validate-proxy", help="validate control shards vs full partials")
-    val_p.add_argument("--shards", type=Path, nargs="+", required=True)
-    val_p.add_argument("--partials-dir", type=Path,
+    val_p.add_argument("--shards", type=Path, nargs="+", required=True, action=_SingleValueAction)
+    val_p.add_argument("--partials-dir", type=Path, action=_SingleValueAction,
                        default=Path("outputs/upgd_ipmnist/partials"))
-    val_p.add_argument("--atol", type=float, default=1e-6)
-    val_p.add_argument("--output", type=Path, required=True)
+    val_p.add_argument("--atol", type=float, default=1e-6, action=_SingleValueAction)
+    val_p.add_argument("--output", type=Path, required=True, action=_SingleValueAction)
 
     args = parser.parse_args(argv)
     logging.basicConfig(
