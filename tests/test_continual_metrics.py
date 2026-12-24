@@ -632,3 +632,20 @@ def test_running_mean_averages_finite_values_even_if_the_sum_would_overflow() ->
         compute_running_mean([large, large, large, -large], window_size=3),
         [np.nan, np.nan, large, large / 3],
     )
+
+
+def test_index_lists_outside_int64_raise_value_error() -> None:
+    """List/tuple indices get the array branch's int64-domain refusal.
+
+    ``np.asarray([2**63], dtype=np.int64)`` raises OverflowError, so a huge
+    change point or first-exposure row leaked that instead of the ValueError
+    every other invalid index in this module raises.
+    """
+    with pytest.raises(ValueError, match="outside the int64 domain"):
+        compute_recovery_lengths([1.0, 1.0], change_points=[2**63], threshold=0.5)
+    with pytest.raises(ValueError, match="outside the int64 domain"):
+        compute_per_task_forgetting([[1.0]], [-(2**63) - 1])
+    with pytest.raises(ValueError, match="outside the int64 domain"):
+        compute_recovery_lengths(
+            [1.0, 1.0], change_points=[np.uint64(2**64 - 1)], threshold=0.5
+        )
