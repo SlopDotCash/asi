@@ -1988,3 +1988,41 @@ class TestBaselineOptimizerLearning:
                 key=jr.key(23),
                 normalizer_tracking=NormalizerTrackingConfig(interval=2),
             )
+
+class TestMLPLayerNormOverflow:
+    """Finite activations whose variance reduction overflows float32 must
+    still layer-normalize to their scale-invariant values instead of
+    collapsing to zeros or NaN (the UPGD/CBP/multi-head guards already
+    cover their own forwards; the MLP forward used the raw form)."""
+
+    @staticmethod
+    def _forward_with_hidden(pre_norm):
+        weights = (
+            jnp.asarray(pre_norm, dtype=jnp.float32).reshape(-1, 1),
+            jnp.asarray([[1.0, 1.0, 0.0]], dtype=jnp.float32),
+        )
+        biases = (jnp.zeros(3, dtype=jnp.float32), jnp.zeros(1, dtype=jnp.float32))
+        return MLPLearner._forward(
+            weights, biases, jnp.asarray([1.0], dtype=jnp.float32), 0.0, True
+        )
+
+    def test_overflow_variance_keeps_scale_invariant_normalization(self):
+        # var([3e38, -3e38, 0]) overflows float32; the true normalized
+        # activations are [sqrt(3/2), -sqrt(3/2), 0], so with slope 0 the
+        # readout is sqrt(3/2), not the 0.0 the raw reduction produced.
+        out = self._forward_with_hidden([3e38, -3e38, 0.0])
+        assert math.isfinite(float(out))
+        assert float(out) == pytest.approx(math.sqrt(1.5), rel=1e-6)
+
+    def test_overflow_mean_and_variance_stay_finite(self):
+        # The raw form returned NaN here (inf - inf in the centering).
+        out = self._forward_with_hidden([2e38, 2e38, -2e38])
+        assert math.isfinite(float(out))
+        assert float(out) == pytest.approx(2 * math.sqrt(0.5), rel=1e-6)
+
+    def test_ordinary_activations_unchanged(self):
+        out = self._forward_with_hidden([1.0, -2.0, 3.0])
+        x = np.array([1.0, -2.0, 3.0])
+        expected = float(((x - x.mean()) / math.sqrt(x.var() + 1e-5))[:2].sum())
+        assert float(out) == pytest.approx(expected, rel=1e-6)
+
