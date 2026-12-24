@@ -1401,6 +1401,35 @@ class AverageRewardHordeLearner:
         )
 
 
+def _finite_cancelling_dot(left: Array, right: Array) -> Array:
+    """Dot product that recovers finite results when intermediate products cancel.
+
+    The direct dot overflows float32 when its products are large and
+    cancelling (``2**64 * 2**64 - 2**64 * 2**64`` is NaN, not 0), so a
+    prediction or secondary correction reports non-finite and the update
+    transaction rolls back even though the exact dot is representable.
+    A non-finite direct result with finite operands is recomputed from
+    power-of-two-scaled operands (exact scaling, so the recovered dot
+    keeps the direct rounding); a dot whose exact value stays outside
+    float32 remains non-finite and the caller still rejects it.
+    """
+    direct = jnp.dot(left, right)
+    all_finite = jnp.all(jnp.isfinite(left)) & jnp.all(jnp.isfinite(right))
+    scale_l = jnp.max(jnp.abs(left))
+    scale_r = jnp.max(jnp.abs(right))
+    _, exp_l = jnp.frexp(
+        jnp.where(all_finite & (scale_l > 0.0), scale_l, jnp.float32(1.0))
+    )
+    _, exp_r = jnp.frexp(
+        jnp.where(all_finite & (scale_r > 0.0), scale_r, jnp.float32(1.0))
+    )
+    shift_l = jnp.maximum(exp_l - jnp.int32(30), jnp.int32(0))
+    shift_r = jnp.maximum(exp_r - jnp.int32(30), jnp.int32(0))
+    scaled = jnp.dot(jnp.ldexp(left, -shift_l), jnp.ldexp(right, -shift_r))
+    rescaled = jnp.ldexp(scaled, shift_l + shift_r)
+    return jnp.where((~jnp.isfinite(direct)) & all_finite, rescaled, direct)
+
+
 def _finite_cancelled_differential_td(
     reward: Array,
     baseline: Array,
@@ -1503,7 +1532,7 @@ class DifferentialGTDLearner:
         observation: Array,
     ) -> Float[Array, ""]:
         """Compute the scalar differential value estimate."""
-        return jnp.dot(state.weights, observation) + state.bias
+        return _finite_cancelling_dot(state.weights, observation) + state.bias
 
     def update(
         self,
@@ -1557,10 +1586,19 @@ class DifferentialGTDLearner:
 
         traces = rho_s * (lamda * state.eligibility_traces + observation)
         bias_trace = rho_s * (lamda * state.bias_eligibility_trace + 1.0)
-        secondary_dot_trace = (
-            jnp.dot(state.secondary_weights, traces) + state.secondary_bias * bias_trace
+        # The bias product joins the dot as one augmented term so a
+        # cancelling bias product recovers with the dot instead of
+        # overflowing on its own.
+        secondary_dot_trace = _finite_cancelling_dot(
+            jnp.concatenate(
+                [state.secondary_weights, jnp.reshape(state.secondary_bias, (1,))]
+            ),
+            jnp.concatenate([traces, jnp.reshape(bias_trace, (1,))]),
         )
-        secondary_dot_obs = jnp.dot(state.secondary_weights, observation) + state.secondary_bias
+        secondary_dot_obs = (
+            _finite_cancelling_dot(state.secondary_weights, observation)
+            + state.secondary_bias
+        )
 
         primary_weight_step = alpha * (
             td_error * traces - (1.0 - lamda) * secondary_dot_trace * next_observation
@@ -1700,7 +1738,7 @@ class DifferentialTDLearner:
         observation: Array,
     ) -> Float[Array, ""]:
         """Compute the scalar differential value estimate."""
-        return jnp.dot(state.weights, observation) + state.bias
+        return _finite_cancelling_dot(state.weights, observation) + state.bias
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def td_error(
