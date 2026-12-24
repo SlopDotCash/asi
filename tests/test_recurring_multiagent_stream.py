@@ -63,6 +63,77 @@ def test_invalid_configuration_is_rejected(
         RecurringTwoAgentWorld(**kwargs)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"nuisance_scale": 1e-320}, "nuisance_scale"),
+        ({"nuisance_scale": 1e-40}, "nuisance_scale"),
+        ({"nuisance_scale": 1e300}, "nuisance_scale"),
+        (
+            {"world_limit": 1e-320, "initial_positions": (0.0, 0.0)},
+            "world_limit",
+        ),
+        (
+            {"world_limit": 1e-40, "initial_positions": (0.0, 0.0)},
+            "world_limit",
+        ),
+        ({"world_limit": 1e300}, "world_limit"),
+        ({"damping": 1e-320}, "damping"),
+        ({"damping": 1e-40}, "damping"),
+        ({"acceleration": 1e-320}, "acceleration"),
+        ({"acceleration": 1e-40}, "acceleration"),
+        ({"acceleration": 1e300}, "acceleration"),
+        ({"time_delta": 1e-320}, "time_delta"),
+        ({"time_delta": 1e-40}, "time_delta"),
+        ({"time_delta": 1e300}, "time_delta"),
+        ({"max_speed": 1e-320}, "max_speed"),
+        ({"max_speed": 1e-40}, "max_speed"),
+        ({"max_speed": 1e300}, "max_speed"),
+    ],
+)
+def test_subnormal_or_overflowing_float32_parameters_are_rejected(
+    kwargs: dict[str, object],
+    message: str,
+) -> None:
+    """A positive request that cannot execute as a normal float32 value fails.
+
+    The step kernel runs in float32, so a value below the float32 subnormal
+    range narrows to zero and a subnormal is flushed to zero by XLA -- the
+    constructor would record a positive scale while the world executed with
+    zeroed physics (or divided by a zero limit and produced NaNs).
+    """
+    with pytest.raises(ValueError, match=message):
+        RecurringTwoAgentWorld(**kwargs)  # type: ignore[arg-type]
+
+
+def test_exact_zero_and_small_normal_float32_parameters_are_accepted() -> None:
+    """Exact zero stays legal where the domain allows it, as do small normals."""
+    RecurringTwoAgentWorld(damping=0.0, nuisance_scale=0.0)
+    RecurringTwoAgentWorld(
+        nuisance_scale=1e-30,
+        world_limit=1e-30,
+        damping=1e-30,
+        acceleration=1e-30,
+        time_delta=1e-30,
+        max_speed=1e-30,
+        initial_positions=(0.0, 0.0),
+    )
+
+
+def test_small_normal_world_limit_observes_finite_and_moves() -> None:
+    world = RecurringTwoAgentWorld(
+        world_limit=1e-30,
+        acceleration=0.15,
+        initial_positions=(0.0, 0.0),
+        nuisance_dim=0,
+    )
+    state = world.init(jr.key(0))
+    assert bool(jnp.all(jnp.isfinite(world.observe(state))).item())
+    _, next_state = world.step(state, jnp.ones((2,), dtype=jnp.float32))
+    assert not bool(jnp.all(next_state.positions == 0.0).item())
+
+
+
 def test_initial_positions_reject_boolean_identities() -> None:
     legal = RecurringTwoAgentWorld(initial_positions=(-0.5, 0.5))
     assert legal._initial_positions_tuple == (-0.5, 0.5)
