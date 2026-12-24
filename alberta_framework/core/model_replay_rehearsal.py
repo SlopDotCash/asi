@@ -1236,6 +1236,10 @@ def save_model_replay_rehearsal_checkpoint(
     path: str | Path,
 ) -> None:
     """Persist the atomic child states, keys, counters, and strict metadata."""
+    if type(composer) is not ModelReplayRehearsal:
+        raise TypeError("composer must be an exact ModelReplayRehearsal")
+    if type(state) is not ModelReplayRehearsalState:
+        raise TypeError("state must be an exact ModelReplayRehearsalState")
     composer.validate_state(state)
     config = composer.to_config()
     save_checkpoint(
