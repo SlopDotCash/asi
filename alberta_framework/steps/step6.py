@@ -64,6 +64,13 @@ def _require_unit_interval(name: str, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{name} must be in [0, 1]")
+    if numerator < denominator and narrowed == 1.0:
+        # An interior trace decay / epsilon must not collapse to exact 1 at
+        # the float32 sink while the stored config still records a value
+        # below 1: that silently switches to a non-decaying trace or a
+        # fully random policy. Exact 1.0 stays legal; underflow to 0.0 is
+        # canonicalized to the stored zero endpoint instead.
+        raise ValueError(f"{name} must not narrow to float32 one in [0, 1]")
     return _compatible_float32_storage(real, narrowed)
 
 

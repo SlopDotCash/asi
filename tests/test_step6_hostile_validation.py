@@ -223,3 +223,28 @@ def test_smoke_preflights_state_and_output_resources_before_allocation() -> None
         run_step6_smoke(huge_actions, steps=1, feature_dim=1)
     with pytest.raises(ValueError, match="observation row count"):
         run_step6_smoke(steps=2**31 - 1, feature_dim=1)
+
+
+@pytest.mark.parametrize("field", ["trace_decay", "epsilon_start", "epsilon_end"])
+@pytest.mark.parametrize("value", [1 - 2**-30, Fraction(10**9 - 1, 10**9)])
+def test_rejects_interior_unit_interval_that_narrows_to_float32_one(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError, match="must not narrow to float32 one"):
+        Step6DifferentialSARSAConfig(**{field: value})  # type: ignore[arg-type]
+
+
+def test_exact_one_and_underflow_zero_canonicalization_still_pass() -> None:
+    cfg = Step6DifferentialSARSAConfig(
+        trace_decay=1.0,
+        epsilon_start=1.0,
+        epsilon_end=1e-50,
+    )
+    assert cfg.trace_decay == 1.0
+    assert cfg.epsilon_start == 1.0
+    # Underflow canonicalizes to the stored zero endpoint (existing contract).
+    assert cfg.epsilon_end == 0.0
+    largest_below_one = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
+    assert Step6DifferentialSARSAConfig(epsilon_start=largest_below_one).epsilon_start == (
+        largest_below_one
+    )
