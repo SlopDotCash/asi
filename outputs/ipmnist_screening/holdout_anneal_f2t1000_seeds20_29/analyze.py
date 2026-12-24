@@ -2,7 +2,8 @@
 import json, math
 D='holdout_anneal_f2t1000_seeds20_29/shards/'; P='rls_head_resid_identmap50_r_idet003_s005625'
 S=range(20,30); T95=2.2621571627409915
-L=lambda f:json.load(open(f))['per_task_accuracy']
+def L(f):
+    a=json.load(open(f))['per_task_accuracy']; assert len(a)==60, (f,len(a)); return a
 m=lambda a,i=0,j=60:sum(a[i:j])/(j-i)
 par={s:L(D+f'{P}_seed{s}.json') for s in S}; arm={s:L(D+f'{P}_anneal_f2t1000_seed{s}.json') for s in S}
 print('| seed | parent s005625 | anneal_f2t1000 | paired Δ |\n|---|---|---|---|')
