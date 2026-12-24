@@ -1584,6 +1584,32 @@ def _cmd_merge(args: argparse.Namespace) -> None:
     )
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """CLI entry point: ``plan`` / ``shard`` / ``merge``."""
     parser = argparse.ArgumentParser(
@@ -1592,29 +1618,32 @@ def main(argv: Sequence[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     plan_parser = sub.add_parser("plan", help="issue an immutable pre-run plan")
-    plan_parser.add_argument("--plan-out", type=Path, required=True)
+    plan_parser.add_argument("--plan-out", type=Path, required=True, action=_SingleValueAction)
     plan_parser.add_argument("--seed-list", required=True,
-                             help="explicit comma-separated sorted unique seeds")
-    plan_parser.add_argument("--learners", default="upgd_w,adamw")
-    plan_parser.add_argument("--n-tasks", type=int, default=400)
-    plan_parser.add_argument("--task-length", type=int, default=2500)
-    plan_parser.add_argument("--data-home", type=Path, default=None)
+                             help="explicit comma-separated sorted unique seeds",
+                             action=_SingleValueAction)
+    plan_parser.add_argument("--learners", default="upgd_w,adamw", action=_SingleValueAction)
+    plan_parser.add_argument("--n-tasks", type=int, default=400, action=_SingleValueAction)
+    plan_parser.add_argument("--task-length", type=int, default=2500, action=_SingleValueAction)
+    plan_parser.add_argument("--data-home", type=Path, default=None, action=_SingleValueAction)
     plan_parser.add_argument("--note", action="append", default=[])
     plan_parser.set_defaults(func=_cmd_plan)
 
     shard_parser = sub.add_parser("shard", help="run exactly one planned learner x seed")
-    shard_parser.add_argument("--plan", type=Path, required=True)
-    shard_parser.add_argument("--learner-id", required=True)
-    shard_parser.add_argument("--seed-id", type=int, required=True)
-    shard_parser.add_argument("--partial-out", type=Path, required=True)
-    shard_parser.add_argument("--data-home", type=Path, default=None)
-    shard_parser.add_argument("--progress-every", type=int, default=10)
+    shard_parser.add_argument("--plan", type=Path, required=True, action=_SingleValueAction)
+    shard_parser.add_argument("--learner-id", required=True, action=_SingleValueAction)
+    shard_parser.add_argument("--seed-id", type=int, required=True, action=_SingleValueAction)
+    shard_parser.add_argument("--partial-out", type=Path, required=True, action=_SingleValueAction)
+    shard_parser.add_argument("--data-home", type=Path, default=None, action=_SingleValueAction)
+    shard_parser.add_argument("--progress-every", type=int, default=10, action=_SingleValueAction)
     shard_parser.set_defaults(func=_cmd_shard)
 
     merge_parser = sub.add_parser("merge", help="merge planned shards into an artifact")
-    merge_parser.add_argument("--plan", type=Path, required=True)
-    merge_parser.add_argument("--partials", type=Path, nargs="+", required=True)
-    merge_parser.add_argument("--output", type=Path, required=True)
+    merge_parser.add_argument("--plan", type=Path, required=True, action=_SingleValueAction)
+    merge_parser.add_argument(
+        "--partials", type=Path, nargs="+", required=True, action=_SingleValueAction,
+    )
+    merge_parser.add_argument("--output", type=Path, required=True, action=_SingleValueAction)
     merge_parser.add_argument("--allow-incomplete", action="store_true",
                               help="permit missing planned shards; coverage records them")
     merge_parser.add_argument("--note", action="append", default=[])
