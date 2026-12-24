@@ -839,7 +839,7 @@ def validate_gradual_input_development_report(
             ("seed", "schedule_sha256", "example_order_sha256", "arms", "comparison"),
             name=f"records[{index}]",
         )
-        if record["seed"] != seed:
+        if type(record["seed"]) is not int or record["seed"] != seed:
             raise ValueError("record ordering does not match the plan")
         expected_schedule = _schedule_identities(
             seed, plan.config, cast(int, expected_dataset["rows"])
@@ -879,14 +879,15 @@ def validate_gradual_input_development_report(
                 or not 0 <= correct <= plan.config.n_steps
                 or type(loss_sum) is not float
                 or loss_sum < 0.0
+                or (loss_sum == 0.0 and math.copysign(1.0, loss_sum) < 0.0)
             ):
                 raise ValueError("metric numerators are invalid")
             expected_accuracy = correct / plan.config.n_steps
             if (
                 type(metrics["online_accuracy"]) is not float
                 or type(metrics["mean_loss"]) is not float
-                or metrics["online_accuracy"] != expected_accuracy
-                or metrics["mean_loss"] != loss_sum / plan.config.n_steps
+                or not _same(metrics["online_accuracy"], expected_accuracy)
+                or not _same(metrics["mean_loss"], loss_sum / plan.config.n_steps)
             ):
                 raise ValueError("metrics are not derived from exact numerators")
             accuracies.append(expected_accuracy)
