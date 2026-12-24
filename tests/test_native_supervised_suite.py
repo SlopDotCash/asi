@@ -236,3 +236,12 @@ def test_replay_buffer_never_exceeds_the_reported_peak() -> None:
 
     assert max(observed) == 2
     assert arm.receipt.peak_replay_bytes == max(observed) * (4 * 4 + 4)
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        native_suite.main(["--cata"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --cata" in capsys.readouterr().err
