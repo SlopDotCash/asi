@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import matplotlib
@@ -9,6 +10,24 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+
+EXPECTED_EVENTS = 20000
+
+
+def _rewards(record: object, where: str) -> np.ndarray:
+    """The record's rewards, only when they are the full finite trace plotted."""
+    if not isinstance(record, dict):
+        raise ValueError(f"{where}: record is not a JSON object")
+    raw = record.get("rewards")
+    if not isinstance(raw, list) or len(raw) != EXPECTED_EVENTS:
+        raise ValueError(f"{where}: rewards must hold {EXPECTED_EVENTS} events")
+    for value in raw:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{where}: reward {value!r} is not a number")
+        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise ValueError(f"{where}: reward {value!r} is outside [0, 1]")
+    return np.asarray(raw, dtype=np.float64)
+
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--records", type=Path, required=True)
@@ -21,8 +40,9 @@ for ax, seed in zip(axes, (101001, 101002, 101003), strict=True):
         ("gamma_090", "#D9484E", "--", "gamma 0.90"),
         ("gamma_099", "#188C2B", "-", "gamma 0.99"),
     ):
-        record = json.loads((args.records / f"{arm}-seed{seed}.json").read_text())
-        rewards = np.asarray(record["rewards"], dtype=np.float64)
+        record_path = args.records / f"{arm}-seed{seed}.json"
+        record = json.loads(record_path.read_text())
+        rewards = _rewards(record, str(record_path))
         x = np.arange(1, len(rewards) + 1)
         indices = np.r_[np.arange(0, len(rewards), 100), len(rewards) - 1]
         ax.plot(x[indices], (np.cumsum(rewards) / x)[indices], style,
