@@ -1649,3 +1649,20 @@ def test_pipeline_init_accepts_context_features_that_reject_a_nonfinite_observat
 
     assert int(result.action) >= 0
     assert int(result.state.step_count) == 1
+
+
+def test_pipeline_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    narrow = 1.0 - 2**-30
+    legal = (1.0, 1.0 - 2**-24)
+    for name in ("retention", "utility_decay", "initial_budget_fraction"):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            Step2AssociativePipelineConfig(**{name: narrow})
+        for value in legal:
+            Step2AssociativePipelineConfig(**{name: value})
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        Step2UPGDConfig(sparsity=narrow)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        HordeActorCriticPipelineConfig(actor_lamda=narrow)
+    for value in legal:
+        Step2UPGDConfig(sparsity=value)
+        HordeActorCriticPipelineConfig(actor_lamda=value)

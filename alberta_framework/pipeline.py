@@ -239,6 +239,10 @@ def _require_unit_interval(name: object, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{host_name} must be in [0, 1]")
+    # Exact 1.0 stays legal, but a value strictly below one within half a
+    # float32 ulp of it must not silently become 1.0 at the float32 sink.
+    if numerator < denominator and narrowed == 1.0:
+        raise ValueError(f"{host_name} below one must not narrow to float32 one")
     return canonical_float32_storage(real, narrowed)
 
 
@@ -257,6 +261,8 @@ def _require_half_open_unit_interval(name: object, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{host_name} must be in (0, 1]")
+    if numerator < denominator and narrowed == 1.0:
+        raise ValueError(f"{host_name} below one must not narrow to float32 one")
     return canonical_float32_storage(real, narrowed)
 
 
