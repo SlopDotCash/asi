@@ -7,7 +7,10 @@ import hashlib
 import numpy as np
 import pytest
 
-from alberta_framework.benchmarks.ipmnist_provenance import array_identity
+from alberta_framework.benchmarks.ipmnist_provenance import (
+    analysis_provenance,
+    array_identity,
+)
 
 
 def test_array_identity_binds_zero_dimensional_shape() -> None:
@@ -60,3 +63,36 @@ def test_array_identity_keeps_c_order_bytes_for_fortran_layout() -> None:
         "dtype": "<i4",
         "sha256": hashlib.sha256(values.tobytes(order="C")).hexdigest(),
     }
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["", "   ", "run\nnow", "run\x00now", "run\x7fnow", "\ud800", None, 123],
+    ids=[
+        "empty",
+        "blank",
+        "newline",
+        "nul",
+        "delete",
+        "surrogate",
+        "none",
+        "integer",
+    ],
+)
+def test_analysis_provenance_rejects_unrecordable_command(command: object) -> None:
+    with pytest.raises(ValueError, match="command"):
+        analysis_provenance(
+            command=command,  # type: ignore[arg-type]
+            input_paths=[],
+            sources={},
+        )
+
+
+def test_analysis_provenance_records_named_command() -> None:
+    provenance = analysis_provenance(
+        command="rule-discovery-summary",
+        input_paths=[],
+        sources={},
+    )
+    assert provenance["command"] == "rule-discovery-summary"
+    assert provenance["schema"] == "asi.ipmnist.analysis_provenance.v1"

@@ -111,6 +111,16 @@ def analysis_provenance(
     dependencies: Sequence[str] = ("numpy",),
 ) -> dict[str, Any]:
     """Build complete provenance for one analysis execution and its input bytes."""
+    if (
+        type(command) is not str
+        or not command.strip()
+        or any(ord(character) < 32 or ord(character) == 127 for character in command)
+    ):
+        raise ValueError("command must be a nonempty string without control characters")
+    try:
+        command.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("command must be encodable as UTF-8") from error
     provenance_source = Path(__file__)
     bound_sources = dict(sources)
     bound_sources["ipmnist_provenance"] = provenance_source
