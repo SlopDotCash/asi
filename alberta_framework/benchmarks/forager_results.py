@@ -164,6 +164,14 @@ def _pairing_json(value: Any, *, name: str) -> str:
         raise ValueError(f"{name} must be finite JSON") from exc
 
 
+def _is_finite_scalar(value: object) -> bool:
+    """Finiteness probe that refuses huge ints instead of leaking OverflowError."""
+    try:
+        return math.isfinite(cast(float, value))
+    except (OverflowError, TypeError):
+        return False
+
+
 def _json_mapping_copy(value: Mapping[str, Any], *, name: str) -> dict[str, Any]:
     """Return a detached JSON mapping while rejecting non-finite/unsafe values."""
     try:
@@ -2332,7 +2340,7 @@ class ForagerPairedComparison:
             raise ValueError("seeds must be unique")
         for name in ("mean_difference", "ci_low", "ci_high"):
             val = getattr(self, name)
-            if type(val) not in (int, float) or not math.isfinite(val):
+            if type(val) not in (int, float) or not _is_finite_scalar(val):
                 raise ValueError(f"{name} must be a finite float")
             object.__setattr__(self, name, float(val))
         if self.ci_low > self.ci_high:
