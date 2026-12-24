@@ -44,7 +44,7 @@ class PolicyEntry:
     def __post_init__(self) -> None:
         if (
             type(self.identity) is not str
-            or not self.identity
+            or not self.identity.strip()
             or len(self.identity) > _MAX_IDENTITY_CHARACTERS
         ):
             raise ValueError("identity must be a non-empty string")
