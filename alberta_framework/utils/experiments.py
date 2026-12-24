@@ -720,6 +720,11 @@ def get_final_performance(
                 "every AggregatedResults comparison must use the same ordered seed schedule"
             )
         arr = agg.metric_arrays[metric]
+        if arr.ndim != 2 or arr.shape[0] != len(seeds):
+            raise ValueError(
+                f"AggregatedResults '{host_name}' metric array for "
+                f"'{host_metric_inner}' must have one row per seed"
+            )
         if arr.shape[1] == 0:
             raise ValueError(
                 f"AggregatedResults '{host_name}' must contain at least one metric step "
