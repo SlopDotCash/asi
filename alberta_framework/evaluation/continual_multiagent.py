@@ -602,7 +602,11 @@ class AggregateEvidence:
             "mean_recurrence_recovery_steps",
             self.mean_recurrence_recovery_steps,
         )
-        if mean_recovery < 0.0 or mean_recovery == float("-inf"):
+        if (
+            bool(np.isnan(mean_recovery))
+            or mean_recovery < 0.0
+            or mean_recovery == float("-inf")
+        ):
             raise ValueError("mean_recurrence_recovery_steps must be nonnegative")
         object.__setattr__(self, "mean_recurrence_recovery_steps", mean_recovery)
         for name in (
