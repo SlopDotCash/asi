@@ -8,7 +8,9 @@ CELLS=[(B+'f1t1000_wd0',0.005625),(B+'f4t1000_wd0',0.00140625),(B+'f8t1000_wd0',
 def acc(sub,c,s):
     v=json.load(open(f'{D}{sub}/{c}_seed{s}.json'))['per_task_accuracy']; assert len(v)==60, (c,s,len(v)); return v
 def gain(sub,c,s): return st.mean(x-y for x,y in zip(acc(sub,c,s),acc(sub,PARENT,s)))
-if sys.argv[1]=='tune':
+if sys.argv[1:] not in (['tune'], ['screen']):
+    print('usage: analyze.py tune|screen', file=sys.stderr); sys.exit(2)
+if sys.argv[1:] == ['tune']:
     g=[(gain('tune',c,70),c,f) for c,f in CELLS]
     for x,c,f in g: print(f'tune seed 70 {c}: {x:+.6f}')
     best=max(x for x,_,_ in g); tied=[(abs(math.log2(f/F0)),-f,c) for x,c,f in g if best-x<=1e-9]
