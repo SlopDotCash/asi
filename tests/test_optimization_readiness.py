@@ -217,6 +217,12 @@ def test_energy_rank_scales_before_singular_value_overflow() -> None:
     assert energy_rank(matrix, threshold=0.99) == 1
 
 
+def test_energy_rank_counts_tiny_nonzero_singular_value_at_full_threshold() -> None:
+    # (1e-200)**2 underflows float64, but the second singular value is
+    # nonzero, so reaching 100% of the squared energy needs both.
+    assert energy_rank(np.diag([1.0, 1e-200]), threshold=1.0) == 2
+
+
 def test_protocol_is_prospective_and_nonpromoting() -> None:
     assert OPTIMIZATION_READINESS_PROTOCOL["paper_revision"] == "arXiv:2605.09044v1"
     assert OPTIMIZATION_READINESS_PROTOCOL["population_gradient_estimator"] == (
