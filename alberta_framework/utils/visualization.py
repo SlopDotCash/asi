@@ -52,7 +52,10 @@ def _require_exact_bool(name: str, value: object) -> bool:
 def _require_finite_positive(name: str, value: object) -> float:
     if type(value) not in (int, float):
         raise ValueError(f"{name} must be a real number")
-    number = float(cast(Any, value))
+    try:
+        number = float(cast(Any, value))
+    except OverflowError:
+        raise ValueError(f"{name} must be a finite positive number") from None
     if not math.isfinite(number) or number <= 0.0:
         raise ValueError(f"{name} must be a finite positive number")
     return number
