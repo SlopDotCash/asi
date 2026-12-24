@@ -64,6 +64,10 @@ def shard_matrix(
     """Expand one file plan over the requested Python runtimes."""
     if not python_versions or any(not version for version in python_versions):
         raise ValueError("at least one nonempty Python version is required")
+    if len(set(python_versions)) != len(python_versions):
+        # A repeated --python-version would expand to identical matrix
+        # entries: the same shards run twice under one job name.
+        raise ValueError("Python versions must not repeat")
     include: list[dict[str, object]] = []
     for version in python_versions:
         for index, (files, node_count) in enumerate(shards, start=1):
