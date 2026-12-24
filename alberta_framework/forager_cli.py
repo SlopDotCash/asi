@@ -672,6 +672,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(
             "--reference-source-repository and --reference-source-commit must be provided together"
         )
+    if args.agents is not None and len(set(args.agents)) != len(args.agents):
+        parser.error(
+            "--agent selections must be unique; repeated agents would rerun "
+            "the same seeds and fail summary seed uniqueness"
+        )
     if args.attest_reference_protocol:
         parser.error(
             "--attest-reference-protocol cannot be asserted manually; import "
