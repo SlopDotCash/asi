@@ -699,6 +699,17 @@ def test_markdown_tables_keep_method_name_in_one_cell(name: str, display: str) -
     assert len(significance.splitlines()) == 3
 
 
+def test_markdown_table_keeps_explicit_metric_label_in_one_cell() -> None:
+    summary = generate_markdown_table(
+        {"learner": _constant_result("learner")},
+        metric_label="accuracy | recall\nmacro",
+    )
+    assert summary.splitlines()[0] == (
+        r"| Method | accuracy \| recall<br>macro (mean ± std) | Seeds |"
+    )
+    assert len(summary.splitlines()) == 3
+
+
 @pytest.mark.parametrize(
     ("name", "latex_display"),
     [
