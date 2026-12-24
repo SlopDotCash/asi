@@ -348,6 +348,12 @@ def environment_rng_schedule_sha256(
     """Hash the normalized cross-harness environment RNG schedule identity."""
     if type(identity) is not str or not identity:
         raise ValueError("environment RNG schedule identity must be a non-empty string")
+    try:
+        identity.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(
+            "environment RNG schedule identity must be valid UTF-8"
+        ) from exc
     encoded = json.dumps(
         {
             "schema_version": "alberta.environment_rng_schedule.v1",
