@@ -495,6 +495,8 @@ def _reject_duplicate_keys(
 
 
 def load_ia_evidence_artifact(path: Path) -> dict[str, object]:
+    if type(path) is not type(Path()):
+        raise ValueError("path must be an exact Path")
     parsed = json.loads(
         path.read_text(encoding="utf-8"),
         parse_constant=_reject_nonstandard_constant,

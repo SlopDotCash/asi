@@ -881,7 +881,8 @@ def _reject_duplicate_keys(
 
 def load_recurring_feature_artifact(path: Path) -> dict[str, object]:
     """Load strict JSON and require a top-level object."""
-
+    if type(path) is not type(Path()):
+        raise ValueError("path must be an exact Path")
     text = path.read_text(encoding="utf-8")
     require_json_text_nesting(
         text,
