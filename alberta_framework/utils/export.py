@@ -168,6 +168,23 @@ def _require_filename_component(name: str) -> str:
     return name
 
 
+_LATEX_LABEL_UNSAFE_CHARACTERS = frozenset("\\%#$&{}~^")
+
+
+def _require_latex_label(label: str) -> str:
+    """Reject labels that cannot survive ``\\label{...}`` as one identifier."""
+    _require_exact_str("label", label)
+    if not label or any(
+        character in _LATEX_LABEL_UNSAFE_CHARACTERS or character.isspace()
+        for character in label
+    ):
+        raise ValueError(
+            "label must be a non-empty LaTeX label without whitespace "
+            "or special characters"
+        )
+    return label
+
+
 def _preflight_export_results(
     results: dict[str, "AggregatedResults"],
     *,
@@ -539,7 +556,7 @@ def generate_latex_table(
     """
     _require_exact_str("metric", metric)
     _require_exact_str("caption", caption)
-    _require_exact_str("label", label)
+    label = _require_latex_label(label)
     if metric_label is not None:
         _require_exact_str("metric_label", metric_label)
     lower_is_better = _require_exact_bool("lower_is_better", lower_is_better)
@@ -922,7 +939,10 @@ def save_experiment_report(
     # Generate LaTeX table
     latex_path = output_dir / f"{experiment_name}_table.tex"
     label = f"tab:{experiment_name}"
-    if any(character in "\\%#$&{}~^" or character.isspace() for character in experiment_name):
+    if any(
+        character in _LATEX_LABEL_UNSAFE_CHARACTERS or character.isspace()
+        for character in experiment_name
+    ):
         label = "tab:experiment-" + hashlib.sha256(experiment_name.encode("utf-8")).hexdigest()
     latex_content = _render_latex_table(
         results,
