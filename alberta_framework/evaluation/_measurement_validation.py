@@ -6,6 +6,24 @@ import math
 from typing import cast
 
 
+def _builtin_float(value: int | float) -> float:
+    """Convert an exact builtin int/float, saturating unrepresentable ints.
+
+    ``float(10**400)`` raises ``OverflowError`` even though the value passed
+    the exact-type gate.  An integer beyond the float64 range is, for every
+    consumer of this module, indistinguishable from the signed infinity it
+    saturates to: ``real_number`` records it as a non-finite rejection and
+    ``finite_real`` refuses it with ``ValueError`` like any other non-finite
+    measurement, instead of leaking a bare ``OverflowError`` past callers
+    that only handle the documented ``ValueError`` contract.
+    """
+
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf if value > 0 else -math.inf
+
+
 def real_number(name: str, value: object) -> float:
     """Return a builtin real float, finite or not, without accepting facade identities.
 
@@ -16,7 +34,7 @@ def real_number(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a real number")
-    return float(cast("int | float", value))
+    return _builtin_float(cast("int | float", value))
 
 
 def finite_real(name: str, value: object) -> float:
@@ -25,7 +43,7 @@ def finite_real(name: str, value: object) -> float:
     actual_type = type(value)
     if actual_type is not int and actual_type is not float:
         raise ValueError(f"{name} must be a finite real number")
-    numeric = float(cast("int | float", value))
+    numeric = _builtin_float(cast("int | float", value))
     if not math.isfinite(numeric):
         raise ValueError(f"{name} must be a finite real number")
     return numeric
