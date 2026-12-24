@@ -126,6 +126,9 @@ class ArmResult:
             or self.candidate_eligible != expected_eligible
         ):
             raise ValueError("privileged control must be excluded from candidate comparison")
+        if type(self.receipt) is not ResourceReceipt:
+            raise ValueError("receipt must be an exact ResourceReceipt")
+        ResourceReceipt.__post_init__(self.receipt)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
