@@ -1075,6 +1075,26 @@ def wilcoxon_comparison(
         [int(left) - int(right) for left, right in zip(a, b, strict=True)]
         if a.dtype.kind in "iu" and b.dtype.kind in "iu" else None
     )
+    # Extended-precision (float128/longdouble) samples must not be narrowed
+    # to float64 first: values outside the float64 range overflow to inf or
+    # underflow to zero, and differences below float64 eps collapse to false
+    # zero pairs, even though every sample is finite. Derive the signed
+    # ranks from exact differences instead, as on the integer path.
+    extended = (
+        (a.dtype.kind == "f" and a.dtype.itemsize > 8)
+        or (b.dtype.kind == "f" and b.dtype.itemsize > 8)
+    )
+    extended_differences = None
+    if extended:
+        def exact_values(sample: NDArray[np.float64]) -> list[Fraction]:
+            if sample.dtype.kind in "biu":
+                return [Fraction(int(value)) for value in sample]
+            return [Fraction(*value.as_integer_ratio()) for value in sample]
+
+        extended_differences = [
+            left - right
+            for left, right in zip(exact_values(a), exact_values(b), strict=True)
+        ]
     identical = (
         not any(integer_differences)
         if integer_differences is not None else bool(np.array_equal(a, b))
@@ -1097,6 +1117,9 @@ def wilcoxon_comparison(
             # absolute differences. Preserve these exactly before SciPy casts
             # integer observations to float64, which can erase whole pairs.
             rank_input = _rank_exact_differences(integer_differences)
+            result = stats.wilcoxon(rank_input, alternative="two-sided")
+        elif extended_differences is not None:
+            rank_input = _rank_exact_differences(extended_differences)
             result = stats.wilcoxon(rank_input, alternative="two-sided")
         else:
             with np.errstate(over="ignore", invalid="ignore"):
@@ -1123,7 +1146,20 @@ def wilcoxon_comparison(
     except ImportError:
         raise ImportError("scipy is required for Wilcoxon test. Install with: pip install scipy")
 
-    effect = cohens_d(a, b)
+    if extended:
+        # Cohen's d is unit-free: rescale both samples by a common power of
+        # two in extended precision so cohens_d's float64 domain can hold
+        # them, instead of rejecting huge samples or zeroing tiny ones.
+        work_a = a.astype(np.longdouble)
+        work_b = b.astype(np.longdouble)
+        largest = max(np.max(np.abs(work_a)), np.max(np.abs(work_b)))
+        _, exponent = np.frexp(largest)
+        effect = cohens_d(
+            np.ldexp(work_a, -exponent).astype(np.float64),
+            np.ldexp(work_b, -exponent).astype(np.float64),
+        )
+    else:
+        effect = cohens_d(a, b)
 
     return SignificanceResult(
         test_name="Wilcoxon signed-rank",
