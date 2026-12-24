@@ -128,3 +128,17 @@ def test_float_subclass_with_lying_ratio_is_rejected_without_hook() -> None:
     with pytest.raises(ValueError, match="must be finite"):
         finite_real_and_float32("x", RatioFloat(0.5))
     assert RatioFloat.calls == 0
+
+
+@pytest.mark.parametrize("name", ["", "   ", "step\nsize", "step\x00size", "step\x7fsize"])
+def test_rejects_blank_or_control_character_name(name: str) -> None:
+    # The name is the identity printed in every rejection this gate produces;
+    # a blank one identifies nothing and a control character can forge extra
+    # lines in that error text.
+    with pytest.raises(ValueError, match="non-blank exact string"):
+        finite_real_and_float32(name, 1.0)
+
+
+def test_accepts_ordinary_multiword_name() -> None:
+    _real, _num, _den, narrowed = finite_real_and_float32("step size", 1.0)
+    assert narrowed == 1.0
