@@ -60,3 +60,15 @@ def test_largest_float32_decay_below_one_still_updates_trace() -> None:
     )
     state = encoder.advance(encoder.init(), action=0, reward=1.0)
     assert state.reward_traces[0] > 0.0
+
+
+@pytest.mark.parametrize(
+    "field_name", ["gamma", "actor_lamda", "critic_lamda", "sparsity"]
+)
+def test_alberta_closed_unit_fields_reject_below_one_narrow_to_float32_one(
+    field_name: str,
+) -> None:
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        AlbertaForagerConfig(**{field_name: 1.0 - 2**-30})
+    for legal in (1.0, 1.0 - 2**-24):
+        AlbertaForagerConfig(**{field_name: legal})
