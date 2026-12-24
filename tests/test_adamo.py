@@ -340,3 +340,16 @@ def test_large_isometry_scale_checks_final_step_range(compiled, offset):
     else:
         assert bool(result.update_applied)
         np.testing.assert_allclose(result.isometry_step, expected, rtol=2e-6, atol=0)
+
+
+@pytest.mark.parametrize("shape", [(1_000_001,), (1001, 1000), (10**30, 2)])
+def test_init_for_shape_rejects_shapes_above_update_element_bound(shape):
+    # update_from_gradient_checked rejects parameters above 1_000_000 elements,
+    # so init must not allocate a state that can never be updated.
+    with pytest.raises(ValueError, match="more than 1000000 elements"):
+        AdamO().init_for_shape(shape)
+
+
+def test_init_for_shape_accepts_shape_at_update_element_bound():
+    state = AdamO().init_for_shape((1000, 1000))
+    assert state.m.shape == (1000, 1000)

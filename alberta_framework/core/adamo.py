@@ -250,6 +250,18 @@ class AdamO:
             raise ValueError("shape must be a non-empty tuple")
         if any(type(dimension) is not int or dimension < 1 for dimension in shape):
             raise ValueError("shape dimensions must be positive built-in integers")
+        # Every other AdamO entry point rejects arrays above _MAX_ARRAY_ELEMENTS,
+        # so a larger state could be allocated here but never updated. Reject it
+        # up front, checking each dimension first so huge dimensions cannot make
+        # the element-count product itself expensive.
+        elements = 1
+        for dimension in shape:
+            if dimension > _MAX_ARRAY_ELEMENTS or elements > _MAX_ARRAY_ELEMENTS // dimension:
+                raise ValueError(
+                    f"shape has more than {_MAX_ARRAY_ELEMENTS} elements; "
+                    "AdamO updates reject parameters above that bound"
+                )
+            elements *= dimension
         return self._adam.init_for_shape(shape)
 
     def update_from_gradient_checked(
