@@ -22,7 +22,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite,
     neutralize_array,
@@ -272,14 +275,35 @@ def _require_array(
         raise TypeError(f"{name} has an invalid dtype")
 
 
+def _validated_nonnegative_float32_scalar(
+    name: str,
+    value: object,
+    *,
+    upper: float | None = None,
+    upper_inclusive: bool = True,
+) -> float:
+    """Validate a nonnegative float32 sink without erasing a nonzero value.
+
+    A positive host scalar at or below ``2**-150`` narrows to float32 zero,
+    so the stored/serialized config would disagree with every float32
+    consumer (the trace decay bank and the surprise gate); reject it
+    instead of silently changing its meaning.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=upper, upper_inclusive=upper_inclusive
+    )
+    if numerator > 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
+
+
 def _validate_decay_rates(name: str, rates: object) -> tuple[float, ...]:
     if type(rates) is not tuple:
         raise ValueError(f"{name} must be an actual tuple")
     return tuple(
-        validated_float32_scalar(
+        _validated_nonnegative_float32_scalar(
             f"{name}[{index}]",
             value,
-            lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
@@ -300,8 +324,8 @@ def _validate_config(config: WorkingMemoryConfig) -> None:
     reward_decay_rates = _validate_decay_rates(
         "reward_decay_rates", config.reward_decay_rates
     )
-    gate_threshold = validated_float32_scalar(
-        "gate_threshold", config.gate_threshold, lower=0.0
+    gate_threshold = _validated_nonnegative_float32_scalar(
+        "gate_threshold", config.gate_threshold
     )
     gate_temperature = validated_float32_scalar(
         "gate_temperature", config.gate_temperature, lower=_FLOAT32_MIN_NORMAL
