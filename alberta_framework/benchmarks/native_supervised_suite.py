@@ -136,6 +136,11 @@ class TaskBatch:
             raise ValueError("input dimension is empty or unbounded")
         if not np.all(np.isfinite(self.inputs)):
             raise ValueError("task inputs must be finite")
+        if np.any(self.labels < 0):
+            # A negative label is not a class identity: NumPy/JAX indexing
+            # would silently wrap it onto the last class in the centroid
+            # sums and the SGD one-hot error instead of failing closed.
+            raise ValueError("task labels must be non-negative")
 
 
 def _validated_arrays(
