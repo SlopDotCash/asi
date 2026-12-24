@@ -181,3 +181,15 @@ def test_npz_cli_runs_the_current_runner_end_to_end(
     payload = json.loads(capsys.readouterr().out)
     assert validate_adamo_diagnostic(payload) == payload
     assert payload["negative_outcomes_retained"] is True
+
+
+def test_huge_int_receipt_scalar_is_rejected_as_value_error(
+    receipt: dict[str, object],
+) -> None:
+    # A JSON integer past the float64 range (e.g. 10**400) is a hostile
+    # receipt scalar: validation must fail closed with ValueError, not leak
+    # the OverflowError from converting it to float.
+    hostile = copy.deepcopy(receipt)
+    hostile["arms"][0]["per_task_accuracy"][0] = 10**400
+    with pytest.raises(ValueError, match="finite"):
+        validate_adamo_diagnostic(hostile)
