@@ -52,6 +52,23 @@ class TestSaveLoadRoundTrip:
         assert metadata == {}
         assert load_checkpoint_metadata(tmp_path / "empty_leaf") == {}
 
+    def test_many_empty_leaves_save_despite_user_metadata_node_cap(self, tmp_path):
+        # The internal empty-array manifest holds one entry per state leaf.
+        # 1,100 empty leaves expand to ~4,400 JSON nodes in that manifest,
+        # past the 4,096-node cap that bounds *user* metadata, so saving a
+        # wide state with no user metadata at all used to raise ValueError
+        # before Orbax ever ran. The manifest is bounded by the strict
+        # loader's value ceiling instead, and the checkpoint round-trips.
+        state = tuple(jnp.empty((0,), dtype=jnp.float32) for _ in range(1_100))
+
+        save_checkpoint(state, tmp_path / "many_empty")
+        loaded, metadata = load_checkpoint(state, tmp_path / "many_empty")
+
+        assert metadata == {}
+        assert len(loaded) == 1_100
+        assert all(leaf.shape == (0,) for leaf in loaded)
+        assert all(leaf.dtype == jnp.float32 for leaf in loaded)
+
     def test_empty_template_cannot_discard_nonempty_saved_array(self, tmp_path):
         saved = {"x": jnp.array([42.0], dtype=jnp.float32)}
         template = {"x": jnp.empty((0,), dtype=jnp.float32)}
