@@ -451,6 +451,9 @@ class RecurringFeatureVariantEvidence:
             raise ValueError("seeds must be a bounded exact tuple")
         if any(type(item) is not RecurringFeatureSeedEvidence for item in self.seeds):
             raise ValueError("seeds must contain exact RecurringFeatureSeedEvidence records")
+        seed_ids = [item.seed for item in self.seeds]
+        if len(set(seed_ids)) != len(seed_ids):
+            raise ValueError("seed identities must be unique")
 
     @property
     def all_critical_retention_rate(self) -> float:
