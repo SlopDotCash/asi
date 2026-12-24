@@ -42,6 +42,22 @@ def test_publication_style_can_switch_latex_off_and_back_on() -> None:
     assert plt.rcParams["text.usetex"] is True
 
 
+def test_switching_latex_off_restores_default_font() -> None:
+    visualization.set_publication_style(use_latex=True)
+    assert plt.rcParams["font.family"] == ["serif"]
+    assert plt.rcParams["font.serif"] == ["Computer Modern Roman"]
+
+    # An unavailable style name takes the fallback path, which resets no
+    # rcParams; switching LaTeX off must still undo its font selection
+    # instead of leaking serif/Computer Modern into non-LaTeX figures.
+    visualization.set_publication_style(
+        use_latex=False, style="asi-nonexistent-style"
+    )
+    assert plt.rcParams["text.usetex"] is False
+    assert plt.rcParams["font.family"] == plt.rcParamsDefault["font.family"]
+    assert plt.rcParams["font.serif"] == plt.rcParamsDefault["font.serif"]
+
+
 def test_default_publication_style_renders_without_latex_after_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
