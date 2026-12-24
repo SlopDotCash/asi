@@ -672,6 +672,82 @@ def test_actor_critic_select_action_rejects_policy_overflow_from_finite_inputs()
         agent.select_action(state, observation)
 
 
+def test_actor_critic_forward_products_recover_cancelling_rows() -> None:
+    agent = ActorCriticAgent(ActorCriticConfig(n_actions=2))
+    big = 2.0**64
+    state = agent.init(2, jr.key(0)).replace(  # type: ignore[attr-defined]
+        actor_weights=jnp.array(
+            [[3.0 * 2.0**63, -big], [big, -big]], dtype=jnp.float32
+        ),
+        actor_bias=jnp.zeros(2, dtype=jnp.float32),
+        critic_weights=jnp.array([3.0 * 2.0**63, -big], dtype=jnp.float32),
+        critic_bias=jnp.zeros((), dtype=jnp.float32),
+    )
+    observation = jnp.full(2, big, dtype=jnp.float32)
+
+    # Direct products overflow (3*2**127 and -2**128) although the exact
+    # logits are 2**127 and 0 and the exact value is 2**127.
+    policy = agent.policy(state, observation)
+    assert bool(jnp.all(jnp.isfinite(policy)))
+    assert int(jnp.argmax(policy)) == 0
+    assert float(policy[0]) > 0.999999
+    chex.assert_trees_all_equal(
+        agent.value(state, observation),
+        jnp.array(2.0**127, dtype=jnp.float32),
+    )
+    _, action, _ = agent.start(state, observation)
+    assert int(action) == 0
+
+    # A critic row whose exact value stays outside float32 remains
+    # non-finite.
+    genuine = state.replace(  # type: ignore[attr-defined]
+        critic_weights=jnp.full(2, 2.0**100, dtype=jnp.float32)
+    )
+    assert not bool(
+        jnp.isfinite(
+            agent.value(genuine, jnp.full(2, 2.0**100, dtype=jnp.float32))
+        )
+    )
+
+
+def test_continuous_actor_critic_forward_products_recover_cancelling_rows() -> None:
+    agent = ContinuousActorCriticAgent(ContinuousActorCriticConfig(action_dim=2))
+    big = 2.0**64
+    state = agent.init(2, jr.key(0)).replace(  # type: ignore[attr-defined]
+        mean_weights=jnp.array(
+            [[3.0 * 2.0**63, -big], [big, -big]], dtype=jnp.float32
+        ),
+        mean_bias=jnp.zeros(2, dtype=jnp.float32),
+        critic_weights=jnp.array([3.0 * 2.0**63, -big], dtype=jnp.float32),
+        critic_bias=jnp.zeros((), dtype=jnp.float32),
+    )
+    observation = jnp.full(2, big, dtype=jnp.float32)
+
+    # The exact mean is [2**127, 0] and the exact value is 2**127; the
+    # direct products are NaN.
+    mean, sigma = agent.policy_params(state, observation)
+    chex.assert_trees_all_equal(
+        mean, jnp.array([2.0**127, 0.0], dtype=jnp.float32)
+    )
+    assert bool(jnp.all(jnp.isfinite(sigma)))
+    chex.assert_trees_all_equal(
+        agent.value(state, observation),
+        jnp.array(2.0**127, dtype=jnp.float32),
+    )
+    _, _, selected_mean, _ = agent.select_action(state, observation)
+    chex.assert_trees_all_equal(selected_mean, mean)
+
+    # A mean row whose exact value stays outside float32 remains
+    # non-finite.
+    genuine = state.replace(  # type: ignore[attr-defined]
+        mean_weights=jnp.full((2, 2), 2.0**100, dtype=jnp.float32)
+    )
+    genuine_mean, _ = agent.policy_params(
+        genuine, jnp.full(2, 2.0**100, dtype=jnp.float32)
+    )
+    assert not bool(jnp.all(jnp.isfinite(genuine_mean)))
+
+
 def test_actor_critic_select_action_keeps_traced_and_finite_draws() -> None:
     """The eager gate must leave ordinary and jitted action draws unchanged."""
     agent = ActorCriticAgent(ActorCriticConfig(n_actions=2))
