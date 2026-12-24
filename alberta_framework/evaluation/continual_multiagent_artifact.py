@@ -801,15 +801,22 @@ def _validate_threshold_policy(
         "maximum_mean_stability_gap",
         "maximum_update_latency_ms",
     )
+    # Producer thresholds are floats (AcceptanceThresholds coerces every
+    # limit through validated_float32_scalar) and content.thresholds sits
+    # inside the digest-covered $.content, so an int spelling of a limit
+    # (5 for 5.0) is a type-punned record that would mint a second digest
+    # for identical evidence; require the exact producer type.
     for key in minimum_keys:
-        actual = _finite_number(thresholds.get(key))
+        claimed = thresholds.get(key)
+        actual = _finite_number(claimed) if type(claimed) is float else None
         floor = _finite_number(canonical[key])
         if actual is None or floor is None or actual < floor:
             errors.append(
                 f"content.thresholds.{key} is weaker than the v1 canonical gate"
             )
     for key in maximum_keys:
-        actual = _finite_number(thresholds.get(key))
+        claimed = thresholds.get(key)
+        actual = _finite_number(claimed) if type(claimed) is float else None
         ceiling = _finite_number(canonical[key])
         if actual is None or ceiling is None or actual > ceiling:
             errors.append(
