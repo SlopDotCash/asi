@@ -10,6 +10,7 @@ import pytest
 
 from alberta_framework.benchmarks.world_model_qualification import (
     WORLD_MODEL_SMOKE_SCHEMA,
+    WorldModelSmokeArm,
     WorldModelSmokeResult,
     _trace,
     run_native_world_model_smoke,
@@ -135,3 +136,14 @@ def test_world_model_smoke_result_binds_arm_metrics_and_step_count() -> None:
 
     with pytest.raises(ValueError, match="step count"):
         dataclasses.replace(result, steps=1, actions=(0,))
+
+
+def test_world_model_smoke_arm_refuses_noncanonical_identities() -> None:
+    for arm_id in (" ftl", "ftl ", "ftl\narm", "\x00ftl", "\ud800"):
+        with pytest.raises(ValueError, match="arm_id must be a bounded exact string"):
+            WorldModelSmokeArm(arm_id, "pixels", (0.0,), 1, 1, 1, 1)
+    with pytest.raises(ValueError, match="metric_space must be a bounded exact string"):
+        WorldModelSmokeArm("ftl", " pixels", (0.0,), 1, 1, 1, 1)
+
+    arm = WorldModelSmokeArm("ftl", "pixels", (0.0,), 1, 1, 1, 1)
+    assert arm.arm_id == "ftl"
