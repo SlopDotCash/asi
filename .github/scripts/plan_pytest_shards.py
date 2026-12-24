@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -62,8 +63,19 @@ def shard_matrix(
     python_versions: Sequence[str],
 ) -> dict[str, list[dict[str, object]]]:
     """Expand one file plan over the requested Python runtimes."""
-    if not python_versions or any(not version for version in python_versions):
+    if not python_versions:
         raise ValueError("at least one nonempty Python version is required")
+    # The version string lands verbatim in the Actions matrix, where
+    # setup-python resolves it. A respelled version (" 3.12", "3.12\n",
+    # "v3.12") is a distinct matrix identity that only fails when the
+    # runner tries to install it, after the plan job has already
+    # succeeded; refuse anything but a plain dotted version up front.
+    if any(
+        not isinstance(version, str)
+        or re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version) is None
+        for version in python_versions
+    ):
+        raise ValueError("Python versions must be plain dotted version numbers")
     include: list[dict[str, object]] = []
     for version in python_versions:
         for index, (files, node_count) in enumerate(shards, start=1):
