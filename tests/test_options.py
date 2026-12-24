@@ -1258,3 +1258,12 @@ def test_stomp_base_previous_discount_migrates_from_legacy_payload() -> None:
     assert float(old_format.base_previous_discount) == pytest.approx(1.0)
     fresh = _agent().init(jr.key(1))
     assert float(fresh.base_previous_discount) == pytest.approx(1.0)
+
+
+def test_stomp_agent_rejects_wrong_type_config() -> None:
+    """A wrong-type config must raise TypeError, not leak AttributeError."""
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(TypeError, match="config must be a STOMPConfig"):
+            STOMPAgent(bad)  # type: ignore[arg-type]
+    config = STOMPConfig(subtask_specs=(SubtaskSpec(feature_index=0),))
+    assert STOMPAgent(config).config is config

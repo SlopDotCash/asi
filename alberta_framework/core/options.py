@@ -1847,6 +1847,8 @@ class STOMPAgent:
 
     def __init__(self, config: STOMPConfig):
         """Initialize the STOMP agent with a given configuration."""
+        if not isinstance(config, STOMPConfig):
+            raise TypeError("config must be a STOMPConfig")
         self._config = config
         self._spec_arrays = STOMPSpecArrays.from_specs(list(config.subtask_specs))
         self._base_learner = MultiHeadMLPLearner(
