@@ -727,6 +727,19 @@ def _metric_history_values(
     return np.asarray(values, dtype=np.float64)
 
 
+def _require_nonnegative_squared_errors(errors: NDArray[np.float64]) -> None:
+    """Reject a negative ``squared_error`` record instead of scoring it.
+
+    A squared error cannot be negative, so a negative entry is a corrupted
+    or mislabelled record. Summing or averaging it anyway would report a
+    cumulative/tracking error that decreases (or goes negative) as if the
+    learner had negative loss. Signed custom error keys are unaffected:
+    only the ``squared_error`` identity carries the non-negativity contract.
+    """
+    if np.any(errors < 0.0):
+        raise ValueError("squared_error values must be non-negative")
+
+
 def compute_cumulative_error(
     metrics_history: list[dict[str, float]],
     error_key: str = "squared_error",
@@ -747,6 +760,8 @@ def compute_cumulative_error(
     """
     _require_exact_str("error_key", error_key)
     errors = _metric_history_values(metrics_history, error_key, name="metrics_history")
+    if error_key == "squared_error":
+        _require_nonnegative_squared_errors(errors)
     cumulative = np.cumsum(errors, dtype=np.float64)
     if np.any(~np.isfinite(cumulative)):
         raise ValueError("cumulative error must remain finite")
@@ -849,6 +864,7 @@ def compute_tracking_error(
     """
     window_size = _require_positive_builtin_int("window_size", window_size)
     errors = _metric_history_values(metrics_history, "squared_error", name="metrics_history")
+    _require_nonnegative_squared_errors(errors)
     return compute_running_mean(errors, window_size)
 
 
