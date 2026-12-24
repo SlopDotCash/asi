@@ -197,3 +197,36 @@ def test_cell_scan_rejects_bool_attempt_and_byte_identities(
 def test_cell_scan_rejects_incoherent_state(overrides: dict[str, object], message: str) -> None:
     with pytest.raises(ForagerMatchedCampaignError, match=message):
         _legal_cell_scan(**overrides)
+
+
+def test_plain_refuses_negative_zero() -> None:
+    from alberta_framework.benchmarks.forager_matched_campaign import _plain
+
+    with pytest.raises(ForagerMatchedCampaignError, match="negative zero"):
+        _plain(-0.0)
+    with pytest.raises(ForagerMatchedCampaignError, match="negative zero"):
+        _plain({"a": [1, -0.0]})
+    assert _plain(0.0) == 0.0
+    assert _plain({"a": [1, 0.0]}) == {"a": [1, 0.0]}
+
+
+def test_canonical_bytes_refuse_negative_zero() -> None:
+    from alberta_framework.benchmarks.forager_matched_campaign import (
+        canonical_json_bytes,
+    )
+
+    with pytest.raises(ForagerMatchedCampaignError):
+        canonical_json_bytes({"m": -0.0})
+    assert canonical_json_bytes({"m": 0.0}) == b'{"m":0.0}'
+
+
+def test_parse_finite_json_float_refuses_negative_zero() -> None:
+    from alberta_framework.benchmarks.forager_matched_campaign import (
+        _parse_finite_json_float,
+    )
+
+    for text in ("-0.0", "-0e5", "-0E-3"):
+        with pytest.raises(ForagerMatchedCampaignError, match="negative-zero"):
+            _parse_finite_json_float(text)
+    assert _parse_finite_json_float("0.0") == 0.0
+    assert _parse_finite_json_float("1.5") == 1.5
