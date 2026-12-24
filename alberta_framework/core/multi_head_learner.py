@@ -1768,12 +1768,16 @@ def multi_head_metrics_to_dicts(
 def multi_head_lifetime_counter_nbytes(*, has_normalizer: bool) -> int:
     """Return exact bytes occupied by aligned learner lifetime counters."""
 
+    if type(has_normalizer) is not bool:
+        raise TypeError("has_normalizer must be an exact bool")
     return MULTI_HEAD_LIFETIME_COUNTER_NBYTES * (2 if has_normalizer else 1)
 
 
 def measure_multi_head_mlp_state_nbytes(state: MultiHeadMLPState) -> int:
     """Measure persistent JAX-array bytes in one concrete learner state."""
 
+    if type(state) is not MultiHeadMLPState:
+        raise TypeError("state must be an exact MultiHeadMLPState")
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)
