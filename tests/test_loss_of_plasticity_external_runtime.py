@@ -179,3 +179,32 @@ def test_runtime_scripts_parse_as_python38_and_fetch_is_bounded() -> None:
     assert "_MAX_EXPANDED_BYTES = 64 * 1024 * 1024" in fetch
     assert "member.isdir() or member.isreg()" in fetch
     assert "SOURCE_ARCHIVE_SHA256" in fetch
+
+
+def test_failed_extraction_removes_partial_destination_so_retry_is_possible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "lop_fetch_source_test", ROOT / "fetch_source.py"
+    )
+    assert spec is not None and spec.loader is not None
+    fetcher = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fetcher)
+    destination = tmp_path / "loss-of-plasticity-source"
+    archive = tmp_path / "loss-of-plasticity.tar.gz"
+    monkeypatch.setattr(fetcher, "SOURCE_DIRECTORY", destination)
+    monkeypatch.setattr(fetcher, "_ARCHIVE_PATH", archive)
+    monkeypatch.setattr(fetcher, "_download", lambda: archive.write_bytes(b"archive"))
+
+    def partial_extract() -> None:
+        (destination / "nested").mkdir(parents=True)
+        (destination / "nested" / "partial.py").write_text("partial", encoding="utf-8")
+        (destination / "nested").chmod(0o555)
+        destination.chmod(0o555)
+        raise OSError("simulated extraction failure")
+
+    monkeypatch.setattr(fetcher, "_extract", partial_extract)
+    with pytest.raises(OSError, match="simulated extraction failure"):
+        fetcher.main()
+    assert not destination.exists()
+    assert not archive.exists()
