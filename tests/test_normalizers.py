@@ -1309,3 +1309,57 @@ def test_zero_decay_refused_update_with_nonfinite_state_returns_finite_zeros(
     chex.assert_trees_all_equal(result.state, state)
     assert bool(jnp.all(jnp.isfinite(result.normalized)))
     chex.assert_trees_all_equal(result.normalized, jnp.zeros(1, dtype=jnp.float32))
+
+
+class TestNormalizerRateFloat32Endpoints:
+    """Interior decay/momentum rates must not narrow to a float32 endpoint.
+
+    The stored float32 rate selects the estimator class: decay/momentum 1.0
+    is cumulative fail-stop (EMA) or static-after-first (streaming), while
+    0.0 discards all history. An interior host rate that narrows to either
+    endpoint would silently run a different estimator than configured.
+    """
+
+    @pytest.mark.parametrize(
+        ("normalizer_cls", "field"),
+        [(EMANormalizer, "decay"), (StreamingBatchNormalizer, "momentum")],
+        ids=["ema-decay", "streaming-momentum"],
+    )
+    @pytest.mark.parametrize(
+        "rate",
+        [
+            pytest.param(1.0 - 1e-9, id="below-one-narrows-to-one"),
+            pytest.param(1e-50, id="positive-narrows-to-zero"),
+        ],
+    )
+    def test_rejects_interior_rate_narrowing_to_float32_endpoint(
+        self,
+        normalizer_cls,
+        field: str,
+        rate: float,
+    ) -> None:
+        with pytest.raises(ValueError, match=field):
+            normalizer_cls(**{field: rate})
+
+    @pytest.mark.parametrize(
+        ("normalizer_cls", "field"),
+        [(EMANormalizer, "decay"), (StreamingBatchNormalizer, "momentum")],
+        ids=["ema-decay", "streaming-momentum"],
+    )
+    @pytest.mark.parametrize(
+        "rate",
+        [
+            pytest.param(0.0, id="exact-zero"),
+            pytest.param(1.0, id="exact-one"),
+            pytest.param(float(np.nextafter(np.float32(0.0), np.float32(1.0))), id="min-subnormal"),
+            pytest.param(float(np.nextafter(np.float32(1.0), np.float32(0.0))), id="below-one-f32"),
+        ],
+    )
+    def test_accepts_exact_endpoints_and_representable_interior_rates(
+        self,
+        normalizer_cls,
+        field: str,
+        rate: float,
+    ) -> None:
+        normalizer = normalizer_cls(**{field: rate})
+        assert getattr(normalizer, f"_{field}") == rate
