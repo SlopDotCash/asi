@@ -35,7 +35,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 
 _INT32_MAX = 2_147_483_647
 _UINT32_MAX = 4_294_967_295
@@ -292,6 +295,26 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     return validated_float32_scalar(name, value, **bounds)
 
 
+def _validated_nonnegative_config_float(name: str, value: object, **bounds: Any) -> float:
+    """Validate a nonnegative float32 sink without erasing a nonzero value.
+
+    The plain ``lower=0`` domain includes float32 zero, so a positive host
+    value at or below ``2**-150`` would be stored and then narrowed to
+    ``0.0`` where it is consumed. Exact zero (the documented disabled /
+    strictest setting) and the smallest float32 subnormal remain valid.
+    Relative eviction weights deliberately do not use this helper: they are
+    normalized in float64, so tiny absolute weights stay meaningful there.
+    """
+    if type(value) not in (frozenset(_ACTUAL_INT_TYPES) | _ACTUAL_FLOAT_TYPES):
+        raise ValueError(f"{name} must be a finite real scalar")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, **bounds
+    )
+    if numerator != 0 and abs(numerator) * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
+
+
 def _require_float32_allocation(name: str, scalars: int) -> None:
     if scalars > _INT32_MAX or 4 * scalars > _INT32_MAX:
         raise ValueError(f"{name} scalar and byte counts must fit signed int32")
@@ -444,7 +467,7 @@ def _validate_config(config: ExperientialMemoryConfig) -> None:
     object.__setattr__(
         config,
         "min_similarity",
-        _validated_config_float("min_similarity", config.min_similarity, lower=0, upper=1),
+        _validated_nonnegative_config_float("min_similarity", config.min_similarity, lower=0, upper=1),
     )
     object.__setattr__(
         config,
@@ -456,12 +479,12 @@ def _validate_config(config: ExperientialMemoryConfig) -> None:
     object.__setattr__(
         config,
         "max_uncertainty",
-        _validated_config_float("max_uncertainty", config.max_uncertainty, lower=0),
+        _validated_nonnegative_config_float("max_uncertainty", config.max_uncertainty, lower=0),
     )
     object.__setattr__(
         config,
         "max_safety_cost",
-        _validated_config_float("max_safety_cost", config.max_safety_cost, lower=0),
+        _validated_nonnegative_config_float("max_safety_cost", config.max_safety_cost, lower=0),
     )
     object.__setattr__(
         config,
@@ -471,7 +494,7 @@ def _validate_config(config: ExperientialMemoryConfig) -> None:
     object.__setattr__(
         config,
         "utility_decay",
-        _validated_config_float("utility_decay", config.utility_decay, lower=0, upper=1),
+        _validated_nonnegative_config_float("utility_decay", config.utility_decay, lower=0, upper=1),
     )
     object.__setattr__(
         config,
