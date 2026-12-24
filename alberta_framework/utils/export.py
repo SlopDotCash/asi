@@ -877,6 +877,24 @@ def _generate_significance_markdown(
     return "\n".join(lines)
 
 
+def _preflight_report_artifact_targets(paths: list[Path]) -> None:
+    """Refuse a report with a blocked artifact target before replacing any file.
+
+    A report is a set of artifacts from one generation. If a later target
+    (for example the markdown table) is a directory or another non-regular
+    file, writing the earlier CSV/JSON/LaTeX artifacts first would leave a
+    mixed-generation report on disk beside the stale blocked artifact.
+    Symlinks stay allowed: the atomic writer replaces the link itself.
+    """
+    for path in paths:
+        try:
+            existing = path.lstat()
+        except FileNotFoundError:
+            continue
+        if not (stat.S_ISREG(existing.st_mode) or stat.S_ISLNK(existing.st_mode)):
+            raise ValueError(f"report artifact path is not a regular file: {path}")
+
+
 def save_experiment_report(
     results: dict[str, "AggregatedResults"],
     output_dir: str | Path,
@@ -907,20 +925,21 @@ def save_experiment_report(
         _preflight_significance_results(significance_results)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    artifacts: dict[str, Path] = {}
-
-    # Export summary CSV
     csv_path = output_dir / f"{experiment_name}_summary.csv"
-    export_to_csv(results, csv_path, metric=metric)
-    artifacts["summary_csv"] = csv_path
-
-    # Export JSON
     json_path = output_dir / f"{experiment_name}_results.json"
-    export_to_json(results, json_path, include_timeseries=False)
-    artifacts["json"] = json_path
-
-    # Generate LaTeX table
     latex_path = output_dir / f"{experiment_name}_table.tex"
+    md_path = output_dir / f"{experiment_name}_table.md"
+    sig_latex_path = output_dir / f"{experiment_name}_significance.tex"
+    sig_md_path = output_dir / f"{experiment_name}_significance.md"
+    artifact_paths = [csv_path, json_path, latex_path, md_path]
+    if significance_results:
+        artifact_paths.extend([sig_latex_path, sig_md_path])
+    # Refuse the whole report up front so a blocked later artifact cannot
+    # leave a mixed-generation set behind.
+    _preflight_report_artifact_targets(artifact_paths)
+
+    # Generate every text payload before replacing any artifact, so a
+    # rendering failure likewise leaves the previous report untouched.
     label = f"tab:{experiment_name}"
     if any(character in "\\%#$&{}~^" or character.isspace() for character in experiment_name):
         label = "tab:experiment-" + hashlib.sha256(experiment_name.encode("utf-8")).hexdigest()
@@ -933,29 +952,35 @@ def save_experiment_report(
         metric_label=None,
         lower_is_better=lower_is_better,
     )
-    _write_text_atomically(latex_path, latex_content)
-    artifacts["latex_table"] = latex_path
-
-    # Generate markdown table
-    md_path = output_dir / f"{experiment_name}_table.md"
     md_content = generate_markdown_table(
         results,
         significance_results=significance_results,
         metric=metric,
         lower_is_better=lower_is_better,
     )
+    sig_latex = (
+        generate_significance_table(significance_results, format="latex")
+        if significance_results
+        else None
+    )
+    sig_md = (
+        generate_significance_table(significance_results, format="markdown")
+        if significance_results
+        else None
+    )
+
+    artifacts: dict[str, Path] = {}
+    export_to_csv(results, csv_path, metric=metric)
+    artifacts["summary_csv"] = csv_path
+    export_to_json(results, json_path, include_timeseries=False)
+    artifacts["json"] = json_path
+    _write_text_atomically(latex_path, latex_content)
+    artifacts["latex_table"] = latex_path
     _write_text_atomically(md_path, md_content)
     artifacts["markdown_table"] = md_path
-
-    # If significance results provided, save those too
-    if significance_results:
-        sig_latex_path = output_dir / f"{experiment_name}_significance.tex"
-        sig_latex = generate_significance_table(significance_results, format="latex")
+    if sig_latex is not None and sig_md is not None:
         _write_text_atomically(sig_latex_path, sig_latex)
         artifacts["significance_latex"] = sig_latex_path
-
-        sig_md_path = output_dir / f"{experiment_name}_significance.md"
-        sig_md = generate_significance_table(significance_results, format="markdown")
         _write_text_atomically(sig_md_path, sig_md)
         artifacts["significance_md"] = sig_md_path
 
