@@ -384,6 +384,19 @@ class TestHordeSpec:
         spec = create_horde_spec(demons)
         assert isinstance(spec.demons, tuple)
 
+    def test_duplicate_demon_names_are_rejected(self):
+        demons = [
+            GVFSpec(
+                name="d0", demon_type=DemonType.PREDICTION, gamma=0.0, lamda=0.0, cumulant_index=0
+            ),
+            GVFSpec(
+                name="d0", demon_type=DemonType.PREDICTION, gamma=0.9, lamda=0.8, cumulant_index=1
+            ),
+        ]
+
+        with pytest.raises(ValueError, match="unique names"):
+            create_horde_spec(demons)
+
 
 class TestGVFSpecRemainingFields:
     """Name, cumulant index, terminal reward, and empty hordes must fail closed."""
