@@ -348,7 +348,10 @@ def _require_int32(name: str, value: object, *, minimum: int = 1) -> int:
 def _require_finite_real(name: str, value: object) -> float:
     if type(value) is not int and type(value) is not float:
         raise ValueError(f"{name} must be a finite real number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite real number") from exc
     if not math.isfinite(number):
         raise ValueError(f"{name} must be a finite real number")
     return number
@@ -872,9 +875,14 @@ class IPMNISTRunResult:
         for name, value in self.hyperparameters.items():
             if type(name) is not str or not name:
                 raise TypeError("hyperparameters keys must be exact non-empty strings")
-            if (type(value) is not int and type(value) is not float) or not math.isfinite(value):
+            if type(value) is not int and type(value) is not float:
                 raise ValueError("hyperparameters values must be finite built-in numbers")
-            normalized_hyperparameters[name] = float(value)
+            try:
+                normalized_hyperparameters[name] = _require_finite_real(name, value)
+            except ValueError as exc:
+                raise ValueError(
+                    "hyperparameters values must be finite built-in numbers"
+                ) from exc
         object.__setattr__(self, "hyperparameters", normalized_hyperparameters)
         object.__setattr__(self, "seeds", _require_seed_identities(self.seeds, name="seeds"))
         if type(self.config) is not IPMNISTConfig:
@@ -1648,12 +1656,12 @@ def _validated_partial_payload(
     if type(hyperparameters) is not dict or not hyperparameters:
         raise ValueError(f"{path}: hyperparameters must be a non-empty object")
     for name, value in hyperparameters.items():
-        if (
-            type(name) is not str
-            or (type(value) is not int and type(value) is not float)
-            or not math.isfinite(float(value))
-        ):
+        if type(name) is not str or (type(value) is not int and type(value) is not float):
             raise ValueError(f"{path}: hyperparameters must be finite named numbers")
+        try:
+            _require_finite_real(name, value)
+        except ValueError as exc:
+            raise ValueError(f"{path}: hyperparameters must be finite named numbers") from exc
     try:
         resolved_hyperparameters = resolve_hyperparameters(
             learner, dict(hyperparameters)
