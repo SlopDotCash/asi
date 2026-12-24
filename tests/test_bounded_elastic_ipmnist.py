@@ -267,3 +267,33 @@ def test_protocol_fails_closed_on_missing_official_code_and_records_adaptation()
     assert any("exactly one least-active unit" in difference for difference in differences)
     assert BOUNDED_ELASTIC_PROTOCOL["development_only"] is True
     assert BOUNDED_ELASTIC_PROTOCOL["scientific_promotion_allowed"] is False
+
+
+def test_receipt_refuses_negative_zero_respellings() -> None:
+    payload = bounded_elastic_development_result_payload(
+        _result("bounded_structure_off"), outcome="rejected"
+    )
+    validated = validate_bounded_elastic_development_result(deepcopy(payload))
+    metrics = validated["metrics"]
+    assert isinstance(metrics, dict)
+    assert metrics["mean_loss"] == 0.7
+
+    for section, key in (
+        ("hyperparameters", "growth_enabled"),
+        ("hyperparameters", "pruning_enabled"),
+        ("metrics", "mean_loss"),
+        ("metrics", "mean_online_accuracy"),
+        ("resources", "timing_seconds"),
+    ):
+        hostile = deepcopy(payload)
+        hostile_section = hostile[section]
+        assert isinstance(hostile_section, dict)
+        hostile_section[key] = -0.0
+        with pytest.raises(ValueError, match="nonnegative"):
+            validate_bounded_elastic_development_result(hostile)
+
+    zero_twin = deepcopy(payload)
+    zero_metrics = zero_twin["metrics"]
+    assert isinstance(zero_metrics, dict)
+    zero_metrics["mean_loss"] = 0.0
+    validate_bounded_elastic_development_result(zero_twin)
