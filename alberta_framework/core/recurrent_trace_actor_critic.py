@@ -2050,6 +2050,8 @@ class RecurrentTraceActorCriticAgent:
     """
 
     def __init__(self, config: RecurrentTraceActorCriticConfig):
+        if not isinstance(config, RecurrentTraceActorCriticConfig):
+            raise TypeError("config must be a RecurrentTraceActorCriticConfig")
         self._config = config
 
     @property
