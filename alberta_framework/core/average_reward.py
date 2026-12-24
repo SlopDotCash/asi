@@ -72,6 +72,11 @@ _ACTUAL_INT_TYPES = frozenset(
 )
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
 def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _INT32_MAX) -> int:
     if type(value) not in _ACTUAL_INT_TYPES:
         raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
@@ -1829,6 +1834,8 @@ def run_differential_td_from_arrays(
             scan-length ceiling (``_AVERAGE_REWARD_SEQUENCE_MAX_STEPS``), or
             the other step arrays do not share its leading length.
     """
+    _require_exact_identity("learner", learner, DifferentialTDLearner)
+    _require_exact_identity("state", state, DifferentialTDState)
     num_steps = _require_avg_reward_sequence_length("observations", observations)
     _require_avg_reward_matching_length("rewards", rewards, expected=num_steps)
     _require_avg_reward_matching_length(
@@ -1888,6 +1895,8 @@ def run_differential_gtd_from_arrays(
             scan-length ceiling (``_AVERAGE_REWARD_SEQUENCE_MAX_STEPS``), or
             the other step arrays do not share its leading length.
     """
+    _require_exact_identity("learner", learner, DifferentialGTDLearner)
+    _require_exact_identity("state", state, DifferentialGTDState)
     num_steps = _require_avg_reward_sequence_length("observations", observations)
     _require_avg_reward_matching_length("rewards", rewards, expected=num_steps)
     _require_avg_reward_matching_length(
@@ -1955,6 +1964,8 @@ def run_average_reward_horde_from_arrays(
     next_observations: Float[Array, "num_steps feature_dim"],
 ) -> AverageRewardHordeLearningResult:
     """Run a shared-trunk average-reward Horde over transition arrays."""
+    _require_exact_identity("learner", learner, AverageRewardHordeLearner)
+    _require_exact_identity("state", state, AverageRewardHordeState)
     observations = jnp.asarray(observations)
     cumulants = jnp.asarray(cumulants)
     next_observations = jnp.asarray(next_observations)
@@ -2044,6 +2055,8 @@ def run_average_reward_horde_actor_critic_from_arrays(
             scan-length ceiling (``_AVERAGE_REWARD_SEQUENCE_MAX_STEPS``), or
             ``next_observations`` does not share its leading length.
     """
+    _require_exact_identity("agent", agent, AverageRewardHordeActorCriticAgent)
+    _require_exact_identity("state", state, AverageRewardHordeActorCriticState)
     num_steps = _require_avg_reward_sequence_length("rewards", rewards)
     _require_avg_reward_matching_length(
         "next_observations", next_observations, expected=num_steps
@@ -2873,6 +2886,8 @@ def run_differential_sarsa_from_arrays(
             ``next_observations``/``discounts`` do not share its leading
             length, or if ``state`` was not primed with :meth:`start`.
     """
+    _require_exact_identity("agent", agent, DifferentialSARSAAgent)
+    _require_exact_identity("state", state, DifferentialSARSAState)
     num_steps = _require_avg_reward_sequence_length("rewards", rewards)
     _require_avg_reward_matching_length(
         "next_observations", next_observations, expected=num_steps
