@@ -180,6 +180,20 @@ def _export_mode(
         raise AssertionError(f"unknown export mode: {mode}")
 
 
+def test_blank_export_paths_are_refused_instead_of_using_the_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    results = {"candidate": _constant_result("candidate")}
+    with pytest.raises(ValueError, match="must not be empty"):
+        export_to_csv(results, "")
+    with pytest.raises(ValueError, match="must not be empty"):
+        export_to_json(results, "")
+    with pytest.raises(ValueError, match="must not be empty"):
+        save_experiment_report(results, "", "trial1")
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("value", _ROUND_TRIP_VALUES)
 def test_summary_csv_uses_shortest_binary64_round_trip(value: float, tmp_path: Path) -> None:
     path = tmp_path / "nested" / "summary.csv"
