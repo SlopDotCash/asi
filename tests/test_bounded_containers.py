@@ -86,3 +86,49 @@ def test_tree_preflight_rejects_invalid_own_configuration(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         require_bounded_container_tree([], children=_json_children, **kwargs)  # type: ignore[arg-type]
+
+
+def test_tree_preflight_shared_dag_is_not_exponential() -> None:
+    # 31 distinct lists, each referencing the previous one twice. Without a
+    # node budget the preflight must not re-walk the shared subtree at every
+    # reference: expanded, this is 2**30 leaves.
+    node: list[object] = [0]
+    for _ in range(30):
+        node = [node, node]
+    require_bounded_container_tree(
+        node,
+        children=_json_children,
+        max_depth=64,
+        max_nodes=None,
+        name="tree",
+        kind="pytree",
+    )
+
+
+def test_tree_preflight_shared_subtree_still_depth_checked_at_reuse() -> None:
+    shared: list[object] = [[0]]
+    # The shallow first reference memoizes nothing that may excuse the deep
+    # second reference: shared sits at depth 6 there, its child at depth 7.
+    root: list[object] = [shared, [[[[shared]]]]]
+    with pytest.raises(ValueError, match="nesting depth"):
+        require_bounded_container_tree(
+            root,
+            children=_json_children,
+            max_depth=6,
+            max_nodes=None,
+            name="tree",
+            kind="pytree",
+        )
+
+
+def test_tree_preflight_node_budget_counts_shared_references() -> None:
+    shared: list[object] = [[1]]
+    with pytest.raises(ValueError, match="resource limit"):
+        require_bounded_container_tree(
+            [shared, shared],
+            children=_json_children,
+            max_depth=4,
+            max_nodes=5,
+            name="payload",
+            kind="JSON",
+        )
