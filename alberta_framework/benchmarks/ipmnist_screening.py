@@ -410,6 +410,46 @@ def _validated_wall_clock_seconds(value: object, path: Path | str) -> float:
         raise ValueError(message)
     return wall_clock_seconds
 
+def _producer_wall_clock_seconds(value: object, path: Path | str) -> float:
+    """Return one bound shard wall clock only in its producer spelling.
+
+    The shard producer emits ``round(wall_clock_seconds, 2)``: a finite
+    float on the 2-decimal grid, never an int spelling, never -0.0 (the
+    run clock is a monotonic difference), and never an off-grid value
+    such as 1.234.  The shared finite/non-negative check still runs
+    first so its errors stay the same.  Legacy v1 shards keep the
+    shared check: their producer predates this tree and the v1 loader
+    canonicalizes respellings (as it does integer curve entries), and
+    merges never mix schemas, so bound totals stay on the grid.
+    """
+    wall_clock_seconds = _validated_wall_clock_seconds(value, path)
+    if (
+        type(value) is not float
+        or (wall_clock_seconds == 0.0 and math.copysign(1.0, wall_clock_seconds) < 0.0)
+        or round(wall_clock_seconds, 2) != wall_clock_seconds
+    ):
+        raise ValueError(
+            f"{path}: wall_clock_seconds must be the producer float rounded to 2 decimals"
+        )
+    return wall_clock_seconds
+
+
+def _producer_created_unix(value: object, path: Path | str) -> float:
+    """Return one bound shard creation stamp only in its producer spelling.
+
+    The shard producer emits ``time.time()``: a finite float, never an
+    int spelling and never -0.0.
+    """
+    if (
+        type(value) is not float
+        or not math.isfinite(value)
+        or value < 0.0
+        or (value == 0.0 and math.copysign(1.0, value) < 0.0)
+    ):
+        raise ValueError(f"{path}: created_unix must be a finite, non-negative number")
+    return value
+
+
 
 def _finite_wall_clock_total(values: Sequence[float], *, context: str) -> float:
     """Preserve the existing sum order while refusing float overflow."""
@@ -13345,18 +13385,7 @@ def load_shard(
         payload["evidence_policy"] = _validated_nonpromoting_policy(
             payload["evidence_policy"], context=str(path)
         )
-        created_unix = payload["created_unix"]
-        if type(created_unix) is not int and type(created_unix) is not float:
-            raise ValueError(f"{path}: created_unix must be a finite, non-negative number")
-        try:
-            created_value = float(created_unix)
-        except (OverflowError, ValueError) as exc:
-            raise ValueError(
-                f"{path}: created_unix must be a finite, non-negative number"
-            ) from exc
-        if not math.isfinite(created_value) or created_value < 0.0:
-            raise ValueError(f"{path}: created_unix must be a finite, non-negative number")
-        payload["created_unix"] = created_value
+        payload["created_unix"] = _producer_created_unix(payload["created_unix"], path)
         payload["source_provenance"] = _validated_source_provenance(
             payload["source_provenance"], context=str(path)
         )
@@ -13393,8 +13422,10 @@ def load_shard(
             raise ValueError(f"{path}: {fieldname} must be finite with shape ({config.n_tasks},)")
         _require_screening_curve_domain(values, fieldname, context=str(path))
         payload[fieldname] = [float(value) for value in values]
-    payload["wall_clock_seconds"] = _validated_wall_clock_seconds(
-        payload.get("wall_clock_seconds"), path
+    payload["wall_clock_seconds"] = (
+        _producer_wall_clock_seconds(payload.get("wall_clock_seconds"), path)
+        if is_bound
+        else _validated_wall_clock_seconds(payload.get("wall_clock_seconds"), path)
     )
     payload["seed"] = require_jax_seed(payload.get("seed"), name=f"{path}: seed")
     config_name = _required_nonempty_string(
