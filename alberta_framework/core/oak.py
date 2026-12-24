@@ -1307,6 +1307,19 @@ def keyboard_action(
         ``(action, new_key)`` pair.
     """
     q_vals = keyboard_q_values(stomp_state, observation, keyboard_vector)
+    if type(n_primitive_actions) is not int or q_vals.shape != (n_primitive_actions,):
+        # A mismatched count does not reliably fail: with one primitive
+        # action in the Q-values and a larger count, the Gumbel noise
+        # broadcasts the single Q-value across every noise entry and the
+        # argmax can return an action that does not exist; with a count
+        # of one and several Q-values, exploration can only ever pick
+        # action 0. The count is redundant with the Q-value shape, so
+        # refuse any disagreement instead of selecting from a broadcast.
+        raise ValueError(
+            "n_primitive_actions must be a built-in int matching the "
+            f"keyboard Q-value count (got {n_primitive_actions!r} for "
+            f"shape {q_vals.shape})"
+        )
     key, explore_key, noise_key = jr.split(key, 3)
     greedy = jnp.argmax(q_vals + 1e-6 * jr.gumbel(noise_key, (n_primitive_actions,))).astype(
         jnp.int32
