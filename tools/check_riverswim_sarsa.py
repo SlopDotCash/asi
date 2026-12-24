@@ -74,6 +74,21 @@ def _number(value: Any, label: str, *, lower: float, upper: float) -> float:
     return converted
 
 
+def _float32_unit(name: str, value: Any) -> np.float32:
+    """Return a unit config scalar at float32, rejecting endpoint crossings.
+
+    The recurrence runs at float32, so a recorded value that is positive (or
+    below one) in float64 but narrows to exactly 0 (or 1) would silently be
+    replayed as a different regime -- no learning, unit discount, or no
+    trace decay -- than the config declares.
+    """
+    number = _number(value, f"config {name}", lower=0, upper=1)
+    narrowed = np.float32(number)
+    if (number == 0.0) != (narrowed == 0) or (number == 1.0) != (narrowed == 1):
+        raise ValueError(f"config {name} narrows to a different float32 endpoint")
+    return narrowed
+
+
 def _integer(value: Any, label: str, *, lower: int, upper: int) -> int:
     _require(type(value) is int and lower <= value <= upper, f"{label} out of bounds")
     return int(value)
@@ -202,9 +217,9 @@ def check_record(record: dict[str, Any]) -> dict[str, Any]:
     for name in ("epsilon_start", "epsilon_end", "leaky_relu_slope"):
         _number(config[name], f"config {name}", lower=0, upper=1)
     _number(config["sparsity"], "config sparsity", lower=0, upper=0)
-    alpha = np.float32(_number(config["step_size"], "config step_size", lower=0, upper=1))
-    gamma = np.float32(_number(config["gamma"], "config gamma", lower=0, upper=1))
-    lamda = np.float32(_number(config["lamda"], "config lamda", lower=0, upper=1))
+    alpha = _float32_unit("step_size", config["step_size"])
+    gamma = _float32_unit("gamma", config["gamma"])
+    lamda = _float32_unit("lamda", config["lamda"])
     up = _number(env.get("p_right_up"), "p_right_up", lower=0, upper=1)
     down = _number(env.get("p_right_down"), "p_right_down", lower=0, upper=1)
     _require(up > 0 and down > 0 and up + down <= 1, "invalid transition probabilities")
