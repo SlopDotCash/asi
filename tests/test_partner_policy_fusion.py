@@ -1203,3 +1203,12 @@ def test_config_and_sequence_contracts_reject_collapsed_thresholds_and_bad_shape
     with pytest.raises(ValueError, match="feedback sequence arrays violate their fixed contract"):
         fusion.feedback_sequence(fusion.init(), bad_feedback)
 
+
+
+def test_partner_policy_fusion_rejects_wrong_type_config() -> None:
+    """A wrong-type config must fail at construction, not later in to_config."""
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(TypeError, match="config must be a PartnerPolicyFusionConfig"):
+            PartnerPolicyFusion(bad)  # type: ignore[arg-type]
+    config = PartnerPolicyFusionConfig(max_partners=2, context_dim=2, n_actions=2)
+    assert PartnerPolicyFusion(config).config is config

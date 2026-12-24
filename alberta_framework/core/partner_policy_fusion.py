@@ -784,6 +784,8 @@ class PartnerPolicyFusion:
     """Fixed-capacity discrete partner policy fusion and reliability learner."""
 
     def __init__(self, config: PartnerPolicyFusionConfig):
+        if not isinstance(config, PartnerPolicyFusionConfig):
+            raise TypeError("config must be a PartnerPolicyFusionConfig")
         self._config = config
 
     @property
