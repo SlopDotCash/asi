@@ -158,3 +158,12 @@ def test_live_replay_stays_within_its_reported_capacity(capacity: int) -> None:
         sys.settrace(previous)
     assert max(peaks) == min(capacity, 12)
     assert result.arms[0].receipt.peak_replay_bytes == max(peaks) * 8
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--cata"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --cata" in capsys.readouterr().err
