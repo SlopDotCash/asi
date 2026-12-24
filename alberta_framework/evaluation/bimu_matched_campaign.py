@@ -130,7 +130,11 @@ def _validate_json_tree(value: object) -> None:
         if current is None or current_type is bool:
             continue
         if current_type is str:
-            if len(cast(str, current).encode("utf-8")) > MAX_TEXT_BYTES:
+            try:
+                encoded = cast(str, current).encode("utf-8")
+            except UnicodeEncodeError:
+                _fail("JSON text must be valid UTF-8")
+            if len(encoded) > MAX_TEXT_BYTES:
                 _fail("JSON text exceeds byte ceiling")
             continue
         if current_type is int:
@@ -152,7 +156,13 @@ def _validate_json_tree(value: object) -> None:
             if len(mapping) > MAX_JSON_NODES:
                 _fail("JSON object exceeds node ceiling")
             for key, item in mapping.items():
-                if type(key) is not str or len(key.encode("utf-8")) > MAX_TEXT_BYTES:
+                if type(key) is not str:
+                    _fail("JSON object keys must be bounded exact strings")
+                try:
+                    encoded_key = key.encode("utf-8")
+                except UnicodeEncodeError:
+                    _fail("JSON object keys must be valid UTF-8")
+                if len(encoded_key) > MAX_TEXT_BYTES:
                     _fail("JSON object keys must be bounded exact strings")
                 pending.append((item, depth + 1))
             continue
