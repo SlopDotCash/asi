@@ -363,3 +363,16 @@ def test_timing_metrics_reject_negative_measurements(field: int) -> None:
     values[field] = -0.001
     with pytest.raises(ValueError):
         TimingMetrics(*values)
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    for name in (
+        "learning_rate",
+        "exploration_rate",
+        "recovery_reward_threshold",
+        "stability_reference_reward",
+    ):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            ContinualMultiAgentConfig(**{name: 1.0 - 2**-30})
+        for legal in (1.0, 1.0 - 2**-24):
+            ContinualMultiAgentConfig(**{name: legal})
