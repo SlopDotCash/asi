@@ -1174,6 +1174,24 @@ def test_experiment_spread_keeps_finite_opposite_extremes() -> None:
     )
 
 
+def test_aggregate_spread_past_float64_fails_closed() -> None:
+    """Two finite seeds at opposite float64 extremes have std sqrt(2) * max.
+
+    That spread has no float64 representation, so aggregation must refuse
+    it instead of recording an infinite summary std (with an overflow
+    warning) that downstream export then rejects as non-finite.
+    """
+    maximum = float(np.finfo(np.float64).max)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        with pytest.raises(
+            ValueError, match="sample standard deviation must remain finite"
+        ):
+            aggregate_metrics(
+                [_single_run(0, [maximum]), _single_run(1, [-maximum])]
+            )
+
+
 def test_experiment_spread_keeps_integer_timeseries_bands() -> None:
     magnitude = 2**62
     traces = np.array(
