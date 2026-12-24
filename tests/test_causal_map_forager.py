@@ -3093,3 +3093,10 @@ def test_causal_map_forager_config_accepts_all_numpy_integer_families() -> None:
         dtype_type = np.dtype(code).type
         cfg = CausalMapForagerConfig(initial_retry_delay=dtype_type(1))
         assert cfg.initial_retry_delay == 1
+
+
+def test_exploration_probability_below_one_narrow_to_float32_one_rejected() -> None:
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        CausalMapForagerConfig(exploration_probability=1.0 - 2**-30)
+    for legal in (1.0, 1.0 - 2**-24):
+        CausalMapForagerConfig(exploration_probability=legal)
