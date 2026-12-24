@@ -149,8 +149,15 @@ class BoundedPolicyArchive:
     ) -> tuple[int, bool]:
         distances = tuple(math.dist(query, entry.latent) for entry in self.entries)
         min_dist = min(distances)
+        # math.dist can invert the exact ordering of near-tied entries by a
+        # few ulp, so exact-check every candidate within the same 8-ulp
+        # window used for the threshold decision below, not only float ties.
+        # (min_dist + window overflows to inf near float max, which also
+        # admits inf-distance candidates whose exact distance may be nearer.)
         candidate_indices = [
-            idx for idx, dist in enumerate(distances) if dist == min_dist
+            idx
+            for idx, dist in enumerate(distances)
+            if dist <= min_dist + math.ulp(min_dist) * 8.0
         ]
         exact_min_sq: Fraction | None = None
         if len(candidate_indices) > 1 or math.isinf(min_dist):
