@@ -1995,3 +1995,42 @@ def test_float64_observation_under_x64_keeps_float32_compute_dtype(with_normaliz
     for leaf in jax.tree.leaves(result):
         if jnp.issubdtype(leaf.dtype, jnp.floating):
             assert leaf.dtype == jnp.float32
+
+
+def test_utility_increment_recovers_when_unweighted_product_overflows() -> None:
+    # The hidden activation and the trunk bias gradient are both 1e20,
+    # so the raw utility product is 1e40 and overflows float32. The EMA
+    # weight (1 - 0.99) brings the exact increment back to about 1e38,
+    # so the diagnostic must not fail the candidate-state finite gate
+    # and drop an otherwise valid update. The tiny step size keeps
+    # every parameter step finite, isolating the utility formation.
+    learner = MultiHeadMLPLearner(
+        n_heads=1,
+        hidden_sizes=(1,),
+        step_size=1e-30,
+        sparsity=0.0,
+        use_layer_norm=False,
+    )
+    state = learner.init(feature_dim=1, key=jr.key(0))
+    state = state.replace(
+        trunk_params=state.trunk_params.replace(
+            weights=(jnp.array([[1e20]], dtype=jnp.float32),),
+            biases=(jnp.array([0.0], dtype=jnp.float32),),
+        ),
+        head_params=state.head_params.replace(
+            weights=(jnp.array([[1.0]], dtype=jnp.float32),),
+            biases=(jnp.array([0.0], dtype=jnp.float32),),
+        ),
+    )
+    result = learner.update(
+        state,
+        jnp.array([1.0], dtype=jnp.float32),
+        jnp.array([2e20], dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    chex.assert_trees_all_close(
+        result.state.hidden_unit_utilities[0],
+        jnp.array([1e38], dtype=jnp.float32),
+        rtol=1e-3,
+    )

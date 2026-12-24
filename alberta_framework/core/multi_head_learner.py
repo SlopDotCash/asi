@@ -408,6 +408,34 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _finite_utility_signal(decay: Array, activation: Array, gradient: Array) -> Array:
+    """Return ``(1 - decay) * |activation * gradient|`` without spurious overflow.
+
+    The utility EMA weights the raw product by ``1 - decay`` only after
+    forming it, so the product overflows float32 while the weighted
+    increment is representable whenever the decay leaves headroom
+    (at the default 0.99, a hundredfold). The infinite diagnostic then
+    fails the candidate-state finite gate and drops an otherwise valid
+    update. The direct product is preserved whenever it is finite;
+    only a non-finite direct result with finite factors is recomputed
+    from power-of-two decompositions. A genuinely unrepresentable
+    increment still comes out infinite and is rejected as before.
+    """
+    weight = 1.0 - decay
+    direct = weight * jnp.abs(activation * gradient)
+    weight_m, weight_e = jnp.frexp(weight)
+    activation_m, activation_e = jnp.frexp(activation)
+    gradient_m, gradient_e = jnp.frexp(gradient)
+    rescaled = jnp.ldexp(
+        weight_m * jnp.abs(activation_m * gradient_m),
+        weight_e + activation_e + gradient_e,
+    )
+    recoverable = (
+        ~jnp.isfinite(direct) & jnp.isfinite(activation) & jnp.isfinite(gradient)
+    )
+    return jnp.where(recoverable, rescaled, direct)
+
+
 def _finite_layer_norm(values: Array) -> Array:
     """Preserve parameterless layer norm when only its reductions overflow."""
     stopped = jax.lax.stop_gradient(values)
@@ -1456,10 +1484,9 @@ class MultiHeadMLPLearner:
                 if len(state.hidden_unit_utilities) > i
                 else jnp.zeros_like(activations[i])
             )
-            utility_signal = jnp.abs(activations[i] * trunk_bias_grads[i])
             new_hidden_unit_utilities.append(
                 _skip_zero_scale(utility_decay, old_utility)
-                + (1.0 - utility_decay) * utility_signal
+                + _finite_utility_signal(utility_decay, activations[i], trunk_bias_grads[i])
             )
 
         # 6. Update trunk traces and optimizer
