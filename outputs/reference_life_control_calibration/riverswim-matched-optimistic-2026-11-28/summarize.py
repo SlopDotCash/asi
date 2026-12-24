@@ -49,6 +49,8 @@ def summarize(raw: Path, repo: Path) -> dict:
             encoded = (raw / name).read_bytes()
             row = json.loads(encoded)
             context = f"{arm}/{seed}"
+            # Equality alone lets 612670.0/20000.0 pose as the seed/horizon.
+            check(type(row["seed"]) is int and type(row["horizon"]) is int, context)
             check((row["seed"], row["arm"], row["horizon"]) == (seed, arm, 20000), context)
             check(row["lifecycle_id"] == f"prototype.{life_hash[:16]}", f"lifecycle: {context}")
             check(row["source_identity"]["git_head"] == PLAN_HEAD, f"wrong plan source: {context}")
@@ -57,9 +59,13 @@ def summarize(raw: Path, repo: Path) -> dict:
             check(manifests.setdefault(arm, manifest) == manifest, f"changed adapter: {context}")
             is_diff = arm == "differential_sarsa_rbar0"
             if is_diff:
+                # The producer writes 1.0; True and 1 must not pose as it.
+                check(type(row["initial_average_reward"]) is float, context)
                 check(row["initial_average_reward"] == 1, context)
                 fields = COMMON | {"alberta_framework/core/average_reward.py", D_RUNNER}
             else:
+                if arm == "sarsa_q0":
+                    check(type(row["initial_q_value"]) is float, context)
                 check(row["initial_q_value"] == (10 if arm == "sarsa_q0" else None), context)
                 fields = COMMON | {Q_RUNNER}
             source = row["source_identity"]["files"]
@@ -72,15 +78,20 @@ def summarize(raw: Path, repo: Path) -> dict:
                 runtime = row["runtime_identity"]
             check(row["runtime_identity"] == runtime, f"runtime: {context}")
             outcome = row["outcome"]
+            check(type(outcome["accepted_events"]) is int, context)
             check(
                 (outcome["status"], outcome["phase"], outcome["accepted_events"])
                 == ("completed", "completed", 20000),
                 f"incomplete life: {context}",
             )
+            check(type(outcome["reward_sum"]) in (int, float), context)
             check(math.isfinite(outcome["reward_sum"]), f"nonfinite reward: {context}")
+            check(type(outcome["high_end_visit_count"]) is int, context)
             check(0 <= outcome["high_end_visit_count"] <= 20000, context)
             check(len(bytes.fromhex(outcome["transcript_sha256"])) == 32, context)
-            check(row["wall_clock_seconds_telemetry_only"] > 0, context)
+            wall_clock = row["wall_clock_seconds_telemetry_only"]
+            check(type(wall_clock) in (int, float) and math.isfinite(wall_clock), context)
+            check(wall_clock > 0, context)
             rows[seed, arm] = outcome
             raw_hashes[name] = hashlib.sha256(encoded).hexdigest()
 
