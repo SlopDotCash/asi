@@ -387,6 +387,17 @@ class PhaseWindowRecord:
             "asymptotic_count",
             _nonnegative_int(self.asymptotic_count, name="asymptotic_count"),
         )
+        # Every window is a sub-window of the phase, and nonfinite steps are
+        # a subset of its steps; a count above step_count cannot have come
+        # from any phase trace and would corrupt downstream mean denominators.
+        for name in (
+            "nonfinite_steps",
+            "early_count",
+            "tail_count",
+            "asymptotic_count",
+        ):
+            if getattr(self, name) > self.step_count:
+                raise ValueError(f"{name} must not exceed step_count")
 
 
 @dataclass(frozen=True)
