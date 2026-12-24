@@ -1135,6 +1135,39 @@ def load_lifetime_gauntlet_checkpoint(
     return stream, state
 
 
+def _stable_mean_last_axis(values: Array) -> Array:
+    """Mean over the last axis without overflowing a finite window sum.
+
+    ``jnp.mean`` sums before dividing, so a window of finite squared errors
+    near the float32 maximum reports ``inf`` even though the mean itself is
+    representable.  Power-of-two scaling keeps the scaled sum bounded by the
+    window length; windows containing a non-finite entry keep the direct
+    result so ``inf``/``nan`` evidence is not rewritten.
+    """
+
+    if jnp.issubdtype(values.dtype, jnp.complexfloating):
+        return jnp.mean(values, axis=-1)
+    dtype = (
+        values.dtype
+        if jnp.issubdtype(values.dtype, jnp.floating)
+        else jnp.float32
+    )
+    work = jnp.asarray(values, dtype=dtype)
+    direct = jnp.mean(work, axis=-1)
+    if work.shape[-1] == 0:
+        return direct
+    finite = jnp.isfinite(work)
+    magnitudes = jnp.where(finite, jnp.abs(work), jnp.zeros_like(work))
+    scale = jnp.max(magnitudes, axis=-1, keepdims=True)
+    _, exponent = jnp.frexp(scale)
+    scaled_mean = jnp.ldexp(
+        jnp.mean(jnp.ldexp(work, -exponent), axis=-1),
+        jnp.squeeze(exponent, axis=-1),
+    )
+    recover = jnp.all(finite, axis=-1) & ~jnp.isfinite(direct)
+    return jnp.where(recover, scaled_mean, direct)
+
+
 def lifetime_scorecard(
     sq_errors: Array, config: GauntletConfig, n_cycles: int, window: int = 200
 ) -> dict[str, Array]:
@@ -1172,9 +1205,9 @@ def lifetime_scorecard(
     per_cycle = trimmed.reshape(
         *trimmed.shape[:-1], n_cycles, LifetimeGauntletStream.SUB_SEGMENTS, length
     )
-    fresh_early = jnp.mean(per_cycle[..., :, 0, :window], axis=-1)
-    recur_c_early = jnp.mean(per_cycle[..., :, 1, :window], axis=-1)
-    recur_d_early = jnp.mean(per_cycle[..., :, 3, :window], axis=-1)
+    fresh_early = _stable_mean_last_axis(per_cycle[..., :, 0, :window])
+    recur_c_early = _stable_mean_last_axis(per_cycle[..., :, 1, :window])
+    recur_d_early = _stable_mean_last_axis(per_cycle[..., :, 3, :window])
     floor = jnp.asarray(1e-8, dtype=jnp.promote_types(sq_errors.dtype, jnp.float32))
     both_at_floor_c = (recur_c_early[..., :1] <= floor) & (recur_c_early[..., 1:] <= floor)
     raw_savings_c = recur_c_early[..., :1] / jnp.maximum(recur_c_early[..., 1:], floor)
@@ -1356,7 +1389,7 @@ def segment_mse(
     """
     seg = segment_slice(sq_errors, segment, segment_length)
     tail_start = int(segment_length * (1.0 - tail_frac))
-    return jnp.mean(seg[..., tail_start:], axis=-1)
+    return _stable_mean_last_axis(seg[..., tail_start:])
 
 
 def early_window_mse(
@@ -1377,7 +1410,7 @@ def early_window_mse(
     if not 1 <= window <= segment_length:
         raise ValueError(f"window must be an integer in [1, {segment_length}]")
     seg = segment_slice(sq_errors, segment, segment_length)
-    return jnp.mean(seg[..., :window], axis=-1)
+    return _stable_mean_last_axis(seg[..., :window])
 
 
 def savings_ratio(
