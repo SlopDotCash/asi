@@ -310,10 +310,25 @@ def muon_ogd_dual_update_transaction(
         or not 1 <= dual_steps <= 32
     ):
         raise ValueError("dual learning rate must be non-negative and dual_steps bounded positive")
+    # Entry witness, before any arithmetic can flush the operands: an
+    # all-subnormal momentum, constraint set, or multiplier vector reads as
+    # exact zeros in the shift/conflict arithmetic below, so the transaction
+    # would certify a zero update, an ignored constraint, or a zeroed dual
+    # state as valid. The bits are still present on entry, so the same
+    # destroyed verdict as the spectral/FLAD guards applies here; empty
+    # constraint/multiplier arrays have no entries to lose.
+    def destroyed(array: Array) -> Array:
+        if array.size == 0:
+            return jnp.asarray(False)
+        return _nonzero_magnitude_bits(array) & (jnp.max(jnp.abs(array)) == 0.0)
+
     valid = (
         jnp.all(jnp.isfinite(value))
         & jnp.all(jnp.isfinite(protected))
         & jnp.all(jnp.isfinite(multipliers))
+        & jnp.logical_not(destroyed(value))
+        & jnp.logical_not(destroyed(protected))
+        & jnp.logical_not(destroyed(multipliers))
     )
     for _ in range(dual_steps):
         shifted = value + jnp.einsum("k,kij->ij", multipliers, protected)
