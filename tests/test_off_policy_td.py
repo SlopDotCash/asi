@@ -30,6 +30,26 @@ from alberta_framework.core.optimizers import LMS
 
 
 
+@pytest.mark.parametrize(
+    "learner_cls",
+    [OffPolicyTDLinearLearner, ETDLinearLearner, GradientTDLinearLearner],
+)
+def test_trace_decay_rejects_below_one_that_narrows_to_float32_one(learner_cls) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(ValueError, match="trace_decay"):
+        learner_cls(trace_decay=1.0 - 2.0**-30)
+
+    assert learner_cls(trace_decay=1.0).trace_decay == 1.0
+    largest_below_one = 1.0 - 2.0**-24
+    assert learner_cls(trace_decay=largest_below_one).trace_decay == largest_below_one
+
+
+def test_update_gamma_rejects_below_one_that_narrows_to_float32_one() -> None:
+    learner = OffPolicyTDLinearLearner(step_size=0.1)
+    state = learner.init(2)
+    with pytest.raises(ValueError, match="gamma"):
+        learner.update(state, jnp.ones(2), 1.0, jnp.ones(2), 1.0 - 2.0**-30, 1.0)
+
+
 class TestInit:
     def test_init_zero(self) -> None:
         learner = OffPolicyTDLinearLearner(step_size=0.05)
