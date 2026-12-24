@@ -265,3 +265,11 @@ def test_wm_ensemble_rejects_nested_config_subclasses() -> None:
             signal_estimator=base.signal_estimator,
             ensemble_size=2,
         )
+
+
+def test_wm_ensemble_residual_variance_decay_rejects_float32_zero() -> None:
+    with pytest.raises(ValueError, match="residual_variance_decay must remain nonzero"):
+        _base_cfg(residual_variance_decay=2.0**-150)
+    for value in (0.0, 2.0**-149):
+        cfg = _base_cfg(residual_variance_decay=value)
+        assert cfg.residual_variance_decay == value
