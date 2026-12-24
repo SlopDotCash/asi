@@ -639,3 +639,14 @@ def test_tree_digest_rejects_leftover_identities() -> None:
     dumped = json.dumps(digest.to_dict(), allow_nan=False)
     assert '"leaf_count": 3' in dumped
     assert '"leaf_count": true' not in dumped
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parity.build_argument_parser().parse_args(
+            ["--seed", "1", "--actions", "0", "--see", "1"]
+        )
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --see" in capsys.readouterr().err
