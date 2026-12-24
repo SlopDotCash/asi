@@ -1105,3 +1105,37 @@ def test_update_rescales_three_factor_weight_step_on_intermediate_overflow_or_un
         jnp.float32(1.0e-15),
         rtol=1e-5,
     )
+
+
+def test_update_rescales_three_factor_step_when_intermediate_is_subnormal() -> None:
+    """A subnormal ``step * td_error`` must not quantize the weight step.
+
+    ``step`` and the reward TD error are both ``(1 + 2**-12) * 2**-70``, so
+    their exact product is ``(1 + 2**-11 + 2**-24) * 2**-140`` -- subnormal,
+    where the spacing is ``2**-149`` and the product rounds to ``2**-140``,
+    dropping the ``2**-11`` relative term.  Multiplied by the ``2**127``
+    observation that lost term is a ~0.05% error in the applied weight step,
+    far above float32 rounding.  Rescaling by exponents before multiplying
+    keeps it.
+    """
+    factor = (1.0 + 2.0**-12) * 2.0**-70
+    learner = OptionValueDurationLearner(
+        1,
+        OptionValueDurationConfig(reward_step_size=factor, duration_step_size=0.1),
+    )
+    obs = jnp.array([2.0**127], dtype=jnp.float32)
+    result = learner.update(
+        learner.init(1),
+        obs,
+        jnp.array(0, dtype=jnp.int32),
+        jnp.array(factor, dtype=jnp.float32),
+        obs,
+        jnp.array(0.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    assert bool(jnp.all(result.head_updates_applied))
+    chex.assert_trees_all_close(
+        result.state.weights[0, 0, 0],
+        jnp.float32((1.0 + 2.0**-11) * 2.0**-13),
+        rtol=1e-6,
+    )
