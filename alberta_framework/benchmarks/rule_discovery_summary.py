@@ -225,11 +225,25 @@ def build_rule_discovery_summary(
     return maintained
 
 
+def _plain_int(value: str) -> int:
+    """Parse plain signed decimal digits only.
+
+    ``int()`` also accepts underscores (``1_0``), a leading ``+``,
+    surrounding whitespace, and non-ASCII digits, so a command line could
+    silently name a different value than it plainly spells.
+    """
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(
+            f"invalid plain decimal integer: {value!r}")
+    return int(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screen-dir", type=Path, required=True)
     parser.add_argument("--confirm-dir", type=Path, required=True)
-    parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    parser.add_argument("--seeds", type=_plain_int, nargs="+", default=[0, 1, 2])
     return parser
 
 
