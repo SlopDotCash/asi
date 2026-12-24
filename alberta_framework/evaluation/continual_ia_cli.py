@@ -37,6 +37,33 @@ from alberta_framework.evaluation.continual_ia_artifact import (
 
 # The pinned immutable promoted artifact.  Generation refuses this path (and
 # any existing file) before running; pass --output with a new path.
+
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 DEFAULT_OUTPUT = Path("outputs/continual_ia/evidence.json")
 
 
@@ -70,11 +97,13 @@ def _parser() -> argparse.ArgumentParser:
             "required for generation; must be a new path (the pinned canonical "
             f"artifact {DEFAULT_OUTPUT} and existing files are never overwritten)"
         ),
+        action=_SingleValueAction,
     )
     parser.add_argument(
         "--verify",
         type=Path,
         help="validate an existing artifact instead of running",
+        action=_SingleValueAction,
     )
     return parser
 
