@@ -21,6 +21,8 @@ def diff(sub,c,s):
     a,b=acc(sub,c,s),acc(sub,INC,s); assert b is not None, 'incumbent shard invalid -> VOID'
     return None if a is None else [x-y for x,y in zip(a,b)]
 blk=lambda d:' '.join(f'{st.mean(d[k:k+10]):+.6f}' for k in range(0,60,10))
+if len(sys.argv)!=2 or sys.argv[1] not in ('tune','screen'):
+    print('usage: analyze.py tune|screen',file=sys.stderr); sys.exit(2)
 if sys.argv[1]=='tune':
     g=[]
     for c,f in CELLS:
