@@ -409,7 +409,15 @@ def _root_mean_square(values: Array) -> Array:
     if values.size == 0:
         return jnp.asarray(0.0, dtype=jnp.float32)
     normalized, scale = _normalize_by_largest_magnitude(values)
-    return jnp.where(scale > 0.0, scale * jnp.sqrt(jnp.mean(normalized * normalized)), 0.0)
+    rms = jnp.where(scale > 0.0, scale * jnp.sqrt(jnp.mean(normalized * normalized)), 0.0)
+    # A NaN scale means some value is NaN: report NaN, not the 0.0 of an
+    # empty memory.  The where() above would otherwise collapse it, since
+    # NaN > 0.0 is False.  Infinite scales keep their existing behaviour.
+    return jnp.where(
+        jnp.isnan(scale),
+        jnp.asarray(jnp.nan, dtype=jnp.float32),
+        rms,
+    )
 
 
 def _effective_dimension(values: Array) -> Array:
@@ -419,7 +427,15 @@ def _effective_dimension(values: Array) -> Array:
     squared = normalized * normalized
     energy = jnp.sum(squared)
     fourth = jnp.sum(squared * squared)
-    return jnp.where(fourth > 0.0, (energy * energy) / fourth, 0.0)
+    dimension = jnp.where(fourth > 0.0, (energy * energy) / fourth, 0.0)
+    # As in _root_mean_square: NaN inputs must read as NaN, not as the 0.0
+    # of an empty memory (the normalizer zeroes NaN scales, so the where()
+    # above would otherwise collapse them).
+    return jnp.where(
+        jnp.any(jnp.isnan(values)),
+        jnp.asarray(jnp.nan, dtype=jnp.float32),
+        dimension,
+    )
 
 
 def _normalize_by_largest_magnitude(values: Array) -> tuple[Array, Array]:
