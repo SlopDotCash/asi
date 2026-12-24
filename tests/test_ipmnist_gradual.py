@@ -35,6 +35,51 @@ def test_input_interpolation_matches_paper_equation() -> None:
     np.testing.assert_array_equal(input_interpolation(old, new, 0.25), [-0.5, 0.5])
 
 
+def test_input_interpolation_rejects_contributing_inputs_the_backend_flushed() -> None:
+    # An all-subnormal float32 operand flushes to the zero vector in the
+    # interpolation arithmetic, so without a magnitude witness the transaction
+    # certified dropping it entirely -- including at alpha 0/1, where the
+    # result must reduce exactly to the old/new input.
+    flushed = jnp.asarray(np.array([2.938736e-39, 0.0], dtype=np.float32))
+    assert float(jnp.max(jnp.abs(flushed))) == 0.0
+    ones = jnp.ones(2, dtype=jnp.float32)
+    for old, new, alpha in (
+        (flushed, ones, 0.0),
+        (ones, flushed, 1.0),
+        (flushed, ones, 0.5),
+        (ones, flushed, 0.5),
+    ):
+        for evaluate in (
+            input_interpolation_transaction,
+            jax.jit(input_interpolation_transaction, static_argnums=2),
+        ):
+            safe, valid = evaluate(old, new, alpha)
+            assert not bool(valid)
+            np.testing.assert_array_equal(safe, jnp.zeros(2, dtype=jnp.float32))
+    with pytest.raises(ValueError, match="finite"):
+        input_interpolation(ones, flushed, 1.0)
+
+    # A flushed operand behind a zero coefficient contributes nothing, exact
+    # zeros (both signs) keep their valid answer, and the smallest normal
+    # endpoint still reduces bit-identically.
+    safe, valid = input_interpolation_transaction(ones, flushed, 0.0)
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, ones)
+    safe, valid = input_interpolation_transaction(flushed, ones, 1.0)
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, ones)
+    for zero in (jnp.zeros(2, dtype=jnp.float32), jnp.full(2, -0.0, dtype=jnp.float32)):
+        safe, valid = input_interpolation_transaction(zero, ones, 0.0)
+        assert bool(valid)
+        np.testing.assert_array_equal(safe, zero)
+    smallest_normal = jnp.asarray(
+        np.array([np.finfo(np.float32).smallest_normal, 0.0], dtype=np.float32)
+    )
+    safe, valid = input_interpolation_transaction(ones, smallest_normal, 1.0)
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, smallest_normal)
+
+
 def test_output_interpolation_passes_through_uniform_distribution() -> None:
     old = output_interpolation(1, 2, 0.5, n_classes=4)
     np.testing.assert_array_equal(old, np.full(4, 0.25, dtype=np.float32))

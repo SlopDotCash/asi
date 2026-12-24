@@ -131,6 +131,21 @@ def transition_alpha(step: int, config: GradualTransitionConfig) -> float:
     return min(resolved_step / checked.transition_steps, 1.0)
 
 
+def _nonzero_magnitude_bits(value: Array) -> Array:
+    """Report whether any entry has a magnitude bit set, subnormal entries included.
+
+    Mirrors the witness in ``evaluation.optimizer_geometry``: on a backend that
+    flushes subnormal operands no float comparison can tell an all-subnormal
+    input from an exact zero, but the magnitude bit pattern still can. Masking
+    the sign bit keeps both signed zeros reading as zero.
+    """
+    width = value.dtype.itemsize
+    unsigned = np.dtype(f"uint{8 * width}")
+    bits = jax.lax.bitcast_convert_type(value, unsigned)
+    magnitude_mask = jnp.asarray((1 << (8 * width - 1)) - 1, dtype=unsigned)
+    return jnp.max(jnp.bitwise_and(bits, magnitude_mask)) != 0
+
+
 def input_interpolation_transaction(old: object, new: object, alpha: float) -> tuple[Array, Array]:
     """Return a finite interpolation candidate and a traced validity bit."""
     resolved = _alpha(alpha)
@@ -149,10 +164,25 @@ def input_interpolation_transaction(old: object, new: object, alpha: float) -> t
     if old_array.dtype != new_array.dtype or not jnp.issubdtype(old_array.dtype, jnp.floating):
         raise ValueError("old and new inputs must share a floating dtype")
     candidate = (1.0 - resolved) * old_array + resolved * new_array
+    # An operand the backend flushed entirely is indistinguishable from an exact
+    # zero downstream, so a contributing all-subnormal old/new input would be
+    # laundered into a certified interpolation that silently drops it -- at the
+    # endpoints that breaks the exact old/new reduction itself. An operand with
+    # a zero coefficient contributes nothing and is not gated.
+    destroyed = jnp.asarray(False)
+    if resolved < 1.0:
+        destroyed = destroyed | (
+            _nonzero_magnitude_bits(old_array) & (jnp.max(jnp.abs(old_array)) == 0.0)
+        )
+    if resolved > 0.0:
+        destroyed = destroyed | (
+            _nonzero_magnitude_bits(new_array) & (jnp.max(jnp.abs(new_array)) == 0.0)
+        )
     valid = (
         jnp.all(jnp.isfinite(old_array))
         & jnp.all(jnp.isfinite(new_array))
         & jnp.all(jnp.isfinite(candidate))
+        & jnp.logical_not(destroyed)
     )
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
     return safe, valid
