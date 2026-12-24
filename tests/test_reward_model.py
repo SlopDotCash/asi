@@ -615,3 +615,26 @@ def test_rls_update_preserves_finite_cancelling_covariance_matvec() -> None:
     chex.assert_tree_all_finite(result.state.weights)
     chex.assert_tree_all_finite(result.state.covariance)
     chex.assert_tree_all_finite(result.gain)
+
+
+def test_rls_reward_model_symmetrization_averages_subnormal_entries_exactly() -> None:
+    """Odd subnormal covariance entries average to the exact midpoint.
+
+    Halving 5u and 1u (u = smallest float32 subnormal) rounds each half
+    before adding, landing on 2u; the exact mean is 3u.
+    """
+    model = RLSRewardModel(RLSRewardModelConfig(feature_dim=2, forgetting=1.0, ridge=1.0))
+    unit = np.nextafter(np.float32(0.0), np.float32(1.0))
+    covariance = jnp.array(
+        [[1.0, 5.0 * unit], [1.0 * unit, 1.0]], dtype=jnp.float32
+    )
+    state = RLSRewardModelState(
+        weights=jnp.zeros(2, dtype=jnp.float32),
+        covariance=covariance,
+        abs_error_ema=jnp.array(0.0, dtype=jnp.float32),
+        step_count=jnp.array(0, dtype=jnp.int32),
+    )
+    result = model.update(state, jnp.zeros(2, dtype=jnp.float32), jnp.float32(0.0))
+    assert bool(result.update_applied)
+    expected = jnp.array([[1.0, 3.0 * unit], [3.0 * unit, 1.0]], dtype=jnp.float32)
+    np.testing.assert_array_equal(result.state.covariance, expected)

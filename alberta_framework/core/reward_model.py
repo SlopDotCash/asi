@@ -55,15 +55,17 @@ def _preflight_state_resources(feature_dim: int) -> None:
 def _preflight_update_working_set(feature_dim: int) -> None:
     # Logical arrays, independently of backend donation/fusion: five covariance
     # banks (source, outer, unsymmetrized, symmetrized, selected), plus the
-    # symmetrizer's two gathered values, two half-scaled values, and sum.
-    # Its i/j/min/max int32 index grids and equality boolean mask also count.
-    # Nine float32 vectors retain the existing update terms plus the two
-    # normalized operands used by the overflow-safe prediction dot product.
-    # Twenty-two scalar slots conservatively cover both update and stable-dot
-    # values and predicates, with every slot charged at four bytes.
+    # symmetrizer's two gathered values, two half-scaled values, and sum, and
+    # its subnormal-rescale path (two rescaled values, their halves, scaled
+    # sum and average, two absolute values, and their maximum).
+    # Its i/j/min/max int32 index grids and equality/small boolean masks also
+    # count. Nine float32 vectors retain the existing update terms plus the
+    # two normalized operands used by the overflow-safe prediction dot
+    # product. Twenty-two scalar slots conservatively cover both update and
+    # stable-dot values and predicates, with every slot charged at four bytes.
     matrix_cells = feature_dim * feature_dim
-    update_bytes = 4 * (10 * matrix_cells + 9 * feature_dim + 22)
-    update_bytes += (4 * 4 + 1) * matrix_cells
+    update_bytes = 4 * (19 * matrix_cells + 9 * feature_dim + 22)
+    update_bytes += (4 * 4 + 2) * matrix_cells
     if update_bytes > _INT32_MAX:
         raise ValueError(
             "reward-model update working set byte count must fit signed int32"
@@ -115,7 +117,20 @@ def _symmetrize_matrix(matrix: Array) -> Array:
     val_a = matrix[i_min, j_max]
     val_b = matrix[j_max, i_min]
     # Equal entries already are symmetric; halving tiny normal values can flush to zero.
-    return jnp.where(val_a == val_b, val_a, half * val_a + half * val_b)
+    average = half * val_a + half * val_b
+    # Halving an odd subnormal rounds before the addition, so the direct
+    # average can land a full subnormal ulp away from the exact mean
+    # (5u and 1u average to 2u, not 3u). Rescale tiny entries by an exact
+    # power of two first so both halves and their sum stay representable.
+    small = jnp.maximum(jnp.abs(val_a), jnp.abs(val_b)) < jnp.asarray(
+        2.0**-100, dtype=matrix.dtype
+    )
+    scaled_average = jnp.ldexp(
+        half * jnp.ldexp(val_a, 32) + half * jnp.ldexp(val_b, 32), -32
+    )
+    return jnp.where(
+        val_a == val_b, val_a, jnp.where(small, scaled_average, average)
+    )
 
 
 def _split_unit_mantissa(mantissa: Array) -> tuple[Array, Array]:
