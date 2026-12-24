@@ -121,6 +121,26 @@ def _require_float32(
     return stored
 
 
+# ``sigma = exp(log_sigma)`` is evaluated in float32, so a log-sigma is only
+# usable while its exponential stays inside the normal float32 range: above
+# ``log(float32 max)`` sigma is infinite, and below ``log(float32 tiny)`` it
+# is subnormal or zero, which makes the Gaussian score divide by a flushed
+# zero. The check runs on the float32 narrowing, which is the value the
+# state and the clip actually consume.
+_LOG_SIGMA_MIN = math.log(float(np.finfo(np.float32).tiny))
+_LOG_SIGMA_MAX = math.log(float(np.finfo(np.float32).max))
+
+
+def _require_log_sigma(name: str, value: object) -> float:
+    stored = _require_float32(name, value)
+    narrowed = float(np.float32(stored))
+    if not _LOG_SIGMA_MIN <= narrowed <= _LOG_SIGMA_MAX:
+        raise ValueError(
+            f"{name} must keep exp({name}) within the normal float32 range"
+        )
+    return stored
+
+
 def _read_mapping(name: str, value: object) -> dict[str, Any]:
     if not issubclass(type(value), Mapping):
         raise ValueError(f"{name} must be a mapping")
@@ -1314,17 +1334,17 @@ class ContinuousActorCriticConfig:
         object.__setattr__(
             self,
             "log_sigma_init",
-            _require_float32("log_sigma_init", self.log_sigma_init),
+            _require_log_sigma("log_sigma_init", self.log_sigma_init),
         )
         object.__setattr__(
             self,
             "log_sigma_min",
-            _require_float32("log_sigma_min", self.log_sigma_min),
+            _require_log_sigma("log_sigma_min", self.log_sigma_min),
         )
         object.__setattr__(
             self,
             "log_sigma_max",
-            _require_float32("log_sigma_max", self.log_sigma_max),
+            _require_log_sigma("log_sigma_max", self.log_sigma_max),
         )
         if self.log_sigma_min > self.log_sigma_max:
             raise ValueError("log_sigma_min must be <= log_sigma_max")
