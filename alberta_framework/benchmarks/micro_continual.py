@@ -207,7 +207,15 @@ def _require_builtin_finite_real(value: object, *, context: str) -> float:
     """Canonicalize a result scalar without invoking numeric subclass hooks."""
     if type(value) is not int and type(value) is not float:
         raise ValueError(f"{context} must be a finite built-in real number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        # An exact int beyond the float64 range is an accepted input type
+        # here, so its overflow must fail closed with the gate's ValueError
+        # instead of leaking OverflowError past the result-record boundary.
+        raise ValueError(
+            f"{context} must be a finite built-in real number"
+        ) from exc
     if not math.isfinite(number):
         raise ValueError(f"{context} must be a finite built-in real number")
     return number
