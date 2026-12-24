@@ -348,7 +348,13 @@ def _require_int32(name: str, value: object, *, minimum: int = 1) -> int:
 def _require_finite_real(name: str, value: object) -> float:
     if type(value) is not int and type(value) is not float:
         raise ValueError(f"{name} must be a finite real number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as error:
+        # A JSON integer larger than the float range must fail closed with
+        # ValueError like every other malformed metric, not escape as
+        # OverflowError (mirrors benchmarks/upgd_label_emnist.py).
+        raise ValueError(f"{name} must be a finite real number") from error
     if not math.isfinite(number):
         raise ValueError(f"{name} must be a finite real number")
     return number
@@ -872,9 +878,17 @@ class IPMNISTRunResult:
         for name, value in self.hyperparameters.items():
             if type(name) is not str or not name:
                 raise TypeError("hyperparameters keys must be exact non-empty strings")
-            if (type(value) is not int and type(value) is not float) or not math.isfinite(value):
+            if type(value) is not int and type(value) is not float:
                 raise ValueError("hyperparameters values must be finite built-in numbers")
-            normalized_hyperparameters[name] = float(value)
+            try:
+                number = float(value)
+            except OverflowError as error:
+                raise ValueError(
+                    "hyperparameters values must be finite built-in numbers"
+                ) from error
+            if not math.isfinite(number):
+                raise ValueError("hyperparameters values must be finite built-in numbers")
+            normalized_hyperparameters[name] = number
         object.__setattr__(self, "hyperparameters", normalized_hyperparameters)
         object.__setattr__(self, "seeds", _require_seed_identities(self.seeds, name="seeds"))
         if type(self.config) is not IPMNISTConfig:
@@ -1648,11 +1662,13 @@ def _validated_partial_payload(
     if type(hyperparameters) is not dict or not hyperparameters:
         raise ValueError(f"{path}: hyperparameters must be a non-empty object")
     for name, value in hyperparameters.items():
-        if (
-            type(name) is not str
-            or (type(value) is not int and type(value) is not float)
-            or not math.isfinite(float(value))
-        ):
+        if type(name) is not str or (type(value) is not int and type(value) is not float):
+            raise ValueError(f"{path}: hyperparameters must be finite named numbers")
+        try:
+            finite = math.isfinite(float(value))
+        except OverflowError:
+            finite = False
+        if not finite:
             raise ValueError(f"{path}: hyperparameters must be finite named numbers")
     try:
         resolved_hyperparameters = resolve_hyperparameters(
@@ -1712,7 +1728,7 @@ def _validated_partial_payload(
     for field, (lower, upper, inclusive) in matrix_bounds.items():
         try:
             matrix = np.asarray(payload.get(field), dtype=np.float64)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"{path}: {field} must be a numeric matrix") from exc
         if matrix.shape != expected_shape or not bool(np.all(np.isfinite(matrix))):
             raise ValueError(f"{path}: {field} must have finite shape {expected_shape}")
