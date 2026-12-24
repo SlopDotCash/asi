@@ -272,6 +272,10 @@ def _require_half_open_unit_interval(name: str, value: object) -> float:
         or not narrowed <= 1.0
     ):
         raise ValueError(f"{name} must be in (0, 1]")
+    if numerator < denominator and narrowed == 1.0:
+        # An interior update rate must not collapse to exact 1 at the
+        # float32 sink instead of the configured value.
+        raise ValueError(f"{name} must not narrow to a float32 endpoint in (0, 1]")
     return canonical_float32_storage(real, narrowed)
 
 
@@ -279,6 +283,8 @@ def _require_nonnegative_real(name: str, value: object) -> float:
     real, numerator, _, narrowed = finite_real_and_float32(name, value)
     if real < 0.0 or numerator < 0 or narrowed < 0.0:
         raise ValueError(f"{name} must be non-negative")
+    if numerator > 0 and narrowed == 0.0:
+        raise ValueError(f"{name} must not narrow to float32 zero")
     return canonical_float32_storage(real, narrowed)
 
 

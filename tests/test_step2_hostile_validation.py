@@ -150,3 +150,48 @@ def test_float_subclass_with_lying_ratio_is_rejected() -> None:
     with pytest.raises(ValueError, match="must be finite"):
         Step2KernelConfig(step_size=RatioFloat(0.03))
     assert RatioFloat.calls == 0
+
+
+@pytest.mark.parametrize("field", ["step_size", "noise_std"])
+@pytest.mark.parametrize("value", [1e-50, Fraction(1, 2**200)])
+def test_rejects_positive_kernel_scalar_that_narrows_to_float32_zero(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError, match="must not narrow to float32 zero"):
+        Step2KernelConfig(**{field: value})  # type: ignore[arg-type]
+
+
+def test_rejects_positive_memory_and_strict_scalars_narrowing_to_zero() -> None:
+    from alberta_framework.steps.step2 import (
+        Step2MemoryConfig,
+        Step2StrictDigitReadoutConfig,
+        Step2TemporalContextConfig,
+    )
+
+    with pytest.raises(ValueError, match="must not narrow to float32 zero"):
+        Step2MemoryConfig(novelty_threshold=1e-50)
+    with pytest.raises(ValueError, match="must not narrow to float32 zero"):
+        Step2StrictDigitReadoutConfig(step_size=1e-50)
+    with pytest.raises(ValueError, match="must not narrow to float32 zero"):
+        Step2TemporalContextConfig(step_size=1e-50)
+
+
+@pytest.mark.parametrize("value", [1 - 2**-30, Fraction(10**9 - 1, 10**9)])
+def test_rejects_interior_update_rate_that_narrows_to_float32_one(
+    value: object,
+) -> None:
+    from alberta_framework.steps.step2 import Step2MemoryConfig
+
+    with pytest.raises(ValueError, match="must not narrow to a float32 endpoint"):
+        Step2MemoryConfig(update_rate=value)  # type: ignore[arg-type]
+
+
+def test_exact_zero_one_and_smallest_subnormal_still_pass() -> None:
+    from alberta_framework.steps.step2 import Step2MemoryConfig
+
+    cfg = Step2KernelConfig(step_size=0.0, noise_std=2**-149)
+    assert cfg.step_size == 0.0
+    assert cfg.noise_std == 2**-149
+    mem = Step2MemoryConfig(update_rate=1.0, novelty_threshold=0.0)
+    assert mem.update_rate == 1.0
+    assert mem.novelty_threshold == 0.0
