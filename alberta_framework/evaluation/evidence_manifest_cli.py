@@ -39,6 +39,12 @@ def _emit_error(error: OSError) -> None:
     sys.stderr.write(f"error: {error}\n")
 
 
+def _root_path(value: str) -> Path:
+    if not value:
+        raise argparse.ArgumentTypeError("--root must not be empty")
+    return Path(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -46,7 +52,7 @@ def _parser() -> argparse.ArgumentParser:
             "valid-rejection, not-run, invalid, and nonpromoting evidence."
         )
     )
-    parser.add_argument("--root", type=Path, default=REPO_ROOT)
+    parser.add_argument("--root", type=_root_path, default=REPO_ROOT)
     parser.add_argument(
         "--output",
         type=Path,
