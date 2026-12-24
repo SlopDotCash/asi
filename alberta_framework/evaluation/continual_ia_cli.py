@@ -58,12 +58,37 @@ def _resolved_new_output(path: Path) -> Path:
     return resolved
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value; a repeated option is ambiguous, not an override."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(parser, "_seen_single_value_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_value_options = seen  # type: ignore[attr-defined]
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
+    # allow_abbrev=False: --out/--ver must not abbreviate --output/--verify,
+    # and each path option may be given once (plain store is last-wins, so
+    # a repeated --output silently re-aimed generation at the second path).
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=("Run a nonpromoting consumed-seed replay or verify an IA artifact.")
     )
     parser.add_argument(
         "--output",
+        action=_SingleValueAction,
         type=Path,
         default=None,
         help=(
@@ -73,6 +98,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--verify",
+        action=_SingleValueAction,
         type=Path,
         help="validate an existing artifact instead of running",
     )
