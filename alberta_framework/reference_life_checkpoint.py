@@ -31,6 +31,7 @@ else:
 
 import jax
 import jax.numpy as jnp
+import jax.random as jr
 import numpy as np
 
 from alberta_framework._bounded_containers import require_json_text_nesting
@@ -1965,6 +1966,28 @@ def _snapshot_checkpoint(source: Path) -> Path:
             os.close(destination_descriptor)
 
 
+def _nested_prototype_template(
+    runner: ReferenceLifeRunner, prng_impl: object
+) -> PrototypeAgentState:
+    """Build the Orbax restore template for the nested Prototype checkpoint.
+
+    The life pins the reference host-timing policy, so the saved learner host
+    clocks are canonical float32 arrays. A bare ``PrototypeAgent.init`` template
+    keeps them as Python floats, which Orbax widens to float64 under
+    ``jax_enable_x64`` and then rejects against the saved float32 leaves. The
+    template must therefore come from the runner's own adapter, exactly like
+    the saved state, while its key keeps the checkpoint's PRNG implementation.
+    """
+
+    if type(prng_impl) is not str:
+        _fail("nested Prototype checkpoint does not record its PRNG implementation")
+    adapter = runner.agent_adapter
+    if not isinstance(adapter, PrototypeReferenceAdapter):
+        _fail("restored life does not use the Prototype adapter")
+    template_key = jr.key(0, impl=prng_impl)
+    return adapter.init(template_key, lifecycle_id=runner.config.lifecycle_id).agent_state
+
+
 def _restore_owned_bundle(root: Path) -> tuple[ReferenceLifeRunner, ReferenceLifeState]:
     _validate_root(root)
     manifest = _load_canonical_json(root / _MANIFEST_NAME)
@@ -2034,7 +2057,10 @@ def _restore_owned_bundle(root: Path) -> tuple[ReferenceLifeRunner, ReferenceLif
         _fail("nested Prototype checkpoint is not exact current v3")
     if prototype_metadata.get("agent_config") != prototype_config:
         _fail("nested Prototype configuration differs from the life binding")
-    prototype_agent, prototype_state = load_prototype_checkpoint(prototype_path)
+    prototype_agent, prototype_state = load_prototype_checkpoint(
+        prototype_path,
+        template_state=_nested_prototype_template(runner, prototype_metadata.get("prng_impl")),
+    )
     if prototype_agent.to_config() != prototype_config:
         _fail("restored Prototype configuration differs from the life binding")
     state_json = _load_canonical_json(root / _STATE_NAME)

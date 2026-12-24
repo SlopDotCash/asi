@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -288,6 +289,26 @@ def test_checkpoint_rejects_changed_jit_execution_mode(
         restored_final, restored_steps = _advance(restored_runner, restored, 2)
         _assert_typed_exact(restored_steps, original_steps, path="steps")
         _assert_semantic_state_exact(restored_final, original_final)
+
+
+@requires_renameat2
+def test_checkpoint_restore_pins_host_timing_policy_under_x64(tmp_path: Path) -> None:
+    """The nested Prototype restore template must follow the reference host-timing policy.
+
+    ``PrototypeAgent.init`` keeps the learner host clocks as Python floats, which
+    Orbax widens to float64 under ``jax_enable_x64``. The reference adapter pins
+    those leaves to canonical float32 arrays before the life saves them, so a bare
+    ``init`` template is rejected against the saved state.
+    """
+    with jax.enable_x64():
+        runner = _runner()
+        state = runner.init()
+        barrier, checkpoint = save_reference_life_checkpoint(runner, state, tmp_path)
+        restored_runner, restored = load_reference_life_checkpoint(checkpoint)
+        base_learner = restored.agent_state.agent_state.oak_state.stomp_state.base_learner_state
+        assert base_learner.birth_timestamp.dtype == jnp.float32
+        assert base_learner.uptime_s.dtype == jnp.float32
+        _assert_semantic_state_exact(restored, barrier)
 
 
 def test_quiescent_checkpoint_restores_exact_continuation(
