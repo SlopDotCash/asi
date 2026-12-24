@@ -22,6 +22,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
+# Exactly one evidence directory: refuse a missing or extra argument
+# before the heavy imports instead of crashing on argv[1] or silently
+# dropping the rest and printing the verdict anyway.
+if __name__ == "__main__" and len(sys.argv) != 2:
+    print("usage: analyze.py <evidence-dir>", file=sys.stderr)
+    sys.exit(2)
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import run as plan_run  # noqa: E402
@@ -140,6 +147,9 @@ def analyze(lives: dict[str, dict[int, dict[str, Any]]]) -> tuple[str, dict[str,
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        print("usage: analyze.py <evidence-dir>", file=sys.stderr)
+        return 2
     verdict, summary = analyze(load(Path(argv[1])))
     print(json.dumps({"verdict": verdict, **summary}, indent=2, sort_keys=True, allow_nan=False))
     return {"PASS": 0, "FAIL": 1}.get(verdict, 2)
