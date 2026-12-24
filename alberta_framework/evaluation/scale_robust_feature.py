@@ -545,10 +545,13 @@ def count_relevant_context_pairs(
         relevant_dim=relevant_dim, input_dim=input_dim
     )
     normalized_pairs = _integer_pairs(pairs, name="pairs", allow_list=True)
+    # Only the two context cues (input_dim, input_dim + 1) count, over a
+    # nonnegative relevant channel -- the same predicate the per-task
+    # counter uses, so the total always equals the sum of the C/D counts.
     relevant_pairs = {
         (min(left, right), max(left, right))
         for left, right in normalized_pairs
-        if ((left >= input_dim) ^ (right >= input_dim)) and min(left, right) < relevant_dim
+        if 0 <= min(left, right) < relevant_dim and max(left, right) in (input_dim, input_dim + 1)
     }
     return len(relevant_pairs)
 
@@ -570,7 +573,7 @@ def count_relevant_context_pairs_by_task(
         sum(
             1
             for left, right in canonical_pairs
-            if left < relevant_dim and right == input_dim + context_offset
+            if 0 <= left < relevant_dim and right == input_dim + context_offset
         )
         for context_offset in range(2)
     )
