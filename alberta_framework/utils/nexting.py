@@ -173,13 +173,53 @@ def forward_view_returns(
     gamma_s = jnp.asarray(gamma, dtype=compute_dtype)
     init = jnp.asarray(terminal_value, dtype=compute_dtype)
 
-    def step(carry: Array, c: Array) -> tuple[Array, Array]:
-        # gamma=0 must not multiply an inf later return (0*inf).
-        bootstrap = jnp.where(gamma_s == 0.0, jnp.zeros_like(carry), gamma_s * carry)
-        new_carry = c + bootstrap
-        return new_carry, new_carry
+    # Carry the return as a normalized mantissa plus a separate exponent.
+    # A later return can exceed the compute dtype (for example
+    # ``max + 0.5 * max`` in float32) while an earlier discounted return is
+    # still representable (``0.5 * 1.5 * max``).  Materializing the later
+    # return as ``inf`` would poison that earlier result, so only the
+    # per-step output is restored to the compute dtype; the scan carry
+    # itself never has to fit in it.  All rescaling is by powers of two.
+    _, gamma_exponent = jnp.frexp(gamma_s)
+    init_mantissa, init_exponent = jnp.frexp(init)
 
-    _, returns_reversed = jax.lax.scan(step, init, cumulants[::-1])
+    def step(
+        carry: tuple[Array, Array], c: Array
+    ) -> tuple[tuple[Array, Array], Array]:
+        carry_mantissa, carry_exponent = carry
+        _, c_exponent = jnp.frexp(c)
+        # Align on the larger of the cumulant exponent and the effective
+        # exponent of ``gamma * carry`` so neither term is scaled into the
+        # subnormal range merely because the other is large.  gamma=0 must
+        # not multiply an inf later return (0*inf), so it aligns on ``c``
+        # alone and contributes an exact zero bootstrap.
+        bootstrap_exponent = carry_exponent + gamma_exponent
+        align_exponent = jnp.where(
+            gamma_s == 0.0,
+            c_exponent,
+            jnp.maximum(c_exponent, bootstrap_exponent),
+        )
+        bootstrap = jnp.where(
+            gamma_s == 0.0,
+            jnp.zeros_like(carry_mantissa),
+            jnp.ldexp(
+                gamma_s * carry_mantissa, carry_exponent - align_exponent
+            ),
+        )
+        candidate = jnp.ldexp(c, -align_exponent) + bootstrap
+        mantissa, candidate_exponent = jnp.frexp(candidate)
+        # An exact cancellation resets the exponent; retaining a large
+        # alignment exponent would scale the next cumulant toward zero.
+        exponent = jnp.where(
+            mantissa == 0.0,
+            jnp.zeros_like(align_exponent),
+            align_exponent + candidate_exponent,
+        )
+        return (mantissa, exponent), jnp.ldexp(mantissa, exponent)
+
+    _, returns_reversed = jax.lax.scan(
+        step, (init_mantissa, init_exponent), cumulants[::-1]
+    )
     return returns_reversed[::-1]
 
 
