@@ -197,3 +197,17 @@ def test_official_foragax_request_rejects_hostile_repository_before_hooks(
             expected_repository=hostile,
         )
     assert _HostileString.calls == 0
+
+
+def test_open_screen_probe_rejects_unknown_arguments_before_loading_protocol(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[Path] = []
+    monkeypatch.setattr(probe, "_load_config", lambda path: calls.append(path))
+    with pytest.raises(SystemExit) as help_exit:
+        probe.main(["--help"])
+    assert help_exit.value.code == 0
+    with pytest.raises(SystemExit) as bogus_exit:
+        probe.main(["--bogus"])
+    assert bogus_exit.value.code == 2
+    assert calls == []
