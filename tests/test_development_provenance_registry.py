@@ -110,3 +110,21 @@ def test_collect_development_identity_binds_jaxlib_version(
     assert dict(original.dependency_versions)["jaxlib"] != "different-compiled-runtime"
     assert dict(changed.dependency_versions)["jaxlib"] == "different-compiled-runtime"
     assert changed != original
+
+
+def test_collect_development_identity_records_unknown_runtime_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(provenance.platform, "machine", lambda: "")
+    monkeypatch.setattr(provenance.platform, "system", lambda: "")
+
+    identity = provenance.collect_development_identity(
+        lane_module=provenance,
+        dependency_modules=(),
+        workload_registry=(),
+        paper_registry=(),
+    )
+
+    runtime = dict(identity.runtime_identity)
+    assert runtime["machine"] == "unknown"
+    assert runtime["system"] == "unknown"
