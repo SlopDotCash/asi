@@ -5,6 +5,7 @@ and markdown, suitable for academic publications.
 """
 
 import csv
+import errno
 import hashlib
 import io
 import json
@@ -319,11 +320,21 @@ def _write_text_atomically(filepath: Path, payload: str) -> None:
         if stat.S_ISREG(previous.st_mode):
             create_mode &= stat.S_IMODE(previous.st_mode)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    # The staging name embeds the destination name, so a destination near the
+    # filesystem's component limit (e.g. 240 of 255 bytes) would overflow that
+    # limit even though the destination itself is valid. Fall back to a short
+    # staging stem in that case; publishing still renames onto the destination.
+    staging_stem = filepath.name
     while True:
-        temporary = filepath.parent / f".{filepath.name}.{secrets.token_hex(8)}.tmp"
+        temporary = filepath.parent / f".{staging_stem}.{secrets.token_hex(8)}.tmp"
         try:
             descriptor = os.open(temporary, flags, create_mode)
         except FileExistsError:
+            continue
+        except OSError as error:
+            if error.errno != errno.ENAMETOOLONG or staging_stem == "export":
+                raise
+            staging_stem = "export"
             continue
         break
     open_descriptor: int | None = descriptor
