@@ -250,6 +250,12 @@ class MatchedCurrentRuntimeQualification:
             raise ForagerMatchedOpenProtocolBuildError(
                 "runtime.qualification_trust_anchor_identity must be a non-empty string"
             )
+        try:
+            self.qualification_trust_anchor_identity.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerMatchedOpenProtocolBuildError(
+                "runtime.qualification_trust_anchor_identity must be valid UTF-8"
+            ) from error
 
 
 @dataclass(frozen=True)
@@ -286,6 +292,12 @@ class MatchedCurrentCandidateQualification:
 def _require_spec_text(value: object, name: str) -> str:
     if type(value) is not str or not value:
         raise ForagerMatchedOpenProtocolBuildError(f"{name} must be a non-empty string")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ForagerMatchedOpenProtocolBuildError(
+            f"{name} must be valid UTF-8"
+        ) from error
     return value
 
 
