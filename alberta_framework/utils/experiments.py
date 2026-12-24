@@ -666,6 +666,10 @@ def get_metric_timeseries(
         one-seed aggregate has zero spread and therefore a point band.
     """
     arr = results.metric_arrays[metric]
+    if arr.ndim != 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError(
+            f"metric '{metric}' must be a non-empty seed-by-step array"
+        )
     _require_finite_metric_array(arr, metric)
     mean = _scaled_mean(arr, axis=0)
     std = np.zeros_like(mean) if arr.shape[0] == 1 else _scaled_std(arr, axis=0)
