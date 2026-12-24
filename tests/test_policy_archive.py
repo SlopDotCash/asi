@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from alberta_framework.core.policy_archive import (
@@ -194,3 +196,10 @@ def test_archive_exact_distance_breaks_multiscale_ties_and_add_overflows() -> No
     with pytest.raises(ValueError, match="query latent"):
         empty.retrieve_nearest((0.0,) * 65_537)
 
+
+def test_archive_stores_canonical_zero_instead_of_negative_zero() -> None:
+    entry = _entry("a", (-0.0, 1.0), -0.0)
+    assert math.copysign(1.0, entry.latent[0]) == 1.0
+    assert math.copysign(1.0, entry.score) == 1.0
+    archive = BoundedPolicyArchive(byte_budget=1024, min_latent_distance=-0.0)
+    assert math.copysign(1.0, archive.min_latent_distance) == 1.0
