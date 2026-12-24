@@ -110,4 +110,14 @@ def require_json_text_nesting(
                 raise ValueError(f"{name} exceeds the JSON nesting limit")
         elif character in "]}":
             depth -= 1
+            if depth < 0:
+                # An unmatched closing bracket drove the depth negative, so
+                # a following value could nest that many levels past
+                # max_depth before the counter reached the limit:
+                # "]]][[[[[0]]]]]" passed a max_depth=3 preflight while
+                # nesting five deep, handing the recursive JSON parser
+                # exactly the depth this scanner exists to refuse.
+                raise ValueError(
+                    f"{name} is not canonical JSON: unmatched closing bracket"
+                )
     return text
