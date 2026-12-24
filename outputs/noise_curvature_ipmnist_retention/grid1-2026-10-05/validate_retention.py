@@ -16,6 +16,7 @@ permanently nonpromoting; it retains outcomes, it does not promote anything.
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import sys
@@ -38,6 +39,12 @@ CONTROL = "noise_curvature_fixed_adam_l2"
 SEEDS = (0, 1, 2, 3, 4)
 # Two-sided Student-t 95% critical value, df = 4.
 T_CRIT_DF4 = 2.7764451051977987
+
+if __name__ == "__main__":
+    # No options: refuse unknown arguments (and let --help print usage)
+    # before importing the screening stack or validating any shard, so a
+    # mistyped invocation cannot report PASS for the retained grid.
+    argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args()
 
 from alberta_framework.benchmarks.ipmnist_screening import (  # noqa: E402
     IPMNISTConfig,
