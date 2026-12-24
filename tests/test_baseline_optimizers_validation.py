@@ -8,6 +8,8 @@ NaN / Inf / ``1.0`` into every later update.
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
@@ -106,3 +108,47 @@ def test_baseline_optimizer_ctors_canonicalize_numpy_floats(np_type: type) -> No
     )
     assert opt.to_config()["initial_step_size"] == pytest.approx(0.05)
     assert type(opt.to_config()["initial_step_size"]) is float
+
+
+@pytest.mark.parametrize(
+    "forgetting_rate",
+    [
+        1.0 - 1e-9,
+        1e-50,
+        Fraction((1 << 25) - 1, 1 << 25),
+        Fraction(1, 1 << 150),
+        Fraction(1, 1 << 200),
+    ],
+)
+def test_adagain_rejects_interior_forgetting_rate_narrowing_to_endpoint(
+    forgetting_rate: float | Fraction,
+) -> None:
+    """An interior trace rate must not execute as an endpoint protocol.
+
+    ``1 - 1e-9`` narrows to float32 ``1.0`` (trace becomes the current
+    gradient, no history) and ``1e-50`` narrows to ``0.0`` (trace never
+    updates); the ``Fraction`` cases sit on the ties-to-even midpoints
+    ``1 - 2**-25`` and ``2**-150``.
+    """
+    with pytest.raises(ValueError, match="forgetting_rate"):
+        AdaGain(forgetting_rate=forgetting_rate)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "forgetting_rate",
+    [
+        0.0,
+        1.0,
+        2.0**-149,
+        1.0 - 2.0**-24,
+        Fraction(3, 1 << 151),
+        Fraction((1 << 24) - 1, 1 << 24),
+    ],
+)
+def test_adagain_accepts_endpoint_and_nearest_interior_forgetting_rate(
+    forgetting_rate: float | Fraction,
+) -> None:
+    """Exact endpoints and the nearest interior float32 values stay legal."""
+    opt = AdaGain(forgetting_rate=forgetting_rate)  # type: ignore[arg-type]
+    state = opt.init(2)
+    assert 0.0 <= float(state.forgetting_rate) <= 1.0

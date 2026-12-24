@@ -43,7 +43,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.optimizers import (
     Optimizer,
     OptimizerUpdate,
@@ -200,6 +203,31 @@ def _preflight_nadaline_resources(n: int) -> None:
         update_vectors=11,
         update_scalars=12,
     )
+
+
+def _validated_forgetting_rate(value: object) -> float:
+    """Return AdaGain's trace interpolation rate, rejecting endpoint collapse.
+
+    Exact ``0``/``1`` are legal (trace never updates / trace is the current
+    gradient), but an interior rate must stay interior once narrowed to the
+    float32 state scalar: ``1 - 1e-9`` narrows to ``1.0`` and ``1e-50``
+    narrows to ``0.0``, silently replacing the configured interpolation with
+    an endpoint protocol. The exact host ratio decides, so ``Fraction``
+    inputs are judged exactly at the ties-to-even midpoints ``2**-150``
+    (under the smallest float32 subnormal) and ``1 - 2**-25`` (under 1.0).
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "forgetting_rate", value, lower=0.0, upper=1.0
+    )
+    if 0 < numerator < denominator and (
+        numerator * (1 << 150) <= denominator
+        or numerator * (1 << 25) >= denominator * ((1 << 25) - 1)
+    ):
+        raise ValueError(
+            "forgetting_rate must not be an interior rate that narrows to a "
+            "float32 endpoint"
+        )
+    return stored
 
 
 def _skip_zero_scale(configured_scale: float, scale: Array, value: Array) -> Array:
@@ -428,7 +456,8 @@ class AdaGain(Optimizer[Any]):
             ValueError: If a scalar is not a finite non-bool real in the
                 declared domain (``initial_step_size`` positive;
                 ``meta_step_size`` nonnegative; ``forgetting_rate`` in
-                ``[0, 1]``).
+                ``[0, 1]`` and not an interior rate that narrows to a
+                float32 endpoint).
         """
         self._initial_step_size = validated_float32_scalar(
             "initial_step_size", initial_step_size, positive=True
@@ -436,9 +465,7 @@ class AdaGain(Optimizer[Any]):
         self._meta_step_size = validated_float32_scalar(
             "meta_step_size", meta_step_size, lower=0.0
         )
-        self._forgetting_rate = validated_float32_scalar(
-            "forgetting_rate", forgetting_rate, lower=0.0, upper=1.0
-        )
+        self._forgetting_rate = _validated_forgetting_rate(forgetting_rate)
 
     def to_config(self) -> dict[str, Any]:
         """Serialize configuration to dict."""
