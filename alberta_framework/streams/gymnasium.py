@@ -665,6 +665,15 @@ def learn_from_trajectory(
     _require_float32_allocation("targets", num_steps * (target_dim if tgt_ndim == 2 else 1))
     _require_float32_allocation("metrics output", num_steps * 4)
 
+    # A learner skips non-finite updates and neutralizes their metrics, so a
+    # poisoned trajectory would otherwise report zero error for those rows
+    # without learning anything (same rationale as learner_state below).
+    for field, value in (("observations", observations), ("targets", targets)):
+        if not isinstance(value, jax.core.Tracer) and not bool(
+            jnp.all(jnp.isfinite(value))
+        ):
+            raise ValueError(f"{field} must be finite")
+
     if learner_state is not None:
         if type(learner_state) is not LearnerState:
             raise TypeError("learner_state must be an exact LearnerState")
