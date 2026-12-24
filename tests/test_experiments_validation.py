@@ -1133,6 +1133,28 @@ def test_finite_aggregate_reductions_preserve_scale(
     np.testing.assert_allclose(upper, expected_mean + expected_std, rtol=1e-14, atol=0.0)
 
 
+def test_aggregate_mean_keeps_cancelling_residual() -> None:
+    """Max-abs scaling erased the residual beside cancelling samples.
+
+    The scaled mean of ``[1e16, 1.0, -1e16]`` was ``0.0``; the exact mean
+    is ``1/3``, and every public reduction (per-seed final value, summary
+    mean, final performance, timeseries mean) must report it.
+    """
+    expected = float(Fraction(1, 3))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        traced = aggregate_metrics([_single_run(0, [1e16, 1.0, -1e16])])
+        seeded = aggregate_metrics(
+            [_single_run(i, [value]) for i, value in enumerate([1e16, 1.0, -1e16])]
+        )
+        performance = get_final_performance({"candidate": seeded}, window=1)["candidate"]
+        mean, _, _ = get_metric_timeseries(seeded)
+    assert traced.summary["squared_error"].values.tolist() == [expected]
+    assert seeded.summary["squared_error"].mean == expected
+    assert performance[0] == expected
+    assert mean.tolist() == [expected]
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize(
     "values",
