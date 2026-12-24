@@ -541,9 +541,15 @@ def _window_mean(
     sum_key: str,
     count_key: str,
 ) -> float | None:
-    total = _finite_number(phase.get(sum_key))
+    total = _exact_finite_float(phase.get(sum_key))
     count = _strict_int(phase.get(count_key))
-    if total is None or count is None or count <= 0:
+    if (
+        total is None
+        or total < 0.0
+        or (total == 0.0 and math.copysign(1.0, total) < 0.0)
+        or count is None
+        or count <= 0
+    ):
         return None
     value = total / count
     return value if math.isfinite(value) else None
@@ -1166,7 +1172,7 @@ def _acceptance_payload(
             actual=memory,
             comparator="==",
             threshold=EXPECTED_MEMORY,
-            passed=memory == EXPECTED_MEMORY,
+            passed=_same(memory, EXPECTED_MEMORY),
         ),
     ]
 
@@ -1641,6 +1647,21 @@ def _finite_number(value: object) -> float | None:
     return numeric if math.isfinite(numeric) else None
 
 
+def _exact_finite_float(value: object) -> float | None:
+    """Return ``value`` only when it is an exact finite producer float.
+
+    ``_finite_number`` accepts ints, so an int spelling of a producer float
+    (``2000`` for ``2000.0``) recomputes identical metrics while minting a
+    second digest for the same evidence.  Digest-bound raw phase evidence
+    is parsed with this exact gate instead; ``_finite_number`` keeps its
+    benign int behaviour for operational and already-bound reads.
+    """
+
+    if type(value) is not float:
+        return None
+    return value if math.isfinite(value) else None
+
+
 def _strict_int(value: object) -> int | None:
     if type(value) is bool or type(value) is not int:
         return None
@@ -1720,7 +1741,7 @@ def _validate_phase(
         errors.append(f"{location}.phase_index is inconsistent")
     if phase.get("phase_name") != SEGMENT_NAMES[phase_index]:
         errors.append(f"{location}.phase_name is inconsistent")
-    if phase.get("step_count") != FROZEN_STREAM_CONFIGURATION["segment_length"]:
+    if _strict_int(phase.get("step_count")) != FROZEN_STREAM_CONFIGURATION["segment_length"]:
         errors.append(f"{location}.step_count is inconsistent")
     nonfinite = _strict_int(phase.get("nonfinite_steps"))
     if nonfinite is None or not 0 <= nonfinite <= 3_000:
@@ -1731,7 +1752,7 @@ def _validate_phase(
         "asymptotic_count": ASYMPTOTIC_WINDOW_STEPS,
     }
     for key, expected in expected_counts.items():
-        if phase.get(key) != expected:
+        if _strict_int(phase.get(key)) != expected:
             errors.append(f"{location}.{key} must equal {expected}")
     for key in (
         "phase_squared_error_sum",
@@ -1739,8 +1760,12 @@ def _validate_phase(
         "tail_squared_error_sum",
         "asymptotic_squared_error_sum",
     ):
-        value_number = _finite_number(phase.get(key))
-        if value_number is None or value_number < 0.0:
+        value_number = _exact_finite_float(phase.get(key))
+        if (
+            value_number is None
+            or value_number < 0.0
+            or (value_number == 0.0 and math.copysign(1.0, value_number) < 0.0)
+        ):
             errors.append(f"{location}.{key} must be finite and non-negative")
 
 
@@ -2052,7 +2077,7 @@ def _validate_comparison_shape(
             "statistic": "mean of paired per-seed differences",
         }
         for key, expected_value in expected.items():
-            if interval.get(key) != expected_value:
+            if not _same(interval.get(key), expected_value):
                 errors.append(f"{location}.paired_mean_interval.{key} is inconsistent")
 
 
