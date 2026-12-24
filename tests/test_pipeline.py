@@ -754,6 +754,21 @@ def test_observation_channel_cumulant_fn_wraps_channels() -> None:
     )
 
 
+def test_observation_channel_cumulant_fn_rejects_wrong_observation_shape() -> None:
+    cumulant_fn = observation_channel_cumulant_fn(n_demons=3, observation_dim=3)
+    reward = jnp.asarray(0.0, dtype=jnp.float32)
+    terminated = jnp.asarray(0.0, dtype=jnp.float32)
+
+    for observation in (
+        jnp.asarray([10.0], dtype=jnp.float32),
+        jnp.asarray([1.0, 2.0, 3.0, 4.0], dtype=jnp.float32),
+        jnp.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=jnp.float32),
+        jnp.asarray(10.0, dtype=jnp.float32),
+    ):
+        with pytest.raises(ValueError, match="observation must have shape"):
+            cumulant_fn(observation, reward, terminated)
+
+
 def test_observation_channel_cumulant_fn_rejects_invalid_shapes() -> None:
     """Invalid default cumulant dimensions fail at construction time."""
     with pytest.raises(ValueError, match="n_demons must be positive"):
