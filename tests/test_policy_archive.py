@@ -194,3 +194,23 @@ def test_archive_exact_distance_breaks_multiscale_ties_and_add_overflows() -> No
     with pytest.raises(ValueError, match="query latent"):
         empty.retrieve_nearest((0.0,) * 65_537)
 
+
+@pytest.mark.parametrize(
+    ("field", "value", "match"),
+    [
+        ("latent", (float("nan"),), "finite floats"),
+        ("score", float("nan"), "finite float"),
+        ("policy_bytes", b"", "exact bytes"),
+        ("identity", "", "non-empty string"),
+    ],
+)
+def test_archive_revalidates_nested_entries(field: str, value: object, match: str) -> None:
+    entry = _entry("a", (0.0,), 1.0)
+    object.__setattr__(entry, field, value)
+
+    with pytest.raises(ValueError, match=match):
+        BoundedPolicyArchive(byte_budget=1024, min_latent_distance=0.0, entries=(entry,))
+    archive = BoundedPolicyArchive(byte_budget=1024, min_latent_distance=0.0)
+    with pytest.raises(ValueError, match=match):
+        archive.add(entry)
+
