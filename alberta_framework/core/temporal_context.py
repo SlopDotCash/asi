@@ -455,6 +455,8 @@ def _validate_config(config: TemporalContextConfig) -> None:
     canonical_periods = tuple(
         _require_positive_real("period", p) for p in config.periods
     )
+    if len(set(canonical_periods)) != len(canonical_periods):
+        raise ValueError("periods must contain unique periods")
     object.__setattr__(config, "input_dim", input_dim)
     object.__setattr__(config, "include_raw", bool(config.include_raw))
     object.__setattr__(config, "include_ema", bool(config.include_ema))
