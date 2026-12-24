@@ -84,6 +84,16 @@ class TestSARSAConfigValidation:
         )
         assert config.gamma == value
 
+    @pytest.mark.parametrize("name", ["gamma", "epsilon_start", "epsilon_end"])
+    @pytest.mark.parametrize("value", [1e-50, 0.99999999])
+    def test_rejects_probability_that_narrows_to_float32_endpoint(self, name, value):
+        # A built-in float is stored un-narrowed, so the exact value must be
+        # checked against its float32 sink: 1e-50 executes as 0.0 and
+        # 0.99999999 executes as 1.0, silently flipping the endpoint semantics.
+        assert float(np.float32(value)) in (0.0, 1.0)
+        with pytest.raises(ValueError, match=name):
+            SARSAConfig(n_actions=2, **{name: value})
+
     def test_rejects_class_spoofed_scalars(self):
         class SpoofedInt:
             @property
