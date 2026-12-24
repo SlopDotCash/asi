@@ -1921,6 +1921,22 @@ def test_actor_configs_reject_subnormal_float32_temperature(config_type: type) -
 
 
 @pytest.mark.parametrize(
+    "config_type",
+    [NonlinearHordeActorCriticConfig, NonlinearQHordeActorCriticConfig],
+)
+def test_nonlinear_actor_configs_reject_sparsity_sparse_init_refuses(
+    config_type: type,
+) -> None:
+    """Accepted actor sparsity must survive the ``sparse_init`` sink at init."""
+    for refused in (2.0**-150, 2.0**-149):
+        with pytest.raises(ValueError, match="actor_sparsity must remain nonzero"):
+            config_type(n_actions=2, actor_sparsity=refused)
+
+    assert config_type(n_actions=2, actor_sparsity=0.0).actor_sparsity == 0.0
+    assert config_type(n_actions=2, actor_sparsity=2.0**-148).actor_sparsity == 2.0**-148
+
+
+@pytest.mark.parametrize(
     "config",
     [
         HordeActorCriticConfig(n_actions=2),
