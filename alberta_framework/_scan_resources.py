@@ -64,6 +64,9 @@ def require_parallel_count(name: str, value: object, budget: ScanBudget) -> int:
 def require_step_units(steps: int, parallel: int, budget: ScanBudget) -> None:
     """Reject a valid-axis combination whose total declared work is too large."""
 
+    for axis_name, axis_value in (("steps", steps), ("parallel", parallel)):
+        if type(axis_value) is not int or axis_value < 1:
+            raise ValueError(f"{axis_name} must be a positive exact integer")
     maximum = budget.maximum_step_units
     if maximum is not None and steps * parallel > maximum:
         raise ValueError(
@@ -84,6 +87,14 @@ def require_jax_leading_length(
         raise ValueError("name must be a nonempty exact string")
     if not isinstance(value, jax.Array):
         raise TypeError(f"{name} must be a JAX array")
+    if ranks is not None and (
+        type(ranks) is not tuple
+        or not ranks
+        or any(type(rank) is not int or rank < 1 for rank in ranks)
+    ):
+        raise ValueError("ranks must be a nonempty tuple of positive exact integers")
+    if value.ndim < 1:
+        raise ValueError(f"{name} must have a leading axis")
     if ranks is not None and value.ndim not in ranks:
         raise ValueError(f"{name} must have rank in {ranks}")
     return require_scan_steps(f"{name} length", value.shape[0], budget)
@@ -99,7 +110,11 @@ def require_matching_jax_leading_length(
 
     if type(name) is not str or not name:
         raise ValueError("name must be a nonempty exact string")
+    if type(expected) is not int or expected < 1:
+        raise ValueError("expected must be a positive exact integer")
     if not isinstance(value, jax.Array):
         raise TypeError(f"{name} must be a JAX array")
+    if value.ndim < 1:
+        raise ValueError(f"{name} must have a leading axis")
     if value.shape[0] != expected:
         raise ValueError(f"{name} must share the primary sequence length")
