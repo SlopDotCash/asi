@@ -95,6 +95,15 @@ def _require_finite_real(value: Any, path: str) -> float:
 def _require_exact_str(value: Any, path: str) -> str:
     if type(value) is not str or not value:
         raise ForagerMatchedCandidateUniverseError(f"{path} must be a non-empty string")
+    if type(path) is str:
+        try:
+            path.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerMatchedCandidateUniverseError("path must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ForagerMatchedCandidateUniverseError(f"{path} must be valid UTF-8") from error
     return value
 
 
