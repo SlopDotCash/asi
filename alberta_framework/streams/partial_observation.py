@@ -197,17 +197,23 @@ class PartialObservationWrapper[InnerStateT]:
         sentinel: float = 0.0,
     ):
         mode = _require_mode(mode)
+        # Parameters belonging to other modes are leftovers, not options:
+        # silently ignoring them would let a caller believe a mask or
+        # probability they named is in effect when it is not.
+        if mode is not MaskMode.FIXED and fixed_mask is not None:
+            raise ValueError("fixed_mask is only valid for MaskMode.FIXED")
+        if mode is not MaskMode.PERIODIC and schedule is not None:
+            raise ValueError("schedule is only valid for MaskMode.PERIODIC")
+        resolved_mask_prob = _require_unit_interval_probability("mask_prob", mask_prob)
+        if mode is not MaskMode.RANDOM and resolved_mask_prob != 0.5:
+            raise ValueError("mask_prob is only valid for MaskMode.RANDOM")
         self._inner = inner
         self._mode = mode
         self._sentinel = validated_float32_scalar("sentinel", sentinel)
 
-        feature_dim = _require_feature_dim(inner.feature_dim)
+        feature_dim = _require_feature_dim(getattr(inner, "feature_dim", None))
         self._feature_dim = feature_dim
-        self._mask_prob = (
-            _require_unit_interval_probability("mask_prob", mask_prob)
-            if mode == MaskMode.RANDOM
-            else 0.5
-        )
+        self._mask_prob = resolved_mask_prob if mode == MaskMode.RANDOM else 0.5
 
         if mode == MaskMode.FIXED:
             if fixed_mask is None:
