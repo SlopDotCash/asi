@@ -1934,6 +1934,35 @@ def test_differential_sarsa_rejected_arrays_keep_incoming_host_uptime() -> None:
     assert result.state.uptime_s == 20000000.5
 
 
+def test_differential_sarsa_epsilon_greedy_draws_do_not_depend_on_x64() -> None:
+    """The tie-break and exploration draws are float32 regardless of ``jax_enable_x64``.
+
+    Unpinned ``jr.gumbel`` and ``jr.uniform`` draw float64 under x64, so the same
+    key selects a different action sequence than the float32 default-mode
+    trajectory (the reference-life scorecard golden transcript diverges at step 0).
+    """
+
+    def actions() -> list[int]:
+        agent = DifferentialSARSAAgent(
+            DifferentialSARSAConfig(n_actions=4, epsilon_start=0.5, epsilon_end=0.5)
+        )
+        observation = jnp.zeros(3, dtype=jnp.float32)
+        state, _ = agent.start(agent.init(3, jr.key(1234)), observation)
+        selected = []
+        for _ in range(24):
+            action, key = agent.select_action(state, observation)
+            selected.append(int(action))
+            state = state.replace(rng_key=key)
+        return selected
+
+    expected = actions()
+    # Zero Q-values tie every step, so both the Gumbel tie-break and the
+    # coin-flip exploration path drive the sequence.
+    assert sorted(set(expected)) == [0, 1, 2, 3]
+    with jax.enable_x64():
+        assert actions() == expected
+
+
 def test_differential_sarsa_epsilon_decay_keeps_float32_state_under_x64() -> None:
     """The epsilon-decay transaction ``lax.cond`` must keep matching branch types.
 
