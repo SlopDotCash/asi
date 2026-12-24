@@ -19,6 +19,16 @@ def require_step_shape(name: str, value: object, *, steps: int) -> tuple[int, ..
         dimensions.append(dimension)
     if dimensions[0] != steps:
         raise ValueError(f"{name}[0] must equal steps")
+    # Each dimension fitting int32 does not bound the array: the element
+    # count is the product, and it must fit the same int32 domain.
+    if 0 not in dimensions:
+        elements = 1
+        for dimension in dimensions:
+            if dimension > _INT32_MAX // elements:
+                raise ValueError(
+                    f"{name} element count must lie in [0, {_INT32_MAX}]"
+                )
+            elements *= dimension
     return tuple(dimensions)
 
 
