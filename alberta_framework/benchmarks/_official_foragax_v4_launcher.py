@@ -236,6 +236,15 @@ def _output_members(stdout_log: Path, stderr_log: Path) -> list[tuple[str, Path]
             or metadata.st_size > _MAX_MEMBER_BYTES
         ):
             raise LauncherError(f"unsafe workload output: {relative}")
+        # Reject names USTAR cannot encode here, before any tar bytes reach
+        # stdout: _write_ustar would otherwise raise ValueError (not caught
+        # by main) after earlier members were already streamed.
+        try:
+            tarfile.TarInfo(relative).tobuf(tarfile.USTAR_FORMAT)
+        except ValueError as exc:
+            raise LauncherError(
+                f"workload output name is not USTAR-encodable: {relative}"
+            ) from exc
         members.append((relative, path))
     members.extend((("stdout.log", stdout_log), ("stderr.log", stderr_log)))
     if len(members) > _MAX_MEMBERS:
@@ -321,3 +330,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
