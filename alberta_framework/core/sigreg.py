@@ -210,6 +210,10 @@ def _validated_kernel_width(kernel_width: float | Array) -> Array:
     """Validate the width in the float32 domain used by the statistic."""
     if isinstance(kernel_width, bool):
         raise ValueError(_KERNEL_WIDTH_ERROR)
+    if isinstance(kernel_width, np.ma.MaskedArray) and bool(
+        np.any(kernel_width.mask)
+    ):
+        raise ValueError(_KERNEL_WIDTH_ERROR)
     try:
         if isinstance(kernel_width, numbers.Real):
             uncast = jnp.asarray(float(kernel_width), dtype=jnp.float32)
@@ -258,6 +262,11 @@ def _require_host_array_nesting(value: object, *, name: str) -> None:
 
 
 def _asarray_float32(value: object, *, name: str) -> Array:
+    # ``jnp.asarray`` drops a MaskedArray mask and exposes the hidden data
+    # buffer, so a masked (missing) coordinate would be scored as whatever
+    # value sits under the mask.  An unmasked container stays legal.
+    if isinstance(value, np.ma.MaskedArray) and bool(np.any(value.mask)):
+        raise ValueError(f"{name} must not contain masked (missing) values")
     _require_host_array_nesting(value, name=name)
     try:
         return jnp.asarray(value, dtype=jnp.float32)
