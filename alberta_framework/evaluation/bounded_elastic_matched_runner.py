@@ -765,6 +765,8 @@ def _validate_bounded_elastic_matched(
         if not _same(checked_row["execution_identity"], identities[seed]):
             raise ValueError("matched row execution identity drifted")
         payload = validate_bounded_elastic_development_result(checked_row["result"])
+        if not _same(payload, checked_row["result"]):
+            raise ValueError("matched row result is not in canonical validated form")
         if payload["outcome"] != "inconclusive":
             raise ValueError("matched campaign outcomes must remain inconclusive")
         if payload["seed"] != seed or payload["arm"] != arm:
