@@ -2275,7 +2275,15 @@ class CompositionalFeatureLearner:
             [uniform_logits, residual_logits],
             default=utility_logits,
         )
-        return jnp.where(eligible, logits, -1e9)
+        # A finite sentinel is not a mask: at a low parent temperature the
+        # eligible log-utility logits fall below -1e9, so ineligible slots
+        # would win the categorical draw. Exclude them with -inf, keeping
+        # the unmasked logits as the fallback when nothing is eligible.
+        return jnp.where(
+            eligible,
+            logits,
+            jnp.where(jnp.any(eligible), -jnp.inf, logits),
+        )
 
     def _partner_logits(
         self,
