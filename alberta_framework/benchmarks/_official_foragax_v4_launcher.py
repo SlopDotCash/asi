@@ -223,10 +223,14 @@ def _output_members(stdout_log: Path, stderr_log: Path) -> list[tuple[str, Path]
                 f"workload output contains a symlink: "
                 f"{path.relative_to(OUTPUT_ROOT)}"
             )
-        if path in {stdout_log, stderr_log} or stat.S_ISDIR(metadata.st_mode):
+        if stat.S_ISDIR(metadata.st_mode):
             continue
         relative = path.relative_to(OUTPUT_ROOT).as_posix()
         parsed = PurePosixPath(relative)
+        # The captured stdout/stderr logs are workload-controlled too: the
+        # workload can print without bound into them or replace them, so
+        # they must pass the same regular-file, single-link, and per-member
+        # size checks as every other output member instead of being skipped.
         if (
             not parsed.parts
             or parsed.is_absolute()
@@ -236,6 +240,8 @@ def _output_members(stdout_log: Path, stderr_log: Path) -> list[tuple[str, Path]
             or metadata.st_size > _MAX_MEMBER_BYTES
         ):
             raise LauncherError(f"unsafe workload output: {relative}")
+        if path in {stdout_log, stderr_log}:
+            continue
         members.append((relative, path))
     members.extend((("stdout.log", stdout_log), ("stderr.log", stderr_log)))
     if len(members) > _MAX_MEMBERS:
