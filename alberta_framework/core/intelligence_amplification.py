@@ -1598,6 +1598,8 @@ def migrate_legacy_exo_cerebellum_state(
 ) -> ExoCerebellumState:
     """Migrate only the exact pre-v2 cerebellum field manifest."""
 
+    if type(config) is not ExoCerebellumConfig:
+        raise TypeError("config must be an exact ExoCerebellumConfig")
     fields = _host_field_mapping(legacy_state, name="exo-cerebellum")
     if set(fields) != {"weights", "step_count"}:
         missing = sorted({"weights", "step_count"} - set(fields))
@@ -1625,6 +1627,8 @@ def migrate_legacy_ia_state(
 ) -> IAState:
     """Migrate one mutually authenticated, unsaturated pre-v2 IA state."""
 
+    if type(config) is not IAConfig:
+        raise TypeError("config must be an exact IAConfig")
     fields = _host_field_mapping(legacy_state, name="IA")
     expected = {"cerebellum_state", "cortex_state", "step_count"}
     if set(fields) != expected:
