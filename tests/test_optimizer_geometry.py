@@ -18,6 +18,7 @@ from alberta_framework.evaluation.optimizer_geometry import (
     muon_ogd_dual_update,
     muon_ogd_dual_update_transaction,
     orthogonal_correction,
+    orthogonal_correction_transaction,
     retain_streaming_matrix_result,
     run_streaming_matrix_evaluation,
     spectral_matrix_sign,
@@ -41,6 +42,47 @@ def test_orthogonal_correction_removes_protected_direction() -> None:
     basis = jnp.array([[1.0, 0.0]])
     np.testing.assert_allclose(orthogonal_correction(update, basis), [0.0, 3.0])
     np.testing.assert_array_equal(orthogonal_correction(update, jnp.zeros((0, 2))), update)
+
+
+def test_orthogonal_correction_rejects_entries_the_backend_flushed() -> None:
+    # An all-subnormal float32 update flushes to the zero vector in the dot
+    # product and subtraction, so it certified a zero correction as valid --
+    # including under an empty basis, whose reduction must return the update
+    # bit-identically. An all-subnormal basis likewise certified any update
+    # as already orthogonal to a direction the arithmetic had lost.
+    flushed = jnp.asarray(np.array([2.938736e-39, 0.0], dtype=np.float32))
+    assert float(jnp.max(jnp.abs(flushed))) == 0.0
+    axis = jnp.array([[1.0, 0.0]], dtype=jnp.float32)
+    for evaluate in (
+        orthogonal_correction_transaction,
+        jax.jit(orthogonal_correction_transaction),
+    ):
+        for basis in (jnp.zeros((0, 2), dtype=jnp.float32), axis):
+            safe, valid = evaluate(flushed, basis)
+            assert not bool(valid)
+            np.testing.assert_array_equal(safe, jnp.zeros_like(flushed))
+        safe, valid = evaluate(
+            jnp.array([1.0, 2.0], dtype=jnp.float32), flushed.reshape(1, 2)
+        )
+        assert not bool(valid)
+        np.testing.assert_array_equal(safe, jnp.zeros(2, dtype=jnp.float32))
+    with pytest.raises(ValueError, match="orthogonal correction must be finite"):
+        orthogonal_correction(flushed, jnp.zeros((0, 2), dtype=jnp.float32))
+
+    # Exact zeros (both signs) keep their valid answer, and the smallest
+    # normal update still reduces bit-identically under an empty basis.
+    for zero in (jnp.zeros(2, dtype=jnp.float32), jnp.full(2, -0.0, dtype=jnp.float32)):
+        safe, valid = orthogonal_correction_transaction(zero, axis)
+        assert bool(valid)
+        np.testing.assert_array_equal(safe, jnp.zeros_like(zero))
+    smallest_normal = jnp.asarray(
+        np.array([np.finfo(np.float32).tiny, 0.0], dtype=np.float32)
+    )
+    safe, valid = orthogonal_correction_transaction(
+        smallest_normal, jnp.zeros((0, 2), dtype=jnp.float32)
+    )
+    assert bool(valid)
+    np.testing.assert_array_equal(safe, smallest_normal)
 
 
 @pytest.mark.parametrize("shape", [(2, 2), (2, 3), (3, 2)])
