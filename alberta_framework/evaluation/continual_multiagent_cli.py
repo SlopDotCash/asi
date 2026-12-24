@@ -69,7 +69,8 @@ def _parser() -> argparse.ArgumentParser:
             "Run or verify the narrow recurring two-agent A-B-A evidence gate."
         )
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--output",
         type=Path,
         default=None,
@@ -78,24 +79,24 @@ def _parser() -> argparse.ArgumentParser:
             f"artifact {DEFAULT_OUTPUT} and existing files are never overwritten)"
         ),
     )
-    parser.add_argument(
+    mode.add_argument(
         "--verify",
         type=Path,
         help="validate an existing artifact instead of running the benchmark",
     )
-    parser.add_argument("--seed-start", type=int, default=30)
-    parser.add_argument("--seed-count", type=int, default=30)
-    parser.add_argument("--bootstrap-resamples", type=int, default=10_000)
-    parser.add_argument("--bootstrap-seed", type=int, default=2_026_073_000)
+    parser.add_argument("--seed-start", type=int, default=None)
+    parser.add_argument("--seed-count", type=int, default=None)
+    parser.add_argument("--bootstrap-resamples", type=int, default=None)
+    parser.add_argument("--bootstrap-seed", type=int, default=None)
     parser.add_argument(
         "--minimum-reward-uplift-over-frozen",
         type=float,
-        default=defaults.minimum_reward_uplift_over_frozen,
+        default=None,
     )
     parser.add_argument(
         "--minimum-coadaptation-uplift",
         type=float,
-        default=defaults.minimum_partner_uplift,
+        default=None,
         help=(
             "minimum paired joint-adaptive minus learner-only reward; this "
             "does not measure IA"
@@ -104,37 +105,37 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--minimum-recurrent-a-probe-reward",
         type=float,
-        default=defaults.minimum_recurrent_a_probe_reward,
+        default=None,
     )
     parser.add_argument(
         "--maximum-mean-forgetting",
         type=float,
-        default=defaults.maximum_mean_forgetting,
+        default=None,
     )
     parser.add_argument(
         "--maximum-interference-forgetting",
         type=float,
-        default=defaults.maximum_interference_forgetting,
+        default=None,
     )
     parser.add_argument(
         "--minimum-recurrence-recovery-fraction",
         type=float,
-        default=defaults.minimum_recurrence_recovery_fraction,
+        default=None,
     )
     parser.add_argument(
         "--maximum-mean-recurrence-recovery-steps",
         type=float,
-        default=defaults.maximum_mean_recurrence_recovery_steps,
+        default=None,
     )
     parser.add_argument(
         "--maximum-mean-stability-gap",
         type=float,
-        default=defaults.maximum_mean_stability_gap,
+        default=None,
     )
     parser.add_argument(
         "--maximum-update-latency-ms",
         type=float,
-        default=defaults.maximum_update_latency_ms,
+        default=None,
     )
     return parser
 
@@ -145,24 +146,24 @@ def _thresholds(args: argparse.Namespace) -> AcceptanceThresholds:
         minimum_seed_count=defaults.minimum_seed_count,
         evidence_seed_start=defaults.evidence_seed_start,
         minimum_reward_uplift_over_frozen=(
-            args.minimum_reward_uplift_over_frozen
+            (args.minimum_reward_uplift_over_frozen if args.minimum_reward_uplift_over_frozen is not None else defaults.minimum_reward_uplift_over_frozen)
         ),
-        minimum_partner_uplift=args.minimum_coadaptation_uplift,
+        minimum_partner_uplift=(args.minimum_coadaptation_uplift if args.minimum_coadaptation_uplift is not None else defaults.minimum_partner_uplift),
         minimum_recurrent_a_probe_reward=(
-            args.minimum_recurrent_a_probe_reward
+            (args.minimum_recurrent_a_probe_reward if args.minimum_recurrent_a_probe_reward is not None else defaults.minimum_recurrent_a_probe_reward)
         ),
-        maximum_mean_forgetting=args.maximum_mean_forgetting,
+        maximum_mean_forgetting=(args.maximum_mean_forgetting if args.maximum_mean_forgetting is not None else defaults.maximum_mean_forgetting),
         maximum_interference_forgetting=(
-            args.maximum_interference_forgetting
+            (args.maximum_interference_forgetting if args.maximum_interference_forgetting is not None else defaults.maximum_interference_forgetting)
         ),
         minimum_recurrence_recovery_fraction=(
-            args.minimum_recurrence_recovery_fraction
+            (args.minimum_recurrence_recovery_fraction if args.minimum_recurrence_recovery_fraction is not None else defaults.minimum_recurrence_recovery_fraction)
         ),
         maximum_mean_recurrence_recovery_steps=(
-            args.maximum_mean_recurrence_recovery_steps
+            (args.maximum_mean_recurrence_recovery_steps if args.maximum_mean_recurrence_recovery_steps is not None else defaults.maximum_mean_recurrence_recovery_steps)
         ),
-        maximum_mean_stability_gap=args.maximum_mean_stability_gap,
-        maximum_update_latency_ms=args.maximum_update_latency_ms,
+        maximum_mean_stability_gap=(args.maximum_mean_stability_gap if args.maximum_mean_stability_gap is not None else defaults.maximum_mean_stability_gap),
+        maximum_update_latency_ms=(args.maximum_update_latency_ms if args.maximum_update_latency_ms is not None else defaults.maximum_update_latency_ms),
     )
 
 
@@ -264,9 +265,37 @@ def main(
 ) -> int:
     """Run/write or verify evidence; injected reports keep CLI tests cheap."""
 
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
     if args.verify is not None:
+        run_options = (
+            "seed_start", "seed_count", "bootstrap_resamples", "bootstrap_seed",
+            "minimum_reward_uplift_over_frozen", "minimum_coadaptation_uplift",
+            "minimum_recurrent_a_probe_reward", "maximum_mean_forgetting",
+            "maximum_interference_forgetting",
+            "minimum_recurrence_recovery_fraction",
+            "maximum_mean_recurrence_recovery_steps",
+            "maximum_mean_stability_gap", "maximum_update_latency_ms",
+        )
+        supplied = [
+            "--" + name.replace("_", "-")
+            for name in run_options
+            if getattr(args, name) is not None
+        ]
+        if supplied:
+            parser.error(
+                "--verify cannot be combined with generation options: "
+                + ", ".join(supplied)
+            )
         return _verify(args.verify)
+    if args.seed_start is None:
+        args.seed_start = 30
+    if args.seed_count is None:
+        args.seed_count = 30
+    if args.bootstrap_resamples is None:
+        args.bootstrap_resamples = 10_000
+    if args.bootstrap_seed is None:
+        args.bootstrap_seed = 2_026_073_000
     if args.output is None:
         _emit(
             {
