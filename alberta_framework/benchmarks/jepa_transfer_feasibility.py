@@ -42,6 +42,14 @@ from alberta_framework.core.sarsa import SARSAAgent, SARSAConfig
 from alberta_framework.streams.closed_loop import SwitchingTwoStateConfig, SwitchingTwoStateMDP
 
 JEPA_TRANSFER_SCHEMA = "asi.jepa_transfer_feasibility.development.v1"
+
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
 FROZEN_DEVELOPMENT_SEEDS = (1_577_000, 1_577_001, 1_577_002, 1_577_003)
 FROZEN_ARM_IDS = (
     "asi_encoder_transfer",
@@ -702,11 +710,11 @@ def run_jepa_transfer_feasibility(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--steps", type=int, default=256)
-    parser.add_argument("--phase-length", type=int, default=32)
-    parser.add_argument("--pretraining-steps", type=int, default=32)
-    parser.add_argument("--warmup-steps", type=int, default=16)
-    parser.add_argument("--exploration-period", type=int, default=4)
+    parser.add_argument("--steps", type=_plain_int, default=256)
+    parser.add_argument("--phase-length", type=_plain_int, default=32)
+    parser.add_argument("--pretraining-steps", type=_plain_int, default=32)
+    parser.add_argument("--warmup-steps", type=_plain_int, default=16)
+    parser.add_argument("--exploration-period", type=_plain_int, default=4)
     args = parser.parse_args(argv)
     result = run_jepa_transfer_feasibility(JEPATransferProtocol(**vars(args)))
     payload = result.to_payload()
