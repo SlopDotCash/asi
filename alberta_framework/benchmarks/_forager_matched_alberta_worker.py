@@ -482,11 +482,19 @@ def _prepare_data_root(output_root: Path) -> Path:
     return data_root
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--configuration", type=Path, required=True)
-    parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--horizon", type=int, required=True)
+    parser.add_argument("--seed", type=_plain_int, required=True)
+    parser.add_argument("--horizon", type=_plain_int, required=True)
     parser.add_argument("--output-root", type=Path, required=True)
     return parser
 
