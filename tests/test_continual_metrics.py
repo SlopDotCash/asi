@@ -38,6 +38,20 @@ def test_compare_learners_uses_population_spread_over_recorded_steps() -> None:
     assert summary["learner"]["std"] == pytest.approx(1.0)
 
 
+def test_compare_learners_std_preserves_spread_beside_a_large_offset() -> None:
+    """Scaling by the offset must not round a representable spread away."""
+    summary = compare_learners(
+        {
+            "learner": [
+                {"squared_error": 1e16},
+                {"squared_error": 1e16 + 2.0},
+            ]
+        }
+    )
+
+    assert summary["learner"]["std"] == pytest.approx(1.0)
+
+
 def test_compare_learners_preserves_finite_cumulative_cancellation() -> None:
     summary = compare_learners(
         {
