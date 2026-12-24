@@ -276,7 +276,13 @@ def build_smoke_receipt(
             raise ValueError(f"{name} must be finite")
         snapshots[name] = snapshot
     expected_actions = np.zeros((horizon, 4), dtype=np.float32)
-    if not np.array_equal(snapshots["actions"], expected_actions):
+    # Compare bitwise: np.array_equal treats -0.0 as equal to the frozen
+    # +0.0 fixed action, but the receipt hash binds the raw float32 bits,
+    # so a negative-zero trace would mint a different action_sha256 for
+    # the same approved schedule.
+    if not np.array_equal(
+        snapshots["actions"].view(np.int32), expected_actions.view(np.int32)
+    ):
         raise ValueError("actions do not match the exact fixed-action mechanism-off schedule")
     expected_indices = np.repeat(
         np.arange(len(CW20_TASKS), dtype=np.int32), plan.steps_per_task
@@ -285,7 +291,9 @@ def build_smoke_receipt(
         raise ValueError("task_indices do not follow the exact CW20 boundary schedule")
     expected_task_tail = np.eye(CW20_TASK_ONE_HOT_DIM, dtype=np.float32)[expected_indices]
     actual_task_tail = snapshots["observations"][:, METAWORLD_OBSERVATION_DIM:]
-    if not np.array_equal(actual_task_tail, expected_task_tail):
+    if not np.array_equal(
+        actual_task_tail.view(np.int32), expected_task_tail.view(np.int32)
+    ):
         raise ValueError("observations do not contain the official one-hot task tail")
     return ContinualWorldSmokeReceipt(
         schema=SCHEMA,
