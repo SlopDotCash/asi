@@ -315,8 +315,12 @@ class GradualInputPairResult:
             snapshots["correct_counts"] > config.task_length
         ):
             raise ValueError("correct_counts must be valid per-task integer numerators")
-        if not np.all(np.isfinite(snapshots["loss_sums"])) or np.any(
-            snapshots["loss_sums"] < 0.0
+        if (
+            not np.all(np.isfinite(snapshots["loss_sums"]))
+            or np.any(snapshots["loss_sums"] < 0.0)
+            or np.any(
+                (snapshots["loss_sums"] == 0.0) & np.signbit(snapshots["loss_sums"])
+            )
         ):
             raise ValueError("loss_sums must be finite and nonnegative")
         expected_persistent_bytes = (
