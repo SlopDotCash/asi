@@ -7261,7 +7261,18 @@ def snr_reset_mask(
     ``P(A >= a) = (1 - p)^(a - 1)`` is evaluated in log space; ``eta = 0``
     disables resets exactly (used by the reduction pin).
     """
-    if eta <= 0.0:
+    for name, value, maximum in (
+        ("eta", eta, 1.0),
+        ("rate_decay", rate_decay, 1.0),
+        ("rate_floor", rate_floor, 0.5),
+    ):
+        if (
+            type(value) not in (int, float)
+            or not math.isfinite(value)
+            or not 0.0 <= value <= maximum
+        ):
+            raise ValueError(f"{name} must lie in [0, {maximum:g}]")
+    if eta == 0.0:
         return jnp.zeros(silence.shape, dtype=bool)
     correction = 1.0 - jnp.power(
         jnp.asarray(rate_decay, dtype=jnp.float32), age.astype(jnp.float32)
