@@ -17,7 +17,17 @@ def selected_file_counts(nodeids: Iterable[str]) -> Counter[str]:
     for raw in nodeids:
         nodeid = raw.strip()
         if nodeid.startswith("tests/") and "::" in nodeid:
-            counts[nodeid.split("::", 1)[0]] += 1
+            path = nodeid.split("::", 1)[0]
+            segments = path.split("/")
+            if (
+                len(segments) < 2
+                or not path.endswith(".py")
+                or any(segment in ("", ".", "..") for segment in segments)
+            ):
+                raise ValueError(
+                    f"pytest nodeid names a file outside tests/: {nodeid!r}"
+                )
+            counts[path] += 1
     if not counts:
         raise ValueError("pytest selected no test nodes")
     return counts
