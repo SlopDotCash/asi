@@ -754,6 +754,14 @@ def _normalized_gvf_probability(name: str, value: object) -> float:
         raise ValueError(message) from exc
     if not math.isfinite(normalized) or not 0.0 <= normalized <= 1.0:
         raise ValueError(message)
+    if comparable < 1 and float(np.float32(normalized)) == 1.0:
+        # Symmetric with the subnormal guard at the zero endpoint: the
+        # HordeSpec execution caches are float32, so a value below one that
+        # narrows to float32 1.0 would silently execute as exactly one
+        # while the stored/serialized value still claims to be below one.
+        raise ValueError(
+            f"{name} must be exactly 1 or remain below 1 when narrowed to float32"
+        )
     return normalized
 
 
