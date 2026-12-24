@@ -602,6 +602,8 @@ def _operational_payload(report: ContinualMultiAgentReport) -> dict[str, object]
 def canonical_content_bytes(content: Mapping[str, object]) -> bytes:
     """Return the documented canonical byte representation for digesting."""
 
+    if type(content) is not dict:
+        raise TypeError("content must be an exact dictionary")
     return json.dumps(
         content,
         sort_keys=True,
@@ -653,6 +655,8 @@ def build_evidence_artifact(
 def artifact_json(artifact: Mapping[str, object]) -> str:
     """Serialize a human-readable artifact using strict standard JSON."""
 
+    if type(artifact) is not dict:
+        raise TypeError("artifact must be an exact dictionary")
     return (
         json.dumps(
             artifact,
@@ -1775,9 +1779,13 @@ def validate_evidence_artifact(
         if type(recorded) is not str or len(recorded) != 64:
             errors.append("content_digest.sha256 must be a 64-character string")
         elif content is not None:
-            expected = scientific_content_sha256(content)
-            if recorded != expected:
-                errors.append("content_digest.sha256 does not match content")
+            try:
+                expected = scientific_content_sha256(content)
+            except (TypeError, ValueError) as error:
+                errors.append(f"content is not canonical JSON: {error}")
+            else:
+                if recorded != expected:
+                    errors.append("content_digest.sha256 does not match content")
 
     if operational is not None:
         if set(operational) != {
