@@ -290,6 +290,11 @@ def _json_preflight(value: object) -> None:
             mapping = cast(dict[object, object], current)
             if len(mapping) > 4096 or any(type(key) is not str for key in mapping):
                 raise ValueError("campaign JSON object exceeds its field bound")
+            for key in mapping:
+                try:
+                    cast(str, key).encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("campaign JSON contains invalid UTF-8") from error
             pending.extend((item, depth + 1) for item in mapping.values())
         else:
             sequence = cast(list[object], current)
