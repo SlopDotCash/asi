@@ -134,6 +134,18 @@ def test_feature_schema_roundtrip_and_validation() -> None:
         schema.validate_observation((0.1,))
 
 
+@pytest.mark.parametrize("dtype", ["int8", "float64", "banana", ""])
+def test_feature_schema_rejects_dtype_it_cannot_validate(dtype: str) -> None:
+    # validate_observation enforces the float32 value domain regardless of
+    # the declared dtype, so a non-float32 label must not construct: it
+    # would admit values outside its own dtype (0.5/1000 for "int8") while
+    # rejecting values inside it (finite 1e300 for "float64").
+    with pytest.raises(ValueError, match="dtype must be 'float32'"):
+        SecurityFeatureSchema(names=("x0",), dtype=dtype)
+    with pytest.raises(ValueError, match="dtype must be 'float32'"):
+        SecurityFeatureSchema.from_dict({"names": ["x0"], "dtype": dtype})
+
+
 def test_rollout_step_roundtrip_and_validation() -> None:
     schema = SecurityFeatureSchema(names=("x0", "x1"))
     step = SecurityRolloutStep(

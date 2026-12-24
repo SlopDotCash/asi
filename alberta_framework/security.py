@@ -345,6 +345,12 @@ class SecurityFeatureSchema:
             raise ValueError("feature names must be unique")
         _require_exact_str("version", self.version)
         _require_exact_str("dtype", self.dtype)
+        # validate_observation enforces the canonical float32 value domain
+        # for every schema, so any other dtype label would misdescribe the
+        # data this schema actually admits (an "int8" schema accepted 0.5
+        # and 1000, a "float64" schema rejected finite 1e300).
+        if self.dtype != "float32":
+            raise ValueError("feature schema dtype must be 'float32'")
 
     @property
     def feature_dim(self) -> int:
