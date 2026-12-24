@@ -193,7 +193,32 @@ class ContinualWorldSmokeReceipt:
             "task_index_sha256",
         ):
             _digest(getattr(self, name), name=name, prefixed=False)
-        horizon = len(CW20_TASKS) * self.plan.steps_per_task
+        steps_per_task = _int(
+            self.plan.steps_per_task, name="steps_per_task", minimum=1, maximum=200
+        )
+        if steps_per_task != FROZEN_STEPS_PER_TASK:
+            raise ValueError("smoke steps_per_task is frozen")
+        horizon = len(CW20_TASKS) * steps_per_task
+        # The fixed action and the CW20 boundary schedule are frozen, so
+        # their trace hashes are constants of the protocol, not free
+        # fields: a receipt naming any other digest did not come from
+        # build_smoke_receipt's exact schedule checks.
+        expected_action_sha256 = _array_hash(
+            b"asi.cw.actions.v1\0",
+            np.zeros((horizon, len(FIXED_ACTION)), dtype=np.float32),
+        )
+        if self.action_sha256 != expected_action_sha256:
+            raise ValueError(
+                "action_sha256 does not bind the exact fixed-action schedule"
+            )
+        expected_task_index_sha256 = _array_hash(
+            b"asi.cw.tasks.v1\0",
+            np.repeat(np.arange(len(CW20_TASKS), dtype=np.int32), steps_per_task),
+        )
+        if self.task_index_sha256 != expected_task_index_sha256:
+            raise ValueError(
+                "task_index_sha256 does not bind the exact CW20 boundary schedule"
+            )
         if _int(self.environment_steps, name="environment_steps", minimum=1) != horizon:
             raise ValueError("environment_steps do not match the frozen CW20 smoke horizon")
         exact_zero = ("data_steps", "learner_updates", "model_queries")
