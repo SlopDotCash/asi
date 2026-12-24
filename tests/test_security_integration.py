@@ -234,3 +234,56 @@ def test_security_records_reject_nonfinite_numbers() -> None:
             reward=0.0,
             outcome={"label": "true_negative", "score": float("nan")},
         )
+
+
+@pytest.mark.parametrize(
+    "policy_metadata",
+    [
+        {"note": "bad\ud800"},
+        {"bad\udc00": 1},
+        {"nested": {"bad\ud800": 1}},
+        {"nested": ["bad\udfff"]},
+    ],
+)
+def test_rollout_step_rejects_surrogate_policy_metadata(
+    policy_metadata: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="valid Unicode"):
+        SecurityRolloutStep(
+            state=(0.0,),
+            action=SecurityAction.PASS,
+            reward=0.0,
+            next_state=(0.0,),
+            terminated=False,
+            policy_metadata=policy_metadata,
+        )
+
+
+def test_oracle_experience_rejects_surrogate_outcome_text() -> None:
+    with pytest.raises(ValueError, match="valid Unicode"):
+        SecurityOracleExperience(
+            state=(0.0,),
+            action=SecurityAction.PASS,
+            reward=0.0,
+            outcome={"label": "true_negative", "note": "bad\ud800"},
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"names": ("bad\ud800",)},
+        {"names": ("x0",), "version": "bad\udc00"},
+        {"names": ("x0",), "dtype": "bad\udfff"},
+    ],
+)
+def test_feature_schema_rejects_surrogate_identities(
+    kwargs: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="valid Unicode"):
+        SecurityFeatureSchema(**kwargs)  # type: ignore[arg-type]
+
+
+def test_feature_schema_from_dict_rejects_surrogate_name() -> None:
+    with pytest.raises(ValueError, match="valid Unicode"):
+        SecurityFeatureSchema.from_dict({"names": ["bad\ud800"]})
