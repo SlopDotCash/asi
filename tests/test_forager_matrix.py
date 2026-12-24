@@ -158,7 +158,9 @@ def _fake_result(
         seed=seed,
         steps=benchmark.steps,
         total_reward=value * benchmark.steps,
-        mean_reward=value,
+        # Producers derive the mean as total / steps, not as the closed-form
+        # per-step value; the two round differently for values like 0.1.
+        mean_reward=(value * benchmark.steps) / benchmark.steps,
         final_window_mean_reward=value,
         final_ewm_reward=value,
         mean_ewm_reward=value,
