@@ -42,7 +42,16 @@ from alberta_framework.evaluation.ftl_decision_fidelity import (
 
 # The sha-pinned immutable promoted artifact.  Generation refuses this path
 # (and any existing file) before running; pass --output with a new path.
-DEFAULT_OUTPUT = Path("outputs/ftl_decision/evidence.v1.json")
+# Anchor the pinned path to the repository root (as ftl_decision_artifact
+# anchors _REPO_ROOT), not to the caller's working directory: a relative
+# DEFAULT_OUTPUT resolved against the cwd, so from any other directory the
+# real pinned artifact was not recognised as pinned (only the generic
+# existing-file refusal caught it, and only while it existed), while a
+# brand-new outputs/ftl_decision/evidence.v1.json under the cwd was refused
+# as if it were the promoted artifact.
+DEFAULT_OUTPUT = (
+    Path(__file__).resolve().parents[2] / "outputs/ftl_decision/evidence.v1.json"
+)
 
 
 def _resolved_new_output(path: Path) -> Path:
