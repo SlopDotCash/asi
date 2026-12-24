@@ -238,3 +238,50 @@ def test_unrepresentable_differential_step_still_rejects(
         assert float(result.state.bias) == 0.0
         assert float(result.state.average_reward) == 0.0
         assert int(result.state.step_count) == 0
+
+
+def test_differential_td_recovers_when_only_the_bootstrap_cancels_the_baseline() -> None:
+    """``3e38 + 1.7e38 - 1.7e38``: the baseline subtraction itself overflows.
+
+    Cancelling the bootstrap against the (zero) prediction cannot help,
+    because ``reward - rbar`` is already ``inf``. The exact TD error is the
+    representable ``3e38``, so the step must commit.
+    """
+    learner = _td_learner(2.0e-38, average_reward_step_size=2.0e-38)
+    state = learner.init(1).replace(
+        weights=jnp.asarray([-8.5e37], dtype=jnp.float32),
+        average_reward=jnp.asarray(-1.7e38, dtype=jnp.float32),
+    )
+    result = learner.update(
+        state,
+        _feature(0.0),
+        jnp.asarray(3.0e38, dtype=jnp.float32),
+        _feature(2.0),
+    )
+    assert bool(result.update_applied)
+    assert float(result.td_error) == pytest.approx(3.0e38, rel=1e-6)
+    # Bias trace is 1, so the bias steps by 3e38 * 2e-38 = 6; the weight
+    # trace is the zero feature, so the weight is unchanged.
+    assert float(result.state.bias) == pytest.approx(6.0, rel=1e-5)
+    np.testing.assert_array_equal(
+        np.asarray(result.state.weights), np.asarray([-8.5e37], dtype=np.float32)
+    )
+    assert int(result.state.step_count) == 1
+
+
+def test_differential_td_still_rejects_unrepresentable_error() -> None:
+    """Control: an exact TD error outside float32 stays rejected."""
+    learner = _td_learner(2.0e-38, average_reward_step_size=2.0e-38)
+    state = learner.init(1).replace(
+        weights=jnp.asarray([8.5e37], dtype=jnp.float32),
+        average_reward=jnp.asarray(-1.7e38, dtype=jnp.float32),
+    )
+    result = learner.update(
+        state,
+        _feature(0.0),
+        jnp.asarray(3.0e38, dtype=jnp.float32),
+        _feature(2.0),
+    )
+    # Exact TD error 3e38 + 1.7e38 + 1.7e38 = 6.4e38 is outside float32.
+    assert not bool(result.update_applied)
+    assert int(result.state.step_count) == 0
