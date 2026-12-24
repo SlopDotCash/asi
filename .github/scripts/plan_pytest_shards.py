@@ -64,11 +64,21 @@ def shard_matrix(
     """Expand one file plan over the requested Python runtimes."""
     if not python_versions or any(not version for version in python_versions):
         raise ValueError("at least one nonempty Python version is required")
+    if not shards:
+        # An empty include list expands to zero matrix jobs, so the test
+        # workflow would report success without running any selected test.
+        raise ValueError("at least one nonempty shard is required")
+    seen_files: set[str] = set()
+    for files, node_count in shards:
+        if not files or any(not path for path in files) or node_count < 1:
+            raise ValueError("shards must be nonempty and have positive node counts")
+        for path in files:
+            if path in seen_files:
+                raise ValueError("test files must not repeat across shards")
+            seen_files.add(path)
     include: list[dict[str, object]] = []
     for version in python_versions:
         for index, (files, node_count) in enumerate(shards, start=1):
-            if not files or node_count < 1:
-                raise ValueError("shards must be nonempty and have positive node counts")
             include.append(
                 {
                     "python": version,
