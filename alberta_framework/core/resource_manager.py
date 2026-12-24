@@ -1297,7 +1297,7 @@ class GeneratorMetaResourceManager:
                 & jnp.all(raw_probability > 0.0)
                 & jnp.all(raw_probability <= 1.0)
             )
-            probability = jnp.maximum(jnp.where(probability_valid, raw_probability, 1.0), 1e-6)
+            probability = jnp.where(probability_valid, raw_probability, 1.0)
             selection_input_valid = action_valid & probability_valid
             selected_finite = finite[action] & selection_input_valid
             reward_hat = jnp.where(
@@ -1311,6 +1311,11 @@ class GeneratorMetaResourceManager:
                 return estimates - jnp.mean(estimates)
 
             def center_overflowed_estimate() -> Array:
+                if self.n_policies == 1:
+                    # The sole centered estimate is exactly zero; the general
+                    # form would compute 0 * inf once the probability is small
+                    # enough for mantissa / probability to overflow.
+                    return jnp.zeros_like(adjusted)
                 indicator = jnp.zeros_like(adjusted).at[action].set(1.0)
                 mantissa, exponent = jnp.frexp(adjusted[action])
                 centered = (indicator - 1.0 / self.n_policies) * (mantissa / probability)
