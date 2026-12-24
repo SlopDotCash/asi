@@ -383,7 +383,23 @@ def sample_sigreg_directions(
     scaled_norms = jnp.linalg.norm(scaled, axis=1, keepdims=True)
     # Second division uses the true scaled norm. Flooring it by ``eps``
     # again would re-shorten any draw whose original norm is below ``eps``.
-    fallback = jnp.zeros_like(scaled).at[:, 0].set(1.0)
+    # A huge accepted ``eps`` can also shrink the scaled row until its
+    # squared norm underflows to zero even though the draw itself is a
+    # healthy unit-scale Gaussian; recover those rows by normalizing
+    # against their largest component instead of collapsing every such
+    # direction onto the same e_0 fallback, which is reserved for an
+    # exact-zero draw.
+    row_max = jnp.max(jnp.abs(directions), axis=1, keepdims=True)
+    stable_scaled = directions / jnp.where(row_max > 0.0, row_max, jnp.ones_like(row_max))
+    stable_norms = jnp.linalg.norm(stable_scaled, axis=1, keepdims=True)
+    stable_unit = stable_scaled / jnp.where(
+        stable_norms > 0.0, stable_norms, jnp.ones_like(stable_norms)
+    )
+    fallback = jnp.where(
+        row_max > 0.0,
+        stable_unit,
+        jnp.zeros_like(scaled).at[:, 0].set(1.0),
+    )
     safe_scaled_norms = jnp.where(scaled_norms == 0.0, jnp.ones_like(scaled_norms), scaled_norms)
     unit = scaled / safe_scaled_norms
     return jnp.where(scaled_norms == 0.0, fallback, unit)

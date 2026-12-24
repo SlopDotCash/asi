@@ -529,3 +529,29 @@ def test_sigreg_finite_large_kernel_matches_float64_reference(samples, width, co
         )
     np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=2e-7)
     np.testing.assert_allclose(sliced, expected, rtol=2e-6, atol=2e-7)
+
+
+@pytest.mark.parametrize("eps", [1.0e30, 3.0e38])
+def test_sample_sigreg_directions_survive_huge_eps_floor(eps: float) -> None:
+    """A huge accepted eps floor must not collapse every direction to e_0.
+
+    The constructor accepts any positive float32 ``eps``. Dividing a unit
+    scale Gaussian draw by ``eps=1e30`` leaves components near 1e-30 whose
+    squares underflow float32, so the renormalizing norm read as zero and
+    every row fell back to the same ``e_0`` axis -- the sliced loss then
+    scored one repeated projection instead of independent directions.
+    """
+    config = SIGRegConfig(n_projections=4, eps=eps)
+    directions = sample_sigreg_directions(jr.key(0), latent_dim=4, config=config)
+    reference = sample_sigreg_directions(
+        jr.key(0),
+        latent_dim=4,
+        config=SIGRegConfig(n_projections=4),
+    )
+
+    chex.assert_trees_all_close(
+        jnp.linalg.norm(directions, axis=1),
+        jnp.ones((4,), dtype=jnp.float32),
+        atol=1.0e-5,
+    )
+    chex.assert_trees_all_close(directions, reference, atol=1.0e-5)
