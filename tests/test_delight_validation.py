@@ -343,3 +343,16 @@ def test_delight_min_objective_decrease_nonnegative() -> None:
     with pytest.raises(ValueError, match="must be nonnegative"):
         _grad_cfg(min_objective_decrease=-1e-8)
     _grad_cfg(min_objective_decrease=0.0)
+
+
+def test_delight_alignment_thresholds_below_one_narrow_to_float32_one_rejected() -> None:
+    for name in (
+        "min_objective_descent_alignment",
+        "min_retention_descent_alignment",
+        "min_safety_descent_alignment",
+    ):
+        for sign in (1.0, -1.0):
+            with pytest.raises(ValueError, match="narrow to float32 one"):
+                _grad_cfg(**{name: sign * (1.0 - 2**-30)})
+            for legal in (sign * 1.0, sign * (1.0 - 2**-24)):
+                _grad_cfg(**{name: legal})

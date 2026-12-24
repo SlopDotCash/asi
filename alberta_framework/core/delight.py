@@ -98,6 +98,7 @@ def _validated_config_float(
     lower: float | None = None,
     upper: float | None = None,
     upper_inclusive: bool = True,
+    reject_narrow_to_one: bool = False,
 ) -> float:
     if type(value) not in _ALLOWED_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
@@ -111,6 +112,16 @@ def _validated_config_float(
     )
     if numerator != 0 and abs(numerator) * (1 << 149) <= denominator:
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    # A magnitude strictly below one within half a float32 ulp of it narrows
+    # to exactly +/-1.0 at the sink; exact +/-1.0 and the largest float32
+    # magnitude below one stay legal. Opt-in for the alignment thresholds,
+    # whose exact-1.0 endpoint carries special tolerance semantics.
+    if (
+        reject_narrow_to_one
+        and abs(numerator) < denominator
+        and abs(numerator) * 2**25 >= denominator * (2**25 - 1)
+    ):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     return stored
 
 
@@ -261,7 +272,13 @@ class GradientJoyConfig:
             object.__setattr__(
                 self,
                 name,
-                _validated_config_float(name, getattr(self, name), lower=-1.0, upper=1.0),
+                _validated_config_float(
+                    name,
+                    getattr(self, name),
+                    lower=-1.0,
+                    upper=1.0,
+                    reject_narrow_to_one=True,
+                ),
             )
         if self.max_update_norm <= self.diagnostics_epsilon:
             raise ValueError(
