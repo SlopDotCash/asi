@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from alberta_framework.benchmarks._official_foragax_oci_cli import build_parser
 from alberta_framework.benchmarks.official_foragax_oci import (
     DriverLaunchContract,
     OfficialForagaxOciError,
