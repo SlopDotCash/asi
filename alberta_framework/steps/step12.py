@@ -320,6 +320,11 @@ def _require_unit_interval(name: str, value: object) -> float:
         or numerator > denominator
         or narrowed < 0.0
         or not narrowed <= 1.0
+        # Canonicalizing to float32 must not silently move a value onto an
+        # endpoint it did not name: below-one gamma/epsilon/decay becoming
+        # exactly one (or a positive rate becoming zero) changes semantics.
+        or (numerator > 0 and narrowed == 0.0)
+        or (numerator < denominator and narrowed == 1.0)
     ):
         raise ValueError(f"{name} must be in [0, 1]")
     return float(narrowed)
@@ -327,7 +332,14 @@ def _require_unit_interval(name: str, value: object) -> float:
 
 def _require_nonnegative_real(name: str, value: object) -> float:
     real, numerator, _, narrowed = finite_real_and_float32(name, value)
-    if real < 0.0 or numerator < 0 or narrowed < 0.0:
+    if (
+        real < 0.0
+        or numerator < 0
+        or narrowed < 0.0
+        # A positive step size that narrows to float32 zero would silently
+        # disable learning instead of applying the configured rate.
+        or (numerator > 0 and narrowed == 0.0)
+    ):
         raise ValueError(f"{name} must be non-negative")
     return float(narrowed)
 
