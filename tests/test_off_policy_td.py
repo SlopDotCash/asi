@@ -1728,3 +1728,35 @@ def test_gradient_td_scales_td_error_by_step_size_before_trace_product() -> None
         jnp.full_like(initial.weights, 1e15),
     )
 
+
+
+def test_nonnegative_scalars_reject_float32_underflow() -> None:
+    tiny = 2.0**-150  # nonzero host value that narrows to float32 0.0
+    for make in (
+        lambda v: OffPolicyTDLinearLearner(trace_decay=v),
+        lambda v: ETDLinearLearner(trace_decay=v),
+        lambda v: GradientTDLinearLearner(trace_decay=v),
+        lambda v: GradientTDLinearLearner(secondary_step_size=v),
+    ):
+        with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+            make(tiny)
+        make(0.0)  # exact zero remains valid
+        smallest = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+        make(smallest)  # smallest float32 subnormal remains valid
+
+
+def test_update_operands_reject_float32_underflow() -> None:
+    # A nonzero gamma/rho/interest at 2**-150 must not silently become
+    # 0.0 (gamma would be misread as terminal) at the float32 sink.
+    tiny = 2.0**-150
+    learner = OffPolicyTDLinearLearner(step_size=0.1)
+    state = learner.init(2)
+    obs = jnp.zeros(2, dtype=jnp.float32)
+    reward = jnp.asarray(0.0, dtype=jnp.float32)
+    with pytest.raises(ValueError, match="gamma must remain nonzero"):
+        learner.update(state, obs, reward, obs, tiny, 1.0)
+    with pytest.raises(ValueError, match="rho must remain nonzero"):
+        learner.update(state, obs, reward, obs, 0.9, tiny)
+    etd = ETDLinearLearner(step_size=0.1)
+    with pytest.raises(ValueError, match="interest must remain nonzero"):
+        etd.update(etd.init(2), obs, reward, obs, 0.9, 1.0, interest=tiny)
