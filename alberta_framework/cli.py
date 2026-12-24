@@ -30,6 +30,17 @@ def _print_json(payload: dict[str, object]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False))
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``alberta-step1-smoke``."""
     parser = argparse.ArgumentParser(description="Run a Step 1 kernel smoke test.")
@@ -60,7 +71,7 @@ def step1_smoke_main(argv: Sequence[str] | None = None) -> int:
         choices=("none", "ema", "welford", "streaming_batch"),
         default="ema",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     result = run_step1_smoke(
         Step1KernelConfig(
             optimizer=cast(Step1OptimizerName, args.optimizer),
@@ -95,7 +106,7 @@ def step2_smoke_main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--n-heads", type=int, default=3)
     parser.add_argument("--feature-dim", type=int, default=8)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     result = run_step2_smoke(
         Step2KernelConfig(
             stream=cast(Step2StreamName, args.stream),
