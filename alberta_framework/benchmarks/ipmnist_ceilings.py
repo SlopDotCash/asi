@@ -84,8 +84,16 @@ class FrozenFeatureCeiling:
     replay_capacity: int
 
     def __post_init__(self) -> None:
-        if type(self.method) is not str or self.method not in _METHODS:
+        if type(self.method) is not str:
             raise ValueError("method is not a registered ceiling")
+        # Config values routinely arrive padded, capitalised, or with the
+        # hyphen/space spelling of a registered name (``in-context`` for
+        # ``in_context``); store the canonical registered spelling so every
+        # later comparison (e.g. ``mechanism_off``) sees the same method.
+        normalized = "_".join(self.method.strip().lower().replace("-", " ").split())
+        if normalized not in _METHODS:
+            raise ValueError("method is not a registered ceiling")
+        object.__setattr__(self, "method", normalized)
         if (
             type(self.feature_dim) is not int
             or self.feature_dim < 1
