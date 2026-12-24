@@ -2301,6 +2301,8 @@ class DifferentialSARSAAgent:
 
     def __init__(self, config: DifferentialSARSAConfig):
         """Initialize the control agent."""
+        if not isinstance(config, DifferentialSARSAConfig):
+            raise TypeError("config must be a DifferentialSARSAConfig")
         self._config = config
 
     @property
