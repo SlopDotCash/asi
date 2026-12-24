@@ -339,6 +339,19 @@ def test_delight_max_update_norm_gt_diagnostics_epsilon() -> None:
     _grad_cfg(max_update_norm=2e-8, diagnostics_epsilon=1e-8)
 
 
+def test_delight_max_update_norm_must_exceed_epsilon_in_float32() -> None:
+    # Both values are consumed as float32, so an exact-host excess that
+    # narrows to the same float32 as the floor leaves no trusted update.
+    epsilon = 1e-8
+    barely_above = epsilon * (1.0 + 1e-9)
+    assert barely_above > epsilon
+    assert np.float32(barely_above) == np.float32(epsilon)
+    with pytest.raises(ValueError, match="greater than diagnostics_epsilon"):
+        _grad_cfg(max_update_norm=barely_above, diagnostics_epsilon=epsilon)
+    next_float32 = float(np.nextafter(np.float32(epsilon), np.float32(1.0)))
+    _grad_cfg(max_update_norm=next_float32, diagnostics_epsilon=epsilon)
+
+
 def test_delight_min_objective_decrease_nonnegative() -> None:
     with pytest.raises(ValueError, match="must be nonnegative"):
         _grad_cfg(min_objective_decrease=-1e-8)
