@@ -460,25 +460,36 @@ def aggregate_metrics(results: list[SingleRunResult]) -> AggregatedResults:
     seeds = [require_jax_seed(r.seed, name="seed") for r in results]
     if len(set(seeds)) != len(seeds):
         raise ValueError(f"aggregate_metrics requires unique seed identities; got {seeds}")
-    step_counts = {len(r.metrics_history) for r in results}
+    # ``metrics_history`` is a mutable list of dicts, so a caller can mutate
+    # it after ``SingleRunResult`` validated it at construction (for example
+    # replacing a sample with ``True``, a complex value, or a string, which
+    # the array conversion below would silently coerce or drop). Revalidate
+    # at aggregation time and aggregate the canonical copies, not the live
+    # containers.
+    try:
+        histories = [_require_metrics_history(r.metrics_history) for r in results]
+    except OverflowError:
+        # A mutated-in builtin int beyond the float64 range is the same
+        # validation failure as a non-finite sample.
+        raise ValueError("metric samples must be finite builtin numbers") from None
+    step_counts = {len(history) for history in histories}
     if len(step_counts) != 1:
         raise ValueError("aggregate_metrics requires one matched step count")
 
     # Get all metric keys from first result
     if any(
-        not r.metrics_history
-        or any(set(metrics) != set(results[0].metrics_history[0]) for metrics in r.metrics_history)
-        for r in results
+        any(set(metrics) != set(histories[0][0]) for metrics in history)
+        for history in histories
     ):
         raise ValueError("all runs must contain the same metric keys at every step")
-    metric_keys = list(results[0].metrics_history[0].keys())
+    metric_keys = list(histories[0][0].keys())
 
     # Build metric arrays: (n_seeds, n_steps)
     metric_arrays: dict[str, NDArray[np.float64]] = {}
     for key in metric_keys:
         arrays = []
-        for r in results:
-            values = np.array([m[key] for m in r.metrics_history])
+        for history in histories:
+            values = np.array([m[key] for m in history], dtype=np.float64)
             arrays.append(values)
         metric_arrays[key] = np.stack(arrays)
         _require_finite_metric_array(metric_arrays[key], key)
