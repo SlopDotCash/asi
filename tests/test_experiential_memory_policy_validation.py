@@ -239,3 +239,20 @@ def test_policy_from_config_rejects_bad_memory_object_type() -> None:
     payload["memory"] = "not a mapping"
     with pytest.raises(ValueError, match="mapping"):
         ExperientialMemoryPolicy.from_config(payload)
+
+
+def test_policy_propose_rejects_mask_with_only_array_metadata() -> None:
+    class _MetadataOnly:
+        shape = (2,)
+        dtype = np.dtype(np.bool_)
+
+    policy = _policy()
+    with pytest.raises(TypeError, match="hard_safety_mask must be an exact"):
+        policy.propose(
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            _MetadataOnly(),  # type: ignore[arg-type]
+        )
