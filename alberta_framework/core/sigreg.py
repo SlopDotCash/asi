@@ -260,9 +260,16 @@ def _require_host_array_nesting(value: object, *, name: str) -> None:
 def _asarray_float32(value: object, *, name: str) -> Array:
     _require_host_array_nesting(value, name=name)
     try:
-        return jnp.asarray(value, dtype=jnp.float32)
+        raw = jnp.asarray(value)
     except RecursionError as exc:
         raise ValueError(f"{name} exceeds the maximum host array nesting depth") from exc
+    # Casting straight to float32 silently discards the imaginary part of
+    # complex inputs and reads booleans as 1.0/0.0 samples. Neither is a real
+    # sample, embedding, or direction coordinate, so refuse both instead of
+    # scoring data the caller never supplied.
+    if raw.dtype.kind in ("b", "c"):
+        raise ValueError(f"{name} must contain real numbers, not {raw.dtype}")
+    return jnp.asarray(raw, dtype=jnp.float32)
 
 
 def _require_finite_array(values: Array, message: str) -> Array:
