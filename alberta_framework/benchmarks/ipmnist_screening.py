@@ -14346,6 +14346,17 @@ def _require_v2_derivation_context(
         )
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Screening CLI: ``run`` one (config, seed); ``merge``; ``validate-proxy``."""
     parser = argparse.ArgumentParser(description="IPMNIST mechanism-combination screening")
@@ -14393,7 +14404,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     val_p.add_argument("--atol", type=float, default=1e-6)
     val_p.add_argument("--output", type=Path, required=True)
 
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", force=True
     )

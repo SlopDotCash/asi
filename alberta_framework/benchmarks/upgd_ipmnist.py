@@ -1791,6 +1791,17 @@ def merge_legacy_v1_partial_results(paths: Sequence[Path]) -> dict[str, IPMNISTR
     return _merge_partial_results(paths, schema=PARTIAL_SCHEMA_V1, seed_field="seeds")
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main_v2_compat(argv: Sequence[str] | None = None) -> None:
     """Historical development-v2 shard and merge CLI.
 
@@ -1819,7 +1830,7 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--progress-every", type=int, default=10)
     parser.add_argument("--note", action="append", default=[],
                         help="free-form provenance note recorded in the artifact")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
 
     if args.partial_out is None and args.merge_partials is None:
         parser.error(
