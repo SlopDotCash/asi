@@ -8,7 +8,8 @@ import jax.random as jr
 import numpy as np
 import pytest
 
-from alberta_framework.core.options import SubtaskSpec
+from alberta_framework.core.oak import OaKAgent, OaKConfig
+from alberta_framework.core.options import STOMPConfig, SubtaskSpec
 from alberta_framework.steps.step11 import (
     Step11OaKConfig,
     init_step11_state,
@@ -366,3 +367,12 @@ def test_runtime_requires_typed_key_and_exact_float32_arrays() -> None:
             jnp.zeros(2, dtype=jnp.float32),
             jnp.zeros((3, 4), dtype=jnp.float32),
         )
+
+
+def test_oak_agent_rejects_wrong_type_config() -> None:
+    """A wrong-type config must raise TypeError, not leak AttributeError."""
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(TypeError, match="config must be an OaKConfig"):
+            OaKAgent(bad)  # type: ignore[arg-type]
+    config = OaKConfig(stomp=STOMPConfig(subtask_specs=(SubtaskSpec(feature_index=0),)))
+    assert OaKAgent(config).config is config
