@@ -926,6 +926,8 @@ class HordeSpec:
             )
         if any(type(demon) is not GVFSpec for demon in self.demons):
             raise ValueError("demons must be a nonempty tuple of GVFSpec")
+        for demon in self.demons:
+            GVFSpec.__post_init__(demon)
         expected_caches = {
             "gammas": np.asarray([demon.gamma for demon in self.demons], dtype=np.float32),
             "lamdas": np.asarray([demon.lamda for demon in self.demons], dtype=np.float32),
