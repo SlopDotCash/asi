@@ -140,3 +140,17 @@ def test_verify_treats_missing_validator_dependency_as_invalid(
     assert emitted["valid"] is False
     assert emitted["accepted"] is False
     assert emitted["errors"] == ["registered source dependency is missing"]
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["--out", "x.json"],
+        ["--ver", "x.json"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            continual_ia_cli._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = continual_ia_cli._parser().parse_args(["--output", "x.json"])
+    assert args.output == Path('x.json')

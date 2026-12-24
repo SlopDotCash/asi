@@ -60,6 +60,7 @@ def _resolved_new_output(path: Path) -> Path:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=("Run a nonpromoting consumed-seed replay or verify an IA artifact.")
     )
     parser.add_argument(
