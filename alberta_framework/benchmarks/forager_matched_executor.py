@@ -3015,7 +3015,11 @@ def _run_bounded_process(
     maximum_stderr_bytes: int,
 ) -> ProcessResult:
     """Drain both child pipes concurrently into actively bounded file sinks."""
-    if type(timeout) not in (int, float) or not math.isfinite(float(timeout)) or timeout <= 0:
+    try:
+        timeout_finite = type(timeout) in (int, float) and math.isfinite(float(timeout))
+    except OverflowError:
+        timeout_finite = False
+    if not timeout_finite or timeout <= 0:
         raise ValueError("bounded process timeout must be finite and positive")
     if any(
         type(limit) is not int or limit < 0
