@@ -507,6 +507,9 @@ def _escape_markdown_method_name(name: str) -> str:
     """Keep method names in one table cell, preserving backslashes and line breaks."""
     return (
         name.replace("\\", "\\\\")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
         .replace("|", r"\|")
         .replace("\r\n", "<br>")
         .replace("\r", "<br>")
