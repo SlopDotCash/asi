@@ -1042,7 +1042,13 @@ class BehaviorModel:
         )
         log_likelihood = jnp.log(action_prob)
         loss = -log_likelihood
-        entropy = -jnp.sum(probabilities * jnp.log(jnp.maximum(probabilities, cfg.min_probability)))
+        # Entropy is a property of the predictive distribution itself, not of
+        # the likelihood floor: ``min_probability`` may legally approach 1, and
+        # flooring the log argument at it would report near-zero entropy for a
+        # uniform distribution. The stable log-softmax stays finite where the
+        # probability underflows to zero, so ``0 * log_p`` contributes 0.
+        log_probabilities = _stable_temperature_log_softmax(logits, cfg.temperature)
+        entropy = -jnp.sum(probabilities * log_probabilities)
         confidence = jnp.max(probabilities)
         predicted_action = jnp.argmax(probabilities).astype(jnp.int32)
         correct = (predicted_action == action_id).astype(jnp.float32)
