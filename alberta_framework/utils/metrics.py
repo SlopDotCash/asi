@@ -28,6 +28,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 _INT32_MAX: int = 2**31 - 1
+_INT64_MIN: int = -(2**63)
+_INT64_MAX: int = 2**63 - 1
 # Bound recursive validation before numeric traces are materialized.
 _BOOLEAN_TRACE_MAX_DEPTH: int = 32
 _BOOLEAN_TRACE_MAX_NODES: int = 1_000_000
@@ -225,6 +227,8 @@ def _require_index_vector(values: object, *, name: str) -> NDArray[np.int64]:
         for index, item in enumerate(sequence):
             if not _is_index_int(item):
                 raise ValueError(f"{name}[{index}] must be an integer index, not a boolean")
+            if not _INT64_MIN <= operator.index(cast(SupportsIndex, item)) <= _INT64_MAX:
+                raise ValueError(f"{name}[{index}] must be an integer index in the int64 domain")
         return np.asarray(values, dtype=np.int64)
     elif type(values) is np.ndarray:
         array = values
