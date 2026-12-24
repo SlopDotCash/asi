@@ -163,9 +163,13 @@ def intentional_td_update(
     else:
         trace = decay * state.trace + gradient
     maximum_step = jnp.array(_INT32_MAX, dtype=jnp.int32)
-    step = jnp.minimum(state.step, maximum_step - 1) + jnp.array(
-        1, dtype=jnp.int32
-    )
+    # A negative adopted counter is not a lifetime count: clamp it to zero
+    # before incrementing, or the bias corrections below take
+    # 1 - decay**negative_count < 0 and the RMS/clip square roots go NaN.
+    step = jnp.minimum(
+        jnp.maximum(state.step, jnp.array(0, dtype=jnp.int32)),
+        maximum_step - 1,
+    ) + jnp.array(1, dtype=jnp.int32)
     if not config.enabled:
         changed = weights + _scaled_trace_step(config.eta, td_error, trace)
         return changed, state.replace(  # type: ignore[attr-defined]
