@@ -1251,3 +1251,43 @@ def test_checkpoint_rejects_lossy_float32_numeric_payload() -> None:
 
     with pytest.raises(ValueError, match="exact float32"):
         DualReplayMemory.from_checkpoint_payload(payload)
+
+
+def test_checkpoint_rejects_huge_int_float_payload_as_value_error() -> None:
+    memory = DualReplayMemory(_config())
+    state = _record_range(memory, memory.init(jr.key(22)), 0, 1)
+    payload = json.loads(json.dumps(memory.checkpoint_payload(state)))
+
+    payload["state"]["short_term"]["rewards"][0] = 10**400
+    payload["state_digest"] = _digest(payload["state"])
+
+    with pytest.raises(ValueError, match="exact float32"):
+        DualReplayMemory.from_checkpoint_payload(payload)
+
+
+def test_checkpoint_rejects_non_serializable_digest_payload_as_value_error() -> None:
+    memory = DualReplayMemory(_config())
+    state = _record_range(memory, memory.init(jr.key(22)), 0, 1)
+    payload = json.loads(json.dumps(memory.checkpoint_payload(state)))
+
+    payload["memory"]["config"]["surprise_scale"] = b"boom"
+
+    with pytest.raises(ValueError, match="JSON-serializable"):
+        DualReplayMemory.from_checkpoint_payload(payload)
+
+
+def test_checkpoint_rejects_deeply_nested_digest_payload_as_value_error() -> None:
+    memory = DualReplayMemory(_config())
+    state = _record_range(memory, memory.init(jr.key(22)), 0, 1)
+    payload = json.loads(json.dumps(memory.checkpoint_payload(state)))
+
+    deep: list[Any] = []
+    cursor = deep
+    for _ in range(20000):
+        nested: list[Any] = []
+        cursor.append(nested)
+        cursor = nested
+    payload["memory"]["config"]["surprise_scale"] = deep
+
+    with pytest.raises(ValueError, match="JSON-serializable"):
+        DualReplayMemory.from_checkpoint_payload(payload)

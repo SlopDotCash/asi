@@ -672,7 +672,11 @@ def _canonical_json(payload: object) -> str:
 
 
 def _payload_digest(payload: object) -> str:
-    return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+    try:
+        canonical = _canonical_json(payload)
+    except (TypeError, RecursionError) as error:
+        raise ValueError("dual replay checkpoint payload must be JSON-serializable") from error
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _saturating_increment(value: Array) -> Array:
@@ -2249,7 +2253,10 @@ class DualReplayMemory:
             ):
                 raise ValueError(f"{name} must contain only JSON real numbers")
             with np.errstate(over="ignore", under="ignore", invalid="ignore"):
-                array: npt.NDArray[np.float32] = np.asarray(value, dtype=np.float32)
+                try:
+                    array: npt.NDArray[np.float32] = np.asarray(value, dtype=np.float32)
+                except OverflowError as error:
+                    raise ValueError(f"{name} must contain exact float32 values") from error
             if not np.all(np.isfinite(array)):
                 raise ValueError(f"{name} must contain finite float32 values")
             for source, narrowed in zip(untyped, array.flat, strict=True):
