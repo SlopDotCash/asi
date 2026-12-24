@@ -1112,6 +1112,8 @@ def run_recurring_feature_gate(
     Passing fewer than thirty seeds is allowed for exploration, but the default
     acceptance criteria fail closed on insufficient evidence.
     """
+    if type(seeds) not in (list, tuple, range):
+        raise ValueError("seeds must be an exact list, tuple, or range of seeds")
     chosen_protocol = protocol or RecurringFeatureProtocol()
     chosen_protocol.validate()
     chosen_seeds = require_unique_jax_seeds(tuple(seeds))
