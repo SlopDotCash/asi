@@ -621,6 +621,26 @@ class TestRiverSwim:
         with pytest.raises(ValueError, match="unichain"):
             _stationary_average_reward(kernel, rewards)
 
+    def test_stationary_gain_rejects_empty_nonfinite_and_complex_inputs(self):
+        """An empty chain has no gain; non-finite entries are a ValueError."""
+        with pytest.raises(ValueError, match="square"):
+            _stationary_average_reward(
+                np.empty((0, 0), dtype=np.float64),
+                np.empty((0,), dtype=np.float64),
+            )
+        with pytest.raises(ValueError, match="finite"):
+            _stationary_average_reward(
+                np.array([[np.inf]]), np.array([0.0])
+            )
+        with pytest.raises(ValueError, match="finite"):
+            _stationary_average_reward(
+                np.eye(1), np.array([np.nan])
+            )
+        with pytest.raises(ValueError, match="real numeric"):
+            _stationary_average_reward(
+                np.array([[1.0 + 1.0j]]), np.array([0.0])
+            )
+
     def test_large_valid_policy_gain_does_not_build_dense_rational_system(self, monkeypatch):
         """A resource-valid RiverSwim policy must use bounded rational work."""
         n_states = 64
