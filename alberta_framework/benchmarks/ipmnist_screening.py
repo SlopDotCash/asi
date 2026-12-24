@@ -680,6 +680,26 @@ class L2ERState:
     transaction_valid: Array
 
 
+def _nonzero_magnitude_bits(value: Array) -> Array:
+    """Report whether any entry has a magnitude bit set, subnormal entries included.
+
+    Mirrors the witness in ``evaluation.optimizer_geometry``: on a backend that
+    flushes subnormal operands no float comparison can tell an all-subnormal
+    input from an exact zero, but the magnitude bit pattern still can. Masking
+    the sign bit keeps both signed zeros reading as zero.
+    """
+    width = value.dtype.itemsize
+    unsigned = np.dtype(f"uint{8 * width}")
+    bits = jax.lax.bitcast_convert_type(value, unsigned)
+    magnitude_mask = jnp.asarray((1 << (8 * width - 1)) - 1, dtype=unsigned)
+    return jnp.max(jnp.bitwise_and(bits, magnitude_mask)) != 0
+
+
+def _flushed_to_zero(value: Array) -> Array:
+    """Report an operand whose nonzero entries the backend flushed entirely."""
+    return _nonzero_magnitude_bits(value) & (jnp.max(jnp.abs(value)) == 0.0)
+
+
 def l2er_effective_rank_transaction(
     features: Array, epsilon: float = 1e-8
 ) -> tuple[Array, Array]:
@@ -698,7 +718,17 @@ def l2er_effective_rank_transaction(
     probabilities = singular_values / jnp.maximum(total, epsilon)
     entropy = -jnp.sum(probabilities * jnp.log(probabilities + epsilon))
     candidate = jnp.exp(entropy)
-    valid = finite & jnp.all(jnp.isfinite(singular_values)) & jnp.isfinite(candidate)
+    # Effective rank is scale-invariant, so an all-subnormal feature matrix
+    # still has a well-defined rank (diag(a, a) has rank 2 at every a != 0).
+    # On a flushing backend its scale reads as zero, the rescaling is a no-op,
+    # and the SVD sees the zero matrix, laundering that rank into the zero
+    # matrix's certified 1.0. Fail closed instead; exact zeros keep 1.0.
+    valid = (
+        finite
+        & jnp.all(jnp.isfinite(singular_values))
+        & jnp.isfinite(candidate)
+        & jnp.logical_not(_flushed_to_zero(safe_features))
+    )
     return jnp.where(valid, candidate, jnp.zeros_like(candidate)), valid
 
 

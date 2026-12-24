@@ -70,6 +70,46 @@ def test_effective_rank_preserves_invalidity_in_eager_and_traced_calls() -> None
     assert not bool(valid)
 
 
+def test_effective_rank_rejects_features_the_backend_flushed() -> None:
+    # Effective rank is scale-invariant: diag(a, a) has rank 2 for every
+    # a != 0. An all-subnormal float32 matrix flushes to the zero matrix in
+    # the scale/SVD arithmetic, so without a magnitude witness the
+    # transaction certified the zero matrix's rank 1.0 for it.
+    flushed = jnp.asarray(
+        np.diag([np.float32(2.938736e-39)] * 2).astype(np.float32)
+    )
+    assert float(jnp.max(jnp.abs(flushed))) == 0.0
+    for evaluate in (
+        l2er_effective_rank_transaction,
+        jax.jit(l2er_effective_rank_transaction),
+    ):
+        safe, valid = evaluate(flushed)
+        assert not bool(valid)
+        assert float(safe) == 0.0
+    with pytest.raises(ValueError, match="effective rank must be finite"):
+        l2er_effective_rank(flushed)
+
+    # Exact zeros (both signs) keep the certified 1.0, the smallest-normal
+    # diagonal still measures rank 2, and a subnormal entry beside a normal
+    # one does not trip the all-flushed gate.
+    for zero in (jnp.zeros((2, 2), dtype=jnp.float32), jnp.full((2, 2), -0.0)):
+        safe, valid = l2er_effective_rank_transaction(zero)
+        assert bool(valid)
+        assert float(safe) == pytest.approx(1.0)
+    smallest_normal = jnp.asarray(
+        np.diag([np.finfo(np.float32).smallest_normal] * 2).astype(np.float32)
+    )
+    safe, valid = l2er_effective_rank_transaction(smallest_normal)
+    assert bool(valid)
+    assert float(safe) == pytest.approx(2.0, rel=1e-5)
+    mixed = jnp.asarray(
+        np.diag([np.float32(2.938736e-39), np.float32(1.0)]).astype(np.float32)
+    )
+    safe, valid = l2er_effective_rank_transaction(mixed)
+    assert bool(valid)
+    assert float(safe) == pytest.approx(1.0, rel=1e-5)
+
+
 def test_l2_and_mechanism_off_are_exact_reductions() -> None:
     params = _params()
     grads = jax.tree.map(jnp.ones_like, params)
