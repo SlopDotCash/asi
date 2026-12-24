@@ -62,6 +62,8 @@ def run_arm_per_step(
 ) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any], float, dict[str, Any]]:
     """Run one screening arm while retaining per-step online accuracy."""
     seed = require_jax_seed(seed)
+    if type(progress_every) is not int or progress_every < 0:
+        raise ValueError("progress_every must be a non-negative built-in integer")
     config = IPMNISTConfig(n_tasks=n_tasks)
     spec = screening_spec(spec_name)
     init_fn, step_fn = spec.factory(spec.hyperparameters)
