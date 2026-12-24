@@ -7,7 +7,7 @@ import hashlib
 import numpy as np
 import pytest
 
-from alberta_framework.benchmarks.ipmnist_provenance import array_identity
+from alberta_framework.benchmarks.ipmnist_provenance import array_identity, file_identity
 
 
 def test_array_identity_binds_zero_dimensional_shape() -> None:
@@ -60,3 +60,15 @@ def test_array_identity_keeps_c_order_bytes_for_fortran_layout() -> None:
         "dtype": "<i4",
         "sha256": hashlib.sha256(values.tobytes(order="C")).hexdigest(),
     }
+
+
+def test_file_identity_outside_root_is_relative_not_absolute(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "data" / "input.bin"
+    outside.parent.mkdir()
+    outside.write_bytes(b"payload")
+    inside = root / "notes.txt"
+    inside.write_bytes(b"hi")
+    assert file_identity(outside, relative_to=root)["path"] == "../data/input.bin"
+    assert file_identity(inside, relative_to=root)["path"] == "notes.txt"
