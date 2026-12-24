@@ -461,6 +461,59 @@ class TestSARSAUpdate:
             )
         )
 
+    def test_trace_credit_recovers_when_only_the_product_overflows(self):
+        """A trace credit whose error-times-step product overflows float32
+        still applies when the credited weight cancels it back inside
+        float32; a sum that stays outside float32 still rolls back.
+
+        Head 1 takes the transition (reward 2**127 at a terminal step, so
+        the TD error is 2**127); head 0 is credited through its decayed
+        trace. The credit product 2**127 * ~2.45 overflows alone, but
+        -2**127 plus that product is finite.
+        """
+        big = jnp.float32(2.0) ** 127
+
+        def credited(head_weight):
+            agent = _make_agent(
+                n_actions=2, hidden_sizes=(), gamma=0.99, epsilon_start=0.0, lamda=1.0
+            )
+            state = agent.init(feature_dim=3, key=jr.key(0))
+            learner = state.learner_state
+            weights = (
+                learner.head_params.weights[0].at[0, 0].set(head_weight),
+                jnp.zeros_like(learner.head_params.weights[1]),
+            )
+            biases = tuple(jnp.zeros_like(b) for b in learner.head_params.biases)
+            w_trace, b_trace = learner.head_traces[0]
+            traces = (
+                (jnp.zeros_like(w_trace).at[0, 0].set(jnp.float32(2.5)), jnp.zeros_like(b_trace)),
+                (jnp.zeros_like(learner.head_traces[1][0]), jnp.zeros_like(learner.head_traces[1][1])),
+            )
+            state = state.replace(  # type: ignore[attr-defined]
+                learner_state=learner.replace(  # type: ignore[attr-defined]
+                    head_params=learner.head_params.replace(weights=weights, biases=biases),  # type: ignore[attr-defined]
+                    head_traces=traces,
+                ),
+                last_action=jnp.array(1, dtype=jnp.int32),
+                last_observation=jnp.zeros(3, dtype=jnp.float32),
+            )
+            return agent.update(
+                state,
+                reward=big,
+                observation=jnp.ones(3, dtype=jnp.float32),
+                terminated=jnp.array(1.0),
+                next_action=jnp.array(0, dtype=jnp.int32),
+            )
+
+        result = credited(-big)
+        assert int(result.state.step_count) == 1
+        credited_weight = float(result.state.learner_state.head_params.weights[0][0, 0])
+        assert np.isfinite(credited_weight) and credited_weight > float(big)
+
+        result = credited(big)
+        assert int(result.state.step_count) == 0
+        assert float(result.state.learner_state.head_params.weights[0][0, 0]) == float(big)
+
     def test_terminated_no_bootstrap(self):
         """At terminal state, target = r (no bootstrapping)."""
         agent = _make_agent(n_actions=2, gamma=0.99, epsilon_start=0.0)
