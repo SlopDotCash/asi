@@ -150,6 +150,7 @@ def _validated_config_float(
     lower: float | None = None,
     upper: float | None = None,
     upper_inclusive: bool = True,
+    reject_narrow_to_one: bool = False,
 ) -> float:
     if type(value) not in _ALLOWED_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
@@ -163,6 +164,12 @@ def _validated_config_float(
     )
     if numerator != 0 and abs(numerator) * (1 << 149) <= denominator:
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        reject_narrow_to_one
+        and numerator < denominator
+        and numerator * 2**25 >= denominator * (2**25 - 1)
+    ):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     return stored
 
 
@@ -723,7 +730,9 @@ class UPGDLearner:
         validated_utility_decay = _validated_config_float(
             "utility_decay", utility_decay, lower=0.0, upper=1.0, upper_inclusive=False
         )
-        validated_sparsity = _validated_config_float("sparsity", sparsity, lower=0.0, upper=1.0)
+        validated_sparsity = _validated_config_float(
+            "sparsity", sparsity, lower=0.0, upper=1.0, reject_narrow_to_one=True
+        )
         validated_leaky_relu_slope = _validated_config_float(
             "leaky_relu_slope", leaky_relu_slope, lower=0.0
         )
@@ -773,7 +782,11 @@ class UPGDLearner:
             "head_repetition_warmup_steps", head_repetition_warmup_steps, minimum=0
         )
         validated_unit_replacement_rate = _validated_config_float(
-            "unit_replacement_rate", unit_replacement_rate, lower=0.0, upper=1.0
+            "unit_replacement_rate",
+            unit_replacement_rate,
+            lower=0.0,
+            upper=1.0,
+            reject_narrow_to_one=True,
         )
         unit_maturity_threshold = _require_int(
             "unit_maturity_threshold", unit_maturity_threshold, minimum=0
@@ -1035,12 +1048,21 @@ class UPGDLearner:
                 )
             raise ValueError(msg)
         validated_readout_robust_q = _validated_config_float(
-            "readout_robust_q", readout_robust_q, lower=0.0, upper=1.0, upper_inclusive=True
+            "readout_robust_q",
+            readout_robust_q,
+            lower=0.0,
+            upper=1.0,
+            upper_inclusive=True,
+            reject_narrow_to_one=True,
         )
         if not 0.0 < validated_readout_robust_q <= 1.0:
             raise ValueError("readout_robust_q must be in (0, 1]")
         validated_readout_adaptive_gate_start = _validated_config_float(
-            "readout_adaptive_gate_start", readout_adaptive_gate_start, lower=0.0, upper=1.0
+            "readout_adaptive_gate_start",
+            readout_adaptive_gate_start,
+            lower=0.0,
+            upper=1.0,
+            reject_narrow_to_one=True,
         )
         validated_readout_adaptive_gate_width = _validated_config_float(
             "readout_adaptive_gate_width", readout_adaptive_gate_width, positive=True
@@ -1094,11 +1116,18 @@ class UPGDLearner:
                 lower=0.0
         )
         validated_readout_simplex_bias_decay = _validated_config_float(
-            "readout_simplex_bias_decay", readout_simplex_bias_decay, lower=0.0, upper=1.0
+            "readout_simplex_bias_decay",
+            readout_simplex_bias_decay,
+            lower=0.0,
+            upper=1.0,
+            reject_narrow_to_one=True,
         )
         validated_readout_simplex_bias_centering_rate = _validated_config_float(
-            "readout_simplex_bias_centering_rate", readout_simplex_bias_centering_rate,
-                lower=0.0, upper=1.0
+            "readout_simplex_bias_centering_rate",
+            readout_simplex_bias_centering_rate,
+            lower=0.0,
+            upper=1.0,
+            reject_narrow_to_one=True,
         )
 
         if type(use_layer_norm) is not bool:
