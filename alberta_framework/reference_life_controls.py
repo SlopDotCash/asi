@@ -541,7 +541,7 @@ class DifferentialSARSAReferenceConfig:
             initial_average_reward = _canonical_float32(
                 self.initial_average_reward,
                 name="initial_average_reward",
-                minimum=0.0,
+                minimum=-_FLOAT32_MAX,
                 maximum=_FLOAT32_MAX,
             )
             object.__setattr__(self, "initial_average_reward", initial_average_reward)
