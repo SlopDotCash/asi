@@ -587,6 +587,50 @@ def test_average_reward_actor_sampling_preserves_reported_rare_policy(
     assert float(result.actor_score_scale) == pytest.approx(1.0)
 
 
+def test_average_reward_actor_sample_logs_rare_action_probability_exactly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent = AverageRewardHordeActorCriticAgent(
+        AverageRewardHordeActorCriticConfig(
+            n_actions=2,
+            hidden_sizes=(4,),
+            epsilon=0.0,
+        )
+    )
+    state = agent.init(2, jr.key(101)).replace(
+        actor_weights=jnp.zeros((2, 4), dtype=jnp.float32),
+        actor_bias=jnp.asarray((0.0, -20.0), dtype=jnp.float32),
+    )
+    observation = jnp.zeros((2,), dtype=jnp.float32)
+
+    def fake_categorical(
+        _key: jax.Array,
+        _logits: jax.Array,
+        **_kwargs: object,
+    ) -> jax.Array:
+        return jnp.asarray(1, dtype=jnp.int32)
+
+    monkeypatch.setattr(jr, "categorical", fake_categorical)
+    with jax.disable_jit():
+        started, action = agent.start(state, observation)
+    sample = started.last_policy_sample
+
+    assert int(action) == 1
+    # softmax([0, -20])[1] is about 2.06e-9, below the old 1e-8 floor, so
+    # flooring before the log reported log(1e-8) instead of about -20.
+    assert 0.0 < float(sample.target_probability) < 1e-8
+    assert float(sample.target_log_probability) < -19.0
+    assert float(sample.behavior_log_probability) < -19.0
+    chex.assert_trees_all_close(
+        sample.target_log_probability,
+        jnp.log(sample.target_probability),
+    )
+    chex.assert_trees_all_close(
+        sample.behavior_log_probability,
+        jnp.log(sample.behavior_probability),
+    )
+
+
 @pytest.mark.parametrize("epsilon", [0.0, 0.3, 1.0])
 def test_average_reward_actor_critic_score_matches_mixture_derivative(
     epsilon: float,

@@ -981,8 +981,12 @@ class AverageRewardHordeActorCriticAgent:
             behavior_policy=behavior,
             target_probability=target_probability,
             behavior_probability=behavior_probability,
-            target_log_probability=jnp.log(jnp.maximum(target_probability, 1e-8)),
-            behavior_log_probability=jnp.log(jnp.maximum(behavior_probability, 1e-8)),
+            # Log the reported probabilities exactly: a sampled rare action
+            # can have probability below 1e-8 (or a target probability that
+            # underflowed to zero under epsilon exploration), and flooring
+            # here would make the auditable sample contradict itself.
+            target_log_probability=jnp.log(target_probability),
+            behavior_log_probability=jnp.log(behavior_probability),
         ), key
 
     @functools.partial(jax.jit, static_argnums=(0,))
