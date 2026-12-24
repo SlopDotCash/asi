@@ -1048,6 +1048,51 @@ def test_update_rejects_nonfinite_transition_without_poisoning_state(
     assert bool(jnp.all(jnp.isfinite(good.state.weights)))
 
 
+@pytest.mark.parametrize("disable_jit", [True, False])
+def test_update_rejects_finite_transition_whose_target_delta_overflows(
+    disable_jit: bool,
+) -> None:
+    """A finite-but-extreme transition must not poison the lifetime statistics.
+
+    ``obs = -FLT_MAX`` and ``next_obs = +FLT_MAX`` are both finite, so the
+    input gate accepts them, but ``target_delta = next_obs - obs`` overflows
+    to ``+inf`` in float32. Before the fix the overflowed ``cross`` entry
+    (feature value times ``inf``) and the ``jnp.linalg.solve`` result
+    (``nan`` for an infinite right-hand side) were committed with
+    ``update_applied=True``, and every later update was then rejected by the
+    source-finiteness gate, bricking the model.
+    """
+    model = SparseFTLWorldModel(SparseFTLWorldModelConfig(observation_dim=2, action_dim=2))
+    state = model.init(jr.key(0))
+    extreme = jnp.finfo(jnp.float32).max
+    with jax.disable_jit(disable_jit):
+        result = model.update(
+            state,
+            jnp.array([-extreme, 0.0], dtype=jnp.float32),
+            jnp.array([1.0, 0.0], dtype=jnp.float32),
+            jnp.array([extreme, 0.0], dtype=jnp.float32),
+        )
+
+    assert bool(result.update_applied) is False
+    assert int(result.state.step_count) == 0
+    chex.assert_trees_all_close(result.state.gram, state.gram)
+    chex.assert_trees_all_close(result.state.cross, state.cross)
+    chex.assert_trees_all_close(result.state.weights, state.weights)
+    assert bool(jnp.all(jnp.isfinite(result.state.gram)))
+    assert bool(jnp.all(jnp.isfinite(result.state.cross)))
+    assert bool(jnp.all(jnp.isfinite(result.state.weights)))
+    assert float(result.squared_error) == 0.0
+
+    good = model.update(
+        result.state,
+        jnp.array([0.5, 0.5], dtype=jnp.float32),
+        jnp.array([1.0, 0.0], dtype=jnp.float32),
+        jnp.array([0.6, 0.4], dtype=jnp.float32),
+    )
+    assert bool(good.update_applied) is True
+    assert bool(jnp.all(jnp.isfinite(good.state.weights)))
+
+
 def test_scan_skips_nonfinite_row_without_poisoning_later_steps() -> None:
     model = SparseFTLWorldModel(SparseFTLWorldModelConfig(observation_dim=2, action_dim=2))
     state = model.init(jr.key(0))
