@@ -305,10 +305,14 @@ def zero_if_collapsed_infinity(
 
     An unrelated NaN remains visible.  The repair applies only when the
     original input was infinite and the bound/clip scale actually collapsed.
+    The exact zero carries the sign of the infinite input: the bound scales
+    at the call sites are non-negative, so a finite step large enough to
+    underflow against the collapsed scale would land on a signed zero of
+    that sign, and the repaired infinite step must commit the same bits.
     """
 
     return jnp.where(
         jnp.isnan(product) & jnp.isinf(infinite_input) & collapsed,
-        jnp.zeros_like(product),
+        jnp.copysign(jnp.zeros_like(product), infinite_input),
         product,
     )
