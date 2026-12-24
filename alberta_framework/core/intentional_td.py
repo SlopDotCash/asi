@@ -60,7 +60,11 @@ class IntentionalTDConfig:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"{name} must be a finite number")
-            if not math.isfinite(value):
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                finite = False
+            if not finite:
                 raise ValueError(f"{name} must be a finite number")
         for name in ("eta", "clip_mult"):
             object.__setattr__(
