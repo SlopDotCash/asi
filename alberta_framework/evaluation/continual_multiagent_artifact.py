@@ -775,6 +775,19 @@ def _finite_number(value: object) -> float | None:
     return numeric if np.isfinite(numeric) else None
 
 
+def _exact_finite_float(value: object) -> float | None:
+    """Parse a claimed producer float, refusing int/bool type aliases.
+
+    The producer encodes every reward/forgetting scalar and vector element
+    through ``_finite_float``/``_vector``/``_matrix`` (``float`` or JSON
+    ``null``), so an ``int`` in a float field is a type-punned record that
+    would mint a second digest for identical evidence inside ``$.content``.
+    """
+    if type(value) is not float:
+        return None
+    return value if np.isfinite(value) else None
+
+
 def _validate_threshold_policy(
     thresholds: Mapping[str, object],
     errors: list[str],
@@ -827,6 +840,11 @@ def _numbers_match(first: object, second: object) -> bool:
     )
 
 
+def _float_numbers_match(first: object, second: object) -> bool:
+    """Tolerance-match a claimed producer float, refusing int aliases."""
+    return type(first) is float and _numbers_match(first, second)
+
+
 def _finite_vector(
     value: object,
     *,
@@ -837,7 +855,7 @@ def _finite_vector(
     if type(value) is not list or len(value) != length:
         errors.append(f"{location} must be an array of {length} finite numbers")
         return None
-    parsed = [_finite_number(item) for item in value]
+    parsed = [_exact_finite_float(item) for item in value]
     if any(item is None for item in parsed):
         errors.append(f"{location} must contain only finite numbers")
         return None
@@ -939,7 +957,7 @@ def _validate_interval_record(
         errors.append(
             f"{location}.resamples must match content.configuration"
         )
-    if not _numbers_match(
+    if not _float_numbers_match(
         value.get("confidence_level"),
         config.get("confidence_level"),
     ):
@@ -948,7 +966,7 @@ def _validate_interval_record(
         )
     if expected is not None:
         for field_name in ("estimate", "lower", "upper"):
-            if not _numbers_match(
+            if not _float_numbers_match(
                 value.get(field_name),
                 getattr(expected, field_name),
             ):
@@ -1027,12 +1045,14 @@ def _validate_seed_and_aggregate_consistency(
                     f"{result_location} has unsupported fields: "
                     + ", ".join(extra_fields)
                 )
-            if result.get("learning_mask") != _EXPECTED_LEARNING_MASKS[condition]:
+            if not _same(
+                result.get("learning_mask"), _EXPECTED_LEARNING_MASKS[condition]
+            ):
                 errors.append(
                     f"{result_location}.learning_mask is inconsistent "
                     "with the protocol"
                 )
-            reward = _finite_number(result.get("prequential_reward"))
+            reward = _exact_finite_float(result.get("prequential_reward"))
             if reward is None:
                 errors.append(
                     f"{result_location}.prequential_reward must be finite"
@@ -1048,7 +1068,7 @@ def _validate_seed_and_aggregate_consistency(
                 "maximum_stability_gap",
                 "interference_forgetting",
             ):
-                if _finite_number(result.get(field_name)) is None:
+                if _exact_finite_float(result.get(field_name)) is None:
                     errors.append(f"{result_location}.{field_name} must be finite")
             phase_rewards = _finite_vector(
                 result.get("phase_mean_rewards"),
@@ -1114,7 +1134,7 @@ def _validate_seed_and_aggregate_consistency(
                     ),
                 }
                 for field_name, expected_scalar in expected_scalars.items():
-                    if not _numbers_match(result.get(field_name), expected_scalar):
+                    if not _float_numbers_match(result.get(field_name), expected_scalar):
                         errors.append(
                             f"{result_location}.{field_name} is inconsistent "
                             "with read_only_probe_matrix"
@@ -1128,7 +1148,10 @@ def _validate_seed_and_aggregate_consistency(
                 errors.append(
                     f"{result_location}.recovery_lengths must be two integers"
                 )
-            elif result.get("recurrence_recovery_steps") != recovery_lengths[1]:
+            elif (
+                type(result.get("recurrence_recovery_steps")) is not int
+                or result.get("recurrence_recovery_steps") != recovery_lengths[1]
+            ):
                 errors.append(
                     f"{result_location}.recurrence_recovery_steps is inconsistent "
                     "with recovery_lengths"
@@ -1159,7 +1182,7 @@ def _validate_seed_and_aggregate_consistency(
                     ("interference_forgetting", joint_interference_forgetting),
                     ("mean_stability_gap", joint_mean_stability_gap),
                 ):
-                    numeric = _finite_number(result.get(field_name))
+                    numeric = _exact_finite_float(result.get(field_name))
                     if numeric is not None:
                         destination.append(numeric)
 
@@ -1182,7 +1205,7 @@ def _validate_seed_and_aggregate_consistency(
     if isinstance(mean_rewards, Mapping):
         for condition in _EXPECTED_CONDITIONS:
             values = prequential[condition]
-            if len(values) == len(_EXPECTED_EVIDENCE_SEEDS) and not _numbers_match(
+            if len(values) == len(_EXPECTED_EVIDENCE_SEEDS) and not _float_numbers_match(
                 mean_rewards.get(condition),
                 float(np.mean(values)),
             ):
@@ -1217,7 +1240,7 @@ def _validate_seed_and_aggregate_consistency(
                 "content.aggregate.joint_adaptive_read_only_probe_matrix is "
                 "inconsistent with seed summaries"
             )
-        if not _numbers_match(
+        if not _float_numbers_match(
             aggregate.get("recurrent_a_probe_reward"),
             float(expected_probe_matrix[-1, 0]),
         ):
@@ -1232,7 +1255,7 @@ def _validate_seed_and_aggregate_consistency(
         ("mean_stability_gap", joint_mean_stability_gap, np.mean),
     )
     for field_name, values, reduction in scalar_reductions:
-        if len(values) == seed_count and not _numbers_match(
+        if len(values) == seed_count and not _float_numbers_match(
             aggregate.get(field_name), float(reduction(values))
         ):
             errors.append(
@@ -1249,7 +1272,7 @@ def _validate_seed_and_aggregate_consistency(
     elif len(budgets) == expected_result_count:
         expected_identical = all(budget == budgets[0] for budget in budgets[1:])
         for index, field_name in enumerate(_EXPECTED_CONTROLLER_BUDGET):
-            if resources.get(field_name) != budgets[0][index]:
+            if not _same(resources.get(field_name), budgets[0][index]):
                 errors.append(
                     f"content.aggregate.resource_budget.{field_name} is inconsistent "
                     "with seed summaries"
@@ -1326,7 +1349,7 @@ def _validate_seed_and_aggregate_consistency(
         expected=coadaptation_interval,
         errors=errors,
     )
-    if reward_interval is not None and not _numbers_match(
+    if reward_interval is not None and not _float_numbers_match(
         aggregate.get("reward_uplift_over_frozen"),
         reward_interval.estimate,
     ):
@@ -1334,7 +1357,7 @@ def _validate_seed_and_aggregate_consistency(
             "content.aggregate.reward_uplift_over_frozen is inconsistent "
             "with paired seed summaries"
         )
-    if coadaptation_interval is not None and not _numbers_match(
+    if coadaptation_interval is not None and not _float_numbers_match(
         aggregate.get("coadaptation_uplift_over_learner_only"),
         coadaptation_interval.estimate,
     ):
@@ -1346,7 +1369,7 @@ def _validate_seed_and_aggregate_consistency(
     if len(recurrence_steps) == len(_EXPECTED_EVIDENCE_SEEDS):
         successes = sum(value >= 0 for value in recurrence_steps)
         fraction = successes / len(recurrence_steps)
-        if not _numbers_match(
+        if not _float_numbers_match(
             aggregate.get("recurrence_recovery_fraction"),
             fraction,
         ):
@@ -1356,7 +1379,7 @@ def _validate_seed_and_aggregate_consistency(
             )
         recovered = [value for value in recurrence_steps if value >= 0]
         expected_mean = float(np.mean(recovered)) if recovered else None
-        if expected_mean is None or not _numbers_match(
+        if expected_mean is None or not _float_numbers_match(
             aggregate.get(
                 "mean_recurrence_recovery_steps_among_recovered_seeds"
             ),
@@ -1386,7 +1409,7 @@ def _validate_seed_and_aggregate_consistency(
                 "upper",
                 "confidence_level",
             ):
-                if not _numbers_match(
+                if not _float_numbers_match(
                     recovery_interval.get(field_name),
                     expected_wilson[field_name],
                 ):
@@ -1559,7 +1582,7 @@ def _validate_scientific_check_bindings(
         check = checks.get(name)
         if check is None:
             continue
-        if not _numbers_match(check.get("actual"), actual):
+        if not _float_numbers_match(check.get("actual"), actual):
             errors.append(
                 f"content.acceptance check {name!r} actual is inconsistent "
                 "with aggregate evidence"
@@ -1568,7 +1591,7 @@ def _validate_scientific_check_bindings(
             errors.append(
                 f"content.acceptance check {name!r} comparator is inconsistent"
             )
-        if not _numbers_match(check.get("threshold"), threshold):
+        if not _float_numbers_match(check.get("threshold"), threshold):
             errors.append(
                 f"content.acceptance check {name!r} threshold is inconsistent "
                 "with content.thresholds"
