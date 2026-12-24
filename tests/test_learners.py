@@ -1177,3 +1177,55 @@ def test_linear_update_preserves_finite_normalizer_variance_means() -> None:
     assert bool(result.update_applied)
     assert np.all(np.isfinite(variances))
     assert float(result.metrics[3]) == pytest.approx(float(np.mean(variances)), rel=2e-6)
+
+
+def test_true_online_recovers_dutch_traces_when_trace_scale_overflows() -> None:
+    # alpha * decay * trace_dot = 3.6e38 overflows float32, so the direct
+    # trace_scale is -inf and the formed traces come out -inf/NaN (the
+    # silent feature hits inf * 0). The exact Dutch traces are
+    # representable: the bias trace cancels the product
+    # (3.4e38 + 1 - 3.6e38 = -2e37), each active trace is -3.4e38, and
+    # the silent feature keeps its decayed trace 5. The update must not
+    # be rejected for the intermediate scale alone. With a zero bias
+    # trace the same scale is genuinely unrepresentable and the update
+    # must still be rejected.
+    learner = TrueOnlineTDLearner(step_size=2.0, trace_decay=1.0)
+    observation = jnp.array([0.5, 0.5, 0.0], dtype=jnp.float32)
+    state = learner.init(3).replace(
+        eligibility_traces=jnp.array([-1.6e38, -1.6e38, 5.0], dtype=jnp.float32),
+        bias_eligibility_trace=jnp.asarray(3.4e38, dtype=jnp.float32),
+    )
+    result = learner.update(
+        state,
+        observation,
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.zeros(3, dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.state)
+    chex.assert_trees_all_close(
+        result.state.eligibility_traces,
+        jnp.array([-3.4e38, -3.4e38, 5.0], dtype=jnp.float32),
+        rtol=1e-5,
+    )
+    chex.assert_trees_all_close(
+        result.state.bias_eligibility_trace,
+        jnp.asarray(-2e37, dtype=jnp.float32),
+        rtol=1e-5,
+    )
+
+    genuine = learner.init(3).replace(
+        eligibility_traces=jnp.array([3.4e38, 3.4e38, 5.0], dtype=jnp.float32),
+    )
+    rejected = learner.update(
+        genuine,
+        observation,
+        jnp.asarray(0.0, dtype=jnp.float32),
+        jnp.zeros(3, dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    assert not bool(rejected.update_applied)
+    chex.assert_trees_all_equal(
+        rejected.state.eligibility_traces, genuine.eligibility_traces
+    )

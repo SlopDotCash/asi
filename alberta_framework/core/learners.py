@@ -2269,6 +2269,50 @@ class TDLinearLearner:
         )
 
 
+def _finite_dutch_traces(
+    alpha: Array,
+    decay_scale: Array,
+    trace_dot: Array,
+    traces: Array,
+    bias_trace: Array,
+    observation: Array,
+) -> tuple[Array, Array]:
+    """Return the Dutch traces without a spurious ``trace_scale`` overflow.
+
+    The direct formation builds ``trace_scale = 1 - alpha * decay *
+    trace_dot`` first. That product overflows float32 while the exact
+    traces stay representable: the bias trace cancels the product
+    against ``decay * bias_trace``, and a zero observation component
+    turns the infinite scale into NaN where the exact trace is just the
+    decayed old trace. The recovered form expands the scale,
+
+        new_trace = decay * e + phi - (alpha * decay * trace_dot) * phi
+        new_bias = decay * bias + 1 - alpha * decay * trace_dot,
+
+    forming the four-factor product from power-of-two decompositions
+    (the mantissas multiply inside [0.0625, 1)) and subtracting the
+    bias product at a common exponent, so cancellation against a
+    same-sized bias trace survives. Traces that are genuinely
+    unrepresentable still come out infinite and are rejected by the
+    caller's finite-state gate.
+    """
+    decayed_traces = _skip_zero_scale(decay_scale, traces)
+    alpha_m, alpha_e = jnp.frexp(alpha)
+    decay_m, decay_e = jnp.frexp(decay_scale)
+    dot_m, dot_e = jnp.frexp(trace_dot)
+    obs_m, obs_e = jnp.frexp(observation)
+    term = jnp.ldexp(
+        alpha_m * decay_m * dot_m * obs_m,
+        alpha_e + decay_e + dot_e + obs_e,
+    )
+    recovered_traces = decayed_traces + observation - term
+    product_m = alpha_m * decay_m * dot_m
+    product_e = alpha_e + decay_e + dot_e
+    bias_base = _skip_zero_scale(decay_scale, bias_trace) + 1.0
+    recovered_bias = jnp.ldexp(jnp.ldexp(bias_base, -product_e) - product_m, product_e)
+    return recovered_traces, recovered_bias
+
+
 @chex.dataclass(frozen=True)
 class TrueOnlineTDState:
     """State for True Online TD(lambda) with Dutch traces.
@@ -2391,10 +2435,28 @@ class TrueOnlineTDLearner:
             state.previous_gamma * lamda,
         )
         trace_scale = 1.0 - alpha * _skip_zero_scale(decay_scale, trace_dot)
-        new_traces = (
+        direct_traces = (
             _skip_zero_scale(decay_scale, state.eligibility_traces) + trace_scale * observation
         )
-        new_bias_trace = _skip_zero_scale(decay_scale, state.bias_eligibility_trace) + trace_scale
+        direct_bias_trace = (
+            _skip_zero_scale(decay_scale, state.bias_eligibility_trace) + trace_scale
+        )
+        # The direct scale can overflow (or turn a silent feature NaN via
+        # inf * 0) while the exact Dutch traces are representable; keep
+        # the direct formation bit-for-bit wherever it is finite and
+        # recover only the entries it lost.
+        recovered_traces, recovered_bias_trace = _finite_dutch_traces(
+            alpha,
+            decay_scale,
+            trace_dot,
+            state.eligibility_traces,
+            state.bias_eligibility_trace,
+            observation,
+        )
+        new_traces = jnp.where(jnp.isfinite(direct_traces), direct_traces, recovered_traces)
+        new_bias_trace = jnp.where(
+            jnp.isfinite(direct_bias_trace), direct_bias_trace, recovered_bias_trace
+        )
 
         correction = jnp.where(
             decay_scale == 0.0,
