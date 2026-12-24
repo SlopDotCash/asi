@@ -11366,6 +11366,20 @@ def official_foragax_run_spec_from_manifest(
     )
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store an option, rejecting a repeated occurrence instead of last-wins."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # type: ignore[override]
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -11373,21 +11387,21 @@ def _parser() -> argparse.ArgumentParser:
             "hash-attested official continual-Foragax agents."
         )
     )
-    parser.add_argument("--repository", type=Path, required=True)
-    parser.add_argument("--execution-commit", required=True)
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--config-commit")
-    parser.add_argument("--interpreter", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--repository", type=Path, required=True, action=_SingleValueAction)
+    parser.add_argument("--execution-commit", required=True, action=_SingleValueAction)
+    parser.add_argument("--config", type=Path, required=True, action=_SingleValueAction)
+    parser.add_argument("--config-commit", action=_SingleValueAction)
+    parser.add_argument("--interpreter", type=Path, required=True, action=_SingleValueAction)
+    parser.add_argument("--output-dir", type=Path, required=True, action=_SingleValueAction)
     index_group = parser.add_mutually_exclusive_group(required=True)
-    index_group.add_argument("--index", type=int)
+    index_group.add_argument("--index", type=int, action=_SingleValueAction)
     index_group.add_argument(
-        "--index-range",
+        "--index-range", action=_SingleValueAction,
         help="native half-open START:STOP range (for example 0:30)",
     )
-    parser.add_argument("--expected-seed", type=int)
-    parser.add_argument("--expected-seeds", type=int, nargs="+")
-    parser.add_argument("--max-env-steps", type=int)
+    parser.add_argument("--expected-seed", type=int, action=_SingleValueAction)
+    parser.add_argument("--expected-seeds", type=int, nargs="+", action=_SingleValueAction)
+    parser.add_argument("--max-env-steps", type=int, action=_SingleValueAction)
     parser.add_argument("--gpu", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--resume", action="store_true")
