@@ -680,6 +680,31 @@ class TestMultiHeadConstructorValidation:
         with pytest.raises(ValueError, match="sparsity"):
             MultiHeadMLPLearner(n_heads=1, hidden_sizes=(), sparsity=True)
 
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"gamma": 1.0 - 2.0**-25, "lamda": 1.0},
+            {"gamma": 1.0, "lamda": 1.0 - 2.0**-25},
+            {"per_head_gamma_lamda": (1.0 - 2.0**-25,)},
+        ],
+    )
+    def test_rejects_decay_below_one_that_narrows_to_float32_one(self, kwargs):
+        # 1 - 2**-25 is below one on the host but rounds (ties to even) to
+        # float32 1.0, so the trace would never decay at the sink.
+        with pytest.raises(ValueError, match="must remain below one"):
+            MultiHeadMLPLearner(n_heads=1, hidden_sizes=(), **kwargs)
+
+    def test_exact_one_and_largest_float32_below_one_decay_stay_legal(self):
+        learner = MultiHeadMLPLearner(
+            n_heads=1,
+            hidden_sizes=(),
+            gamma=1.0,
+            lamda=1.0 - 2.0**-24,
+            per_head_gamma_lamda=(1.0,),
+        )
+        assert learner._gamma == 1.0
+        assert learner._lamda == 1.0 - 2.0**-24
+
     def test_true_gamma_does_not_store_as_undiscounted_one(self):
         with pytest.raises(ValueError, match="gamma"):
             MultiHeadMLPLearner(n_heads=1, hidden_sizes=(), gamma=True, lamda=0.0)
