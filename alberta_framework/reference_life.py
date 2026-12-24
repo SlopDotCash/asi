@@ -244,6 +244,52 @@ def _switching_metric_schedule(
     )
 
 
+def _add_oracle_repeated(total: float, value: float, count: int) -> float:
+    """Add ``value`` to ``total`` ``count`` times with producer rounding.
+
+    The metrics producer accumulates ``oracle_reward_sum`` one accepted
+    event at a time, so each addition rounds to float64 before the next.
+    ``np.cumsum`` is ``add.accumulate`` and performs the same sequential
+    additions; chunking only bounds the temporary array.
+    """
+
+    while count > 0:
+        take = min(count, 1 << 20)
+        chunk = np.full(take, value, dtype=np.float64)
+        chunk[0] += total
+        total = float(np.cumsum(chunk)[-1])
+        count -= take
+    return total
+
+
+def _sequential_phase_oracle_sum(
+    accepted_events: int,
+    phase_length: int,
+    oracle_rewards: tuple[float, float],
+) -> float:
+    """Replay the producer's per-event oracle accumulation over the schedule.
+
+    Event ``i`` (0-based) is scored in phase ``(i // phase_length) % 2``
+    (``SwitchingTwoStateMDP.phase_id`` on the pre-step count), and the
+    metrics update adds that phase's oracle reward once per accepted
+    event. Replaying those additions in order reproduces the producer's
+    ``oracle_reward_sum`` bit for bit; the closed form
+    ``count0 * oracle0 + count1 * oracle1`` rounds differently once
+    partial sums stop being exact (extreme payoff scales or very long
+    lives), so it cannot bind the leaf exactly.
+    """
+
+    total = 0.0
+    segment = 0
+    remaining = accepted_events
+    while remaining > 0:
+        take = min(phase_length, remaining)
+        total = _add_oracle_repeated(total, oracle_rewards[segment % 2], take)
+        remaining -= take
+        segment += 1
+    return total
+
+
 class LifePhase(enum.Enum):
     QUIESCENT = "quiescent"
     HALTED = "halted"
@@ -2248,10 +2294,13 @@ class ReferenceLifeRunner:
                 expected_phase_switches,
                 expected_segment_events,
             ) = _switching_metric_schedule(accepted, phase_length)
-            expected_oracle_reward = (
-                expected_phase_counts[0] * oracle_rewards[0]
-                + expected_phase_counts[1] * oracle_rewards[1]
+            # The producer adds the active phase's oracle reward once per
+            # accepted event; replay that accumulation over the schedule
+            # and bind the sum bitwise, like the RiverSwim product below.
+            expected_oracle_reward = _sequential_phase_oracle_sum(
+                accepted, phase_length, oracle_rewards
             )
+            oracle_reward_must_match_bitwise = True
         elif environment_kind == "riverswim":
             if metrics_mode != "stationary":
                 raise DecisionOwnershipError("checkpoint RiverSwim metrics mode is invalid")
