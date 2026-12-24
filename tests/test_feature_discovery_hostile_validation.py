@@ -464,3 +464,21 @@ def test_step_rejects_wrong_state_array_before_jax_computation() -> None:
     )
     with pytest.raises(ValueError, match="latent_weights"):
         stream.step(state, jnp.asarray(0, dtype=jnp.int32))
+
+
+@pytest.mark.parametrize(
+    "factory", [NonlinearFeatureDiscoveryStream, InteractionFeatureDiscoveryStream]
+)
+@pytest.mark.parametrize("field", ["linear_scale", "noise_std"])
+def test_nonnegative_scales_reject_values_that_narrow_to_float32_zero(factory, field) -> None:
+    """A positive scale below float32 subnormals must not silently become zero."""
+    from fractions import Fraction
+
+    for tiny in (2**-160, 2**-150, Fraction(1, 2**160)):
+        with pytest.raises(ValueError, match="float32 zero"):
+            factory(feature_dim=4, **{field: tiny})
+    smallest_subnormal = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+    stream = factory(feature_dim=4, **{field: smallest_subnormal})
+    assert getattr(stream, field) == smallest_subnormal
+    zero = factory(feature_dim=4, **{field: 0.0})
+    assert getattr(zero, field) == 0.0
