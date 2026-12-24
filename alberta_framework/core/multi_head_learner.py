@@ -34,6 +34,7 @@ from alberta_framework.core._float32_scalars import validated_float32_scalar_wit
 from alberta_framework.core.initializers import sparse_init
 from alberta_framework.core.learners import (
     _gradient_step_error,
+    _require_prediction_observation,
     _update_from_gradient_with_diagnostics,
 )
 from alberta_framework.core.normalizers import (
@@ -452,6 +453,17 @@ def _finite_layer_norm(values: Array) -> Array:
             values,
         ),
     )
+
+
+def _state_feature_dim(state: "MultiHeadMLPState") -> int:
+    """Feature dimension implied by the state.
+
+    The trunk input width, or the head input width for linear models
+    (no trunk layers, so the head input is the observation itself).
+    """
+    if state.trunk_params.weights:
+        return state.trunk_params.weights[0].shape[1]
+    return state.head_params.weights[0].shape[1]
 
 
 def _extract_mean_step_size(
@@ -1253,6 +1265,7 @@ class MultiHeadMLPLearner:
             Array of shape ``(n_heads,)`` with one prediction per head
         """
         observation = jnp.asarray(observation, dtype=jnp.float32)
+        _require_prediction_observation(observation, _state_feature_dim(state))
         obs = observation
         if self._normalizer is not None and state.normalizer_state is not None:
             obs = self._normalizer.normalize_only(state.normalizer_state, observation)
@@ -1316,6 +1329,7 @@ class MultiHeadMLPLearner:
         n_heads = self._n_heads
         observation = jnp.asarray(observation, dtype=jnp.float32)
         targets = jnp.asarray(targets, dtype=jnp.float32)
+        _require_prediction_observation(observation, _state_feature_dim(state))
         if targets.shape != (n_heads,):
             raise ValueError(
                 f"targets must have shape ({n_heads},), got {targets.shape}"
