@@ -14,7 +14,7 @@ import dataclasses
 import hashlib
 import math
 import platform
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, cast
@@ -1031,9 +1031,21 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one fresh development shard; benchmark work never runs in pytest."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(_require_argv(parser, argv))
     config = IPMNISTConfig(n_tasks=args.tasks, task_length=args.task_length)
     _preflight_activation_feature_resources(config)
     x, y = load_mnist_train(args.data_home)
