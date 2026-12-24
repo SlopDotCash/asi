@@ -1791,6 +1791,32 @@ def merge_legacy_v1_partial_results(paths: Sequence[Path]) -> dict[str, IPMNISTR
     return _merge_partial_results(paths, schema=PARTIAL_SCHEMA_V1, seed_field="seeds")
 
 
+class _SingleValueAction(argparse.Action):
+    """Store a scalar option, rejecting a repeated occurrence.
+
+    Plain ``argparse`` silently keeps the last value when a scalar
+    option is given twice, so a duplicated flag (for example from a
+    copied command line) would quietly discard the first value
+    instead of failing closed like the rest of this CLI.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main_v2_compat(argv: Sequence[str] | None = None) -> None:
     """Historical development-v2 shard and merge CLI.
 
@@ -1801,22 +1827,32 @@ def main_v2_compat(argv: Sequence[str] | None = None) -> None:
         description="LEGACY DEVELOPMENT ONLY: UPGD IPMNIST v2 compatibility"
     )
     parser.add_argument("--learners", default="upgd_w,adamw",
-                        help="comma-separated subset of: upgd_w, adamw")
-    parser.add_argument("--seeds", type=int, default=10, help="number of seeds")
-    parser.add_argument("--seed-start", type=int, default=0, help="first seed value")
+                        help="comma-separated subset of: upgd_w, adamw",
+                        action=_SingleValueAction)
+    parser.add_argument(
+        "--seeds", type=int, default=10, help="number of seeds", action=_SingleValueAction,
+    )
+    parser.add_argument(
+        "--seed-start", type=int, default=0, help="first seed value", action=_SingleValueAction,
+    )
     parser.add_argument("--seed-list", default=None,
-                        help="explicit comma-separated seeds (overrides --seeds/--seed-start)")
-    parser.add_argument("--n-tasks", type=int, default=200)
-    parser.add_argument("--task-length", type=int, default=5000)
+                        help="explicit comma-separated seeds (overrides --seeds/--seed-start)",
+                        action=_SingleValueAction)
+    parser.add_argument("--n-tasks", type=int, default=200, action=_SingleValueAction)
+    parser.add_argument("--task-length", type=int, default=5000, action=_SingleValueAction)
     parser.add_argument("--data-home", type=Path, default=None,
-                        help="fetch_openml data_home (defaults to the step2 cache when present)")
+                        help="fetch_openml data_home (defaults to the step2 cache when present)",
+                        action=_SingleValueAction)
     parser.add_argument("--output", type=Path,
-                        default=Path("outputs/upgd_ipmnist/results.schema-v2.json"))
+                        default=Path("outputs/upgd_ipmnist/results.schema-v2.json"),
+                        action=_SingleValueAction)
     parser.add_argument("--partial-out", type=Path, default=None,
-                        help="write a mergeable per-seed shard JSON here instead of an artifact")
+                        help="write a mergeable per-seed shard JSON here instead of an artifact",
+                        action=_SingleValueAction)
     parser.add_argument("--merge-partials", type=Path, nargs="+", default=None,
-                        help="skip running; merge strict v2 shard JSONs into --output")
-    parser.add_argument("--progress-every", type=int, default=10)
+                        help="skip running; merge strict v2 shard JSONs into --output",
+                        action=_SingleValueAction)
+    parser.add_argument("--progress-every", type=int, default=10, action=_SingleValueAction)
     parser.add_argument("--note", action="append", default=[],
                         help="free-form provenance note recorded in the artifact")
     args = parser.parse_args(argv)
