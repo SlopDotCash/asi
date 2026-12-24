@@ -46,7 +46,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.horde import HordeLearner, HordeUpdateResult
 from alberta_framework.core.initializers import sparse_init
 from alberta_framework.core.learners import (
@@ -141,6 +144,38 @@ def _validated_actor_float(name: str, value: object, **bounds: Any) -> float:
         raise ValueError(f"{name} must be a finite real scalar")
     return validated_float32_scalar(name, value, **bounds)
 
+
+def _validated_actor_nonnegative_float(
+    name: str,
+    value: object,
+    *,
+    upper: float | None = None,
+    upper_inclusive: bool = True,
+) -> float:
+    """Validate a nonnegative float32 sink without erasing an endpoint.
+
+    A positive host value that narrows to float32 ``0.0`` and (for a
+    unit-interval field) a host value below ``1`` that narrows to float32
+    ``1.0`` are refused: at these sinks that rounding silently switches
+    regime (a decaying trace/discount becomes one-step or never-decaying,
+    an exploration floor or EMA decay vanishes). Exact ``0``/``1`` and the
+    nearest representable float32 values stay legal.
+    """
+    if type(value) not in (_ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
+        raise ValueError(f"{name} must be a finite real scalar")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=upper, upper_inclusive=upper_inclusive
+    )
+    if numerator > 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        upper == 1.0
+        and upper_inclusive
+        and numerator < denominator
+        and numerator * (1 << 25) >= denominator * ((1 << 25) - 1)
+    ):
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
+    return stored
 
 def _validated_actor_temperature(value: object) -> float:
     temperature = _validated_actor_float("temperature", value, positive=True)
@@ -461,8 +496,8 @@ class HordeActorCriticConfig:
         actor_step_size = _validated_actor_float(
             "actor_step_size", self.actor_step_size, positive=True
         )
-        actor_lamda = _validated_actor_float(
-            "actor_lamda", self.actor_lamda, lower=0.0, upper=1.0
+        actor_lamda = _validated_actor_nonnegative_float(
+            "actor_lamda", self.actor_lamda, upper=1.0
         )
         temperature = _validated_actor_temperature(self.temperature)
         actor_td_error_clip = (
@@ -582,12 +617,12 @@ class QHordeActorCriticConfig:
             "n_actions",
             _require_int32("n_actions", self.n_actions, minimum=1),
         )
-        gamma = _validated_actor_float("gamma", self.gamma, lower=0.0, upper=1.0)
+        gamma = _validated_actor_nonnegative_float("gamma", self.gamma, upper=1.0)
         actor_step_size = _validated_actor_float(
             "actor_step_size", self.actor_step_size, positive=True
         )
-        actor_lamda = _validated_actor_float(
-            "actor_lamda", self.actor_lamda, lower=0.0, upper=1.0
+        actor_lamda = _validated_actor_nonnegative_float(
+            "actor_lamda", self.actor_lamda, upper=1.0
         )
         temperature = _validated_actor_temperature(self.temperature)
         actor_td_error_clip = (
@@ -1743,24 +1778,23 @@ class NonlinearHordeActorCriticConfig:
         )
         if type(self.use_layer_norm) is not bool:
             raise ValueError("use_layer_norm must be an exact bool")
-        actor_lamda = _validated_actor_float(
-            "actor_lamda", self.actor_lamda, lower=0.0, upper=1.0
+        actor_lamda = _validated_actor_nonnegative_float(
+            "actor_lamda", self.actor_lamda, upper=1.0
         )
         temperature = _validated_actor_temperature(self.temperature)
         actor_sparsity = _validated_actor_float(
             "actor_sparsity", self.actor_sparsity, lower=0.0, upper=1.0
         )
-        leaky_relu_slope = _validated_actor_float(
-            "leaky_relu_slope", self.leaky_relu_slope, lower=0.0
+        leaky_relu_slope = _validated_actor_nonnegative_float(
+            "leaky_relu_slope", self.leaky_relu_slope
         )
-        actor_epsilon = _validated_actor_float(
-            "actor_epsilon", self.actor_epsilon, lower=0.0, upper=1.0, upper_inclusive=False
+        actor_epsilon = _validated_actor_nonnegative_float(
+            "actor_epsilon", self.actor_epsilon, upper=1.0, upper_inclusive=False
         )
         actor_td_error_normalizer_decay = (
-            _validated_actor_float(
+            _validated_actor_nonnegative_float(
                 "actor_td_error_normalizer_decay",
                 self.actor_td_error_normalizer_decay,
-                lower=0.0,
                 upper=1.0,
                 upper_inclusive=False,
             )
@@ -2588,16 +2622,16 @@ class NonlinearQHordeActorCriticConfig:
         )
         if type(self.use_layer_norm) is not bool:
             raise ValueError("use_layer_norm must be an exact bool")
-        gamma = _validated_actor_float("gamma", self.gamma, lower=0.0, upper=1.0)
-        actor_lamda = _validated_actor_float(
-            "actor_lamda", self.actor_lamda, lower=0.0, upper=1.0
+        gamma = _validated_actor_nonnegative_float("gamma", self.gamma, upper=1.0)
+        actor_lamda = _validated_actor_nonnegative_float(
+            "actor_lamda", self.actor_lamda, upper=1.0
         )
         temperature = _validated_actor_temperature(self.temperature)
         actor_sparsity = _validated_actor_float(
             "actor_sparsity", self.actor_sparsity, lower=0.0, upper=1.0
         )
-        leaky_relu_slope = _validated_actor_float(
-            "leaky_relu_slope", self.leaky_relu_slope, lower=0.0
+        leaky_relu_slope = _validated_actor_nonnegative_float(
+            "leaky_relu_slope", self.leaky_relu_slope
         )
         actor_td_error_clip = (
             _validated_actor_float(
