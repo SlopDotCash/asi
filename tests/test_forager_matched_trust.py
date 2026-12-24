@@ -345,6 +345,18 @@ class TestReceiptFailures:
         with pytest.raises(trust.ForagerMatchedTrustError, match="keys differ"):
             resolver(request)
 
+    @pytest.mark.parametrize("stage", [[], {}])
+    def test_non_string_receipt_stage_is_refused(
+        self, tmp_path: Path, stage: object
+    ) -> None:
+        request = _request()
+        resolver, document = _provision(tmp_path, request)
+        _rewrite_receipt(resolver, request, {**document, "stage": stage})
+        with pytest.raises(
+            trust.ForagerMatchedTrustError, match="stage is unsupported"
+        ):
+            resolver(request)
+
     def test_receipt_replayed_for_another_subject_is_refused(self, tmp_path: Path) -> None:
         endorsed = _request()
         resolver, document = _provision(tmp_path, endorsed)
