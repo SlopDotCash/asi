@@ -109,5 +109,5 @@ def require_json_text_nesting(
             if depth > max_depth:
                 raise ValueError(f"{name} exceeds the JSON nesting limit")
         elif character in "]}":
-            depth -= 1
+            depth = max(0, depth - 1)
     return text
