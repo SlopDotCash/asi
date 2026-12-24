@@ -106,8 +106,8 @@ def _validate_zip(stream: BinaryIO, path: Path, horizon: int) -> None:
                     _validate_reward_header(archive, info, horizon, path)
             if archive.testzip() is not None:
                 raise ValueError(f"NPZ CRC validation failed: {path}")
-    except NotImplementedError as error:
-        raise ValueError(f"NPZ uses unsupported ZIP compression: {path}") from error
+    except (zipfile.BadZipFile, EOFError, NotImplementedError) as error:
+        raise ValueError(f"corrupt or unsupported NPZ archive: {path}") from error
 
 
 def _load_reward_archive(

@@ -9,6 +9,7 @@ import json
 import math
 import os
 import stat
+import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
@@ -67,6 +68,13 @@ def _validate_reward_header(
 
 def _validate_zip(stream: BinaryIO, path: Path, horizon: int) -> None:
     stream.seek(0)
+    try:
+        _validate_zip_members(stream, path, horizon)
+    except (zipfile.BadZipFile, EOFError, NotImplementedError) as error:
+        raise ValueError(f"corrupt or unsupported NPZ archive: {path}") from error
+
+
+def _validate_zip_members(stream: BinaryIO, path: Path, horizon: int) -> None:
     with zipfile.ZipFile(stream, "r") as archive:
         infos = archive.infolist()
         names = [info.filename for info in infos]
@@ -249,12 +257,16 @@ def main() -> None:
     args = parser.parse_args()
     if args.horizon <= 0 or any(seed < 0 for seed in args.seed):
         raise SystemExit("horizon and seeds must be non-negative integers")
-    payload = score_archives(
-        args.payload_root,
-        args.result_root,
-        args.seed,
-        args.horizon,
-    )
+    try:
+        payload = score_archives(
+            args.payload_root,
+            args.result_root,
+            args.seed,
+            args.horizon,
+        )
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        raise SystemExit(2) from error
     print(json.dumps(payload, allow_nan=False, separators=(",", ":"), sort_keys=True))
 
 
