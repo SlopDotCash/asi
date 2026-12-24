@@ -620,7 +620,7 @@ def run_action_conditioned_latent_lane(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the bounded frozen development lane and emit a validated receipt."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--steps", type=int, default=256)
     parser.add_argument("--phase-length", type=int, default=32)
     parser.add_argument("--warmup-steps", type=int, default=16)
