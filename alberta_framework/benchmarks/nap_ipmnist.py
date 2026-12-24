@@ -651,6 +651,16 @@ def validate_result(value: object) -> NaPResult:
             for name, expected_value in expected.items()
         ):
             raise ValueError("NaP curve or exact resource receipt mismatch")
+        accuracy_denominator = profile.examples_per_task
+        dead_denominator = 2 * profile.hidden_width
+        if any(
+            value != round(value * accuracy_denominator) / accuracy_denominator
+            for value in arm.task_accuracy
+        ) or any(
+            value != round(value * dead_denominator) / dead_denominator
+            for value in arm.dead_unit_fraction
+        ):
+            raise ValueError("NaP probability curves are off their producer count lattice")
         if project and any(
             not math.isclose(final, initial, rel_tol=2e-6, abs_tol=2e-6)
             for initial, final in zip(
