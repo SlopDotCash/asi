@@ -1003,6 +1003,36 @@ def test_associative_memory_rejects_exact_fraction_boundaries(
         )
 
 
+@pytest.mark.parametrize(
+    "field",
+    ["retention", "utility_decay", "utility_lr", "scope_lr", "budget_lr"],
+)
+def test_associative_memory_rejects_scalars_that_flush_to_float32_zero(
+    field: str,
+) -> None:
+    """Accepted nonnegative scalars must survive their float32 sink."""
+    for refused in (1e-50, 2.0**-150):
+        with pytest.raises(ValueError, match="must remain nonzero"):
+            AssociativeMemoryConfig(
+                vocab_size=4,
+                block_size=8,
+                **{field: refused},  # type: ignore[arg-type]
+            )
+
+    assert getattr(
+        AssociativeMemoryConfig(vocab_size=4, block_size=8, **{field: 0.0}),  # type: ignore[arg-type]
+        field,
+    ) == 0.0
+    assert getattr(
+        AssociativeMemoryConfig(
+            vocab_size=4,
+            block_size=8,
+            **{field: 2.0**-149},  # type: ignore[arg-type]
+        ),
+        field,
+    ) == 2.0**-149
+
+
 def test_associative_memory_rejects_class_property_spoofing_float() -> None:
     class ClassSpoof:
         @property
