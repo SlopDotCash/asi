@@ -112,3 +112,17 @@ def test_existing_output_is_refused_before_source_or_workload(monkeypatch, outpu
     with pytest.raises(FileExistsError):
         campaign.main()
     assert output_cli.read_bytes() == b"retained artifact\n"
+
+
+def test_plan_and_output_are_mutually_exclusive(monkeypatch, tmp_path):
+    output = tmp_path / "result.json"
+    monkeypatch.setattr(sys, "argv", ["intentional-td", "--plan", "--output", str(output)])
+
+    def forbidden(*args):
+        pytest.fail("plan/output conflict must be refused before any workload")
+
+    monkeypatch.setattr(campaign, "run_arm", forbidden)
+    with pytest.raises(SystemExit) as exit_info:
+        campaign.main()
+    assert exit_info.value.code == 2
+    assert not output.exists()
