@@ -947,20 +947,76 @@ def _nonnegative_int32_sum_within(
 def _scale_safe_pair_gradient_sum(
     direct: Array,
     left_indices: Array,
-    left_terms: Array,
+    pair_gradient: Array,
+    right_values: Array,
     right_indices: Array,
-    right_terms: Array,
+    left_values: Array,
+    live: Array,
 ) -> Array:
-    """Accumulate finite pair-gradient terms without transient float32 overflow."""
+    """Accumulate pair-gradient terms without transient float32 overflow.
 
-    scale = jnp.abs(direct)
-    scale = scale.at[left_indices].max(jnp.abs(left_terms))
-    scale = scale.at[right_indices].max(jnp.abs(right_terms))
-    safe_scale = jnp.where(scale > 0.0, scale, 1.0)
-    scaled = direct / safe_scale
-    scaled = scaled.at[left_indices].add(left_terms / safe_scale[left_indices])
-    scaled = scaled.at[right_indices].add(right_terms / safe_scale[right_indices])
-    return scale * scaled
+    The terms themselves are never formed in float32: ``pair_gradient *
+    raw`` can overflow to ``inf`` even when cancelling terms sum to a
+    representable gradient, and no rescaling can recover ``inf - inf``.
+    Each factor is split with ``frexp`` instead, the mantissa product is
+    accumulated at a per-coordinate power-of-two scale, and the result is
+    scaled back with ``ldexp`` (overflowing only when the true sum is
+    itself unrepresentable).
+    """
+
+    def term_parts(values: Array) -> tuple[Array, Array, Array]:
+        gradient_mantissa, gradient_exponent = jnp.frexp(
+            jnp.where(live, pair_gradient, jnp.float32(0.0))
+        )
+        value_mantissa, value_exponent = jnp.frexp(
+            jnp.where(live, values, jnp.float32(0.0))
+        )
+        mantissa = gradient_mantissa * value_mantissa
+        active = live & (mantissa != jnp.float32(0.0))
+        return mantissa, gradient_exponent + value_exponent, active
+
+    left_mantissa, left_exponent, left_active = term_parts(right_values)
+    right_mantissa, right_exponent, right_active = term_parts(left_values)
+    direct_mantissa, direct_exponent = jnp.frexp(direct)
+    inactive_exponent = jnp.int32(-1024)
+    scale_exponent = jnp.where(
+        direct != jnp.float32(0.0), direct_exponent, inactive_exponent
+    )
+    scale_exponent = scale_exponent.at[left_indices].max(
+        jnp.where(left_active, left_exponent, inactive_exponent)
+    )
+    scale_exponent = scale_exponent.at[right_indices].max(
+        jnp.where(right_active, right_exponent, inactive_exponent)
+    )
+    safe_scale_exponent = jnp.where(
+        scale_exponent == inactive_exponent, jnp.int32(0), scale_exponent
+    )
+    scaled = jnp.where(
+        direct != jnp.float32(0.0),
+        jnp.ldexp(direct_mantissa, direct_exponent - safe_scale_exponent),
+        jnp.float32(0.0),
+    )
+    scaled = scaled.at[left_indices].add(
+        jnp.where(
+            left_active,
+            jnp.ldexp(
+                left_mantissa,
+                left_exponent - safe_scale_exponent[left_indices],
+            ),
+            jnp.float32(0.0),
+        )
+    )
+    scaled = scaled.at[right_indices].add(
+        jnp.where(
+            right_active,
+            jnp.ldexp(
+                right_mantissa,
+                right_exponent - safe_scale_exponent[right_indices],
+            ),
+            jnp.float32(0.0),
+        )
+    )
+    return jnp.ldexp(scaled, safe_scale_exponent)
 
 
 class PrototypeFeatureLifecycle:
@@ -1494,9 +1550,11 @@ class PrototypeFeatureLifecycle:
             lambda _: _scale_safe_pair_gradient_sum(
                 gradient[: self._config.base_feature_dim],
                 safe_left,
-                left_terms,
+                pair_gradient,
+                raw[safe_right],
                 safe_right,
-                right_terms,
+                raw[safe_left],
+                live,
             ),
             operand=None,
         )
