@@ -259,8 +259,16 @@ def flad_noise_component_transaction(perturbation: Array, gradient: Array) -> tu
     numerator = jnp.vdot(scaled, delta).real
     # A flushed gradient would otherwise read as the zero-gradient reduction and
     # certify the whole perturbation as noise; see spectral_matrix_sign_transaction.
+    # The perturbation needs the same witness: an all-subnormal delta flushes to
+    # the zero vector in every product and in the final subtraction, so without
+    # it the transaction would certify a nonzero perturbation's noise component
+    # as exactly zero (even under the zero-gradient reduction, which must return
+    # delta itself), and a flushed delta cannot be told apart from one that was
+    # genuinely aligned with the gradient.
     active = squared_norm > 0.0
-    destroyed = _nonzero_magnitude_bits(direction) & jnp.logical_not(active)
+    destroyed = (_nonzero_magnitude_bits(direction) & jnp.logical_not(active)) | (
+        _nonzero_magnitude_bits(delta) & (jnp.max(jnp.abs(delta)) == 0.0)
+    )
     denominator = jnp.where(active, squared_norm, jnp.ones_like(squared_norm))
     active_scale = active.astype(delta.dtype)
     # Dividing the dot by the squared norm overflows before the O(1) scaled
