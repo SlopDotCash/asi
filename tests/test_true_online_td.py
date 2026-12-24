@@ -60,6 +60,17 @@ class TestInit:
         with pytest.raises(ValueError, match="trace_decay"):
             TrueOnlineTDLearner(trace_decay=trace_decay)  # type: ignore[arg-type]
 
+    def test_rejects_trace_decay_below_one_that_narrows_to_float32_one(self) -> None:
+        with pytest.raises(ValueError, match="must remain below one"):
+            TrueOnlineTDLearner(trace_decay=1.0 - 2.0**-25)
+
+    def test_exact_one_and_largest_float32_below_one_trace_decay_stay_legal(
+        self,
+    ) -> None:
+        assert TrueOnlineTDLearner(trace_decay=1.0)._trace_decay == 1.0
+        learner = TrueOnlineTDLearner(trace_decay=1.0 - 2.0**-24)
+        assert learner._trace_decay == 1.0 - 2.0**-24
+
     def test_legal_zero_trace_decay_is_td0(self) -> None:
         learner = TrueOnlineTDLearner(step_size=0.05, trace_decay=0.0)
         assert learner._trace_decay == 0.0
