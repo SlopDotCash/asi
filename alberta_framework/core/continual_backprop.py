@@ -479,18 +479,50 @@ def update_utility(
         ``replacement_accumulators`` and ``rng_key`` are unchanged.
     """
     n_layers = len(cbp_state.utilities)
-    if len(activations) != n_layers or len(activation_grads) != n_layers:
+    if (
+        len(activations) != n_layers
+        or len(activation_grads) != n_layers
+        or len(cbp_state.ages) != n_layers
+    ):
         msg = (
-            f"activations/activation_grads length must match utilities "
+            f"activations/activation_grads/ages length must match utilities "
             f"length ({n_layers}); got {len(activations)} / "
-            f"{len(activation_grads)}."
+            f"{len(activation_grads)} / {len(cbp_state.ages)}."
         )
         raise ValueError(msg)
 
-    decay = jnp.asarray(decay_rate, dtype=jnp.float32)
+    # Enforce the documented [0, 1) domain at this public boundary too, not
+    # only in ContinualBackpropConfig: decay 1 (or a value just below 1
+    # that narrows to float32 1.0) would freeze the EMA while ages keep
+    # incrementing, and out-of-range/non-finite decays amplify, oscillate,
+    # or poison every utility.
+    decay = jnp.asarray(
+        _validated_config_float(
+            "decay_rate",
+            decay_rate,
+            lower=0.0,
+            upper=1.0,
+            upper_inclusive=False,
+        ),
+        dtype=jnp.float32,
+    )
     new_utilities: list[Array] = []
     new_ages: list[Array] = []
     for i in range(n_layers):
+        utility_shape = jnp.shape(cbp_state.utilities[i])
+        if (
+            jnp.shape(activations[i]) != utility_shape
+            or jnp.shape(activation_grads[i]) != utility_shape
+            or jnp.shape(cbp_state.ages[i]) != utility_shape
+        ):
+            msg = (
+                f"activations[{i}], activation_grads[{i}], and ages[{i}] "
+                f"shape must match utilities[{i}] shape {utility_shape}; got "
+                f"{jnp.shape(activations[i])} / "
+                f"{jnp.shape(activation_grads[i])} / "
+                f"{jnp.shape(cbp_state.ages[i])}."
+            )
+            raise ValueError(msg)
         contribution = jnp.abs(activations[i] * activation_grads[i])
         # Inf activation * a silent gradient is 0*inf = NaN. Hold the
         # previous finite utility so replacement does not treat NaN as
