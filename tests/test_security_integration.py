@@ -234,3 +234,8 @@ def test_security_records_reject_nonfinite_numbers() -> None:
             reward=0.0,
             outcome={"label": "true_negative", "score": float("nan")},
         )
+
+def test_coerce_security_action_accepts_separator_spellings() -> None:
+    assert coerce_security_action("block-source") == SecurityAction.BLOCK
+    assert coerce_security_action("block source") == SecurityAction.BLOCK
+    assert coerce_security_action(" BLOCK  SOURCE ") == SecurityAction.BLOCK
