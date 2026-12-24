@@ -597,6 +597,33 @@ def _finite_cancelled_td(reward: Array, bootstrap: Array, prediction: Array) -> 
     return jnp.where(jnp.isfinite(direct_partial), direct_td, recovered_td)
 
 
+def _finite_param_step(param: Array, error: Array, step: Array) -> Array:
+    """Return ``param + error * step`` without a spurious product overflow.
+
+    The direct product overflows float32 while the exact sum stays
+    representable when the parameter cancels the product (a large
+    critic bias against an opposite-signed TD step). The direct sum
+    is preserved bit-for-bit whenever it is finite; only a non-finite
+    direct result with finite factors is recomputed by aligning the
+    parameter to the product's power-of-two exponent before adding.
+    A genuinely unrepresentable sum still comes out infinite and is
+    rejected by the caller's finite-state gate.
+    """
+    direct = param + error * step
+    error_m, error_e = jnp.frexp(error)
+    step_m, step_e = jnp.frexp(step)
+    product_m = error_m * step_m
+    product_e = error_e + step_e
+    recovered = jnp.ldexp(jnp.ldexp(param, -product_e) + product_m, product_e)
+    recoverable = (
+        ~jnp.isfinite(direct)
+        & jnp.isfinite(param)
+        & jnp.isfinite(error)
+        & jnp.isfinite(step)
+    )
+    return jnp.where(recoverable, recovered, direct)
+
+
 class ActorCriticAgent:
     """Linear actor-critic agent with a discrete softmax policy.
 
@@ -959,9 +986,6 @@ class ActorCriticAgent:
                 ),
                 critic_steps,
             )
-        actor_steps = tuple(td_error * step for step in actor_steps)
-        critic_steps = tuple(td_error * step for step in critic_steps)
-
         carry_traces = (discount != 0.0) & ~truncated
         stored_actor_trace_weights = jnp.where(
             carry_traces, actor_trace_weights, jnp.zeros_like(actor_trace_weights)
@@ -976,10 +1000,10 @@ class ActorCriticAgent:
             carry_traces, critic_trace_bias, jnp.zeros_like(critic_trace_bias)
         )
         updated = state.replace(  # type: ignore[attr-defined]
-            actor_weights=state.actor_weights + actor_steps[0],
-            actor_bias=state.actor_bias + actor_steps[1],
-            critic_weights=state.critic_weights + critic_steps[0],
-            critic_bias=state.critic_bias + critic_steps[1],
+            actor_weights=_finite_param_step(state.actor_weights, td_error, actor_steps[0]),
+            actor_bias=_finite_param_step(state.actor_bias, td_error, actor_steps[1]),
+            critic_weights=_finite_param_step(state.critic_weights, td_error, critic_steps[0]),
+            critic_bias=_finite_param_step(state.critic_bias, td_error, critic_steps[1]),
             actor_trace_weights=stored_actor_trace_weights,
             actor_trace_bias=stored_actor_trace_bias,
             critic_trace_weights=stored_critic_trace_weights,
@@ -1905,9 +1929,6 @@ class ContinuousActorCriticAgent:
                 ),
                 critic_steps,
             )
-        actor_steps = tuple(td_error * step for step in actor_steps)
-        critic_steps = tuple(td_error * step for step in critic_steps)
-
         carry_traces = (discount != 0.0) & ~truncated
         stored_mean_trace_weights = jnp.where(
             carry_traces, mean_trace_weights, jnp.zeros_like(mean_trace_weights)
@@ -1925,16 +1946,16 @@ class ContinuousActorCriticAgent:
             carry_traces, critic_trace_bias, jnp.zeros_like(critic_trace_bias)
         )
         new_log_sigma = jnp.clip(
-            state.log_sigma + actor_steps[2],
+            _finite_param_step(state.log_sigma, td_error, actor_steps[2]),
             cfg.log_sigma_min,
             cfg.log_sigma_max,
         )
         updated = state.replace(  # type: ignore[attr-defined]
-            mean_weights=state.mean_weights + actor_steps[0],
-            mean_bias=state.mean_bias + actor_steps[1],
+            mean_weights=_finite_param_step(state.mean_weights, td_error, actor_steps[0]),
+            mean_bias=_finite_param_step(state.mean_bias, td_error, actor_steps[1]),
             log_sigma=new_log_sigma,
-            critic_weights=state.critic_weights + critic_steps[0],
-            critic_bias=state.critic_bias + critic_steps[1],
+            critic_weights=_finite_param_step(state.critic_weights, td_error, critic_steps[0]),
+            critic_bias=_finite_param_step(state.critic_bias, td_error, critic_steps[1]),
             mean_trace_weights=stored_mean_trace_weights,
             mean_trace_bias=stored_mean_trace_bias,
             log_sigma_trace=stored_log_sigma_trace,
