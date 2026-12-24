@@ -760,6 +760,10 @@ def _normalized_gvf_probability(name: str, value: object) -> float:
 def _require_gvf_name(value: object) -> str:
     if type(value) is not str or value == "":
         raise ValueError("name must be a nonempty string")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("name must be valid UTF-8") from error
     return value
 
 
