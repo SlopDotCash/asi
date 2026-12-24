@@ -17,6 +17,16 @@ JAX_SEED_SEQUENCE_MAX_LENGTH: Final[int] = 4_096
 def _require_exact_str(name: str, value: object) -> str:
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
+    # The label is interpolated into every domain error below, so it is part
+    # of the recorded/logged identity: an empty or blank label leaves the
+    # failing field unnamed, and control or surrogate characters can forge
+    # log lines or make the error itself unencodable as UTF-8.
+    if (
+        not value.strip()
+        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in value)
+        or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
+    ):
+        raise ValueError(f"{name} must be a non-blank single-line exact string")
     return value
 
 
