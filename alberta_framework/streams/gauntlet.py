@@ -1036,6 +1036,8 @@ class LifetimeGauntletStream:
 
 def measure_lifetime_gauntlet_state_nbytes(state: LifetimeState) -> int:
     """Measure every persistent JAX-array byte in one lifetime state."""
+    if type(state) is not LifetimeState:
+        raise ValueError("state must be a LifetimeState")
     return sum(
         int(leaf.size) * int(leaf.dtype.itemsize)
         for leaf in jax.tree.leaves(state)
@@ -1049,6 +1051,8 @@ def migrate_legacy_lifetime_gauntlet_state(
     stream: LifetimeGauntletStream,
 ) -> LifetimeState:
     """Migrate only an exact unsaturated pre-v2 lifetime clock."""
+    if type(stream) is not LifetimeGauntletStream:
+        raise ValueError("stream must be a LifetimeGauntletStream")
     if isinstance(legacy_state, Mapping):
         fields = dict(legacy_state)
     elif dataclasses.is_dataclass(legacy_state) and not isinstance(legacy_state, type):
@@ -1086,6 +1090,10 @@ def save_lifetime_gauntlet_checkpoint(
     path: str | Path,
 ) -> None:
     """Persist one structurally and dynamically valid v2 lifetime state."""
+    if type(stream) is not LifetimeGauntletStream:
+        raise ValueError("stream must be a LifetimeGauntletStream")
+    if type(state) is not LifetimeState:
+        raise ValueError("state must be a LifetimeState")
     stream._require_state_contract(state)
     if not bool(jax.device_get(stream.state_is_valid(state))):
         raise ValueError("lifetime-gauntlet checkpoint state is invalid")
