@@ -179,3 +179,54 @@ def test_runtime_scripts_parse_as_python38_and_fetch_is_bounded() -> None:
     assert "_MAX_EXPANDED_BYTES = 64 * 1024 * 1024" in fetch
     assert "member.isdir() or member.isreg()" in fetch
     assert "SOURCE_ARCHIVE_SHA256" in fetch
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "alias", "message"),
+    [
+        ("authority", "source_revision_postdates_paper", 1, "source authority"),
+        ("prospective_diagnostic", "labels_permuted", 0, "prospective diagnostic"),
+        ("prospective_diagnostic", "tasks_per_run", 800.0, "prospective diagnostic"),
+        ("claims", "external_execution_authorized", 0, "claims exceed"),
+        ("claims", "runtime_build_only", 1, "claims exceed"),
+    ],
+)
+def test_verifier_rejects_boolean_and_numeric_aliases(
+    section: str,
+    field: str,
+    alias: object,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    verifier = _module()
+    for source, destination in (
+        ("Dockerfile", "Dockerfile.source"),
+        ("requirements.in", "requirements.in"),
+        ("requirements.lock", "requirements.lock"),
+        ("fetch_source.py", "fetch_source.py"),
+        ("verify_runtime.py", "verify_runtime.py"),
+    ):
+        (tmp_path / destination).write_bytes((ROOT / source).read_bytes())
+    monkeypatch.setattr(verifier, "QUALIFICATION_ROOT", tmp_path)
+    plan = _plan()
+    nested = plan[section]
+    assert type(nested) is dict
+    nested[field] = alias
+    with pytest.raises(ValueError, match=message):
+        verifier._validate_plan(plan)
+
+
+def test_verifier_rejects_numeric_alias_for_issue_and_runtime_identity() -> None:
+    verifier = _module()
+    plan = _plan()
+    plan["qualification_issue"] = 1583.0
+    with pytest.raises(ValueError, match="plan issue differs"):
+        verifier._validate_plan(plan)
+
+    runtime_plan = _plan()
+    runtime = runtime_plan["runtime"]
+    assert type(runtime) is dict
+    runtime["uid"] = 65_532.0
+    with pytest.raises(ValueError, match="runtime scalar identity"):
+        verifier._validate_runtime(runtime_plan)

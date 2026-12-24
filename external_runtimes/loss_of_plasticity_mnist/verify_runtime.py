@@ -143,6 +143,29 @@ def _preflight(value: object) -> None:
             raise ValueError("plan exceeds its cumulative text limit")
 
 
+def _json_exact_equal(left: object, right: object) -> bool:
+    """Compare admitted JSON without Python's bool/int/float equality aliases."""
+
+    if type(left) is not type(right):
+        return False
+    if type(left) is list:
+        left_list = cast("list[object]", left)
+        right_list = cast("list[object]", right)
+        return len(left_list) == len(right_list) and all(
+            _json_exact_equal(left_item, right_item)
+            for left_item, right_item in zip(left_list, right_list)
+        )
+    if type(left) is dict:
+        left_dict = cast("dict[str, object]", left)
+        right_dict = cast("dict[str, object]", right)
+        if left_dict.keys() != right_dict.keys():
+            return False
+        return all(
+            _json_exact_equal(left_dict[key], right_dict[key]) for key in left_dict
+        )
+    return left == right
+
+
 def _exact_keys(
     value: object, expected: Sequence[str], *, name: str
 ) -> dict[str, JsonValue]:
@@ -207,7 +230,7 @@ def _source_tree(directory: Path) -> bytes:
 def _validate_plan(plan: dict[str, JsonValue]) -> None:
     if plan["schema"] != "asi.loss_of_plasticity_mnist.prospective_runtime.v1":
         raise ValueError("plan schema differs")
-    if plan["qualification_issue"] != 1583:
+    if not _json_exact_equal(plan["qualification_issue"], 1583):
         raise ValueError("plan issue differs")
     authority = _exact_keys(
         plan["authority"],
@@ -229,7 +252,7 @@ def _validate_plan(plan: dict[str, JsonValue]) -> None:
         "source_revision_postdates_paper": True,
         "required_file_sha256": REQUIRED_SOURCE_SHA256,
     }
-    if authority != expected_authority:
+    if not _json_exact_equal(authority, expected_authority):
         raise ValueError("source authority differs from the audited official revision")
     inputs = _exact_keys(
         plan["qualification_inputs"],
@@ -260,15 +283,20 @@ def _validate_plan(plan: dict[str, JsonValue]) -> None:
          "compatibility_deviations", "future_invocation_requirements"),
         name="runtime",
     )
-    if runtime["package_versions"] != PACKAGE_VERSIONS:
+    if not _json_exact_equal(runtime["package_versions"], PACKAGE_VERSIONS):
         raise ValueError("runtime package plan differs from the exact lock")
-    if runtime["compatibility_deviations"] != [
-        "upstream invokes Python 3.8 but pins unsupported SciPy 1.11.2; qualification "
-        "runtime uses final Python-3.8-compatible SciPy 1.10.1",
-        "MNIST-only runtime omits upstream ImageNet, plotting, and RL-only dependencies",
-    ]:
+    if not _json_exact_equal(
+        runtime["compatibility_deviations"],
+        [
+            "upstream invokes Python 3.8 but pins unsupported SciPy 1.11.2; qualification "
+            "runtime uses final Python-3.8-compatible SciPy 1.10.1",
+            "MNIST-only runtime omits upstream ImageNet, plotting, and RL-only dependencies",
+        ],
+    ):
         raise ValueError("runtime compatibility deviations differ")
-    if runtime["future_invocation_requirements"] != FUTURE_INVOCATION_REQUIREMENTS:
+    if not _json_exact_equal(
+        runtime["future_invocation_requirements"], FUTURE_INVOCATION_REQUIREMENTS
+    ):
         raise ValueError("future invocation requirements differ")
     diagnostic = _exact_keys(
         plan["prospective_diagnostic"],
@@ -278,7 +306,7 @@ def _validate_plan(plan: dict[str, JsonValue]) -> None:
          "mechanism_off_control", "dataset_in_image", "workload_executed"),
         name="prospective diagnostic",
     )
-    if diagnostic != {
+    if not _json_exact_equal(diagnostic, {
         "family": "online_permuted_mnist",
         "input_permutation_is_cumulative": True,
         "labels_permuted": False,
@@ -296,7 +324,7 @@ def _validate_plan(plan: dict[str, JsonValue]) -> None:
         ),
         "dataset_in_image": False,
         "workload_executed": False,
-    }:
+    }):
         raise ValueError("prospective diagnostic differs from the audited paper/code plan")
     claims = _exact_keys(
         plan["claims"],
@@ -305,7 +333,7 @@ def _validate_plan(plan: dict[str, JsonValue]) -> None:
          "scientific_promotion_allowed", "external_execution_authorized"),
         name="claims",
     )
-    if claims != {
+    if not _json_exact_equal(claims, {
         "runtime_build_only": True,
         "external_workload_executed": False,
         "execution_attested": False,
@@ -314,9 +342,9 @@ def _validate_plan(plan: dict[str, JsonValue]) -> None:
         "performance_metrics_computed": False,
         "scientific_promotion_allowed": False,
         "external_execution_authorized": False,
-    }:
+    }):
         raise ValueError("plan claims exceed a prospective nonparity runtime")
-    if plan["blockers"] != BLOCKERS:
+    if not _json_exact_equal(plan["blockers"], BLOCKERS):
         raise ValueError("plan must retain all nine exact blockers")
 
 
@@ -344,7 +372,10 @@ def _validate_runtime(plan: dict[str, JsonValue]) -> None:
         "accelerator": "cpu",
         "torch_cuda": None,
     }
-    if any(runtime[name] != value for name, value in expected_scalars.items()):
+    if any(
+        not _json_exact_equal(runtime[name], value)
+        for name, value in expected_scalars.items()
+    ):
         raise ValueError("runtime scalar identity differs")
     if (
         platform.system() != "Linux"
