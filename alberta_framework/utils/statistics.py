@@ -231,6 +231,27 @@ def _scale_for_reduction(
     return work / divisors, divisors
 
 
+def _pivot_shifted_columns(work: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Remove a common offset from same-sign clustered columns before spread.
+
+    Scaling clustered values by their maximum rounds the normalized mean to a
+    neighbouring float64, so a spread of one ulp at 1e300 is reported roughly
+    25% too small. Same-sign values within a factor of two subtract exactly
+    (Sterbenz), so shifting by the column extreme nearest zero preserves the
+    spread before the overflow-safe scaling in ``_scale_for_reduction``.
+    Columns spanning zero or a wider ratio keep the existing scaled path,
+    where the spread is comparable to the magnitude being scaled.
+    """
+    lower = np.min(work, axis=0)
+    upper = np.max(work, axis=0)
+    offset = np.where(
+        (lower > 0.0) & (lower >= 0.5 * upper),
+        lower,
+        np.where((upper < 0.0) & (upper <= 0.5 * lower), upper, 0.0),
+    )
+    return work - offset
+
+
 def _compensated_total(values: NDArray[np.float64]) -> float | Fraction:
     """Sum the original binary values without discarding a cancelling residual."""
     try:
@@ -458,8 +479,9 @@ def compute_statistics(
     _require_finite_values(arr, name="values")
     confidence_level = _validate_confidence_level(confidence_level)
 
-    work = np.asarray(arr, dtype=np.float64)
-    scaled, scale_array = _scaled_float64_values(arr, name="values", axis=None)
+    work = _finite_float64_values(arr, name="values")
+    shifted = _pivot_shifted_columns(work.reshape(-1, 1))[:, 0]
+    scaled, scale_array = _scale_for_reduction(shifted, axis=None)
     scale = float(scale_array.item())
     ordered = np.sort(work)
     with np.errstate(over="ignore", invalid="ignore"):
@@ -537,8 +559,9 @@ def compute_timeseries_statistics(
         raise ValueError("metric_array must contain at least one time step")
     _require_finite_values(metric_array, name="metric_array")
     confidence_level = _validate_confidence_level(confidence_level)
-    work = np.asarray(metric_array, dtype=np.float64)
-    scaled, scales = _scaled_float64_values(metric_array, name="metric_array", axis=0)
+    work = _finite_float64_values(metric_array, name="metric_array")
+    shifted = _pivot_shifted_columns(work)
+    scaled, scales = _scale_for_reduction(shifted, axis=0)
     scale = scales[0]
     mean = _compensated_mean_along_axis(work, axis=0, name="metric_array")
 
