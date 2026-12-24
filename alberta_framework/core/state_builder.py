@@ -772,6 +772,8 @@ class IdentityStateBuilder:
     """Observation-only state builder and lower memory control."""
 
     def __init__(self, config: IdentityStateBuilderConfig):
+        if not isinstance(config, IdentityStateBuilderConfig):
+            raise TypeError("config must be an IdentityStateBuilderConfig")
         self._config = config
         self._learning_fingerprint = _builder_learning_fingerprint(config.to_config())
 
@@ -1071,6 +1073,8 @@ class FixedTraceStateBuilder:
     """
 
     def __init__(self, config: FixedTraceStateBuilderConfig):
+        if not isinstance(config, FixedTraceStateBuilderConfig):
+            raise TypeError("config must be an FixedTraceStateBuilderConfig")
         self._config = config
         self._learning_fingerprint = _builder_learning_fingerprint(config.to_config())
         self._memory = WorkingMemoryFeaturizer(
@@ -1698,6 +1702,8 @@ class OnlineGatedStateBuilder:
     """
 
     def __init__(self, config: OnlineGatedStateBuilderConfig):
+        if not isinstance(config, OnlineGatedStateBuilderConfig):
+            raise TypeError("config must be an OnlineGatedStateBuilderConfig")
         self._config = config
         self._learning_fingerprint = _builder_learning_fingerprint(config.to_config())
 

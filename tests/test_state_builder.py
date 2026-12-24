@@ -1802,3 +1802,24 @@ def test_online_builder_init_returns_a_valid_state_at_normal_scale() -> None:
     state = builder.init(jr.key(0))
 
     assert bool(builder.state_valid(state))
+
+
+def test_state_builders_reject_wrong_type_config() -> None:
+    """Wrong-type configs must raise TypeError, not leak AttributeError."""
+    builders = (
+        (IdentityStateBuilder, "IdentityStateBuilderConfig"),
+        (FixedTraceStateBuilder, "FixedTraceStateBuilderConfig"),
+        (OnlineGatedStateBuilder, "OnlineGatedStateBuilderConfig"),
+    )
+    for builder, config_name in builders:
+        for bad in (False, 0, "", "x", {}, None):
+            with pytest.raises(TypeError, match=f"config must be an {config_name}"):
+                builder(bad)  # type: ignore[arg-type]
+    identity_config = IdentityStateBuilderConfig(observation_dim=3)
+    assert IdentityStateBuilder(identity_config).config is identity_config
+    fixed_config = FixedTraceStateBuilderConfig(observation_dim=3, n_actions=2)
+    assert FixedTraceStateBuilder(fixed_config).config is fixed_config
+    online_config = OnlineGatedStateBuilderConfig(
+        observation_dim=3, n_actions=2, hidden_dim=4
+    )
+    assert OnlineGatedStateBuilder(online_config).config is online_config
