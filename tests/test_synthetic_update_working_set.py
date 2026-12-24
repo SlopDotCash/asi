@@ -31,8 +31,8 @@ _HIDDEN_FIRST_OVERFLOW = 76_695_844
 _SCALE_LAST_FIT = 76_695_843
 _SCALE_FIRST_OVERFLOW = 76_695_844
 _SUTTON_OVERFLOW_FEATURE_DIM = 200_000_000
-_SUTTON_LAST_FIT = 134_217_725
-_SUTTON_FIRST_OVERFLOW = 134_217_726
+_SUTTON_LAST_FIT = 134_217_724
+_SUTTON_FIRST_OVERFLOW = 134_217_725
 _RANDOM_WALK_LAST_FIT = 134_217_726
 _RANDOM_WALK_FIRST_OVERFLOW = 134_217_727
 _CYCLIC_LAST_FIT_CONFIGURATIONS = 59_652_322
@@ -167,7 +167,7 @@ def test_sutton_named_persist_and_width_still_fit_at_overflow() -> None:
         persist_bytes, _SUTTON_OVERFLOW_FEATURE_DIM
     )
     extras_bytes = working_set_bytes - 3 * persist_bytes
-    assert persist_bytes == 800_000_012
+    assert persist_bytes == 800_000_016
     assert persist_bytes <= _INT32_MAX
     assert persist_bytes + extras_bytes <= _INT32_MAX
     assert 4 * _SUTTON_OVERFLOW_FEATURE_DIM <= _INT32_MAX
@@ -281,6 +281,6 @@ def test_legal_small_synthetic_streams_still_step() -> None:
     dynamic.step(dynamic.init(jr.key(2)), jnp.asarray(0, dtype=jnp.int32))
     drift = ScaleDriftStream(4)
     drift.step(drift.init(jr.key(3)), jnp.asarray(0, dtype=jnp.int32))
-    assert _sutton_experiment1_persistent_bytes(5) == 32
+    assert _sutton_experiment1_persistent_bytes(5) == 36
     sutton = SuttonExperiment1Stream(num_relevant=2, num_irrelevant=3)
     sutton.step(sutton.init(jr.key(4)), jnp.asarray(0, dtype=jnp.int32))

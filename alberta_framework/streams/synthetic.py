@@ -96,7 +96,7 @@ def _random_walk_persistent_bytes(feature_dim: int) -> int:
 
 def _sutton_experiment1_persistent_bytes(feature_dim: int) -> int:
     """Named persist already counted inside ``_require_float32_resource``."""
-    return 4 * (feature_dim + 3)
+    return 4 * (feature_dim + 4)
 
 
 def _cyclic_persistent_bytes(feature_dim: int, num_configurations: int) -> int:
@@ -596,13 +596,15 @@ class SuttonExperiment1State:
     Attributes:
         key: JAX random key for generating randomness
         signs: Signs (+1/-1) for the relevant inputs
-        step_count: Number of steps taken
+        step_count: Number of steps taken (saturating lifetime counter)
+        change_phase: Bounded schedule phase within one change interval
     """
 
     key: PRNGKeyArray
     signs: Float[Array, " num_relevant"]
     wt_irr: Float[Array, " num_irrelevant"]
     step_count: Int[Array, ""]
+    change_phase: Int[Array, ""]
 
 
 class SuttonExperiment1Stream:
@@ -658,7 +660,7 @@ class SuttonExperiment1Stream:
         _require_float32_resource(
             "SuttonExperiment1Stream state",
             vector_scalars=feature_dim,
-            fixed_scalars=3,
+            fixed_scalars=4,
         )
         _preflight_synthetic_step_working_set(
             "SuttonExperiment1Stream",
@@ -692,6 +694,7 @@ class SuttonExperiment1Stream:
             signs=signs,
             wt_irr=jnp.zeros(self._num_irrelevant, dtype=jnp.float32),
             step_count=jnp.array(0, dtype=jnp.int32),
+            change_phase=jnp.array(0, dtype=jnp.int32),
         )
 
     def step(
@@ -714,8 +717,18 @@ class SuttonExperiment1Stream:
         del idx  # unused
         key, key_x, key_which, key_irr, key_noise = jr.split(state.key, 5)
 
+        # Derive the phase from the lifetime counter while it still
+        # counts; once it saturates at int32 max (odd), its remainder is
+        # constant forever -- never flipping for even intervals, flipping
+        # every step for interval == int32 max -- so the persisted bounded
+        # phase takes over.
+        change_phase = jnp.where(
+            state.step_count >= _INT32_MAX,
+            jnp.mod(state.change_phase, self._change_interval),
+            state.step_count % self._change_interval,
+        )
         # Determine if we should flip a sign (not at step 0)
-        should_flip = (state.step_count > 0) & (state.step_count % self._change_interval == 0)
+        should_flip = (state.step_count > 0) & (change_phase == 0)
 
         idx_to_flip = jr.randint(key_which, (), 0, self._num_relevant)
 
@@ -747,6 +760,7 @@ class SuttonExperiment1Stream:
             signs=new_signs,
             wt_irr=wt_irr,
             step_count=_saturating_int32_counter_increment(state.step_count),
+            change_phase=jnp.mod(change_phase + 1, self._change_interval),
         )
 
         return timestep, new_state
