@@ -300,6 +300,7 @@ def _protocol_evaluation_seeds(protocol: Any) -> tuple[int, ...]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description=(
             "Evaluate Alberta on the Forager testbed and compare paired seed-level "
             "outputs from the official DQN/PPO/RTU-PPO repository."
