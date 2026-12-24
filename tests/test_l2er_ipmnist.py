@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 
 import jax
@@ -391,6 +392,48 @@ def test_result_validator_accepts_rounded_mean_on_integer_correct_count_lattice(
     assert isinstance(metrics, dict)
     assert metrics["mean_online_accuracy"] * 300 == pytest.approx(199.0)
     validate_l2er_development_result(payload)
+
+
+def test_result_validator_binds_mean_accuracy_to_exact_correct_count() -> None:
+    """A mean nudged ulps off c/observations is no producer value.
+
+    The producer spells the leaf as sum(correct_counts) / observations, so
+    199/300 is genuine while its 1-ulp neighbours (admitted by the previous
+    64-ulp count tolerance) must refuse, as must a -0.0 respelling of the
+    zero count.
+    """
+    config = IPMNISTConfig(
+        n_tasks=3, task_length=100, input_dim=2, hidden1=2, hidden2=2, n_classes=2
+    )
+    result = ScreeningRunResult(
+        config_name="l2er_combined",
+        base_learner="upgd_w",
+        hyperparameters=dict(screening_spec("l2er_combined").hyperparameters),
+        seed=7,
+        config=config,
+        per_task_accuracy=np.asarray([0.33, 0.66, 1.0], dtype=np.float64),
+        per_task_loss=np.asarray([0.7, 0.6, 0.5], dtype=np.float64),
+        per_task_plasticity=np.asarray([0.1, 0.2, 0.3], dtype=np.float64),
+        wall_clock_seconds=1.5,
+    )
+    payload = l2er_development_result_payload(result, outcome="inconclusive")
+    metrics = payload["metrics"]
+    assert isinstance(metrics, dict)
+    assert metrics["mean_online_accuracy"] == 199 / 300
+    validate_l2er_development_result(payload)
+
+    for nudged in (
+        math.nextafter(199 / 300, 1.0),
+        math.nextafter(199 / 300, 0.0),
+        math.nextafter(math.nextafter(199 / 300, 1.0), 1.0),
+        -0.0,
+    ):
+        forged = deepcopy(payload)
+        forged_metrics = forged["metrics"]
+        assert isinstance(forged_metrics, dict)
+        forged_metrics["mean_online_accuracy"] = nudged
+        with pytest.raises(ValueError, match="integer correct-count lattice"):
+            validate_l2er_development_result(forged)
 
 
 def test_protocol_pins_sources_and_records_material_differences() -> None:
