@@ -480,7 +480,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _historical_parser(*, prog: str | None = None) -> argparse.ArgumentParser:
+    # Exact spellings only on the parser and every subparser: --hel must
+    # not be silently accepted as --help in the historical lane.
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         prog=prog,
         description=(
             "Inspect or verify artifacts from the reconstructed paper-era NumPy "
@@ -491,15 +494,18 @@ def _historical_parser(*, prog: str | None = None) -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="historical_command", required=True)
     commands.add_parser(
         "provenance",
+        allow_abbrev=False,
         help="Emit the exact audited reconstruction provenance and its SHA-256.",
     )
     validate = commands.add_parser(
         "validate",
+        allow_abbrev=False,
         help="Fail closed unless a completed artifact and raw rewards are canonical.",
     )
     validate.add_argument("output_directory", type=Path, metavar="OUTPUT_DIRECTORY")
     pair = commands.add_parser(
         "pair",
+        allow_abbrev=False,
         help="Fail closed unless two artifacts have identical strict pairing identities.",
     )
     pair.add_argument("left", type=Path, metavar="LEFT_OUTPUT_DIRECTORY")
