@@ -45,6 +45,11 @@ class PolicyEntry:
         if (
             type(self.identity) is not str
             or not self.identity
+            or self.identity != self.identity.strip()
+            or any(
+                ord(character) < 0x20 or 0x7F <= ord(character) < 0xA0
+                for character in self.identity
+            )
             or len(self.identity) > _MAX_IDENTITY_CHARACTERS
         ):
             raise ValueError("identity must be a non-empty string")
