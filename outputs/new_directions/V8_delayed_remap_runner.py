@@ -183,9 +183,29 @@ def run_arm(
     }
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            namespace._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", type=Path, required=True)
+    ap = argparse.ArgumentParser(allow_abbrev=False)
+    ap.add_argument("--out", action=_SingleValueAction, type=Path, required=True)
     ap.add_argument("--n-tasks", type=int, default=60)
     ap.add_argument("--task-length", type=int, default=5000)
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
@@ -194,7 +214,7 @@ def main() -> int:
         default=["200:0.619", "500:0.785", "2000:0.840"],
         help="onset_step:identification_accuracy pairs from V1's measurements",
     )
-    ap.add_argument("--data-home", type=Path, default=None)
+    ap.add_argument("--data-home", action=_SingleValueAction, type=Path, default=None)
     args = ap.parse_args()
 
     config = IPMNISTConfig(n_tasks=args.n_tasks, task_length=args.task_length)
