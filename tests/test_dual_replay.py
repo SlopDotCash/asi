@@ -515,6 +515,27 @@ def test_reservoir_selection_contract_and_lifetime_calculations_are_exact() -> N
     assert int(state.long_term_write_count + state.long_term_rejection_count) == 11
 
 
+def test_reservoir_selection_rejects_capacity_above_int32_max() -> None:
+    """Capacity is stored and compared as int32, so larger values fail closed.
+
+    Admitting them used to reach ``jnp.asarray(capacity, dtype=jnp.int32)``
+    and leak a bare ``OverflowError`` instead of the ``ValueError`` contract
+    every other capacity check in this module raises.
+    """
+    fill = reservoir_selection(
+        jr.key(4), jnp.asarray(1, dtype=jnp.int32), _INT32_MAX
+    )
+    assert bool(fill.selected)
+    assert int(fill.slot) == 0
+    assert int(fill.capacity) == _INT32_MAX
+
+    for capacity in (_INT32_MAX + 1, 2**32, 10**20):
+        with pytest.raises(ValueError, match="capacity must be a positive integer"):
+            reservoir_selection(
+                jr.key(4), jnp.asarray(1, dtype=jnp.int32), capacity
+            )
+
+
 def test_reservoir_policy_reports_no_aleatoric_control_rather_than_a_veto() -> None:
     """Reservoir applies no aleatoric control, so ``available`` must be False, not a fake veto."""
     memory = DualReplayMemory(_config(long_term_policy="reservoir", max_aleatoric_uncertainty=1.0))
