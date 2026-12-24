@@ -217,3 +217,18 @@ def test_verify_treats_missing_validator_dependency_as_invalid(
     assert emitted["valid"] is False
     assert emitted["accepted"] is False
     assert emitted["errors"] == ["registered source dependency is missing"]
+
+
+def test_parser_refuses_abbreviated_long_options() -> None:
+    """Argparse prefix matching must not silently rename a protocol flag."""
+    for argv in (
+        ["--out", "x.json"],
+        ["--seed-st", "1"],
+        ["--bootstrap-r", "5"],
+    ):
+        with pytest.raises(SystemExit) as error:
+            continual_multiagent_cli._parser().parse_args(argv)
+        assert error.value.code == 2
+
+    args = continual_multiagent_cli._parser().parse_args(["--seed-start", "1", "--bootstrap-resamples", "5"])
+    assert args.seed_start == 1 and args.bootstrap_resamples == 5
