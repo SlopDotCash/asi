@@ -1525,3 +1525,18 @@ def test_documented_cli_scripts_are_packaged() -> None:
 
     assert scripts["alberta-step1-smoke"] == "alberta_framework.cli:step1_smoke_main"
     assert scripts["alberta-step2-smoke"] == "alberta_framework.cli:step2_smoke_main"
+
+
+def test_step2_smoke_mean_remains_finite_for_finite_squared_errors() -> None:
+    """Finite float32 squared errors must not overflow the window mean.
+
+    With ``step_size=0`` and ``noise_std=3e18`` each pre-update squared
+    error is finite (order 9e36), but summing 64 of them in float32
+    exceeds the float32 maximum, so the direct ``jnp.mean`` is inf and
+    the smoke result record rejects its own ``final_window_mse``. The
+    Step 1 smoke runner already recovers this mean in float64.
+    """
+    config = Step2KernelConfig(step_size=0.0, noise_std=3e18)
+    result = run_step2_smoke(config, steps=64, seed=0, final_window=64)
+    assert np.isfinite(result.final_window_mse)
+    assert result.final_window_mse > 1e36

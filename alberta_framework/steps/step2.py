@@ -1222,6 +1222,16 @@ def run_step2_smoke(
     squared_errors.block_until_ready()
     window = squared_errors[-final_window:]
     final_window_mse = float(jnp.mean(window))
+    if not math.isfinite(final_window_mse) and bool(
+        jnp.all(jnp.isfinite(window))
+    ):
+        # Finite float32 squared errors can still overflow the
+        # float32 reduction sum; their mean is representable, so
+        # recover it in float64 exactly as the Step 1 smoke runner
+        # does.
+        final_window_mse = float(
+            np.asarray(window, dtype=np.float64).mean()
+        )
     return Step2SmokeResult(
         config=cfg,
         steps=steps,
