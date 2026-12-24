@@ -139,6 +139,40 @@ def _skip_zero_scale(scale: Array, value: Array) -> Array:
     return jnp.where(scale == 0.0, jnp.zeros_like(value), scale * value)
 
 
+def _finite_scaled_step(scale: Array, td_error: Array, traces: Array) -> Array:
+    """Return ``(scale * td_error) * traces`` without a spurious overflow.
+
+    The direct association is preserved bit-for-bit whenever it is finite,
+    including the zero-scale guard (a zero ``scale * td_error`` yields 0
+    even against an infinite trace). Only when every factor is finite but
+    the direct product is not -- ``scale * td_error`` overflows float32
+    while a small importance-scaled trace brings the exact step back into
+    range, or the two-factor product underflows to zero against a large
+    trace -- is the product recomputed from the power-of-two
+    decompositions of the three factors, whose mantissas multiply inside
+    [0.125, 1) and therefore cannot overflow. A step that is genuinely
+    unrepresentable still comes out infinite and is rejected by the
+    caller's finite-state gate.
+    """
+    scaled = scale * td_error
+    direct = _skip_zero_scale(scaled, traces)
+    scale_mantissa, scale_exponent = jnp.frexp(scale)
+    td_mantissa, td_exponent = jnp.frexp(td_error)
+    trace_mantissa, trace_exponent = jnp.frexp(traces)
+    rescaled = jnp.ldexp(
+        scale_mantissa * td_mantissa * trace_mantissa,
+        scale_exponent + td_exponent + trace_exponent,
+    )
+    underflowed = (scaled == 0.0) & (scale != 0.0) & (td_error != 0.0) & (traces != 0.0)
+    recoverable = (
+        (~jnp.isfinite(direct) | underflowed)
+        & jnp.isfinite(scale)
+        & jnp.isfinite(td_error)
+        & jnp.isfinite(traces)
+    )
+    return jnp.where(recoverable, rescaled, direct)
+
+
 def _zero_if_unused(scale: Array, value: Array) -> Array:
     """Sanitize leftover inf only in the finite-state check when unused."""
     return jnp.where(scale == 0.0, jnp.zeros_like(value), value)
@@ -632,11 +666,10 @@ class OffPolicyTDLinearLearner:
         )
 
         # rho_clipped is already represented in the trace.
-        scaled_update = alpha * td_error
         terminal = gamma_s == jnp.asarray(0.0, dtype=jnp.float32)
         proposed_state = OffPolicyTDState(  # type: ignore[call-arg]
-            weights=state.weights + _skip_zero_scale(scaled_update, new_e),
-            bias=state.bias + _skip_zero_scale(scaled_update, new_e_b),
+            weights=state.weights + _finite_scaled_step(alpha, td_error, new_e),
+            bias=state.bias + _finite_scaled_step(alpha, td_error, new_e_b),
             eligibility_traces=jnp.where(terminal, jnp.zeros_like(new_e), new_e),
             bias_eligibility_trace=jnp.where(terminal, jnp.zeros_like(new_e_b), new_e_b),
             previous_gamma=gamma_s,
@@ -644,7 +677,7 @@ class OffPolicyTDLinearLearner:
             birth_timestamp=state.birth_timestamp,
             uptime_s=state.uptime_s,
         )
-        # Inf reward makes scaled_update * e = 0*inf = NaN on a silent feature.
+        # Inf reward makes the scaled step * e = 0*inf = NaN on a silent feature.
         inputs_valid = (
             jnp.all(jnp.isfinite(observation))
             & jnp.isfinite(reward_s)
@@ -879,11 +912,10 @@ class ETDLinearLearner:
         new_e = _skip_zero_scale(rho_s, eligibility_core)
         new_e_b = _skip_zero_scale(rho_s, bias_core)
 
-        scaled_update = alpha * td_error
         terminal = gamma_s == jnp.asarray(0.0, dtype=jnp.float32)
         proposed_state = ETDState(  # type: ignore[call-arg]
-            weights=state.weights + _skip_zero_scale(scaled_update, new_e),
-            bias=state.bias + _skip_zero_scale(scaled_update, new_e_b),
+            weights=state.weights + _finite_scaled_step(alpha, td_error, new_e),
+            bias=state.bias + _finite_scaled_step(alpha, td_error, new_e_b),
             eligibility_traces=jnp.where(terminal, jnp.zeros_like(new_e), new_e),
             bias_eligibility_trace=jnp.where(terminal, jnp.zeros_like(new_e_b), new_e_b),
             follow_on_trace=jnp.where(terminal, jnp.zeros_like(follow_on), follow_on),
@@ -1118,8 +1150,8 @@ class GradientTDLinearLearner:
             alpha * correction_coefficient, secondary_dot_trace
         )
         bootstrap_correction = _skip_zero_scale(scaled_secondary_trace, next_phi)
-        primary_step = _skip_zero_scale(alpha * td_error, traces) - bootstrap_correction
-        secondary_step = _skip_zero_scale(beta * td_error, traces) - _skip_zero_scale(
+        primary_step = _finite_scaled_step(alpha, td_error, traces) - bootstrap_correction
+        secondary_step = _finite_scaled_step(beta, td_error, traces) - _skip_zero_scale(
             _skip_zero_scale(beta, secondary_dot_phi), phi
         )
 
