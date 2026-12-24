@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import stat
 import tarfile
 import urllib.request
@@ -69,22 +70,55 @@ def _extract() -> None:
         raise ValueError("source archive did not create the exact pinned root")
 
 
+def _remove_partial_destination() -> None:
+    """Remove a destination tree this run created, even if partly read-only.
+
+    ``main`` requires the destination to start absent, so anything present
+    after extraction begins belongs to this run.  The chmod pass may already
+    have made directories read-only, so restore write access before removal;
+    otherwise a failed run leaves a partial tree that blocks every retry
+    with "source destination must start absent".
+    """
+
+    if SOURCE_DIRECTORY.is_symlink() or not SOURCE_DIRECTORY.is_dir():
+        SOURCE_DIRECTORY.unlink(missing_ok=True)
+        return
+    for root, directories, files in os.walk(SOURCE_DIRECTORY):
+        Path(root).chmod(0o755)
+        for name in directories:
+            path = Path(root, name)
+            if not path.is_symlink():
+                path.chmod(0o755)
+        for name in files:
+            path = Path(root, name)
+            if not path.is_symlink():
+                path.chmod(0o644)
+    shutil.rmtree(SOURCE_DIRECTORY)
+
+
 def main() -> int:
     if SOURCE_DIRECTORY.exists() or _ARCHIVE_PATH.exists():
         raise ValueError("source destination must start absent")
+    extraction_started = False
     try:
-        _download()
-        _extract()
+        try:
+            _download()
+            extraction_started = True
+            _extract()
+            for root, directories, files in os.walk(SOURCE_DIRECTORY):
+                for name in (*directories, *files):
+                    path = Path(root, name)
+                    mode = path.stat().st_mode
+                    executable = bool(mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
+                    path.chmod(0o555 if path.is_dir() or executable else 0o444)
+            SOURCE_DIRECTORY.chmod(0o555)
+        except BaseException:
+            if extraction_started:
+                _remove_partial_destination()
+            raise
     finally:
         if _ARCHIVE_PATH.exists():
             _ARCHIVE_PATH.unlink()
-    for root, directories, files in os.walk(SOURCE_DIRECTORY):
-        for name in (*directories, *files):
-            path = Path(root, name)
-            mode = path.stat().st_mode
-            executable = bool(mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
-            path.chmod(0o555 if path.is_dir() or executable else 0o444)
-    SOURCE_DIRECTORY.chmod(0o555)
     return 0
 
 
