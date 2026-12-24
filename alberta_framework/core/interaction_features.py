@@ -96,6 +96,12 @@ _ACTUAL_INT_TYPES = frozenset(
 )
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
+
 def _require_int32(
     name: str,
     value: object,
@@ -3876,6 +3882,17 @@ def run_interaction_feature_arrays(
     targets: Array,
 ) -> InteractionFeatureLearningResult:
     """Run an interaction-feature learner over pre-collected arrays."""
+    _require_exact_identity("learner", learner, FixedBudgetInteractionLearner)
+    _require_exact_identity("state", state, InteractionFeatureState)
+    if not isinstance(observations, jax.Array):
+        raise TypeError("observations must be a JAX array")
+    if not isinstance(targets, jax.Array):
+        raise TypeError("targets must be a JAX array")
+    if observations.ndim < 1 or targets.ndim < 1:
+        raise ValueError("observations and targets must have a leading step axis")
+    _require_interaction_feature_loop_steps("observations length", int(observations.shape[0]))
+    if int(targets.shape[0]) != int(observations.shape[0]):
+        raise ValueError("targets must share the same leading length as observations")
 
     def step_fn(
         carry: InteractionFeatureState,
@@ -3973,6 +3990,8 @@ def save_interaction_feature_checkpoint(
     feature_dim: int,
 ) -> None:
     """Persist state with its explicit probe semantics and resource contract."""
+    _require_exact_identity("learner", learner, FixedBudgetInteractionLearner)
+    _require_exact_identity("state", state, InteractionFeatureState)
     feature_dim = _require_int32("feature_dim", feature_dim, minimum=1)
     learner._require_state_contract(state, feature_dim=feature_dim)
     if not bool(_lifetime_counter_valid(state.step_words, state.step_count)):
@@ -4062,6 +4081,9 @@ def run_interaction_feature_loop(
         ValueError: If ``num_steps`` exceeds the documented protocol ceiling
             (``10_000``).
     """
+    _require_exact_identity("learner", learner, FixedBudgetInteractionLearner)
+    if learner_state is not None:
+        _require_exact_identity("learner_state", learner_state, InteractionFeatureState)
     num_steps = _require_interaction_feature_loop_steps("num_steps", num_steps)
     stream_key, learner_key = jr.split(key)
     stream_state = stream.init(stream_key)
