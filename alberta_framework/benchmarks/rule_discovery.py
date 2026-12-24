@@ -218,11 +218,36 @@ def _param_values(raw: Array) -> Array:
     ).astype(jnp.float32)
 
 
+def _require_genome_matrix(value: object, *, name: str, rows: bool) -> np.ndarray:
+    """Return finite real genome rows, refusing silent hostile coercions.
+
+    Masked arrays would otherwise drop their mask, string/complex/bool
+    arrays would be cast to floats, and NaN/inf genes would threshold or
+    clip into a plausible-looking configuration the caller never named.
+    """
+    if isinstance(value, np.ma.MaskedArray):
+        raise ValueError(f"{name} must be a finite real genome array, not masked")
+    try:
+        raw = np.asarray(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite real genome array") from exc
+    expected = f"(n, {GENOME_SIZE})" if rows else f"({GENOME_SIZE},)"
+    shape_ok = (
+        raw.ndim == 2 and raw.shape[1] == GENOME_SIZE
+        if rows
+        else raw.shape == (GENOME_SIZE,)
+    )
+    if not shape_ok or raw.dtype.kind not in {"f", "i", "u"}:
+        raise ValueError(f"{name} must be a finite real genome array of shape {expected}")
+    resolved = np.asarray(raw, dtype=np.float64)
+    if not bool(np.all(np.isfinite(resolved))):
+        raise ValueError(f"{name} must contain only finite genes")
+    return resolved
+
+
 def decode_genome(genome: np.ndarray | Array) -> dict[str, float]:
     """Decode a raw genome into named flags (0/1) and continuous constants."""
-    raw = np.asarray(genome, dtype=np.float64)
-    if raw.shape != (GENOME_SIZE,):
-        raise ValueError(f"genome must have shape ({GENOME_SIZE},), got {raw.shape}")
+    raw = _require_genome_matrix(genome, name="genome", rows=False)
     config: dict[str, float] = {}
     for index, name in enumerate(FLAG_NAMES):
         config[name] = 1.0 if raw[index] > 0.5 else 0.0
@@ -240,17 +265,40 @@ def decode_genome(genome: np.ndarray | Array) -> dict[str, float]:
 
 def genome_from_config(config: Mapping[str, float]) -> np.ndarray:
     """Inverse of :func:`decode_genome` (flags become exactly 0.0/1.0)."""
+    expected = set(FLAG_NAMES) | set(PARAM_NAMES)
+    if type(config) is not dict or set(config) != expected:
+        raise ValueError(
+            "config must be an exact dict with exactly the flag and parameter names"
+        )
+    values: dict[str, float] = {}
+    for name in (*FLAG_NAMES, *PARAM_NAMES):
+        value = config[name]
+        if type(value) not in (int, float):
+            raise ValueError(f"config[{name!r}] must be an exact finite number")
+        try:
+            resolved = float(value)
+        except OverflowError as exc:
+            raise ValueError(f"config[{name!r}] must be an exact finite number") from exc
+        if not math.isfinite(resolved):
+            raise ValueError(f"config[{name!r}] must be an exact finite number")
+        values[name] = resolved
     raw = np.zeros((GENOME_SIZE,), dtype=np.float64)
     for index, name in enumerate(FLAG_NAMES):
-        raw[index] = 1.0 if float(config[name]) > 0.5 else 0.0
+        raw[index] = 1.0 if values[name] > 0.5 else 0.0
     for index, name in enumerate(PARAM_NAMES):
         mode, lo, hi = _PARAM_BOUNDS[name]
-        value = float(config[name])
+        value = values[name]
         if mode == _MODE_LOG10:
+            if value <= 0.0:
+                raise ValueError(f"config[{name!r}] must be positive for its log10 gene")
             u = math.log10(value)
         elif mode == _MODE_LINEAR:
             u = value
         else:
+            if not 0.0 <= value < 1.0:
+                raise ValueError(
+                    f"config[{name!r}] must lie in [0, 1) for its decay gene"
+                )
             u = -math.log10(1.0 - value)
         raw[_N_FLAGS + index] = np.clip((u - lo) / (hi - lo), 0.0, 1.0)
     return raw.astype(np.float32)
@@ -357,7 +405,7 @@ def seed_genomes() -> Array:
 
 def describe_genome(genome: np.ndarray | Array) -> str:
     """One-line interpretable description: active primitives + their constants."""
-    config = decode_genome(np.asarray(genome))
+    config = decode_genome(genome)
     active = [name for name in FLAG_NAMES if config[name] == 1.0]
     relevant: list[str] = ["lr", "weight_decay"]
     if config["norm"] or config["meta_decay"]:
@@ -921,15 +969,28 @@ def evaluate_population(
 
 def flag_count(genome: np.ndarray | Array) -> int:
     """Number of active mechanism flags."""
-    raw = np.asarray(genome)
+    raw = _require_genome_matrix(genome, name="genome", rows=False)
     return int(np.sum(raw[:_N_FLAGS] > 0.5))
 
 
 def penalized_fitness(accuracy: np.ndarray, genomes: np.ndarray | Array) -> np.ndarray:
     """Search fitness: mean accuracy minus the per-active-flag parsimony tax."""
-    raw = np.asarray(genomes)
+    raw = _require_genome_matrix(genomes, name="genomes", rows=True)
+    if isinstance(accuracy, np.ma.MaskedArray):
+        raise ValueError("accuracy must be a finite real vector, not masked")
+    try:
+        values = np.asarray(accuracy)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("accuracy must be a finite real vector") from exc
+    if values.shape != (raw.shape[0],) or values.dtype.kind not in {"f", "i", "u"}:
+        raise ValueError(
+            f"accuracy must be a finite real vector of shape ({raw.shape[0]},)"
+        )
+    resolved = np.asarray(values, dtype=np.float64)
+    if not bool(np.all(np.isfinite(resolved))):
+        raise ValueError("accuracy must contain only finite values")
     counts = np.sum(raw[:, :_N_FLAGS] > 0.5, axis=1)
-    result: np.ndarray = np.asarray(accuracy, dtype=np.float64) - FLAG_PENALTY * counts
+    result: np.ndarray = resolved - FLAG_PENALTY * counts
     return result
 
 
