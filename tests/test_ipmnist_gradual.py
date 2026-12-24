@@ -322,3 +322,11 @@ def test_gradual_ipmnist_accepts_all_numpy_integer_families() -> None:
         dtype_type = np.dtype(code).type
         cfg = GradualTransitionConfig(mode="input_interpolation", transition_steps=dtype_type(10))
         assert cfg.transition_steps == 10
+
+
+def test_alpha_refuses_huge_int_as_value_error() -> None:
+    from alberta_framework.benchmarks.ipmnist_gradual import _alpha
+
+    with pytest.raises(ValueError, match="finite real number"):
+        _alpha(10**400)
+    assert _alpha(1) == 1.0
