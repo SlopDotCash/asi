@@ -179,10 +179,19 @@ def _finite_three_factor_step(
     zero_mask = (alpha == 0.0) | (masked_delta == 0.0) | (proposed_traces == 0.0)
     safe_traces = jnp.where(zero_mask, jnp.zeros_like(proposed_traces), proposed_traces)
     safe_delta = jnp.where(zero_mask, jnp.zeros_like(masked_delta), masked_delta)
-    direct = (alpha * safe_delta) * safe_traces
+    intermediate = alpha * safe_delta
+    direct = intermediate * safe_traces
     min_normal = jnp.asarray(_FLOAT32_MIN_NORMAL, dtype=jnp.float32)
+    # A nonzero subnormal intermediate has already lost mantissa bits to the
+    # subnormal spacing; a large trace would scale that quantization error
+    # into a normal-sized step, so rescale from the factors instead.
+    subnormal_intermediate = (intermediate != 0.0) & (
+        jnp.abs(intermediate) < min_normal
+    )
     needs_rescale = (~zero_mask) & (
-        (~jnp.isfinite(direct)) | (jnp.abs(direct) < min_normal)
+        (~jnp.isfinite(direct))
+        | (jnp.abs(direct) < min_normal)
+        | subnormal_intermediate
     )
 
     def _rescale() -> Array:
