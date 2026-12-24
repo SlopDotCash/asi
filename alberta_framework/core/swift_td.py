@@ -52,7 +52,7 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import validated_float32_scalar_with_ratio
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite,
     neutralize_array,
@@ -288,6 +288,7 @@ def _require_finite_config_float(
     minimum: float,
     minimum_inclusive: bool,
     maximum: float | None = None,
+    reject_narrow_to_one: bool = False,
 ) -> float:
     """Return one trusted finite configuration scalar inside its host domain."""
     message = f"{name} must be a finite real scalar in its documented range"
@@ -295,25 +296,44 @@ def _require_finite_config_float(
     if not any(actual_type is supported_type for supported_type in _SUPPORTED_CONFIG_REAL_TYPES):
         raise ValueError(message)
     try:
-        concrete = validated_float32_scalar(
+        concrete, numerator, denominator = validated_float32_scalar_with_ratio(
             name,
             value,
             positive=not minimum_inclusive and minimum == 0.0,
             lower=minimum if minimum_inclusive else None,
             upper=maximum,
         )
+        if (
+            reject_narrow_to_one
+            and numerator < denominator
+            and numerator * 2**25 >= denominator * (2**25 - 1)
+        ):
+            raise ValueError(message)
     except Exception as error:
         raise ValueError(message) from error
     return concrete
 
 
 def _require_positive_normal_config_float(
-    value: object, name: str, *, maximum: float | None = None
+    value: object,
+    name: str,
+    *,
+    maximum: float | None = None,
+    reject_narrow_to_one: bool = False,
 ) -> float:
     if type(value) not in _SUPPORTED_CONFIG_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real scalar in its documented range")
     try:
-        return validated_float32_scalar(name, value, lower=_FLOAT32_MIN_NORMAL, upper=maximum)
+        concrete, numerator, denominator = validated_float32_scalar_with_ratio(
+            name, value, lower=_FLOAT32_MIN_NORMAL, upper=maximum
+        )
+        if (
+            reject_narrow_to_one
+            and numerator < denominator
+            and numerator * 2**25 >= denominator * (2**25 - 1)
+        ):
+            raise ValueError(f"{name} below one must not narrow to float32 one")
+        return concrete
     except Exception as error:
         raise ValueError(f"{name} must be a finite real scalar in its documented range") from error
 
@@ -440,10 +460,11 @@ class SwiftTD:
             minimum=0.0,
             minimum_inclusive=True,
             maximum=1.0,
+            reject_narrow_to_one=True,
         )
         self._eta = _require_positive_normal_config_float(eta, "eta")
         self._step_size_decay = _require_positive_normal_config_float(
-            step_size_decay, "step_size_decay", maximum=1.0
+            step_size_decay, "step_size_decay", maximum=1.0, reject_narrow_to_one=True
         )
         self._eta_min = _require_positive_normal_config_float(eta_min, "eta_min")
         if self._eta_min > self._eta:

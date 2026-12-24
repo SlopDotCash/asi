@@ -1002,3 +1002,11 @@ def test_fresh_trace_extension_avoids_zero_times_inf_from_large_h_old_trace() ->
     )
     assert bool(result.update_applied)
     chex.assert_tree_all_finite(result.new_state)
+
+
+def test_swift_td_unit_fields_below_one_narrow_to_float32_one_rejected() -> None:
+    for name in ("trace_decay", "step_size_decay"):
+        with pytest.raises(ValueError, match="documented range"):
+            SwiftTD(**{name: 1.0 - 2**-30})
+        for legal in (1.0, 1.0 - 2**-24):
+            SwiftTD(**{name: legal})
