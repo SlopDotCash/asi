@@ -6,6 +6,7 @@ diagnostics, resource aggregation, and the two paired comparisons. Reads
 only the retained receipts; writes analysis_summary.json.
 """
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -35,6 +36,12 @@ def paired_delta(arm_records, cand, base, field):
 
 
 def main() -> None:
+    # This frozen analysis takes no arguments; refuse unknown ones
+    # before reading receipts or overwriting analysis_summary.json.
+    argparse.ArgumentParser(
+        description="Frozen analysis for the AdamO matched screen.",
+        allow_abbrev=False,
+    ).parse_args()
     receipts = {}
     manifest = {}
     for seed in SEEDS:
