@@ -1584,41 +1584,92 @@ def run_search(
     return payload
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated option.
+
+    Plain ``store`` is last-wins, so a repeated option silently
+    re-aims the run at the second value and drops the first. Each
+    such option names one value, so a second spelling is ambiguous,
+    not an override. Seen options are tracked on the parser, not the
+    namespace, so ``vars(args)`` stays exactly the declared options.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI: ``search`` runs the discovery loop and writes one result JSON."""
-    parser = argparse.ArgumentParser(description="update-rule discovery search")
-    sub = parser.add_subparsers(dest="command", required=True)
-    search_p = sub.add_parser("search", help="run random + evolutionary search")
-    search_p.add_argument("--out", type=Path, required=True)
-    search_p.add_argument("--n-random", type=int, default=3072)
-    search_p.add_argument("--population", type=int, default=256)
-    search_p.add_argument("--generations", type=int, default=12)
-    search_p.add_argument("--elite", type=int, default=32)
-    search_p.add_argument("--eval-seeds", type=int, nargs="+", default=[0, 1])
-    search_p.add_argument(
-        "--holdout-seeds", type=int, nargs="+", default=[101, 102, 103]
+    parser = argparse.ArgumentParser(
+        description="update-rule discovery search", allow_abbrev=False
     )
-    search_p.add_argument("--top-k", type=int, default=12)
-    search_p.add_argument("--batch-size", type=int, default=256)
-    search_p.add_argument("--search-seed", type=int, default=0)
+    sub = parser.add_subparsers(dest="command", required=True)
+    search_p = sub.add_parser(
+        "search", help="run random + evolutionary search", allow_abbrev=False
+    )
     search_p.add_argument(
-        "--suite", choices=("digits", "gauss"), default="digits",
+        "--out", action=_SingleValueAction, type=Path, required=True
+    )
+    search_p.add_argument(
+        "--n-random", action=_SingleValueAction, type=int, default=3072
+    )
+    search_p.add_argument(
+        "--population", action=_SingleValueAction, type=int, default=256
+    )
+    search_p.add_argument(
+        "--generations", action=_SingleValueAction, type=int, default=12
+    )
+    search_p.add_argument(
+        "--elite", action=_SingleValueAction, type=int, default=32
+    )
+    search_p.add_argument(
+        "--eval-seeds", action=_SingleValueAction, type=int, nargs="+", default=[0, 1]
+    )
+    search_p.add_argument(
+        "--holdout-seeds",
+        action=_SingleValueAction, type=int, nargs="+", default=[101, 102, 103]
+    )
+    search_p.add_argument(
+        "--top-k", action=_SingleValueAction, type=int, default=12
+    )
+    search_p.add_argument(
+        "--batch-size", action=_SingleValueAction, type=int, default=256
+    )
+    search_p.add_argument(
+        "--search-seed", action=_SingleValueAction, type=int, default=0
+    )
+    search_p.add_argument(
+        "--suite",
+        action=_SingleValueAction, choices=("digits", "gauss"), default="digits",
         help=(
             "fitness suite: the provisional digits tasks (M1..M1p) or the "
             "transfer-validated gauss-v1 streams (G1/G3 search, G4/G1p holdout)"
         ),
     )
-    search_p.add_argument("--tasks", nargs="+", default=None)
-    search_p.add_argument("--holdout-tasks", nargs="+", default=None)
     search_p.add_argument(
-        "--micro-n-tasks", type=int, default=None,
+        "--tasks", action=_SingleValueAction, nargs="+", default=None
+    )
+    search_p.add_argument(
+        "--holdout-tasks", action=_SingleValueAction, nargs="+", default=None
+    )
+    search_p.add_argument(
+        "--micro-n-tasks",
+        action=_SingleValueAction, type=int, default=None,
         help=(
             "override every micro task's n_tasks/n_regimes (gauss-lane "
             "budget knob per SUITE.md; smoke-only on the digits lane)"
         ),
     )
     search_p.add_argument(
-        "--micro-task-length", type=int, default=None,
+        "--micro-task-length",
+        action=_SingleValueAction, type=int, default=None,
         help="override every micro task's task/regime length (smoke runs only)",
     )
     args = parser.parse_args(argv)
