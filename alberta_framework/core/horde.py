@@ -31,7 +31,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.multi_head_learner import (
     MULTI_HEAD_MLP_STATE_SCHEMA,
     AnyOptimizer,
@@ -70,6 +73,26 @@ def _require_float32(
     if type(value) not in _ACTUAL_REAL_TYPES:
         raise ValueError(f"{name} must be a finite real number")
     return validated_float32_scalar(name, value, lower=lower, upper=upper)
+
+
+def _require_unit_float32(name: str, value: object) -> float:
+    """Validate a [0, 1] scalar without losing below-one to float32 one.
+
+    The inclusive upper bound lets a host value strictly below one within
+    half a float32 ulp of it pass, yet the float32 sink (sparse_init)
+    consumes it as exactly 1.0, zeroing every weight.  Exact 1.0 and the
+    largest float32 below one stay legal.
+    """
+    if type(value) not in _ACTUAL_REAL_TYPES:
+        raise ValueError(f"{name} must be a finite real number")
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    # Reject exact values in [1 - 2**-25, 1): they round to float32 1.0
+    # (ties-to-even at the midpoint, whose even neighbour is 1.0).
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} must be 1 or remain below 1 once narrowed to float32")
+    return stored
 
 
 def _require_exact_bool(name: str, value: object) -> bool:
@@ -123,7 +146,7 @@ def _canonical_horde_host_scalars(
     """Reject bool/non-real/non-finite host identities before they reach kernels."""
     return (
         _require_float32("step_size", step_size, lower=0.0),
-        _require_float32("sparsity", sparsity, lower=0.0, upper=1.0),
+        _require_unit_float32("sparsity", sparsity),
         _require_float32("leaky_relu_slope", leaky_relu_slope, lower=0.0),
         _require_exact_bool("use_layer_norm", use_layer_norm),
     )
