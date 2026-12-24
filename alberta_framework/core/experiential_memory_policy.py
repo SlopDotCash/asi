@@ -416,10 +416,14 @@ class ExperientialMemoryPolicy:
         saturated_total = jnp.minimum(
             mass_scale * safe_scaled_total, _FLOAT32_MAX
         )
+        # Fail closed like the normalized/selected channels: an invalid
+        # mass vector has no total. Reporting the direct sum would publish
+        # a partial sum for non-finite entries (zeroed in safe_finite_mass)
+        # and can even be negative when an entry is negative.
         total_action_mass = jnp.where(
             action_mass_valid,
             jnp.where(jnp.isfinite(direct_total), direct_total, saturated_total),
-            direct_total,
+            jnp.asarray(0.0, dtype=jnp.float32),
         )
         normalized = jnp.where(
             action_mass_valid,
