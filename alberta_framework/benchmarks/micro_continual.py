@@ -1252,6 +1252,54 @@ def _validated_curve(
     return curve
 
 
+def _producer_hyperparameters(
+    value: object, arm_spec: MicroArmSpec, path: Path | str
+) -> dict[str, float]:
+    """Return one shard's hyperparameters only in their registered spelling.
+
+    The shard producer emits ``dict(result.hyperparameters)`` for a run of
+    the registered arm, so every value is the registered float itself.
+    The shared freeze runs first (its errors stay the same), but its
+    ``float()`` canonicalization plus a plain ``!=`` binding admits
+    respellings no producer run emits: an int spelling (``0`` for the
+    registered ``0.0``) canonicalizes away, and ``-0.0`` survives
+    canonicalization while comparing equal to ``0.0``.  Accepted, a
+    ``-0.0`` shard passes the cross-seed drift check against genuine
+    seeds and forks the merged summary's hyperparameter bytes.
+    """
+    frozen = dict(
+        _freeze_micro_hyperparameters(value, context=f"{path}: hyperparameters")
+    )
+    raw = cast(Mapping[str, object], value)
+    registered = arm_spec.hyperparameters
+    exact = set(raw) == set(registered) and all(
+        type(raw[key]) is float and cast(float, raw[key]).hex() == expected.hex()
+        for key, expected in registered.items()
+    )
+    if not exact:
+        raise ValueError(
+            f"{path}: hyperparameters do not match registered arm {arm_spec.name!r}"
+        )
+    return frozen
+
+
+def _same_hyperparameters(
+    left: Mapping[str, float], right: Mapping[str, float]
+) -> bool:
+    """Exact float identity for two frozen hyperparameter mappings.
+
+    Plain ``==`` reads ``-0.0`` as ``0.0``; the cross-seed contract must
+    not, or respelled seeds pass as consistent while carrying different
+    canonical bytes into the merged summary.
+    """
+    return set(left) == set(right) and all(
+        type(left[key]) is float
+        and type(right[key]) is float
+        and left[key].hex() == right[key].hex()
+        for key in left
+    )
+
+
 def load_micro_shard(path: Path | str) -> dict[str, Any]:
     """Load and structurally validate one micro shard."""
     if type(path) is str:
@@ -1283,18 +1331,12 @@ def load_micro_shard(path: Path | str) -> dict[str, Any]:
         raise ValueError(f"{path}: mechanism must be a non-empty string")
     if not isinstance(payload.get("hyperparameters"), dict):
         raise ValueError(f"{path}: hyperparameters must be an object")
-    payload["hyperparameters"] = dict(
-        _freeze_micro_hyperparameters(
-            payload["hyperparameters"], context=f"{path}: hyperparameters"
-        )
+    payload["hyperparameters"] = _producer_hyperparameters(
+        payload["hyperparameters"], arm_spec, path
     )
     if payload["mechanism"] != arm_spec.mechanism:
         raise ValueError(
             f"{path}: mechanism does not match registered arm {arm_spec.name!r}"
-        )
-    if payload["hyperparameters"] != dict(arm_spec.hyperparameters):
-        raise ValueError(
-            f"{path}: hyperparameters do not match registered arm {arm_spec.name!r}"
         )
     environment = payload.get("environment")
     required_environment_fields = ("jax", "numpy", "python", "platform")
@@ -1406,9 +1448,16 @@ def _validate_micro_arm_contract(
     seeds = sorted(per_seed)
     for fieldname in ("hyperparameters", "mechanism"):
         reference = per_seed[seeds[0]][fieldname]
-        mismatched = [
-            seed for seed in seeds if per_seed[seed][fieldname] != reference
-        ]
+        if fieldname == "hyperparameters":
+            mismatched = [
+                seed
+                for seed in seeds
+                if not _same_hyperparameters(per_seed[seed][fieldname], reference)
+            ]
+        else:
+            mismatched = [
+                seed for seed in seeds if per_seed[seed][fieldname] != reference
+            ]
         if mismatched:
             raise ValueError(
                 f"arm {arm_name!r} has inconsistent {fieldname} across seeds: "
