@@ -182,8 +182,21 @@ def collect_development_identity(
     jaxlib_version = getattr(jaxlib, "__version__", None)
     if type(jaxlib_version) is not str or not jaxlib_version:
         raise RuntimeError("cannot identify the installed jaxlib runtime version")
-    modules = {module.__name__: module for module in dependency_modules}
-    modules[__name__] = sys.modules[__name__]
+    modules: dict[str, ModuleType] = {}
+    for module in dependency_modules:
+        existing = modules.get(module.__name__)
+        if existing is not None and existing is not module:
+            raise ValueError(
+                "dependency_modules must not contain distinct modules with the same name"
+            )
+        modules[module.__name__] = module
+    own_module = sys.modules[__name__]
+    existing = modules.get(__name__)
+    if existing is not None and existing is not own_module:
+        raise ValueError(
+            "dependency_modules must not contain distinct modules with the same name"
+        )
+    modules[__name__] = own_module
     dependencies = tuple(
         sorted((name, _module_sha256(module)) for name, module in modules.items())
     )
