@@ -125,7 +125,13 @@ def _require_finite_real(name: str, value: object) -> float:
     value_type = type(value)
     if value_type is not int and value_type is not float:
         raise ValueError(f"{name} must be a finite real number")
-    number = float(cast(int | float, value))
+    try:
+        number = float(cast(int | float, value))
+    except OverflowError as exc:
+        # An exact int beyond the float64 range passes the type gate, so its
+        # overflow must fail closed with the gate's ValueError instead of
+        # leaking OverflowError past the recorded-reward boundary.
+        raise ValueError(f"{name} must be a finite real number") from exc
     if not math.isfinite(number):
         raise ValueError(f"{name} must be a finite real number")
     return number
@@ -1475,7 +1481,12 @@ def _validate_riverswim_oracle(oracle_value: object) -> float:
         type(oracle_value) is not int and type(oracle_value) is not float
     ):
         raise DecisionOwnershipError("checkpoint RiverSwim oracle is invalid")
-    oracle_reward = float(oracle_value)
+    try:
+        oracle_reward = float(oracle_value)
+    except OverflowError as exc:
+        raise DecisionOwnershipError(
+            "checkpoint RiverSwim oracle is invalid"
+        ) from exc
     if not math.isfinite(oracle_reward):
         raise DecisionOwnershipError("checkpoint RiverSwim oracle is invalid")
     return oracle_reward
