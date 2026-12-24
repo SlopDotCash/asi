@@ -112,3 +112,13 @@ def test_existing_output_is_refused_before_source_or_workload(monkeypatch, outpu
     with pytest.raises(FileExistsError):
         campaign.main()
     assert output_cli.read_bytes() == b"retained artifact\n"
+
+
+def test_parser_refuses_abbreviated_long_options(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["intentional_td_development", "--pla"])
+    with pytest.raises(SystemExit) as excinfo:
+        campaign.main()
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --pla" in capsys.readouterr().err
