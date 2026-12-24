@@ -533,6 +533,85 @@ def _clip_l2(value: Array, limit: float | None) -> Array:
     return jnp.where(needs_clip, clipped, value)
 
 
+def _clip_l2_sum(
+    first: Array,
+    second: Array,
+    limit: float,
+) -> tuple[Array, Array]:
+    """Clip the sum of two finite contributions without forming the sum.
+
+    Each contribution can be finite while their sum overflows float32
+    (``3e38 + 3e38``), even though a final clip would bring the result
+    back to a small representable norm.  Scaling both contributions by
+    one exact power of two keeps every scaled entry below 2 in magnitude,
+    so the scaled sum, its direction, and the clip decision are all
+    computed without overflow; the limit is compared in exponent space
+    so a tiny limit against huge contributions does not underflow to a
+    zero clip either.  Returns the clipped candidate and the unclipped
+    norm saturated at the float32 maximum.
+    """
+
+    # Prefer the direct sum whenever it is finite: scaling both
+    # contributions by their shared max exponent flushes a tiny
+    # residual to zero when two huge contributions nearly cancel
+    # (e.g. [3e38, 0] + [-3e38, 1e-30] == [0, 1e-30]), even though
+    # that residual is exactly representable.  The scaled path below
+    # is only needed when the direct sum itself overflows.
+    direct_sum = first + second
+    direct_finite = jnp.all(jnp.isfinite(direct_sum))
+    safe_direct_sum = jnp.where(
+        jnp.isfinite(direct_sum),
+        direct_sum,
+        jnp.float32(0.0),
+    )
+    direct_candidate = _clip_l2(safe_direct_sum, limit)
+    direct_norm = _finite_saturated_norm(safe_direct_sum)
+
+    max_abs = jnp.maximum(
+        jnp.max(jnp.abs(first)),
+        jnp.max(jnp.abs(second)),
+    )
+    _, exponent = jnp.frexp(max_abs)
+    scaled_sum = jnp.ldexp(first, -exponent) + jnp.ldexp(second, -exponent)
+    scale, scaled, scaled_norm = _scaled_norm_parts(scaled_sum)
+    safe_scaled_norm = jnp.where(
+        scaled_norm > 0.0,
+        scaled_norm,
+        jnp.float32(1.0),
+    )
+    unit = scaled / safe_scaled_norm
+    # ||scaled_sum|| == scale * scaled_norm, and the true unclipped norm
+    # is that product shifted back by the shared power of two.
+    norm_product = scale * scaled_norm
+    product_mantissa, product_exponent = jnp.frexp(norm_product)
+    limit_value = jnp.float32(limit)
+    limit_mantissa, limit_exponent = jnp.frexp(limit_value)
+    total_exponent = exponent + product_exponent
+    exceeds_limit = jnp.logical_or(
+        total_exponent > limit_exponent,
+        jnp.logical_and(
+            total_exponent == limit_exponent,
+            product_mantissa > limit_mantissa,
+        ),
+    )
+    true_norm = jnp.ldexp(norm_product, exponent)
+    final_norm = jnp.where(exceeds_limit, limit_value, true_norm)
+    candidate = unit * final_norm
+    saturated_norm = jnp.where(
+        norm_product == 0.0,
+        jnp.float32(0.0),
+        jnp.where(
+            jnp.isfinite(true_norm),
+            true_norm,
+            jnp.float32(_FLOAT32_MAX),
+        ),
+    )
+    return (
+        jnp.where(direct_finite, direct_candidate, candidate),
+        jnp.where(direct_finite, direct_norm, saturated_norm),
+    )
+
+
 def _prepare_source(
     value: Array,
     *,
@@ -755,19 +834,32 @@ def mix_representation_gradients(
         mixed_unclipped,
         jnp.float32(0.0),
     )
+    # A final clip can rescue a sum that overflows float32 from two
+    # finite contributions, so that overflow alone does not reject the
+    # mix when a clip is configured; the clipped candidate below is
+    # formed from power-of-two-scaled contributions instead.
+    sum_overflow_rescuable = config.final_clip_norm is not None
     numerical_mix_valid = jnp.logical_and(
         jnp.logical_and(
             jnp.logical_or(jnp.logical_not(behavior_active), behavior_contribution_finite),
             jnp.logical_or(jnp.logical_not(world_active), world_contribution_finite),
         ),
-        mixed_finite,
+        jnp.logical_or(mixed_finite, jnp.asarray(sum_overflow_rescuable)),
     )
     active_sources_valid = jnp.logical_and(
         jnp.logical_or(jnp.logical_not(behavior_active), behavior_source_valid),
         jnp.logical_or(jnp.logical_not(world_active), world_source_valid),
     )
     valid = jnp.logical_and(active_sources_valid, numerical_mix_valid)
-    final_candidate = _clip_l2(safe_mixed_unclipped, config.final_clip_norm)
+    if config.final_clip_norm is None:
+        final_candidate = safe_mixed_unclipped
+        clipped_unclipped_norm = _finite_saturated_norm(safe_mixed_unclipped)
+    else:
+        final_candidate, clipped_unclipped_norm = _clip_l2_sum(
+            safe_behavior_contribution,
+            safe_world_contribution,
+            config.final_clip_norm,
+        )
     valid = jnp.logical_and(valid, jnp.all(jnp.isfinite(final_candidate)))
     gradient = jnp.where(valid, final_candidate, zeros)
 
@@ -806,7 +898,7 @@ def mix_representation_gradients(
     )
     unclipped_norm = jnp.where(
         numerical_mix_valid,
-        _finite_saturated_norm(safe_mixed_unclipped),
+        clipped_unclipped_norm,
         jnp.float32(jnp.inf),
     )
     final_norm = _finite_saturated_norm(gradient)
