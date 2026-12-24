@@ -76,6 +76,14 @@ class WorldModelSmokeArm:
         if any(type(value) is not float or not math.isfinite(value) or value < 0.0
                for value in self.prequential_losses):
             raise ValueError("prequential_losses must contain finite nonnegative exact floats")
+        # A zero loss has one canonical spelling: -0.0 would otherwise mint a
+        # second record for the same smoke arm (it serializes as "-0.0" and
+        # compares bitwise-distinct from 0.0).
+        object.__setattr__(
+            self,
+            "prequential_losses",
+            tuple(value + 0.0 for value in self.prequential_losses),
+        )
         for name in ("persistent_bytes", "environment_steps", "model_updates", "model_queries"):
             value = getattr(self, name)
             _exact_int(value, name=name, minimum=1, maximum=2**31 - 1)
