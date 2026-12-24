@@ -40,6 +40,49 @@ class TestTDIDBD:
         assert state.meta_step_size == pytest.approx(0.001)
         assert state.trace_decay == pytest.approx(0.9)
 
+    @pytest.mark.parametrize(
+        "initial_step_size",
+        [
+            float("nan"),
+            float("inf"),
+            0.0,
+            -0.1,
+            True,
+            pytest.param(10**400, id="huge-int"),
+        ],
+    )
+    def test_rejects_illegal_initial_step_size(self, initial_step_size: object) -> None:
+        with pytest.raises(ValueError, match="initial_step_size"):
+            TDIDBD(initial_step_size=initial_step_size)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "meta_step_size",
+        [float("nan"), float("inf"), -0.1, True, pytest.param(10**400, id="huge-int")],
+    )
+    def test_rejects_illegal_meta_step_size(self, meta_step_size: object) -> None:
+        with pytest.raises(ValueError, match="meta_step_size"):
+            TDIDBD(meta_step_size=meta_step_size)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "trace_decay",
+        [
+            float("nan"),
+            float("inf"),
+            -0.1,
+            1.1,
+            True,
+            pytest.param(10**400, id="huge-int"),
+        ],
+    )
+    def test_rejects_illegal_trace_decay(self, trace_decay: object) -> None:
+        with pytest.raises(ValueError, match="trace_decay"):
+            TDIDBD(trace_decay=trace_decay)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("use_semi_gradient", [1, 0, "yes", None])
+    def test_rejects_non_bool_use_semi_gradient(self, use_semi_gradient: object) -> None:
+        with pytest.raises(ValueError, match="use_semi_gradient"):
+            TDIDBD(use_semi_gradient=use_semi_gradient)  # type: ignore[arg-type]
+
     def test_subnormal_initial_step_size_keeps_a_finite_log(self) -> None:
         state = create_tdidbd_state(2, initial_step_size=1e-38)
         expected = np.float32(-87.49822998046875)
@@ -250,6 +293,59 @@ class TestAutoTDIDBD:
         chex.assert_trees_all_close(state.normalizers, jnp.ones(10))
         assert state.meta_step_size == pytest.approx(0.001)
         assert state.trace_decay == pytest.approx(0.9)
+
+    @pytest.mark.parametrize(
+        "initial_step_size",
+        [
+            float("nan"),
+            float("inf"),
+            0.0,
+            -0.1,
+            True,
+            pytest.param(10**400, id="huge-int"),
+        ],
+    )
+    def test_rejects_illegal_initial_step_size(self, initial_step_size: object) -> None:
+        with pytest.raises(ValueError, match="initial_step_size"):
+            AutoTDIDBD(initial_step_size=initial_step_size)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "meta_step_size",
+        [float("nan"), float("inf"), -0.1, True, pytest.param(10**400, id="huge-int")],
+    )
+    def test_rejects_illegal_meta_step_size(self, meta_step_size: object) -> None:
+        with pytest.raises(ValueError, match="meta_step_size"):
+            AutoTDIDBD(meta_step_size=meta_step_size)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "trace_decay",
+        [
+            float("nan"),
+            float("inf"),
+            -0.1,
+            1.1,
+            True,
+            pytest.param(10**400, id="huge-int"),
+        ],
+    )
+    def test_rejects_illegal_trace_decay(self, trace_decay: object) -> None:
+        with pytest.raises(ValueError, match="trace_decay"):
+            AutoTDIDBD(trace_decay=trace_decay)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "normalizer_decay",
+        [
+            float("nan"),
+            float("inf"),
+            0.0,
+            -0.1,
+            True,
+            pytest.param(10**400, id="huge-int"),
+        ],
+    )
+    def test_rejects_illegal_normalizer_decay(self, normalizer_decay: object) -> None:
+        with pytest.raises(ValueError, match="normalizer_decay"):
+            AutoTDIDBD(normalizer_decay=normalizer_decay)  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("initial_step_size", SUBNORMAL_STEP_SIZES)
     def test_init_keeps_a_finite_log_for_a_subnormal_step_size(
