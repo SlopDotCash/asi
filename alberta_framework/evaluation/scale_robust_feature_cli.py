@@ -87,10 +87,13 @@ def _atomic_create_text(path: Path, contents: str) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
+    # allow_abbrev=False: --out/--ver must not be silently accepted as
+    # --output/--verify (argparse's default abbreviation matching).
     parser = argparse.ArgumentParser(
         description=(
             "Generate or verify the frozen exhaustive-pair scale-robustness evidence artifact."
-        )
+        ),
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--output",
