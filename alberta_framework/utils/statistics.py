@@ -572,6 +572,38 @@ def compute_timeseries_statistics(
     return mean, ci_lower, ci_upper
 
 
+def _group_pivot_moments(
+    values: NDArray[np.float64],
+) -> tuple[float, float, float, int]:
+    """Return (pivot, mean deviation, sample SD, exponent) in binary units.
+
+    The group is scaled by an exact power of two so its largest magnitude
+    lands in [0.5, 1), then centered on a data-point pivot (the sorted
+    middle sample). Deviations from a nearby pivot are exact (Sterbenz)
+    for clustered samples, and compensated ``math.fsum`` reductions keep
+    the small spread that max-abs division rounds to a common neighbor of
+    1.0. Keeping the pivot and the mean deviation separate lets callers
+    form a mean difference without rounding either mean at the pivot's
+    magnitude. A singleton group has SD zero.
+    """
+    ordered = np.sort(values)
+    largest = float(np.max(np.abs(ordered)))
+    _, exponent = math.frexp(largest)
+    scaled = np.ldexp(ordered, -exponent)
+    pivot = float(scaled[scaled.size // 2])
+    deviations = scaled - pivot
+    mean_deviation = math.fsum(float(value) for value in deviations) / scaled.size
+    if scaled.size > 1:
+        centered = deviations - mean_deviation
+        variance = math.fsum(
+            float(value) * float(value) for value in centered
+        ) / (scaled.size - 1)
+        std = math.sqrt(variance)
+    else:
+        std = 0.0
+    return pivot, mean_deviation, std, exponent
+
+
 def cohens_d(
     values_a: NDArray[np.float64] | list[float],
     values_b: NDArray[np.float64] | list[float],
@@ -642,39 +674,26 @@ def cohens_d(
 
     a = _finite_float64_values(a, name="values_a")
     b = _finite_float64_values(b, name="values_b")
-    lower = min(float(np.min(a)), float(np.min(b)))
-    upper = max(float(np.max(a)), float(np.max(b)))
-    offset = 0.0
-    # Same-sign values within a factor of two can be subtracted exactly.
-    # Remove the common offset before scaling can round away their spread.
-    if 0.0 < lower and lower >= 0.5 * upper:
-        offset = lower
-    elif upper < 0.0 and upper <= 0.5 * lower:
-        offset = upper
-
-    if offset:
-        a, b = _common_binary_scaled(a - offset, b - offset)
-        ratio_a = ratio_b = 1.0
-    else:
-        # Separate scales keep a large constant group from erasing the
-        # smaller group's spread. Convert both reductions to common units.
-        a, scale_a_array = _scale_for_reduction(a, axis=None)
-        b, scale_b_array = _scale_for_reduction(b, axis=None)
-        scale_a = float(scale_a_array.item())
-        scale_b = float(scale_b_array.item())
-        common_scale = max(scale_a, scale_b)
-        ratio_a = scale_a / common_scale
-        ratio_b = scale_b / common_scale
-    # Canonical reduction order keeps this unpaired statistic independent of
-    # seed-row permutations (including paired callers that align their rows).
-    a = np.sort(a)
-    b = np.sort(b)
-    mean_a = np.mean(a) * ratio_a
-    mean_b = np.mean(b) * ratio_b
-
-    # Pooled standard deviation
-    std_a = np.std(a, ddof=1) * ratio_a if n_a > 1 else 0.0
-    std_b = np.std(b, ddof=1) * ratio_b if n_b > 1 else 0.0
+    # Each group's spread is translation-invariant, so center each group
+    # on its own pivot rather than requiring a common offset. The previous
+    # separate max-abs scaling rounded a clustered group to a common
+    # neighbor of 1.0 whenever the other group sat near zero, shrinking
+    # its SD by up to a quarter and inflating d by a third. Converting
+    # pivot, deviation, and SD to common units by ldexp is exact, and
+    # forming the mean difference from pivot and deviation parts keeps a
+    # spacing-scale mean difference from rounding away at the pivot.
+    pivot_a, deviation_a, std_a, exponent_a = _group_pivot_moments(a)
+    pivot_b, deviation_b, std_b, exponent_b = _group_pivot_moments(b)
+    common_exponent = max(exponent_a, exponent_b)
+    mean_difference = (
+        math.ldexp(pivot_a, exponent_a - common_exponent)
+        - math.ldexp(pivot_b, exponent_b - common_exponent)
+    ) + (
+        math.ldexp(deviation_a, exponent_a - common_exponent)
+        - math.ldexp(deviation_b, exponent_b - common_exponent)
+    )
+    std_a = math.ldexp(std_a, exponent_a - common_exponent)
+    std_b = math.ldexp(std_b, exponent_b - common_exponent)
     # hypot combines the weighted standard deviations without squaring tiny
     # values into zero or large values into infinity.
     pooled_std = np.hypot(
@@ -683,12 +702,12 @@ def cohens_d(
     )
 
     if pooled_std == 0:
-        mean_difference = mean_a - mean_b
         if mean_difference == 0:
             return 0.0
         return float(np.copysign(np.inf, mean_difference))
 
-    return float((mean_a - mean_b) / pooled_std)
+    with np.errstate(over="ignore", invalid="ignore"):
+        return float(mean_difference / pooled_std)
 
 
 def _paired_cohens_d(values_a: NDArray[np.float64], values_b: NDArray[np.float64]) -> float:
@@ -708,8 +727,11 @@ def _paired_cohens_d(values_a: NDArray[np.float64], values_b: NDArray[np.float64
         scaled_a, scaled_b = _common_binary_scaled(a, b)
         differences = scaled_a - scaled_b
     differences, _ = _common_binary_scaled(differences, np.zeros_like(differences))
-    mean_difference = float(np.mean(differences))
-    difference_std = float(np.std(differences, ddof=1))
+    # Center on a data-point pivot: a rounded mean of clustered
+    # differences (e.g. [x - 2, x, x] at x = 3*2**52) inflates the SD
+    # by 22%, understating d_z by the same factor.
+    pivot, mean_deviation, difference_std, _ = _group_pivot_moments(differences)
+    mean_difference = pivot + mean_deviation
     if difference_std == 0.0:
         if mean_difference == 0.0:
             return 0.0
@@ -895,8 +917,37 @@ def ttest_comparison(
             result = (stat_val, raw_p)
             test_name = "independent t-test"
         elif paired:
-            result = stats.ttest_rel(a, b)
             test_name = "paired t-test"
+            deltas = a - b
+            clustered_result = None
+            if deltas.size > 1:
+                # SciPy reduces differences around a rounded mean and warns
+                # (then loses the spread) when they cluster within a few
+                # ulps of their mean. In exactly that zone, form the
+                # statistic from the pivot moments the effect size uses;
+                # everywhere else keep SciPy's result bit-for-bit.
+                pivot, mean_deviation, std, exponent = _group_pivot_moments(
+                    deltas
+                )
+                mean_scaled = pivot + mean_deviation
+                if std > 0.0 and mean_scaled != 0.0:
+                    scaled = np.ldexp(deltas, -exponent)
+                    rel_spread = float(
+                        np.max(np.abs(scaled - mean_scaled))
+                    ) / abs(mean_scaled)
+                    if rel_spread < 10.0 * np.finfo(np.float64).eps:
+                        stat_val = mean_scaled / (
+                            std / math.sqrt(deltas.size)
+                        )
+                        clustered_result = (
+                            stat_val,
+                            2.0 * stats.t.sf(abs(stat_val), deltas.size - 1),
+                        )
+            result = (
+                clustered_result
+                if clustered_result is not None
+                else stats.ttest_rel(a, b)
+            )
         else:
             result = stats.ttest_ind(a, b)
             test_name = "independent t-test"

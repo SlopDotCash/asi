@@ -6,7 +6,11 @@ from decimal import Decimal, localcontext
 import numpy as np
 import pytest
 
-from alberta_framework.utils.statistics import cohens_d, wilcoxon_comparison
+from alberta_framework.utils.statistics import (
+    cohens_d,
+    ttest_comparison,
+    wilcoxon_comparison,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -109,3 +113,50 @@ def test_separately_scaled_groups_match_exact_pooled_effect(common_scale: float)
         actual = cohens_d(a, b)
     assert actual == pytest.approx(expected, rel=1e-14, abs=0.0)
     assert actual == pytest.approx(2.0 * np.sqrt(2.0), rel=1e-14, abs=0.0)
+
+
+def test_cohens_d_preserves_clustered_spread_beside_zero_group() -> None:
+    # One group clusters beside 3*2**52 while the other sits at zero, so
+    # the groups share no common offset. Separate max-abs scaling rounded
+    # the clustered group to a common neighbor of 1.0, shrinking its SD
+    # by a quarter and inflating d by a third (1.27e17 vs 9.55e16).
+    # Exact moments: mean = offset - 1/50, sample variance = 4/100, so
+    # the pooled SD is sqrt(1/2) * 0.2.
+    offset = 3.0 * 2.0**52
+    a = np.asarray([offset - 2.0] + [offset] * 99)
+    b = np.zeros(100)
+    expected = (offset - 0.02) / (np.sqrt(0.5) * 0.2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert cohens_d(a, b) == pytest.approx(expected, rel=1e-14, abs=0.0)
+        assert cohens_d(a[::-1], b) == pytest.approx(expected, rel=1e-14, abs=0.0)
+        assert cohens_d(b, a) == pytest.approx(-expected, rel=1e-14, abs=0.0)
+
+
+def test_cohens_d_preserves_spacing_scale_mean_difference() -> None:
+    # The mean difference is two thirds of one float64 spacing at the
+    # offset; forming either mean at the pivot's magnitude would round
+    # it away. Exact: difference -2/3, SD_a = 2/sqrt(3), pooled SD =
+    # sqrt(1/2) * 2/sqrt(3), so d = -sqrt(2/3).
+    offset = 3.0 * 2.0**52
+    a = np.asarray([offset - 2.0, offset, offset])
+    b = np.full(3, offset)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert cohens_d(a, b) == pytest.approx(
+            -np.sqrt(2.0 / 3.0), rel=1e-14, abs=0.0
+        )
+
+
+def test_paired_effect_size_preserves_clustered_difference_spread() -> None:
+    # Paired differences [offset - 2, offset, offset] have exact mean
+    # offset - 2/3 and SD 2/sqrt(3). Reducing the binary-scaled
+    # differences around a rounded mean inflated their SD by 22%.
+    offset = 3.0 * 2.0**52
+    a = np.asarray([offset - 2.0, offset, offset])
+    b = np.zeros(3)
+    expected = (offset - 2.0 / 3.0) / (2.0 / np.sqrt(3.0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = ttest_comparison(a, b, paired=True)
+    assert result.effect_size == pytest.approx(expected, rel=1e-14, abs=0.0)
