@@ -316,11 +316,14 @@ class PartialObservationWrapper[InnerStateT]:
             mask = self._schedule[phase]
             new_period_index = jnp.mod(phase + jnp.int32(1), schedule_length)
 
-        masked_obs = jnp.where(
-            mask,
-            timestep.observation,
-            jnp.asarray(self._sentinel, dtype=jnp.float32),
-        )
+        # Cast the sentinel into the observation dtype: a float32 sentinel
+        # silently upcasts a float16/bfloat16 observation, changing the
+        # wrapped stream's dtype contract. A sentinel that overflows the
+        # narrower dtype is refused instead of masking with infinity.
+        sentinel = jnp.asarray(self._sentinel, dtype=timestep.observation.dtype)
+        if not np.isfinite(float(sentinel)):
+            raise ValueError("sentinel must remain finite in the observation dtype")
+        masked_obs = jnp.where(mask, timestep.observation, sentinel)
 
         new_timestep = TimeStep(  # type: ignore[call-arg]
             observation=masked_obs,
