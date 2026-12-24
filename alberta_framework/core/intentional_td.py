@@ -58,7 +58,11 @@ class IntentionalTDConfig:
     def __post_init__(self) -> None:
         for name in ("eta", "gamma", "lamda", "beta2", "beta_clip", "clip_mult"):
             value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            # Exact types only: an int/float subclass can override the
+            # comparison and arithmetic hooks the update path applies to
+            # gamma/lamda/beta2/beta_clip (decay products, 1 - decay,
+            # log(decay)), rewriting a validated decay after construction.
+            if type(value) not in (int, float):
                 raise ValueError(f"{name} must be a finite number")
             if not math.isfinite(value):
                 raise ValueError(f"{name} must be a finite number")

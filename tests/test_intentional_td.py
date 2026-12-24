@@ -72,6 +72,29 @@ def test_config_rejects_positive_scale_outside_float32(field, value):
         IntentionalTDConfig(**{field: value})
 
 
+@pytest.mark.parametrize(
+    "field", ["eta", "gamma", "lamda", "beta2", "beta_clip", "clip_mult"]
+)
+def test_config_rejects_numeric_subclasses_with_arithmetic_hooks(field):
+    # A float subclass passes isinstance and range checks, but its
+    # __mul__/__rsub__ hooks run inside the update path (gamma * lamda,
+    # 1 - decay), so it can rewrite a validated decay after construction.
+    class HookedFloat(float):
+        def __mul__(self, other):  # type: ignore[override]
+            return 0.0
+
+        def __rsub__(self, other):  # type: ignore[override]
+            return 1.0
+
+    class HookedInt(int):
+        def __mul__(self, other):  # type: ignore[override]
+            return 0
+
+    for value in (HookedFloat(0.5), HookedInt(0)):
+        with pytest.raises(ValueError, match="finite number"):
+            IntentionalTDConfig(**{field: value})
+
+
 def test_linear_prediction_moves_by_intended_fraction_of_frozen_td_error():
     # Same value prediction problem at three feature scales, including bias.
     for scale in (0.1, 1.0, 10.0):
