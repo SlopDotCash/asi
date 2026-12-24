@@ -240,11 +240,32 @@ def score_archives(
     }
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each such
+    option names one value, so a second spelling is ambiguous, not an
+    override. Seen options are tracked on the parser, not the namespace,
+    so ``vars(args)`` stays exactly the declared options.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(parser, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            parser._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--payload-root", type=Path, required=True)
-    parser.add_argument("--result-root", required=True)
-    parser.add_argument("--horizon", type=int, required=True)
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--payload-root", action=_SingleValueAction, type=Path, required=True)
+    parser.add_argument("--result-root", action=_SingleValueAction, required=True)
+    parser.add_argument("--horizon", action=_SingleValueAction, type=int, required=True)
     parser.add_argument("--seed", action="append", type=int, required=True)
     args = parser.parse_args()
     if args.horizon <= 0 or any(seed < 0 for seed in args.seed):
