@@ -900,6 +900,8 @@ def compare_learners(
     remaining_items = [_BOOLEAN_TRACE_MAX_NODES - len(results)]
     for name, metrics_history in results.items():
         _require_exact_str("learner name", name)
+        if not name.strip():
+            raise ValueError("learner name must be a non-blank exact string")
         values = _metric_history_values(
             metrics_history,
             metric,
@@ -927,3 +929,4 @@ def compare_learners(
             "final_100_mean": final_100_mean,
         }
     return summary
+
