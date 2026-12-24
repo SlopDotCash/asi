@@ -79,6 +79,18 @@ class IntentionalTDConfig:
         for name in ("use_rmsprop", "use_adaptive_clip", "enabled"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be a bool")
+        for name in ("gamma", "lamda", "beta2", "beta_clip"):
+            value = getattr(self, name)
+            if (
+                isinstance(value, float)
+                and value == 0.0
+                and math.copysign(1.0, value) < 0.0
+            ):
+                # -0.0 is a second spelling of the zero decay: it compares
+                # equal to 0.0 but serializes and reprs differently, so two
+                # otherwise identical configs would carry different recorded
+                # identities. Store the canonical +0.0.
+                object.__setattr__(self, name, 0.0)
 
 
 @chex.dataclass(frozen=True)
