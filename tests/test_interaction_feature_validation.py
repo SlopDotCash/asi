@@ -297,3 +297,38 @@ def test_generator_mix_zero_mass_stays_impossible_during_sampling(
     )
 
     assert np.array_equal(recorded_logits[0], np.asarray([-np.inf, -np.inf, 0.0]))
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "step_size_output",
+        "utility_decay",
+        "promotion_blend",
+        "task_activity_decay",
+        "future_utility_mix",
+        "utility_evidence_threshold",
+        "candidate_promotion_floor",
+        "scale_normalizer_decay",
+    ],
+)
+def test_nonnegative_scalars_reject_values_narrowing_to_float32_zero(field: str) -> None:
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        _construct(**{field: 2.0**-150})
+
+
+@pytest.mark.parametrize(
+    "field", ["utility_retention_decay", "candidate_utility_retention_decay"]
+)
+def test_retention_decays_reject_values_narrowing_to_float32_zero(field: str) -> None:
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        _construct(utility_decay=0.0, **{field: 2.0**-150})
+
+
+def test_generator_mix_rejects_entry_narrowing_to_float32_zero() -> None:
+    with pytest.raises(ValueError, match="must remain nonzero once narrowed to float32"):
+        _construct(generator_mix=(1.0, 2.0**-150, 0.0))
+
+
+def test_nonnegative_scalars_accept_exact_zero_and_smallest_subnormal() -> None:
+    _construct(step_size_output=0.0, utility_decay=2.0**-149)
