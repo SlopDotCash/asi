@@ -306,6 +306,23 @@ def test_cli_rejects_ambiguous_or_nonfinite_json(
     assert "failed" in output.err
 
 
+def test_cli_rejects_overflow_exponent_anywhere_in_record(
+    record: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # 1e999 is a syntactically valid JSON number that overflows float64 to
+    # inf; parse_constant only sees the NaN/Infinity literals, so without a
+    # parse_float guard an overflow exponent in an unchecked field was
+    # accepted as a nonfinite value instead of failing closed.
+    path = tmp_path / "record.json"
+    path.write_text(json.dumps(record)[:-1] + ', "extra": 1e999}', encoding="utf-8")
+    assert _checker().main([str(path)]) == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "nonfinite" in output.err
+
+
 @pytest.mark.parametrize(
     "field,value",
     [

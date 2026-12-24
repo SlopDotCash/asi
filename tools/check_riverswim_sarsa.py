@@ -335,6 +335,13 @@ def _reject_constant(value: str) -> Any:
     raise ValueError(f"nonfinite JSON constant: {value}")
 
 
+def _finite_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError(f"nonfinite JSON number: {value}")
+    return parsed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("record", type=Path, help="existing JSON record; opened read-only")
@@ -343,7 +350,12 @@ def main(argv: list[str] | None = None) -> int:
         with args.record.open("rb") as handle:
             raw = handle.read(MAX_INPUT_BYTES + 1)
         _require(len(raw) <= MAX_INPUT_BYTES, "record exceeds input byte limit")
-        record = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        record = json.loads(
+            raw,
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+            parse_float=_finite_float,
+        )
         result = check_record(record)
     except (OSError, ValueError, TypeError, OverflowError, RecursionError) as exc:
         print(f"diagnostic consistency check failed: {exc}", file=sys.stderr)
