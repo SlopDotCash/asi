@@ -31,7 +31,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, PRNGKeyArray
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.types import TimeStep
 from alberta_framework.streams.base import ScanStream
 
@@ -78,6 +81,28 @@ def _trusted_boolean_mask(name: str, value: object, feature_dim: int) -> Array:
 def _require_unit_interval_probability(name: str, value: object) -> float:
     """Return a canonical probability valid at the float32 execution sink."""
     return validated_float32_scalar(name, value, lower=0.0, upper=1.0)
+
+
+def _require_sentinel(value: object) -> float:
+    """Return a sentinel that survives the float32 sink in ``step``.
+
+    Exact zero is the default hidden-channel fill and stays legal, but a
+    nonzero sentinel is chosen to distinguish hidden channels from a true
+    zero observation. ``step`` casts the sentinel to float32, so a nonzero
+    magnitude at or below the ``2**-150`` midpoint under the smallest
+    float32 subnormal (``2**-149``) would narrow to signed zero and
+    silently execute as the default fill instead. The exact host ratio
+    decides, so ``Fraction`` inputs are judged exactly at the midpoint,
+    which ties to the even zero.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "sentinel", value
+    )
+    if numerator != 0 and abs(numerator) * (1 << 150) <= denominator:
+        raise ValueError(
+            "sentinel must not be a nonzero value that narrows to float32 zero"
+        )
+    return stored
 
 
 def _require_mode(mode: object) -> MaskMode:
@@ -171,7 +196,9 @@ class PartialObservationWrapper[InnerStateT]:
             67,108,864 total values; cycled under PERIODIC mode.
         sentinel: Finite real that replaces masked entries (default ``0.0``).
             Boolean and non-finite values are rejected so a hidden channel
-            cannot silently become ``1.0``, ``NaN``, or ``Inf``.
+            cannot silently become ``1.0``, ``NaN``, or ``Inf``, and a
+            nonzero value that narrows to float32 zero is rejected so a
+            hidden channel cannot silently become the default ``0.0`` fill.
 
     Examples
     --------
@@ -199,7 +226,7 @@ class PartialObservationWrapper[InnerStateT]:
         mode = _require_mode(mode)
         self._inner = inner
         self._mode = mode
-        self._sentinel = validated_float32_scalar("sentinel", sentinel)
+        self._sentinel = _require_sentinel(sentinel)
 
         feature_dim = _require_feature_dim(inner.feature_dim)
         self._feature_dim = feature_dim
