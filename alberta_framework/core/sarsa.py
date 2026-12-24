@@ -66,6 +66,7 @@ from alberta_framework.core.update_safety import (
 
 
 _INT32_MAX = 2**31 - 1
+_FLOAT32_TINY = float(np.finfo(np.float32).tiny)
 # Matches the documented learning-loop step ceiling established for
 # scan-driven array loops elsewhere in ``core`` (see
 # ``learners._LEARNING_LOOP_MAX_STEPS`` and ``utils.nexting``). SARSA's
@@ -145,9 +146,17 @@ def _require_sarsa_matching_length(name: str, value: object, *, expected: int) -
 
 
 def _validated_config_float_with_ratio(
-    name: str, value: object, **bounds: Any
+    name: str, value: object, *, zero_or_normal: bool = False, **bounds: Any
 ) -> tuple[float, int, int]:
-    """Validate only concrete built-in/NumPy host scalars before conversion."""
+    """Validate only concrete built-in/NumPy host scalars before conversion.
+
+    With ``zero_or_normal``, a nonzero probability/decay scalar must also
+    narrow to a normal float32: subnormal float32 values flush to zero in
+    compiled XLA kernels, so e.g. a subnormal ``epsilon`` or ``gamma``
+    would silently behave as exact zero. This mirrors the zero-or-normal
+    rule ``GVFSpec`` already applies to its gamma/lamda probabilities.
+    Exact zero remains accepted as the explicit way to disable a term.
+    """
     if type(value) not in (_ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES):
         raise ValueError(f"{name} must be a finite real scalar")
     normalized, numerator, denominator = validated_float32_scalar_with_ratio(
@@ -155,11 +164,19 @@ def _validated_config_float_with_ratio(
     )
     if numerator != 0 and normalized == 0.0:
         raise ValueError(f"{name} must not narrow from an exact nonzero value to float32 zero")
+    if zero_or_normal and numerator != 0:
+        narrowed = float(np.float32(normalized))
+        if 0.0 < abs(narrowed) < _FLOAT32_TINY:
+            raise ValueError(f"{name} must be zero or a normal float32 value")
     return normalized, numerator, denominator
 
 
-def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
-    return _validated_config_float_with_ratio(name, value, **bounds)[0]
+def _validated_config_float(
+    name: str, value: object, *, zero_or_normal: bool = False, **bounds: Any
+) -> float:
+    return _validated_config_float_with_ratio(
+        name, value, zero_or_normal=zero_or_normal, **bounds
+    )[0]
 
 
 def _canonical_prediction_demon(demon: object, *, name: str) -> GVFSpec:
@@ -174,8 +191,12 @@ def _canonical_prediction_demon(demon: object, *, name: str) -> GVFSpec:
     return GVFSpec(  # type: ignore[call-arg]
         name=spec.name,
         demon_type=spec.demon_type,
-        gamma=_validated_config_float(f"{name}.gamma", spec.gamma, lower=0.0, upper=1.0),
-        lamda=_validated_config_float(f"{name}.lamda", spec.lamda, lower=0.0, upper=1.0),
+        gamma=_validated_config_float(
+            f"{name}.gamma", spec.gamma, lower=0.0, upper=1.0, zero_or_normal=True
+        ),
+        lamda=_validated_config_float(
+            f"{name}.lamda", spec.lamda, lower=0.0, upper=1.0, zero_or_normal=True
+        ),
         cumulant_index=_require_int32(
             f"{name}.cumulant_index", spec.cumulant_index, minimum=-1
         ),
@@ -205,10 +226,18 @@ def _prediction_demon_from_config(config: object, *, index: int) -> GVFSpec:
         name=payload["name"],
         demon_type=DemonType(demon_type),
         gamma=_validated_config_float(
-            f"serialized {name}.gamma", payload["gamma"], lower=0.0, upper=1.0
+            f"serialized {name}.gamma",
+            payload["gamma"],
+            lower=0.0,
+            upper=1.0,
+            zero_or_normal=True,
         ),
         lamda=_validated_config_float(
-            f"serialized {name}.lamda", payload["lamda"], lower=0.0, upper=1.0
+            f"serialized {name}.lamda",
+            payload["lamda"],
+            lower=0.0,
+            upper=1.0,
+            zero_or_normal=True,
         ),
         cumulant_index=_require_int32(
             f"serialized {name}.cumulant_index", payload["cumulant_index"], minimum=-1
@@ -286,12 +315,14 @@ class SARSAConfig:
         epsilon_decay_steps = _require_int32(
             "epsilon_decay_steps", self.epsilon_decay_steps, minimum=0
         )
-        gamma = _validated_config_float("gamma", self.gamma, lower=0.0, upper=1.0)
+        gamma = _validated_config_float(
+            "gamma", self.gamma, lower=0.0, upper=1.0, zero_or_normal=True
+        )
         epsilon_start, start_numerator, start_denominator = _validated_config_float_with_ratio(
-            "epsilon_start", self.epsilon_start, lower=0.0, upper=1.0
+            "epsilon_start", self.epsilon_start, lower=0.0, upper=1.0, zero_or_normal=True
         )
         epsilon_end, end_numerator, end_denominator = _validated_config_float_with_ratio(
-            "epsilon_end", self.epsilon_end, lower=0.0, upper=1.0
+            "epsilon_end", self.epsilon_end, lower=0.0, upper=1.0, zero_or_normal=True
         )
         if (
             epsilon_decay_steps > 0
@@ -537,7 +568,9 @@ class SARSAAgent:
         """
         if type(sarsa_config) is not SARSAConfig:
             raise ValueError("sarsa_config must be an actual SARSAConfig")
-        lamda = _validated_config_float("lamda", lamda, lower=0.0, upper=1.0)
+        lamda = _validated_config_float(
+            "lamda", lamda, lower=0.0, upper=1.0, zero_or_normal=True
+        )
         step_size = _validated_config_float("step_size", step_size, lower=0.0)
         sparsity = _validated_config_float("sparsity", sparsity, lower=0.0, upper=1.0)
         leaky_relu_slope = _validated_config_float("leaky_relu_slope", leaky_relu_slope, lower=0.0)
@@ -547,6 +580,7 @@ class SARSAAgent:
             lower=0.0,
             upper=1.0,
             upper_inclusive=False,
+            zero_or_normal=True,
         )
         if type(use_layer_norm) is not bool:
             raise ValueError("use_layer_norm must be an actual bool")
