@@ -11,6 +11,31 @@ import argparse
 from pathlib import Path
 
 
+class _SingleFlagAction(argparse.Action):
+    """Store ``True``, refusing a repeated flag.
+
+    Plain ``store_true`` silently accepts the flag twice, so a
+    duplicated flag in a scripted invocation is indistinguishable
+    from a single deliberate one. The flag names one switch, so a
+    second spelling is ambiguous, not an override.
+    """
+
+    def __init__(self, option_strings, dest, default=False, required=False,
+                 help=None):
+        super().__init__(
+            option_strings=option_strings, dest=dest, nargs=0,
+            const=True, default=default, required=required, help=help,
+        )
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, "_seen_single_flags", None) is None:
+            namespace._seen_single_flags = set()
+        if self.dest in namespace._seen_single_flags:
+            parser.error(f"argument {option_string}: may only be given once")
+        namespace._seen_single_flags.add(self.dest)
+        setattr(namespace, self.dest, True)
+
+
 def build_parser(
     *,
     base_image_default: str,
@@ -69,7 +94,7 @@ def build_parser(
     launch.add_argument("--config", required=True)
     launch.add_argument("--index", required=True)
     launch.add_argument("--max-steps", type=int)
-    launch.add_argument("--gpu", action="store_true")
+    launch.add_argument("--gpu", action=_SingleFlagAction)
     launch.add_argument("--driver-host-path")
     launch.add_argument("--driver-container-path")
     launch.add_argument("--device-path", action="append")
