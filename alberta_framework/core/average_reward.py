@@ -202,6 +202,22 @@ def _validated_nonnegative_float32_scalar(
     return stored
 
 
+def _validated_unit_float32_scalar(name: str, value: object) -> float:
+    """Validate a ``[0, 1]`` scalar without narrowing below-one to one.
+
+    Exact ``1.0`` is legal, but a host value strictly below one within half
+    a float32 ulp of it would silently become exactly ``1.0`` at the
+    float32 sink (e.g. an epsilon that still exploits rarely becoming
+    always-explore, or sparsity zeroing every weight), so refuse it.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
+    return stored
+
+
 def _validated_float32_scalar_preserving_nonzero(name: str, value: object) -> float:
     """Validate a signed float32 scalar without erasing an exact nonzero."""
     stored, numerator, denominator = validated_float32_scalar_with_ratio(name, value)
@@ -677,7 +693,7 @@ class AverageRewardHordeActorCriticConfig:
         object.__setattr__(
             self,
             "epsilon",
-            validated_float32_scalar("epsilon", self.epsilon, lower=0.0, upper=1.0),
+            _validated_unit_float32_scalar("epsilon", self.epsilon),
         )
         if self.hidden_sizes:
             _preflight_actor_state(self.n_actions, 1, self.hidden_sizes)
@@ -1222,7 +1238,7 @@ class AverageRewardHordeLearner:
             trace_decay,
             upper=1.0,
         )
-        sparsity = validated_float32_scalar("sparsity", sparsity, lower=0.0, upper=1.0)
+        sparsity = _validated_unit_float32_scalar("sparsity", sparsity)
         leaky_relu_slope = validated_float32_scalar("leaky_relu_slope", leaky_relu_slope, lower=0.0)
         if type(use_layer_norm) is not bool:
             raise ValueError("use_layer_norm must be an actual bool")
@@ -2156,16 +2172,21 @@ class DifferentialSARSAConfig:
                 name,
                 validated_float32_scalar(name, getattr(self, name), lower=0.0),
             )
-        for name in ("trace_decay", "epsilon_start", "epsilon_end"):
+        object.__setattr__(
+            self,
+            "trace_decay",
+            validated_float32_scalar(
+                "trace_decay",
+                self.trace_decay,
+                lower=0.0,
+                upper=1.0,
+            ),
+        )
+        for name in ("epsilon_start", "epsilon_end"):
             object.__setattr__(
                 self,
                 name,
-                validated_float32_scalar(
-                    name,
-                    getattr(self, name),
-                    lower=0.0,
-                    upper=1.0,
-                ),
+                _validated_unit_float32_scalar(name, getattr(self, name)),
             )
         # The linear schedule only decays; a rising one would climb past
         # epsilon_end and out of [0, 1], and every later update is rejected.
