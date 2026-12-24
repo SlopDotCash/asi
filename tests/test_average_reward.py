@@ -1192,6 +1192,22 @@ def test_average_reward_decoders_reject_schema_and_container_ambiguity() -> None
                 {**learner, "config": DictSubclass(learner["config"])}  # type: ignore[arg-type]
             )
 
+    horde_learner = AverageRewardHordeLearner(n_demons=2).to_config()
+    with pytest.raises(ValueError, match="actual dict"):
+        AverageRewardHordeLearner.from_config(DictSubclass(horde_learner))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="fields"):
+        AverageRewardHordeLearner.from_config({**horde_learner, "extra": 1})
+    with pytest.raises(ValueError, match="fields"):
+        AverageRewardHordeLearner.from_config(
+            {key: value for key, value in horde_learner.items() if key != "hidden_sizes"}
+        )
+    with pytest.raises(ValueError, match="type"):
+        AverageRewardHordeLearner.from_config({**horde_learner, "type": "wrong"})
+    with pytest.raises(ValueError, match="serialized hidden_sizes"):
+        AverageRewardHordeLearner.from_config(
+            {**horde_learner, "hidden_sizes": tuple(horde_learner["hidden_sizes"])}
+        )
+
 
 @pytest.mark.parametrize(
     ("config_type", "field", "value"),
