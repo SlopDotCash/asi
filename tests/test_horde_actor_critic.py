@@ -2526,6 +2526,27 @@ def test_actor_gradient_clip_recovers_near_float32_max_norm(
     np.testing.assert_allclose(clipped[0][0], [[1.0, 0.0]], rtol=1e-5)
 
 
+@pytest.mark.parametrize("disable_jit", [True, False])
+def test_actor_gradient_clip_never_scales_up_overflowing_norms(
+    disable_jit: bool,
+) -> None:
+    from alberta_framework.core.horde_actor_critic import _clip_nlhac_actor_grads
+
+    trunk_w = (jnp.array([[3e19, 0.0]], dtype=jnp.float32),)
+    trunk_b = (jnp.zeros(1, dtype=jnp.float32),)
+    head_w = jnp.array([[4e19]], dtype=jnp.float32)
+    head_b = jnp.zeros(1, dtype=jnp.float32)
+    # True norm is 5e19, below max_norm, so the clip must leave the
+    # gradients unchanged even though the squared-sum norm overflows
+    # float32 and the overflow-recovery path runs.
+    with jax.disable_jit(disable_jit):
+        clipped = jax.jit(_clip_nlhac_actor_grads, static_argnums=4)(
+            trunk_w, trunk_b, head_w, head_b, 1e30
+        )
+    np.testing.assert_allclose(clipped[0][0], [[3e19, 0.0]], rtol=1e-5)
+    np.testing.assert_allclose(clipped[2], [[4e19]], rtol=1e-5)
+
+
 def test_horde_actor_critic_rejected_update_preserves_last_action() -> None:
     """A rejected update must report the prior last_action rather than hardcoding action 0.
 
