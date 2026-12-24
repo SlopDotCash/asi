@@ -421,6 +421,16 @@ def test_cli_emits_manifest_and_propagates_nonzero_status(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("argv", [["--root", ""], ["--output", ""]])
+def test_cli_refuses_blank_path_arguments(argv: list[str]) -> None:
+    # Path("") is Path("."), so a blank --root must not silently validate
+    # the caller's cwd in place of the repository root.
+    with pytest.raises(SystemExit) as excinfo:
+        evidence_manifest_cli.main(argv)
+    assert excinfo.value.code == 2
+
+
+@pytest.mark.unit
 def test_evidence_status_entrypoint_is_packaged() -> None:
     pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
     scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"]
