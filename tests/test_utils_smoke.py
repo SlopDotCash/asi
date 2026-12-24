@@ -485,3 +485,47 @@ def test_plot_hyperparameter_heatmap_handles_missing_metric_in_summary(results) 
     assert isinstance(fig, plt.Figure)
     data = np.ma.filled(np.asarray(ax.images[0].get_array(), dtype=float), np.nan)
     assert np.isnan(data).all()
+
+
+def test_plot_final_performance_bars_rejects_unrepresentable_significance_marker() -> None:
+    """Finite mean/std pairs must not annotate a significance marker at inf."""
+    from alberta_framework.utils.statistics import SignificanceResult
+
+    results = {
+        "best": _aggregated_from_error("best", np.full((2, 4), 0.0)),
+        "candidate": _aggregated_from_error("candidate", np.full((2, 4), 1.0)),
+    }
+    results["candidate"] = results["candidate"]._replace(
+        summary={
+            "squared_error": MetricSummary(
+                mean=1e308,
+                std=1e308,
+                min=0.0,
+                max=1e308,
+                n_seeds=2,
+                values=np.array([0.0, 1e308]),
+            )
+        }
+    )
+    sig_results = {
+        ("candidate", "best"): SignificanceResult(
+            test_name="t_test",
+            statistic=5.0,
+            p_value=0.0005,
+            significant=True,
+            alpha=0.05,
+            effect_size=2.0,
+            method_a="candidate",
+            method_b="best",
+        )
+    }
+    before = tuple(plt.get_fignums())
+    with pytest.raises(ValueError, match="significance marker position must remain finite"):
+        plot_final_performance_bars(
+            results,
+            metric="squared_error",
+            show_significance=True,
+            significance_results=sig_results,
+            lower_is_better=True,
+        )
+    assert tuple(plt.get_fignums()) == before
