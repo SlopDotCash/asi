@@ -298,8 +298,13 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
                 raise ValueError(f"{name} must be an acyclic JSON object")
             active_containers.add(identity)
             mapping = cast(dict[object, object], item)
-            if any(type(key) is not str for key in mapping):
-                raise ValueError(f"{name} keys must be exact strings")
+            for key in mapping:
+                if type(key) is not str:
+                    raise ValueError(f"{name} keys must be exact strings")
+                try:
+                    key.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError(f"{name} keys must be valid UTF-8") from error
             stack.append((False, item))
             stack.extend((True, child) for child in mapping.values())
         elif type(item) is list:
@@ -309,7 +314,12 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
             active_containers.add(identity)
             stack.append((False, item))
             stack.extend((True, child) for child in cast(list[object], item))
-        elif item is None or type(item) in (str, bool, int):
+        elif type(item) is str:
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError(f"{name} strings must be valid UTF-8") from error
+        elif item is None or type(item) in (bool, int):
             continue
         elif type(item) is float:
             if not math.isfinite(item):
