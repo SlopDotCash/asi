@@ -819,6 +819,16 @@ def validate_adalin_result(value: object) -> None:
         or dataset["classes"] != config.classes
     ):
         raise ValueError("dataset metadata disagrees with config")
+    # The producer caps each input matrix at _MAX_DATASET_ELEMENTS elements
+    # (_require_dataset); a result claiming a larger train/test matrix could
+    # never have been produced, however consistent its resource counts are.
+    if (
+        cast(int, dataset["train_examples"]) * cast(int, dataset["input_dim"])
+        > _MAX_DATASET_ELEMENTS
+        or cast(int, dataset["test_examples"]) * cast(int, dataset["input_dim"])
+        > _MAX_DATASET_ELEMENTS
+    ):
+        raise ValueError("dataset inputs exceed the 10000000-element limit")
     provenance = _exact_dict(result["provenance"], "provenance")
     _require_keys(
         provenance,
