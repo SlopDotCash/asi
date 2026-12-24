@@ -376,3 +376,100 @@ def test_dreaming_valid_construction_and_roundtrip() -> None:
     # float narrowing
     cfg3 = _dreaming_cfg(max_model_error_ema=0.5)
     assert cfg3.max_model_error_ema == 0.5
+
+
+def test_dreaming_rejects_falsy_non_none_configs() -> None:
+    """Falsy non-None configs must not silently become the defaults."""
+    import dataclasses
+
+    import jax.random as jr
+
+    from alberta_framework.core.dreaming import (
+        DreamBehaviorModelPrediction,
+        DreamWorldModelPrediction,
+        dream_one_step,
+        init_dream_rollout_state,
+        score_dream_candidates,
+    )
+
+    @dataclasses.dataclass(frozen=True)
+    class FalsyDreamingConfig(DreamingConfig):
+        def __bool__(self) -> bool:
+            return False
+
+    @dataclasses.dataclass(frozen=True)
+    class FalsySelectionConfig(DreamSelectionConfig):
+        def __bool__(self) -> bool:
+            return False
+
+    @dataclasses.dataclass(frozen=True)
+    class FalsyRolloutConfig(DreamRolloutConfig):
+        def __bool__(self) -> bool:
+            return False
+
+    falsy = FalsyDreamingConfig(warmup_steps=7)
+    assert GuardedDreamer(falsy)._config is falsy
+    for bad in (False, 0, "", {}):
+        with pytest.raises(TypeError, match="config must be a DreamingConfig"):
+            GuardedDreamer(bad)  # type: ignore[arg-type]
+        with pytest.raises(
+            TypeError, match="config must be a DreamSelectionConfig"
+        ):
+            score_dream_candidates(
+                jnp.asarray([1.0]), jnp.asarray([1.0]), config=bad  # type: ignore[arg-type]
+            )
+    assert GuardedDreamer()._config == DreamingConfig()
+    assert GuardedDreamer(None)._config == DreamingConfig()
+
+    # A falsy selection subclass is kept: its min_surprise rejects the row
+    # that the defaults would accept.
+    strict = FalsySelectionConfig(min_surprise=10.0)
+    rejected = score_dream_candidates(
+        jnp.asarray([1.0]), jnp.asarray([1.0]), config=strict
+    )
+    assert not bool(rejected.accepted[0])
+    accepted = score_dream_candidates(jnp.asarray([1.0]), jnp.asarray([1.0]))
+    assert bool(accepted.accepted[0])
+
+    class _World:
+        def predict(self, state, observation, action, key):  # type: ignore[no-untyped-def]
+            return DreamWorldModelPrediction(
+                next_observation=observation + 0.1,
+                reward=jnp.asarray(1.0, dtype=jnp.float32),
+                discount=jnp.asarray(0.9, dtype=jnp.float32),
+                terminated=jnp.asarray(False, dtype=jnp.bool_),
+                confidence=jnp.asarray(1.0, dtype=jnp.float32),
+                model_error=jnp.asarray(0.0, dtype=jnp.float32),
+            )
+
+    class _Behavior:
+        def sample_action(self, state, observation, key):  # type: ignore[no-untyped-def]
+            return DreamBehaviorModelPrediction(
+                action=jnp.asarray(1, dtype=jnp.int32),
+                action_probability=jnp.asarray(1.0, dtype=jnp.float32),
+                log_probability=jnp.asarray(0.0, dtype=jnp.float32),
+            )
+
+    initial = init_dream_rollout_state(
+        jnp.asarray([1.0, 2.0], dtype=jnp.float32), jr.key(3)
+    )
+    for bad in (False, 0, "", {}):
+        with pytest.raises(TypeError, match="config must be a DreamRolloutConfig"):
+            dream_one_step(
+                _World(), None, _Behavior(), None, initial, config=bad  # type: ignore[arg-type]
+            )
+    # A falsy rollout subclass is kept: its confidence threshold invalidates
+    # the step that the defaults would accept.
+    _, strict_transition = dream_one_step(
+        _World(),
+        None,
+        _Behavior(),
+        None,
+        initial,
+        config=FalsyRolloutConfig(confidence_threshold=2.0),
+    )
+    assert not bool(strict_transition.valid)
+    _, default_transition = dream_one_step(
+        _World(), None, _Behavior(), None, initial
+    )
+    assert bool(default_transition.valid)
