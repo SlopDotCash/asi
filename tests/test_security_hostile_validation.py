@@ -322,3 +322,26 @@ def test_validate_observation_rejects_a_matching_length_matrix() -> None:
 )
 def test_validate_observation_admits_finite_real_vectors(observation: Any) -> None:
     SecurityFeatureSchema(names=("x0", "x1")).validate_observation(observation)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"names": ("\ud800",)},
+        {"names": ("x0",), "version": "\udc00"},
+        {"names": ("x0",), "dtype": "float\udfff"},
+    ],
+)
+def test_schema_rejects_surrogate_identity_strings(kwargs: dict[str, Any]) -> None:
+    # A lone surrogate cannot be written as UTF-8 JSON text, so a schema
+    # carrying one could never round-trip through its own to_dict payload.
+    with pytest.raises(ValueError, match="valid Unicode"):
+        SecurityFeatureSchema(**kwargs)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="valid Unicode"):
+        payload = {**kwargs, "names": list(kwargs["names"])}
+        SecurityFeatureSchema.from_dict(payload)
+
+
+def test_schema_admits_valid_unicode_identity_strings() -> None:
+    schema = SecurityFeatureSchema(names=("caf\u00e9", "\U0001f600"))
+    assert SecurityFeatureSchema.from_dict(schema.to_dict()) == schema
