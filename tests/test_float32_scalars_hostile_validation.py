@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 from fractions import Fraction
 
 import numpy as np
@@ -138,3 +140,18 @@ def test_valid_bounds_and_domain_pass() -> None:
     with pytest.raises(ValueError, match="must be"):
         validated_float32_scalar("x", 0.0, positive=True)
     assert validated_float32_scalar("x", 0.1, positive=True) == pytest.approx(0.1)
+
+
+def test_negative_zero_is_stored_as_canonical_positive_zero() -> None:
+    for value in (-0.0, np.float64(-0.0), np.float32(-0.0)):
+        stored = validated_float32_scalar("x", value, lower=0.0, upper=1.0)
+        assert stored == 0.0
+        assert math.copysign(1.0, stored) == 1.0
+        assert json.dumps(stored) == "0.0"
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        "x", -0.0, lower=0.0
+    )
+    assert (numerator, denominator) == (0, 1)
+    assert math.copysign(1.0, stored) == 1.0
+    # Nonzero values keep their exact stored identity.
+    assert validated_float32_scalar("x", -0.5) == -0.5

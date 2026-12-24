@@ -187,6 +187,10 @@ def validated_float32_scalar_with_ratio(
     if not narrowed_in_domain():
         raise ValueError(f"{name} must remain {domain} once narrowed to float32")
     stored = value if type(value) is float else narrowed
+    if stored == 0.0:
+        # Exact zero has one canonical identity: a stored -0.0 would
+        # serialize as "-0.0" while comparing equal to every +0.0 config.
+        stored = 0.0
     return stored, numerator, denominator
 
 
