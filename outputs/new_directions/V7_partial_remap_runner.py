@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -43,6 +44,32 @@ from alberta_framework.benchmarks.ipmnist_screening import (  # noqa: E402
 
 RELEVANT_VAR_THRESHOLD = 0.01
 LEARNER = "rls_head_resid_l1_preset005"
+
+def _plain_int(value: str) -> int:
+    """Parse an integer option written in plain decimal spelling only.
+
+    Bare ``int()`` also accepts ``+2``, ``0_2``, surrounding whitespace and
+    non-ASCII digits, so a mistyped option would be recorded as a clean
+    integer in the artifact instead of being refused.
+    """
+    if re.fullmatch(r"-?(0|[1-9][0-9]*)", value) is None:
+        raise argparse.ArgumentTypeError(
+            f"expected a plain decimal integer, got {value!r}")
+    return int(value)
+
+
+def _plain_float(value: str) -> float:
+    """Parse a float option written in plain decimal spelling only.
+
+    Bare ``float()`` also accepts ``nan``, ``inf``, ``1_0.5``, ``+0.5``,
+    surrounding whitespace and non-ASCII digits; a non-finite level would
+    only fail deep inside the run, after data loading.
+    """
+    if re.fullmatch(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE]-?(0|[1-9][0-9]*))?",
+                    value) is None:
+        raise argparse.ArgumentTypeError(
+            f"expected a plain decimal number, got {value!r}")
+    return float(value)
 
 
 def partial_permutation(
@@ -143,13 +170,13 @@ def run_arm(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--n-tasks", type=int, default=60)
-    ap.add_argument("--task-length", type=int, default=5000)
-    ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    ap.add_argument("--n-tasks", type=_plain_int, default=60)
+    ap.add_argument("--task-length", type=_plain_int, default=5000)
+    ap.add_argument("--seeds", type=_plain_int, nargs="+", default=[0, 1, 2])
     ap.add_argument(
-        "--levels", type=float, nargs="+", default=[0.0, 0.62, 0.79, 0.90, 1.0]
+        "--levels", type=_plain_float, nargs="+", default=[0.0, 0.62, 0.79, 0.90, 1.0]
     )
     ap.add_argument("--data-home", type=Path, default=None)
     args = ap.parse_args()
