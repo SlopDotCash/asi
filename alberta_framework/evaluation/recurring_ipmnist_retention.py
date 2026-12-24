@@ -808,7 +808,7 @@ class RecurringIPMNISTRetentionReport:
     recurrence: RecurrenceRetentionMetrics
 
     def __post_init__(self) -> None:
-        if not isinstance(self.protocol, RecurringIPMNISTProtocol):
+        if type(self.protocol) is not RecurringIPMNISTProtocol:
             raise TypeError("protocol must be a RecurringIPMNISTProtocol")
         _sha256(self.protocol_sha256, name="protocol_sha256")
         _sha256(self.trace_sha256, name="trace_sha256")
@@ -821,7 +821,7 @@ class RecurringIPMNISTRetentionReport:
             type(s) is SentinelProbeScore for s in self.sentinel_scores
         ):
             raise TypeError("sentinel_scores must be a tuple of SentinelProbeScore")
-        if not isinstance(self.recurrence, RecurrenceRetentionMetrics):
+        if type(self.recurrence) is not RecurrenceRetentionMetrics:
             raise TypeError("recurrence must be a RecurrenceRetentionMetrics")
 
     def to_config(self) -> dict[str, object]:
