@@ -72,6 +72,7 @@ def _finite_float(
     minimum: float = 0.0,
     maximum: float | None = None,
     positive: bool = False,
+    reject_narrow_to_one: bool = False,
 ) -> float:
     if type(value) is not float or not math.isfinite(value):
         raise ValueError(f"{name} must be an exact finite float")
@@ -80,6 +81,12 @@ def _finite_float(
         raise ValueError(f"{name} is outside its registered domain")
     if maximum is not None and resolved > maximum:
         raise ValueError(f"{name} is outside its registered domain")
+    # A value strictly below one within half a float32 ulp of it narrows to
+    # exactly 1.0 in the float32 controller; exact 1.0 (where the domain
+    # allows it) and the largest float32 below one stay legal. Opt-in:
+    # warm_fraction is consumed on the host, so it is exempt.
+    if reject_narrow_to_one and resolved < 1.0 and resolved >= 1.0 - 2**-25:
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     return resolved
 
 
@@ -131,25 +138,25 @@ class NoiseCurvatureConfig:
         )
         require_step_units(power_iterations, controller_updates, _POWER_ITERATION_BUDGET)
         _finite_float("base_step_size", self.base_step_size, positive=True)
-        _finite_float("beta1", self.beta1, maximum=1.0)
-        _finite_float("beta2", self.beta2, maximum=1.0)
+        _finite_float("beta1", self.beta1, maximum=1.0, reject_narrow_to_one=True)
+        _finite_float("beta2", self.beta2, maximum=1.0, reject_narrow_to_one=True)
         if self.beta1 == 1.0 or self.beta2 == 1.0:
             raise ValueError("Adam beta values must lie in [0,1)")
         _finite_float("adam_epsilon", self.adam_epsilon, positive=True)
         _finite_float("weight_decay", self.weight_decay)
-        _finite_float("ema_decay", self.ema_decay, maximum=1.0)
+        _finite_float("ema_decay", self.ema_decay, maximum=1.0, reject_narrow_to_one=True)
         if self.ema_decay == 1.0:
             raise ValueError("ema_decay must lie in [0,1)")
         _finite_float("volatility_epsilon", self.volatility_epsilon, positive=True)
-        _finite_float("volatility_inflation", self.volatility_inflation, maximum=1.0)
+        _finite_float("volatility_inflation", self.volatility_inflation, maximum=1.0, reject_narrow_to_one=True)
         _finite_float("volatility_kappa", self.volatility_kappa, positive=True)
-        _finite_float("safety_factor", self.safety_factor, positive=True, maximum=1.0)
-        _finite_float("cool_rate", self.cool_rate, positive=True, maximum=1.0)
+        _finite_float("safety_factor", self.safety_factor, positive=True, maximum=1.0, reject_narrow_to_one=True)
+        _finite_float("cool_rate", self.cool_rate, positive=True, maximum=1.0, reject_narrow_to_one=True)
         _finite_float("warm_rate", self.warm_rate, positive=True)
         if self.warm_rate < 1.0:
             raise ValueError("warm_rate must be at least one")
         _finite_float("warm_fraction", self.warm_fraction, maximum=1.0)
-        _finite_float("timid_fraction", self.timid_fraction, maximum=1.0)
+        _finite_float("timid_fraction", self.timid_fraction, maximum=1.0, reject_narrow_to_one=True)
         _finite_float("effective_step_floor", self.effective_step_floor)
 
 
