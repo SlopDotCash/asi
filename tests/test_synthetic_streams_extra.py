@@ -294,6 +294,56 @@ def test_hidden_ar2_cancelling_visible_channels_keep_a_finite_target():
     assert jnp.array_equal(ordinary_step.target, jnp.atleast_1d(expected))
 
 
+def test_hidden_ar2_interaction_survives_an_overflowing_hidden_product():
+    """The hidden product is scaled by the coefficient, not formed raw.
+
+    ``1e20 * 1e20`` overflows float32, so the direct three-factor product
+    returns ``inf`` for a ``1e-30`` coefficient whose true interaction is
+    about ``1e10``, and ``NaN`` for a zero coefficient that disables the
+    interaction entirely.
+    """
+    channels = jnp.array([0.0, 0.0, 1.0e20, 1.0e20], dtype=jnp.float32)
+    stream = HiddenStateAR2Stream(
+        feature_dim=4,
+        visible_dim=2,
+        phi1=1.0,
+        phi2=0.0,
+        innovation_std=0.0,
+        nonlinear_coeff=1.0e-30,
+        target_noise_std=0.0,
+    )
+    state = stream.init(jr.key(0))
+    timestep, _new_state = stream.step(
+        state.replace(  # type: ignore[attr-defined]
+            x_prev=channels,
+            x_prev2=jnp.zeros_like(channels),
+        ),
+        jnp.array(0),
+    )
+    assert jnp.isfinite(timestep.target[0])
+    assert jnp.isclose(timestep.target[0], 1.0e10, rtol=1e-5)
+
+    disabled = HiddenStateAR2Stream(
+        feature_dim=4,
+        visible_dim=2,
+        phi1=1.0,
+        phi2=0.0,
+        innovation_std=0.0,
+        nonlinear_coeff=0.0,
+        target_noise_std=0.0,
+    )
+    huge = jnp.array([0.0, 0.0, 2.0e38, 2.0e38], dtype=jnp.float32)
+    disabled_state = disabled.init(jr.key(0))
+    disabled_step, _disabled_new_state = disabled.step(
+        disabled_state.replace(  # type: ignore[attr-defined]
+            x_prev=huge,
+            x_prev2=jnp.zeros_like(huge),
+        ),
+        jnp.array(0),
+    )
+    assert float(disabled_step.target[0]) == 0.0
+
+
 def test_hidden_ar2_state_propagates_ar2():
     """``x_prev`` advances to the new ``x_t`` and ``x_prev2`` advances to old
     ``x_prev`` after each step (AR(2) shift register)."""
