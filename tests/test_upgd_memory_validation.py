@@ -298,6 +298,38 @@ def test_upgd_memory_division_field_requires_positive_normal_float32() -> None:
         _base_cfg(memory_bandwidth=np.nextafter(minimum, np.float32(0.0)))
 
 
+@pytest.mark.parametrize(
+    "field",
+    [
+        "upgd_head_bias_step_size_multiplier",
+        "upgd_head_loss_pressure_gate_ratio",
+        "upgd_head_loss_pressure_multiplier",
+        "upgd_head_repetition_multiplier",
+        "upgd_head_repetition_decay",
+        "upgd_head_repetition_delta_threshold",
+        "upgd_head_repetition_pressure_threshold",
+        "memory_logit_step_size",
+        "reliability_decay",
+        "target_trace_blend_scale",
+        "target_trace_pressure_threshold",
+        "novelty_adaptation_rate",
+        "target_allocation_rate",
+    ],
+)
+def test_upgd_memory_nonnegative_scalars_reject_narrowing_to_float32_zero(
+    field: str,
+) -> None:
+    """A positive ``lower=0`` scalar must not silently execute as exact zero."""
+    with pytest.raises(ValueError, match=f"{field} must not narrow to float32 zero"):
+        _base_cfg(**{field: 2.0**-150})
+
+    assert getattr(_base_cfg(**{field: 0.0}), field) == 0.0
+    smallest_subnormal = 2.0**-149
+    assert getattr(_base_cfg(**{field: smallest_subnormal}), field) == (
+        smallest_subnormal
+    )
+
+
 def test_upgd_memory_combined_state_count_includes_all_components() -> None:
     # F=2,D=2,H=(4,),slots/class=3: 63+6*3 floats, 3+2*3 ints, two key words.
     assert _combined_state_resource_counts(2, 2, (4,), 3) == (81, 9, 2)
