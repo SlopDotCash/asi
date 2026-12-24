@@ -93,6 +93,10 @@ class FrozenFeatureCeiling:
         ):
             raise ValueError("feature_dim must be in [1, 1000000]")
         _nonnegative("replay_capacity", self.replay_capacity)
+        if self.method in ("replay", "in_context") and self.replay_capacity == 0:
+            raise ValueError(
+                f"{self.method} ceiling requires a positive replay_capacity"
+            )
 
     @property
     def mechanism_off(self) -> bool:
