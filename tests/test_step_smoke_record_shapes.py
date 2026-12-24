@@ -19,7 +19,11 @@ from alberta_framework.steps.step5 import Step5AverageRewardTDConfig, Step5Smoke
 from alberta_framework.steps.step6 import Step6DifferentialSARSAConfig, Step6SmokeResult
 from alberta_framework.steps.step7 import Step7DynaConfig, Step7SmokeResult
 from alberta_framework.steps.step8 import Step8SmokeResult, Step8WorldModelConfig
-from alberta_framework.steps.step9 import Step9DreamingConfig, Step9SmokeResult
+from alberta_framework.steps.step9 import (
+    Step9DreamingConfig,
+    Step9SmokeResult,
+    make_step9_components,
+)
 from alberta_framework.steps.step10 import Step10SmokeResult, Step10STOMPConfig
 from alberta_framework.steps.step11 import Step11OaKConfig, Step11SmokeResult
 from alberta_framework.steps.step12 import Step12IAConfig, Step12SmokeResult
@@ -106,7 +110,16 @@ def _records_and_shape_fields() -> tuple[tuple[object, tuple[str, ...]], ...]:
         ),
         (
             Step9SmokeResult(
-                Step9DreamingConfig(), 8, 0, (8,), (8, 1), (8,), True, 0, {}, {}
+                Step9DreamingConfig(),
+                8,
+                0,
+                (8,),
+                (8, 1),
+                (8,),
+                True,
+                0,
+                make_step9_components(Step9DreamingConfig())[0].to_config(),
+                make_step9_components(Step9DreamingConfig())[1].to_config(),
             ),
             ("real_td_errors_shape", "dream_td_errors_shape", "actions_shape"),
         ),

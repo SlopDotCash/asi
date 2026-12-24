@@ -1207,17 +1207,19 @@ def test_step9_state_stays_finite_over_many_steps() -> None:
 
 
 def _legal_step9_smoke_result(**overrides: object) -> Step9SmokeResult:
+    config = Step9DreamingConfig()
+    agent, model, _buffer = make_step9_components(config)
     payload: dict[str, object] = {
-        "config": Step9DreamingConfig(),
+        "config": config,
         "steps": 8,
         "seed": 0,
         "real_td_errors_shape": (8,),
-        "dream_td_errors_shape": (8,),
+        "dream_td_errors_shape": (8, 1),
         "actions_shape": (8,),
         "finite": True,
         "dream_acceptance_count": 1,
-        "control_config": {"ok": True},
-        "world_model_config": {"ok": True},
+        "control_config": agent.to_config(),
+        "world_model_config": model.to_config(),
     }
     payload.update(overrides)
     return Step9SmokeResult(**payload)  # type: ignore[arg-type]
@@ -1255,6 +1257,48 @@ def test_step9_smoke_result_rejects_leftover_identities() -> None:
     assert '"seed": true' not in dumped
     assert '"finite": 1' not in dumped
     assert '"dream_acceptance_count": true' not in dumped
+
+
+def test_step9_smoke_result_binds_shapes_count_and_component_configs() -> None:
+    """The record must not attest shapes or identities its config contradicts."""
+    legal = _legal_step9_smoke_result()
+    agent, model, _buffer = make_step9_components(legal.config)
+    assert legal.control_config == agent.to_config()
+    assert legal.world_model_config == model.to_config()
+
+    for overrides in (
+        {"real_td_errors_shape": (8, 7)},
+        {"dream_td_errors_shape": (8,)},
+        {"dream_td_errors_shape": (8, 2)},
+        {"actions_shape": (8, 0)},
+        {"dream_acceptance_count": 9},
+        {"control_config": {"ok": True}},
+        {"world_model_config": {"ok": True}},
+        {"control_config": {"nested": object()}},
+    ):
+        with pytest.raises(ValueError):
+            _legal_step9_smoke_result(**overrides)
+
+    other_agent, other_model, _ = make_step9_components(
+        Step9DreamingConfig(model_step_size=0.5)
+    )
+    with pytest.raises(ValueError, match="world_model_config"):
+        _legal_step9_smoke_result(world_model_config=other_model.to_config())
+    bool_alias = agent.to_config()
+    bool_alias["config"]["epsilon_decay_steps"] = False
+    with pytest.raises(ValueError, match="control_config"):
+        _legal_step9_smoke_result(control_config=bool_alias)
+
+    # Caller mutation after construction cannot rewrite the frozen record,
+    # and neither can mutating the dicts handed out by to_dict().
+    supplied = agent.to_config()
+    record = _legal_step9_smoke_result(control_config=supplied)
+    supplied["config"]["n_actions"] = 99
+    assert record.control_config["config"]["n_actions"] == 2
+    handed_out = record.to_dict()["control_config"]
+    assert isinstance(handed_out, dict)
+    handed_out["config"]["n_actions"] = 99
+    assert record.control_config["config"]["n_actions"] == 2
 
 
 def test_zero_planning_budget_never_traces_dream_scan(monkeypatch: pytest.MonkeyPatch) -> None:
