@@ -142,7 +142,13 @@ def _exact_list(value: object, *, name: str) -> list[Any]:
 def _primitive_json(value: object, *, name: str = "payload", depth: int = 0) -> None:
     if depth > 32:
         raise ValueError(f"{name} exceeds the maximum nesting depth")
-    if value is None or type(value) in {str, bool, int}:
+    if value is None or type(value) in {bool, int}:
+        return
+    if type(value) is str:
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError(f"{name} must be valid UTF-8") from error
         return
     if type(value) is float:
         _finite_float(value, name=name)
@@ -156,6 +162,11 @@ def _primitive_json(value: object, *, name: str = "payload", depth: int = 0) -> 
     if type(value) is dict:
         if len(value) > 20_000 or any(type(key) is not str for key in value):
             raise ValueError(f"{name} must contain bounded exact-string keys")
+        for key in value:
+            try:
+                key.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError(f"{name} keys must be valid UTF-8") from error
         for key, item in value.items():
             _primitive_json(item, name=f"{name}.{key}", depth=depth + 1)
         return
