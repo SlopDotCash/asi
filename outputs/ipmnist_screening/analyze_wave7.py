@@ -4,6 +4,13 @@ Writes summary_sigma0.json (control = upgd_ema_norm_sigma0) and prints the
 ranked paired table plus the >0.002 confirmation picks.
 """
 
+import argparse
+
+# No arguments are defined; refuse them before importing the framework or
+# rewriting summary_sigma0.json / jobs_wave7.txt, instead of silently
+# dropping a mistyped flag (including --help) and rewriting both anyway.
+argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args()
+
 import json
 from pathlib import Path
 
