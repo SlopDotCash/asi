@@ -93,6 +93,12 @@ def test_invalid_clips_raise() -> None:
         OffPolicyHordeLearner(_spec(), trace_ratio_clip=-1.0)
     with pytest.raises(ValueError, match="min_behavior_probability"):
         OffPolicyHordeLearner(_spec(), min_behavior_probability=0.0)
+    # A probability floor above one would replace every behavior
+    # probability in update_with_probabilities, shrinking every ratio.
+    with pytest.raises(ValueError, match="min_behavior_probability"):
+        OffPolicyHordeLearner(_spec(), min_behavior_probability=1.5)
+    # The boundary itself is a usable (if degenerate) probability floor.
+    OffPolicyHordeLearner(_spec(), min_behavior_probability=1.0)
 
 
 def test_update_finite_and_shapes() -> None:
