@@ -1417,6 +1417,17 @@ def _validate_micro_arm_contract(
             )
 
 
+def _require_shard_paths(paths: Sequence[Path | str]) -> list[Path | str]:
+    """Refuse str/dict/set path containers that would iterate as shards.
+
+    A bare string path would otherwise be read character by character and
+    a dict by its keys, loading whatever those fragments happen to name.
+    """
+    if type(paths) not in (list, tuple):
+        raise ValueError("paths must be an exact list or tuple of shard paths")
+    return list(paths)
+
+
 def merge_micro_shards(
     paths: Sequence[Path | str], bayes_samples: int = 200_000
 ) -> dict[str, Any]:
@@ -1431,7 +1442,9 @@ def merge_micro_shards(
             than one stream config or environment, drift within an arm, or
             cover different seed sets across arms.
     """
-    shards = [load_micro_shard(path) for path in paths]
+    resolved_paths = _require_shard_paths(paths)
+    bayes_samples = _require_positive_int32(bayes_samples, name="bayes_samples")
+    shards = [load_micro_shard(path) for path in resolved_paths]
     config, reference_environment = _micro_shard_batch_contract(shards)
     quarter = max(1, config.n_regimes // 4)
 
@@ -1537,6 +1550,10 @@ def merge_micro_shards(
 
 def _transfer_curve(value: object, arm: str, seed: int) -> np.ndarray:
     """Return one per-regime accuracy curve, refusing it outside [0, 1]."""
+    if isinstance(value, np.ma.MaskedArray):
+        raise ValueError(
+            f"arm {arm!r} seed {seed}: per-regime curve must not be masked"
+        )
     entries = np.asarray(value).tolist()
     if not isinstance(entries, list) or not entries:
         raise ValueError(f"arm {arm!r} seed {seed}: per-regime curve must be a non-empty vector")
@@ -1578,9 +1595,19 @@ def transfer_validation(
     Secondary (reported, not gating): ``adam_fast_early`` — adamw wins the
     first regime over upgd_raw (full protocol t1: 0.7694 vs 0.6928).
     """
+    if type(per_arm) is not dict:
+        raise ValueError("per_arm must be an exact dict of arm -> seed -> curve")
     missing = [arm for arm in LADDER_ARMS if arm not in per_arm]
     if missing:
         raise ValueError(f"missing ladder arms: {missing}")
+    unknown = [arm for arm in per_arm if arm not in LADDER_ARMS]
+    if unknown:
+        raise ValueError(f"unknown ladder arms: {unknown!r}")
+    for arm in LADDER_ARMS:
+        if type(per_arm[arm]) is not dict:
+            raise ValueError(f"per_arm[{arm!r}] must be an exact dict of seed -> curve")
+        for seed in per_arm[arm]:
+            require_jax_seed(seed, name=f"per_arm[{arm!r}] seed")
     seed_sets = {arm: tuple(sorted(per_arm[arm])) for arm in LADDER_ARMS}
     if len(set(seed_sets.values())) != 1:
         raise ValueError(f"seed sets differ across arms: {seed_sets}")
@@ -1748,7 +1775,7 @@ def transfer_validation(
 
 def transfer_validation_from_shards(paths: Sequence[Path | str]) -> dict[str, Any]:
     """Build and run :func:`transfer_validation` from ladder shards (M1 only)."""
-    shards = [load_micro_shard(path) for path in paths]
+    shards = [load_micro_shard(path) for path in _require_shard_paths(paths)]
     config, environment = _micro_shard_batch_contract(shards)
     families = {shard["family"] for shard in shards}
     if families != {"input_permutation"}:
