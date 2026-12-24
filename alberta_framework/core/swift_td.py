@@ -52,7 +52,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite,
     neutralize_array,
@@ -295,7 +298,7 @@ def _require_finite_config_float(
     if not any(actual_type is supported_type for supported_type in _SUPPORTED_CONFIG_REAL_TYPES):
         raise ValueError(message)
     try:
-        concrete = validated_float32_scalar(
+        concrete, numerator, denominator = validated_float32_scalar_with_ratio(
             name,
             value,
             positive=not minimum_inclusive and minimum == 0.0,
@@ -304,6 +307,18 @@ def _require_finite_config_float(
         )
     except Exception as error:
         raise ValueError(message) from error
+    # The plain ``lower=0.0`` domain includes float32 zero, so a positive
+    # host value at or below ``2**-150`` would be stored exactly yet
+    # consumed as ``0.0`` by the float32 state, silently disabling the
+    # meta adaptation / trace decay the caller configured.  Exact zero
+    # and the smallest float32 subnormal stay valid.
+    if (
+        minimum_inclusive
+        and minimum == 0.0
+        and numerator > 0
+        and numerator * 2**150 <= denominator
+    ):
+        raise ValueError(message)
     return concrete
 
 

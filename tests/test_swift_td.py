@@ -203,6 +203,17 @@ class TestSwiftTDInit:
         state = SwiftTD(meta_step_size=0.0).init(feature_dim=3)
         assert state.meta_step_size == 0.0
 
+    @pytest.mark.parametrize("field", ["meta_step_size", "trace_decay"])
+    def test_nonnegative_scalars_reject_values_that_narrow_to_float32_zero(
+        self, field: str
+    ):
+        with pytest.raises(ValueError, match=field):
+            SwiftTD(**{field: 2.0**-150})  # type: ignore[arg-type]
+
+        smallest_subnormal = 2.0**-149
+        state = SwiftTD(**{field: smallest_subnormal}).init(feature_dim=3)  # type: ignore[arg-type]
+        assert float(getattr(state, field)) == smallest_subnormal
+
     def test_config_factory_rejects_nonfinite_swifttd_values(self):
         config = SwiftTD().to_config()
         config["initial_step_size"] = math.nan
