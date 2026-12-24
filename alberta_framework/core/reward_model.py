@@ -80,6 +80,32 @@ def _validated_config_float(name: str, value: object, **bounds: Any) -> float:
     return validated_float32_scalar(name, value, **bounds)
 
 
+def _require_state_shape(name: str, value: Array, shape: tuple[int, ...]) -> None:
+    actual = getattr(value, "shape", None)
+    if actual is None or tuple(actual) != shape:
+        raise ValueError(f"state.{name} must have shape {shape}; got {actual}")
+
+
+def _validated_state(
+    state: RLSRewardModelState, *, feature_dim: int, full: bool
+) -> None:
+    """Reject a state whose fields would broadcast into a different geometry.
+
+    ``predict`` only reads the weights, so it only gates those; ``update``
+    reads every field and must not let a column-vector weight, a vector
+    error EMA, or a vector step counter silently change the state's shape
+    (or crash inside the commit predicate) instead of failing closed.
+    """
+
+    _require_state_shape("weights", state.weights, (feature_dim,))
+    if full:
+        _require_state_shape(
+            "covariance", state.covariance, (feature_dim, feature_dim)
+        )
+        _require_state_shape("abs_error_ema", state.abs_error_ema, ())
+        _require_state_shape("step_count", state.step_count, ())
+
+
 def _validated_feature_vector(features: Array, *, feature_dim: int) -> Array:
     """Validate feature identity before narrowing to the model's float32 domain."""
     raw = jnp.asarray(features)
@@ -339,6 +365,7 @@ class RLSRewardModel:
     @functools.partial(jax.jit, static_argnums=(0,))
     def predict(self, state: RLSRewardModelState, features: Array) -> Array:
         """Predict reward from one feature vector."""
+        _validated_state(state, feature_dim=self._config.feature_dim, full=False)
         x = _validated_feature_vector(features, feature_dim=self._config.feature_dim)
         return _finite_cancelling_dot(state.weights, x)
 
@@ -366,6 +393,7 @@ class RLSRewardModel:
         unless the reward function is genuinely nonstationary and the
         feature stream stays exciting.
         """
+        _validated_state(state, feature_dim=self._config.feature_dim, full=True)
         x = _validated_feature_vector(features, feature_dim=self._config.feature_dim)
         raw_target = jnp.asarray(reward)
         if raw_target.shape != ():
