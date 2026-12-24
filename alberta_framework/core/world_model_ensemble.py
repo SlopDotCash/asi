@@ -2111,6 +2111,10 @@ def save_world_model_ensemble_checkpoint(
     path: str | Path,
 ) -> None:
     """Persist ensemble construction, complete state, masks, and RNG."""
+    if type(ensemble) is not WorldModelEnsemble:
+        raise TypeError("ensemble must be an exact WorldModelEnsemble")
+    if type(state) is not WorldModelEnsembleState:
+        raise TypeError("state must be an exact WorldModelEnsembleState")
     if not bool(ensemble.state_valid(state)):
         raise ValueError("cannot save an invalid WorldModelEnsemble state")
     config = ensemble.to_config()
