@@ -17,6 +17,13 @@ from alberta_framework.benchmarks.forager_matched_protocol import (
     parse_forager_matched_protocol,
     parse_forager_matched_selection_result,
 )
+from alberta_framework.benchmarks.forager_matched_protocol import (
+    _canonical_plain_json_bytes,
+    _parse_json_float,
+    _parse_transform,
+    _require_nonnegative_float,
+    _validate_json_complexity,
+)
 
 
 class _HostileString(str):
@@ -211,3 +218,45 @@ def test_selection_result_parser_rejects_subclass_without_conversion() -> None:
     with pytest.raises(ForagerMatchedProtocolError):
         parse_forager_matched_selection_result(hostile)
     assert _HostileSelectionResult.calls == 0
+
+
+def test_parse_and_decode_refuse_negative_zero() -> None:
+    for text in ("-0.0", "-0e5", "-0E-3"):
+        with pytest.raises(ForagerMatchedProtocolError, match="negative-zero"):
+            _parse_json_float(text)
+    assert _parse_json_float("0.0") == 0.0
+    assert _parse_json_float("1.5") == 1.5
+    with pytest.raises(ForagerMatchedProtocolError, match="negative-zero"):
+        decode_strict_json(b'{"m":-0.0}')
+    assert decode_strict_json(b'{"m":0.0}') == {"m": 0.0}
+
+
+def test_complexity_and_nonnegative_refuse_negative_zero() -> None:
+    with pytest.raises(ForagerMatchedProtocolError, match="negative-zero"):
+        _validate_json_complexity({"m": [-0.0]})
+    _validate_json_complexity({"m": [0.0]})
+    with pytest.raises(ForagerMatchedProtocolError, match="nonnegative"):
+        _require_nonnegative_float(-0.0, "x.primary_margin")
+    assert _require_nonnegative_float(0.0, "x.primary_margin") == 0.0
+    assert _require_nonnegative_float(1.5, "x.primary_margin") == 1.5
+
+
+def test_canonical_plain_json_refuses_negative_zero_identity() -> None:
+    with pytest.raises(ForagerMatchedProtocolError, match="negative-zero"):
+        _canonical_plain_json_bytes({"m": -0.0})
+    with pytest.raises(ForagerMatchedProtocolError, match="negative-zero"):
+        _canonical_plain_json_bytes({"m": {"n": [-0.0]}})
+    assert _canonical_plain_json_bytes({"m": 0.0}) == b'{"m":0.0}'
+
+
+def test_transform_number_refuses_negative_zero() -> None:
+    payload = {
+        "transform_type": "scale",
+        "target": "obs.scale",
+        "value_type": "number",
+        "value": -0.0,
+    }
+    with pytest.raises(ForagerMatchedProtocolError, match="finite number"):
+        _parse_transform(payload, "x")
+    payload["value"] = 0.0
+    assert _parse_transform(payload, "x").value == 0.0
