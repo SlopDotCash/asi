@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -335,6 +336,38 @@ def _strict_json_object_with_sha256(path: Path) -> tuple[dict[str, object], str]
     return _decode_strict_json_object(raw), hashlib.sha256(raw).hexdigest()
 
 
+def _exact_same(actual: object, expected: object) -> bool:
+    """Type-exact equality: floats must match bit for bit, incl. zero sign.
+
+    Plain ``==`` credits respelled JSON leaves (``20.0`` for the count
+    ``20``, ``1`` for the float ``1.0``, ``True`` for ``1``) whose
+    canonical bytes and evidence digest differ from the producer's.
+    """
+    if type(actual) is not type(expected):
+        return False
+    if type(actual) is float:
+        return struct.pack(">d", actual) == struct.pack(">d", expected)  # type: ignore[arg-type]
+    if type(actual) is dict:
+        if len(actual) != len(expected):  # type: ignore[arg-type]
+            return False
+        remaining = list(expected)  # type: ignore[arg-type]
+        for key, value in actual.items():  # type: ignore[attr-defined]
+            for index, expected_key in enumerate(remaining):
+                if _exact_same(key, expected_key):
+                    if not _exact_same(value, expected[expected_key]):  # type: ignore[index]
+                        return False
+                    del remaining[index]
+                    break
+            else:
+                return False
+        return True
+    if type(actual) is list:
+        return len(actual) == len(expected) and all(  # type: ignore[arg-type]
+            _exact_same(left, right) for left, right in zip(actual, expected)  # type: ignore[arg-type]
+        )
+    return bool(actual == expected)
+
+
 def _finite_number(value: object) -> float | None:
     if type(value) not in (int, float):
         return None
@@ -415,7 +448,11 @@ def _parse_partial(path: Path, errors: list[str]) -> _Shard | None:
         errors.append(f"{path}: hyperparameter fields do not match {learner}")
     else:
         for name, expected_float in expected_hp.items():
-            number = _finite_number(hyperparameters_value.get(name))
+            raw_hp = hyperparameters_value.get(name)
+            # The producer emits float hyperparameters; the int spelling
+            # 0 for beta1/weight_decay 0.0 is a respelled leaf whose
+            # canonical bytes differ, not the recorded protocol value.
+            number = _finite_number(raw_hp) if type(raw_hp) is float else None
             if number is None or number != expected_float:
                 errors.append(f"{path}: hyperparameters.{name} must equal {expected_float}")
             else:
@@ -919,7 +956,7 @@ def validate_upgd_ipmnist_v2_artifact(
     schema_version = artifact.get("schema_version")
     if type(schema_version) is not int or schema_version != 2:
         errors.append("v2 artifact schema_version must be integer 2")
-    if artifact.get("benchmark") != UPGD_IPMNIST_BENCHMARK:
+    if not _exact_same(artifact.get("benchmark"), UPGD_IPMNIST_BENCHMARK):
         errors.append("v2 artifact benchmark identifier is unsupported")
     created = _finite_number(artifact.get("created_unix"))
     if created is None or created <= 0.0:
@@ -934,7 +971,7 @@ def validate_upgd_ipmnist_v2_artifact(
         or policy.get("execution_attestation") is not False
     ):
         errors.append("v2 artifact evidence policy must remain permanently nonpromoting")
-    if artifact.get("deviations") != V2_PROTOCOL_DEVIATIONS:
+    if not _exact_same(artifact.get("deviations"), V2_PROTOCOL_DEVIATIONS):
         errors.append("v2 artifact structured deviations do not match the contract")
 
     provenance = artifact.get("provenance")
@@ -987,7 +1024,7 @@ def validate_upgd_ipmnist_v2_artifact(
             return learner, seed
 
         expected_manifest.sort(key=manifest_identity)
-        if artifact.get("partial_manifest") != expected_manifest:
+        if not _exact_same(artifact.get("partial_manifest"), expected_manifest):
             errors.append("v2 artifact partial manifest does not bind exact shard bytes")
 
         configs = {result.config for result in results.values()}
@@ -1012,7 +1049,7 @@ def validate_upgd_ipmnist_v2_artifact(
                 "metric": "online accuracy of the pre-update prediction, averaged per task",
                 "plasticity": "clip(1 - loss_after/max(loss, 1e-8), 0, 1) per step",
             }
-            if artifact.get("protocol") != expected_protocol:
+            if not _exact_same(artifact.get("protocol"), expected_protocol):
                 errors.append("v2 artifact protocol/configuration facts do not recompute")
 
         seed_ids = {learner: list(result.seeds) for learner, result in sorted(results.items())}
@@ -1029,13 +1066,13 @@ def validate_upgd_ipmnist_v2_artifact(
                 count == 20 for count in seed_counts.values()
             ),
         }
-        if artifact.get("study_design") != expected_study_design:
+        if not _exact_same(artifact.get("study_design"), expected_study_design):
             errors.append("v2 artifact exact seed ids/counts do not recompute")
 
         summaries = {learner: summarize_result(result) for learner, result in results.items()}
-        if artifact.get("learners") != summaries:
+        if not _exact_same(artifact.get("learners"), summaries):
             errors.append("v2 artifact learner summaries do not recompute from shards")
-        if artifact.get("comparison") != build_comparison(summaries):
+        if not _exact_same(artifact.get("comparison"), build_comparison(summaries)):
             errors.append("v2 artifact comparison does not recompute from shards")
 
     return UPGDIPMNISTValidation(
