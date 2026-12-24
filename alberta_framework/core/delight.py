@@ -117,13 +117,31 @@ def _validated_config_float(
 def _copy_mapping(payload: object, *, name: str) -> dict[str, object]:
     if not isinstance(payload, Mapping):
         raise ValueError(f"{name} payload must be a mapping")
+    # Read the mapping once, key by key: dict(payload) would let a mapping
+    # whose iteration repeats a key silently keep the last value read for
+    # it, and would materialize however many entries it chose to yield.
+    # Both schemas copied here declare at most thirteen fields.
+    data: dict[str, object] = {}
+
+    class _OwnError(Exception):
+        """One of this function's own validation errors, not the payload's."""
+
     try:
-        data = dict(payload)
+        for key in payload:
+            if type(key) is not str:
+                raise _OwnError(f"{name} payload has exact strings as keys")
+            if key in data:
+                raise _OwnError(f"{name} payload keys must not repeat")
+            if len(data) >= 64:
+                raise _OwnError(f"{name} payload exceeds the field limit")
+            data[key] = payload[key]
+    except _OwnError as exc:
+        raise ValueError(str(exc)) from None
     except Exception as exc:
+        # Any failure to read the mapping is wrapped, ValueError included:
+        # a hostile mapping must not surface its own message as if it were
+        # one of this function's validation errors.
         raise ValueError(f"{name} payload could not be read") from exc
-    for key in data:
-        if type(key) is not str:
-            raise ValueError(f"{name} payload has exact strings as keys")
     return data
 
 
