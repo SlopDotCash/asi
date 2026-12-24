@@ -31,7 +31,10 @@ import numpy.typing as npt
 from jax import Array
 
 from alberta_framework._seed_validation import require_jax_seed, require_unique_jax_seeds
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.interaction_features import (
     FixedBudgetInteractionLearner,
     InteractionFeatureState,
@@ -71,6 +74,16 @@ MAX_RECURRING_FEATURE_DIM: Final = (
 
 FROZEN_RECURRING_FEATURE_DIM: Final = 6
 """Input dimension fixed by the literal v1 recurring-feature protocol."""
+
+
+def _validated_unit_scalar(name: str, value: object) -> float:
+    """Validate a [0, 1] scalar, refusing values below one that narrow to 1.0."""
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0, upper=1.0
+    )
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
+    return stored
 
 
 def _require_builtin_int(
@@ -243,12 +256,8 @@ class RecurringFeatureProtocol:
         promotion_margin = validated_float32_scalar(
             "promotion_margin", self.promotion_margin, positive=True
         )
-        promotion_blend = validated_float32_scalar(
-            "promotion_blend", self.promotion_blend, lower=0.0, upper=1.0
-        )
-        future_utility_mix = validated_float32_scalar(
-            "future_utility_mix", self.future_utility_mix, lower=0.0, upper=1.0
-        )
+        promotion_blend = _validated_unit_scalar("promotion_blend", self.promotion_blend)
+        future_utility_mix = _validated_unit_scalar("future_utility_mix", self.future_utility_mix)
         obgd_kappa = validated_float32_scalar("obgd_kappa", self.obgd_kappa, positive=True)
         candidate_utility_retention_decay = None
         if self.candidate_utility_retention_decay is not None:
@@ -557,18 +566,8 @@ class RecurringFeatureGateCriteria:
         _require_builtin_int(
             "minimum_heldout_samples", self.minimum_heldout_samples, minimum=1
         )
-        minimum_retained_all_critical_rate = validated_float32_scalar(
-            "minimum_retained_all_critical_rate",
-            self.minimum_retained_all_critical_rate,
-            lower=0.0,
-            upper=1.0,
-        )
-        minimum_obsolete_eviction_rate = validated_float32_scalar(
-            "minimum_obsolete_eviction_rate",
-            self.minimum_obsolete_eviction_rate,
-            lower=0.0,
-            upper=1.0,
-        )
+        minimum_retained_all_critical_rate = _validated_unit_scalar("minimum_retained_all_critical_rate", self.minimum_retained_all_critical_rate)
+        minimum_obsolete_eviction_rate = _validated_unit_scalar("minimum_obsolete_eviction_rate", self.minimum_obsolete_eviction_rate)
         maximum_median_critical_nmse = validated_float32_scalar(
             "maximum_median_critical_nmse",
             self.maximum_median_critical_nmse,
