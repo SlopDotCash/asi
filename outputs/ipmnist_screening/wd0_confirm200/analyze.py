@@ -1,6 +1,8 @@
 """Final verdict per PREREGISTRATION.md: seeds 50-69, 200 tasks, wd0 minus parent.
 A missing, unreadable or wrong-length shard stops with a VOID message and exit 1 (no verdict)."""
 import json, statistics as st, sys
+if len(sys.argv)!=1:
+    print('usage: analyze.py (no arguments)',file=sys.stderr); sys.exit(2)
 D='outputs/ipmnist_screening/wd0_confirm200/shards/'; P='rls_head_resid_identmap50_r_idet003_s005625_anneal_f2t1000'
 def a(c,s):
     p=f'{D}{c}_seed{s}.json'
