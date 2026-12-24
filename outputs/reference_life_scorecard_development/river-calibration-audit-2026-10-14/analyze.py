@@ -220,6 +220,53 @@ def render_markdown(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+class _SingleValueAction(argparse.Action):
+    """Store one value, refusing a repeated scalar option.
+
+    Plain ``store`` is last-wins, so a repeated scalar option silently
+    re-aims the run at the second value and drops the first. Each option
+    here names one value, so a second spelling is ambiguous, not an
+    override.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_single_options", None)
+        if seen is None:
+            seen = set()
+            namespace._seen_single_options = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
+class _SingleFlagAction(argparse.Action):
+    """Store ``True``, refusing a repeated flag.
+
+    Plain ``store_true`` silently accepts the flag twice, so a
+    duplicated flag in a scripted invocation is indistinguishable
+    from a single deliberate one. The flag names one switch, so a
+    second spelling is ambiguous, not an override.
+    """
+
+    def __init__(self, option_strings, dest, default=False, required=False,
+                 help=None):
+        super().__init__(
+            option_strings=option_strings, dest=dest, nargs=0,
+            const=True, default=default, required=required, help=help,
+        )
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_single_flags", None)
+        if seen is None:
+            seen = set()
+            namespace._seen_single_flags = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, True)
+
+
 def main(argv: list[str] | None = None) -> None:
     """Recompute the audit and verify the retained reports without rewriting them.
 
@@ -230,11 +277,11 @@ def main(argv: list[str] | None = None) -> None:
     refused.
     """
 
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
-        "--write", action="store_true", help="publish to --out instead of verifying"
+        "--write", action=_SingleFlagAction, help="publish to --out instead of verifying"
     )
-    parser.add_argument("--out", type=Path, default=None, help="fresh output directory for --write")
+    parser.add_argument("--out", action=_SingleValueAction, type=Path, default=None, help="fresh output directory for --write")
     args = parser.parse_args(argv)
     if args.write:
         if args.out is None:
