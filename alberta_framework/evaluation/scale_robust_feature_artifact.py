@@ -1512,6 +1512,8 @@ def build_evidence_artifact(
 ) -> dict[str, object]:
     """Build a versioned artifact without upgrading failed evidence."""
 
+    if type(report) is not ScaleRobustFeatureReport:
+        raise TypeError("report must be an exact ScaleRobustFeatureReport")
     seed_records = _seed_payloads(report)
     memory = {
         condition: dict(report.memory_by_condition.get(condition, {}))

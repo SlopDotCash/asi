@@ -622,6 +622,8 @@ def build_evidence_artifact(
 ) -> dict[str, object]:
     """Build a deterministic-content, fail-closed evidence artifact."""
 
+    if type(report) is not ContinualMultiAgentReport:
+        raise TypeError("report must be an exact ContinualMultiAgentReport")
     if tuple(sorted(report.aggregate.seeds)) != report.aggregate.seeds:
         raise ValueError("artifact seeds must be in strictly increasing order")
     if len(set(report.aggregate.seeds)) != len(report.aggregate.seeds):
