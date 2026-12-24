@@ -487,3 +487,12 @@ def test_help_is_parsed_before_the_execution_gate(
         matched.main(["--help"])
     assert exit_info.value.code == 0
     assert "--data-home" in capsys.readouterr().out
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        matched.main(["--data-h", "/tmp"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --data-h" in capsys.readouterr().err
