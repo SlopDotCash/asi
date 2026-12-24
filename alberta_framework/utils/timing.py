@@ -45,6 +45,7 @@ _ACTUAL_FLOAT_TYPES: frozenset[type] = frozenset(
 _ALLOWED_REAL_TYPES: frozenset[type] = _ACTUAL_INT_TYPES | _ACTUAL_FLOAT_TYPES
 _MAX_DURATION_SECONDS = 1.0e12
 _MAX_TIMER_SAMPLES = 2_147_483_647
+_MAX_TIMER_NAME_CHARACTERS = 1_024
 
 
 def _has_exact_type(value: object, allowed: frozenset[type]) -> bool:
@@ -56,6 +57,10 @@ def _has_exact_type(value: object, allowed: frozenset[type]) -> bool:
 def _require_exact_str(name: str, value: object) -> str:
     if type(value) is not str:
         raise ValueError(f"{name} must be an exact string")
+    if len(value) > _MAX_TIMER_NAME_CHARACTERS:
+        raise ValueError(
+            f"{name} must be at most {_MAX_TIMER_NAME_CHARACTERS} characters"
+        )
     return value
 
 
