@@ -182,6 +182,22 @@ def _finite_number(value: object) -> float | None:
     return numeric if math.isfinite(numeric) else None
 
 
+def _is_negative_zero(value: float) -> bool:
+    """Return whether ``value`` is the ``-0.0`` spelling of zero.
+
+    Every seed metric is a producer quantity that cannot be negative:
+    MAEs are means of absolute errors, normalized regrets are means of
+    non-negative regret ratios, and the oracle pick rate is a mean of
+    picks, so a genuine zero is always ``+0.0``.  ``-0.0`` compares
+    equal under the domain gates below and the bootstrap aggregate
+    normalizes it back to ``+0.0``, yet canonical JSON keeps the two
+    spellings distinct, so a rehashed ``-0.0`` seed metric would mint
+    a second scientific digest for identical evidence.
+    """
+
+    return value == 0.0 and math.copysign(1.0, value) < 0.0
+
+
 def canonical_scientific_bytes(payload: Mapping[str, object]) -> bytes:
     """Return the documented canonical representation for hashing."""
 
@@ -1087,11 +1103,13 @@ def _validate_and_extract_seed_vectors(
                 "oracle_pick_rate",
             ):
                 value = parsed.get(field)
-                if value is not None and not 0.0 <= value <= 1.0:
+                if value is not None and (
+                    not 0.0 <= value <= 1.0 or _is_negative_zero(value)
+                ):
                     errors.append(f"{metric_location}.{field} must lie in [0, 1]")
             for field in ("reward_mae", "return_mae", "normalized_return_mae"):
                 value = parsed.get(field)
-                if value is not None and value < 0.0:
+                if value is not None and (value < 0.0 or _is_negative_zero(value)):
                     errors.append(f"{metric_location}.{field} must be non-negative")
 
             overall = parsed.get("normalized_regret")
