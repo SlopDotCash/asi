@@ -1599,8 +1599,41 @@ class MLPLearner:
         )
         return jnp.atleast_1d(y)
 
-    @functools.partial(jax.jit, static_argnums=(0,))
     def update(
+        self,
+        state: MLPLearnerState,
+        observation: Observation,
+        target: Target,
+    ) -> MLPUpdateResult:
+        """Update MLP given observation and target.
+
+        Performs one step of the learning algorithm (see
+        :meth:`_update_compiled`). The compiled body narrows the host-only
+        Python-float ``birth_timestamp`` and ``uptime_s`` to ``float32``,
+        so the incoming values are restored on host calls when the result
+        is not traced -- the same pattern as the sibling learners fixed in
+        #3801/#3802/#3803/#3804 and ``MultiHeadMLPLearner.update`` (#3914).
+
+        Args:
+            state: Current MLP learner state
+            observation: Input feature vector
+            target: Desired output
+
+        Returns:
+            MLPUpdateResult with new state, prediction, error, and metrics
+        """
+        result = self._update_compiled(state, observation, target)
+        if not isinstance(result.state.step_count, jax.core.Tracer):
+            result = result.replace(
+                state=result.state.replace(
+                    birth_timestamp=state.birth_timestamp,
+                    uptime_s=state.uptime_s,
+                ),
+            )
+        return cast(MLPUpdateResult, result)
+
+    @functools.partial(jax.jit, static_argnums=(0,))
+    def _update_compiled(
         self,
         state: MLPLearnerState,
         observation: Observation,
