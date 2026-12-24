@@ -226,16 +226,25 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["stationary", "carried", "full", "batch"])
     p.add_argument("--seed", type=int, required=True)
-    p.add_argument("--spec", default="sigma0_ndecay099")
+    p.add_argument("--spec", default=None)
     p.add_argument("--n-tasks", type=int, default=None)
     args = p.parse_args()
+    # An option the chosen mode does not read must not be silently dropped:
+    # --n-tasks only sizes the carried arm, and batch runs no screening spec.
+    if args.mode != "carried" and args.n_tasks is not None:
+        p.error("--n-tasks only applies to carried mode")
+    if args.mode == "batch" and args.spec is not None:
+        p.error("--spec does not apply to batch mode")
+    if args.n_tasks is not None and args.n_tasks < 1:
+        p.error("--n-tasks must be at least 1")
+    spec = args.spec or "sigma0_ndecay099"
     if args.mode == "stationary":
-        save_run(f"stationary_{args.spec}", args.spec, args.seed, "identity", 1)
+        save_run(f"stationary_{spec}", spec, args.seed, "identity", 1)
     elif args.mode == "carried":
-        n = args.n_tasks or 60
-        save_run(f"carried_{args.spec}", args.spec, args.seed, "same", n)
+        n = 60 if args.n_tasks is None else args.n_tasks
+        save_run(f"carried_{spec}", spec, args.seed, "same", n)
     elif args.mode == "full":
-        save_run(f"full_{args.spec}", args.spec, args.seed, "protocol", 200)
+        save_run(f"full_{spec}", spec, args.seed, "protocol", 200)
     elif args.mode == "batch":
         run_batch_reference(args.seed)
 
