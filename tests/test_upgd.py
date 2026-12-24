@@ -2518,6 +2518,27 @@ class TestLoops:
         assert type(result.state.uptime_s) is float
         assert result.state.uptime_s >= 3.25
 
+    @pytest.mark.parametrize("obs_value", [0.25, float("nan")], ids=["accepted", "rejected"])
+    def test_upgd_update_preserves_host_clocks(self, obs_value: float) -> None:
+        """Single-step UPGDLearner.update must retain Python-float clocks."""
+        birth = 1_700_000_000.125
+        uptime = float(2**24) + 0.25
+        learner = UPGDLearner(
+            n_heads=1, hidden_sizes=(4,), sparsity=0.0, perturbation_sigma=0.0
+        )
+        state = learner.init(feature_dim=3, key=jr.key(42)).replace(
+            birth_timestamp=birth,
+            uptime_s=uptime,
+        )
+        obs = jnp.full((3,), obs_value, dtype=jnp.float32)
+        target = jnp.asarray([1.0], dtype=jnp.float32)
+
+        result = learner.update(state, obs, target)
+        assert type(result.state.birth_timestamp) is float
+        assert type(result.state.uptime_s) is float
+        assert result.state.birth_timestamp == birth
+        assert result.state.uptime_s == uptime
+
 
 class TestGradientAlignmentScaleInvariance:
     """Tests that gradient alignment and tuple norms are invariant to magnitude and scale-free."""
@@ -2654,16 +2675,23 @@ def test_float64_observation_update_matches_float32_observation_under_x64() -> N
         expected = learner.update(state, observation, targets).state
         actual = learner.update(state, observation.astype(jnp.float64), targets).state
 
-    chex.assert_trees_all_equal_dtypes(actual, expected)
+    # Host-only clocks are Python floats by design (single-step update
+    # restores them, as the scan loops do), and chex dtype assertions
+    # require array leaves, so the comparison below runs on states whose
+    # clock leaves are presented as float64 arrays; their values are
+    # still compared exactly.
     # ``chex.assert_trees_all_close`` cannot compare PRNG key leaves directly.
     def strip_keys(tree: chex.ArrayTree) -> chex.ArrayTree:
-        return jax.tree.map(
-            lambda leaf: jr.key_data(leaf)
-            if jnp.issubdtype(leaf.dtype, jax.dtypes.prng_key)
-            else leaf,
-            tree,
-        )
+        def _strip(leaf):
+            if isinstance(leaf, float):
+                return jnp.asarray(leaf, dtype=jnp.float64)
+            if jnp.issubdtype(leaf.dtype, jax.dtypes.prng_key):
+                return jr.key_data(leaf)
+            return leaf
 
+        return jax.tree.map(_strip, tree)
+
+    chex.assert_trees_all_equal_dtypes(strip_keys(actual), strip_keys(expected))
     chex.assert_trees_all_close(strip_keys(actual), strip_keys(expected))
 
 
