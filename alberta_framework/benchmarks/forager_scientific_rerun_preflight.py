@@ -570,10 +570,23 @@ def _cli(argv: Sequence[str]) -> int:
     return 2
 
 
+
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Print the offline readiness report; blocked readiness exits two."""
     try:
-        return _cli(tuple(sys.argv[1:] if argv is None else argv))
+        checked = _require_argv(argparse.ArgumentParser(allow_abbrev=False), argv)
+        return _cli(tuple(sys.argv[1:] if checked is None else checked))
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"Forager scientific rerun preflight: {exc}\n")
         return 2
