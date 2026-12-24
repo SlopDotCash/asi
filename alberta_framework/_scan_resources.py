@@ -11,6 +11,13 @@ from dataclasses import dataclass
 
 import jax
 
+def _refuse_surrogate(value: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("identity strings must be valid UTF-8") from error
+
+
 
 @dataclass(frozen=True, slots=True)
 class ScanBudget:
@@ -24,6 +31,7 @@ class ScanBudget:
     def __post_init__(self) -> None:
         if type(self.label) is not str or not self.label:
             raise ValueError("scan budget label must be a nonempty exact string")
+        _refuse_surrogate(self.label)
         for name, value in (
             ("maximum_steps", self.maximum_steps),
             ("maximum_parallel", self.maximum_parallel),
@@ -40,6 +48,7 @@ def require_scan_steps(name: str, value: object, budget: ScanBudget) -> int:
 
     if type(name) is not str or not name:
         raise ValueError("scan step name must be a nonempty exact string")
+    _refuse_surrogate(name)
     if type(value) is not int or not 1 <= value <= budget.maximum_steps:
         raise ValueError(
             f"{name} must be an integer in [1, {budget.maximum_steps}] "
@@ -53,6 +62,7 @@ def require_parallel_count(name: str, value: object, budget: ScanBudget) -> int:
 
     if type(name) is not str or not name:
         raise ValueError("parallel count name must be a nonempty exact string")
+    _refuse_surrogate(name)
     if type(value) is not int or not 1 <= value <= budget.maximum_parallel:
         raise ValueError(
             f"{name} must be an integer in [1, {budget.maximum_parallel}] "
@@ -82,6 +92,7 @@ def require_jax_leading_length(
 
     if type(name) is not str or not name:
         raise ValueError("name must be a nonempty exact string")
+    _refuse_surrogate(name)
     if not isinstance(value, jax.Array):
         raise TypeError(f"{name} must be a JAX array")
     if ranks is not None and value.ndim not in ranks:
@@ -99,6 +110,7 @@ def require_matching_jax_leading_length(
 
     if type(name) is not str or not name:
         raise ValueError("name must be a nonempty exact string")
+    _refuse_surrogate(name)
     if not isinstance(value, jax.Array):
         raise TypeError(f"{name} must be a JAX array")
     if value.shape[0] != expected:
