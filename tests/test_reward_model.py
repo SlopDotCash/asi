@@ -241,6 +241,16 @@ def test_rls_reward_model_rejects_subnormal_ridge_before_covariance_init() -> No
     assert int(result.state.step_count) == 1
 
 
+def test_rls_reward_model_rejects_error_decay_that_narrows_to_float32_zero() -> None:
+    """A nonzero error_decay must not silently become the disabled EMA."""
+    with pytest.raises(ValueError, match="error_decay must remain nonzero"):
+        RLSRewardModelConfig(feature_dim=1, error_decay=2**-150)
+
+    assert RLSRewardModelConfig(feature_dim=1, error_decay=0.0).error_decay == 0.0
+    smallest = RLSRewardModelConfig(feature_dim=1, error_decay=2**-149)
+    assert smallest.error_decay == 2**-149
+
+
 def test_rls_reward_model_canonicalizes_numpy_scalars() -> None:
     model = RLSRewardModel(
         RLSRewardModelConfig(
