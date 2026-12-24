@@ -985,14 +985,32 @@ def parameter_change_check(arm: str, parameter_change_events: int) -> dict[str, 
 def _mean(values: Sequence[float]) -> float:
     if not values:
         raise ValueError("mean requires at least one value")
-    return math.fsum(values) / len(values)
+    # math.fsum raises OverflowError on intermediate overflow (e.g.
+    # [1e308, 1e308]) even though the mean is representable. Pre-scale by
+    # an exact power of two only when the peak could overflow the sum;
+    # the shift is at most log2(len) bits, so small values in a
+    # mixed-magnitude vector are not flushed by cancellation either.
+    peak = max(abs(value) for value in values)
+    shift = (len(values) - 1).bit_length() if peak > 2.0**512 else 0
+    scaled = [math.ldexp(value, -shift) for value in values] if shift else values
+    return math.ldexp(math.fsum(scaled) / len(values), shift)
 
 
 def _sample_sd(values: Sequence[float]) -> float:
     if len(values) < 2:
         return 0.0
-    average = _mean(values)
-    return math.sqrt(math.fsum((value - average) ** 2 for value in values) / (len(values) - 1))
+    # Squared deviations overflow float64 for finite values above ~1e154
+    # (e.g. [1e200, -1e200], whose sample sd is ~1.4e200) even though the
+    # sd itself is representable. Rescale by the peak's exact power of
+    # two in that regime and scale the result back.
+    peak = max(abs(value) for value in values)
+    exponent = math.frexp(peak)[1] if peak > 2.0**512 else 0
+    scaled = [math.ldexp(value, -exponent) for value in values] if exponent else values
+    average = _mean(scaled)
+    deviation = math.sqrt(
+        math.fsum((value - average) ** 2 for value in scaled) / (len(values) - 1)
+    )
+    return math.ldexp(deviation, exponent)
 
 
 def _stderr(values: Sequence[float]) -> float | None:

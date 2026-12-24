@@ -239,7 +239,15 @@ def reconstruct_v6_family_control(seed: object) -> dict[str, object]:
 def _mean(values: Sequence[float]) -> float:
     if not values:
         raise ValueError("cannot average an empty sequence")
-    return math.fsum(values) / len(values)
+    # math.fsum raises OverflowError on intermediate overflow (e.g.
+    # [1e308, 1e308]) even though the mean is representable. Pre-scale by
+    # an exact power of two only when the peak could overflow the sum;
+    # the shift is at most log2(len) bits, so small values in a
+    # mixed-magnitude vector are not flushed by cancellation either.
+    peak = max(abs(value) for value in values)
+    shift = (len(values) - 1).bit_length() if peak > 2.0**512 else 0
+    scaled = [math.ldexp(value, -shift) for value in values] if shift else values
+    return math.ldexp(math.fsum(scaled) / len(values), shift)
 
 
 def _close(actual: object, expected: float, *, name: str, tolerance: float = 1e-12) -> None:
