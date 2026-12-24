@@ -974,6 +974,20 @@ def validate_receipt_file(path: Path) -> dict[str, object]:
     return receipt
 
 
+
+def _require_argv(parser, argv):
+    """Refuse hostile argv containers instead of letting argparse read them.
+
+    Dict/set argv would be read by keys, a string char-split, and other
+    containers leak bare TypeErrors from argparse internals.
+    """
+    if argv is not None and (
+        type(argv) not in (list, tuple)
+        or any(type(token) is not str for token in argv)
+    ):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -985,6 +999,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="strictly validate a retained receipt",
     )
+    _require_argv(parser, argv)
     args = parser.parse_args(argv)
     if args.validate_receipt is not None:
         receipt = validate_receipt_file(args.validate_receipt)
