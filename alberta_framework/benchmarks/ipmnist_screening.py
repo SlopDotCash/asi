@@ -14348,10 +14348,12 @@ def _require_v2_derivation_context(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Screening CLI: ``run`` one (config, seed); ``merge``; ``validate-proxy``."""
-    parser = argparse.ArgumentParser(description="IPMNIST mechanism-combination screening")
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False, description="IPMNIST mechanism-combination screening"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    run_p = sub.add_parser("run", help="run one (config, seed) shard")
+    run_p = sub.add_parser("run", allow_abbrev=False, help="run one (config, seed) shard")
     run_p.add_argument("--config-name", required=True, choices=sorted(SCREENING_REGISTRY))
     run_p.add_argument("--seed", type=int, required=True)
     run_p.add_argument("--n-tasks", type=int, default=PROXY_N_TASKS)
@@ -14380,13 +14382,17 @@ def main(argv: Sequence[str] | None = None) -> int:
              "(must be >= 1; 1 collapses to the abrupt protocol)",
     )
 
-    merge_p = sub.add_parser("merge", help="merge shards into a ranked summary")
+    merge_p = sub.add_parser(
+        "merge", allow_abbrev=False, help="merge shards into a ranked summary"
+    )
     merge_p.add_argument("--shards", type=Path, nargs="+", required=True)
     merge_p.add_argument("--control-name", default="upgd_w_control")
     merge_p.add_argument("--slope-window", type=int, default=15)
     merge_p.add_argument("--output", type=Path, required=True)
 
-    val_p = sub.add_parser("validate-proxy", help="validate control shards vs full partials")
+    val_p = sub.add_parser(
+        "validate-proxy", allow_abbrev=False, help="validate control shards vs full partials"
+    )
     val_p.add_argument("--shards", type=Path, nargs="+", required=True)
     val_p.add_argument("--partials-dir", type=Path,
                        default=Path("outputs/upgd_ipmnist/partials"))

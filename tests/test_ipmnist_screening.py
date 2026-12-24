@@ -10337,3 +10337,14 @@ class TestLaunchHardeningS02Wd0Wclip:
         assert _worker_xla_flags(_exp_path("s02_wd0_wclip", "worker.sh")) == (
             "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
         )
+
+
+def test_parser_refuses_abbreviated_long_options(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        ipmnist_screening.main(
+            ["merge", "--shards", "shard.json", "--output", "out.json", "--slope-windo", "3"]
+        )
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --slope-windo" in capsys.readouterr().err
