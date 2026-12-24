@@ -98,6 +98,8 @@ def _int(value: object, context: str, minimum: int = 0) -> int:
 def _float(value: object, context: str, maximum: float = 3.4028234663852886e38) -> float:
     if type(value) is not float or not math.isfinite(value) or not 0.0 <= value <= maximum:
         raise ValueError(f"{context} must be an exact bounded nonnegative float")
+    if value == 0.0 and math.copysign(1.0, value) < 0.0:
+        raise ValueError(f"{context} must use the canonical +0.0 spelling")
     return value
 
 

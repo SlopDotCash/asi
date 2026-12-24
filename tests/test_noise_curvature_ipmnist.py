@@ -395,3 +395,41 @@ def test_host_boundaries_reject_bool_subclasses_and_oversized_payloads() -> None
                 n_classes=2,
             ),
         )
+
+def test_receipt_refuses_negative_zero_spelled_leaves() -> None:
+    data_x = np.linspace(-1.0, 1.0, 160, dtype=np.float32).reshape(40, 4)
+    data_y = np.asarray([index % 2 for index in range(40)], dtype=np.int32)
+    config = IPMNISTConfig(
+        n_tasks=1, task_length=40, input_dim=4, hidden1=3, hidden2=2, n_classes=2
+    )
+    result = run_screening_config(
+        data_x,
+        data_y,
+        screening_spec("noise_curvature_fixed_adam_l2"),
+        seed=0,
+        config=config,
+    )
+    payload = noise_curvature_development_result_payload(result, outcome="inconclusive")
+    validate_noise_curvature_development_result(copy.deepcopy(payload))
+
+    forged = copy.deepcopy(payload)
+    hyperparameters = forged["hyperparameters"]
+    assert isinstance(hyperparameters, dict)
+    hyperparameters["controller_mode"] = -0.0
+    with pytest.raises(ValueError, match="canonical"):
+        validate_noise_curvature_development_result(forged)
+
+    for field in ("mean_online_accuracy", "mean_loss", "mean_plasticity"):
+        forged = copy.deepcopy(payload)
+        metrics = forged["metrics"]
+        assert isinstance(metrics, dict)
+        metrics[field] = -0.0
+        with pytest.raises(ValueError, match="canonical"):
+            validate_noise_curvature_development_result(forged)
+
+    forged = copy.deepcopy(payload)
+    resources = forged["resources"]
+    assert isinstance(resources, dict)
+    resources["timing_seconds"] = -0.0
+    with pytest.raises(ValueError, match="canonical"):
+        validate_noise_curvature_development_result(forged)
