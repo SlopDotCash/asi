@@ -1442,7 +1442,9 @@ class DifferentialGTDLearner:
 
     def __init__(self, config: DifferentialGTDConfig | None = None):
         """Initialize the learner."""
-        self._config = config or DifferentialGTDConfig()
+        if config is not None and not isinstance(config, DifferentialGTDConfig):
+            raise TypeError("config must be a DifferentialGTDConfig")
+        self._config = config if config is not None else DifferentialGTDConfig()
 
     @property
     def config(self) -> DifferentialGTDConfig:
@@ -1640,7 +1642,9 @@ class DifferentialTDLearner:
 
     def __init__(self, config: DifferentialTDConfig | None = None):
         """Initialize the learner."""
-        self._config = config or DifferentialTDConfig()
+        if config is not None and not isinstance(config, DifferentialTDConfig):
+            raise TypeError("config must be a DifferentialTDConfig")
+        self._config = config if config is not None else DifferentialTDConfig()
 
     @property
     def config(self) -> DifferentialTDConfig:
