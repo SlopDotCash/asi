@@ -414,3 +414,44 @@ def test_fourier_off_accepts_odd_widths_with_exact_control_parity(
     for arm in ("deep_fourier", "deep_fourier_first_layer", "deep_fourier_sine_only"):
         with pytest.raises(ValueError, match="even hidden widths"):
             run_activation_feature_arm(x, y, arm=arm, seed=3, config=config)
+
+
+def test_receipt_refuses_respelled_seed_protocol() -> None:
+    x, y = _data()
+    payload = activation_feature_result_payload(
+        run_activation_feature_arm(x, y, arm="aid", seed=1, config=SMALL),
+        outcome="inconclusive",
+    )
+    assert validate_activation_feature_result(copy.deepcopy(payload)) == payload
+    respelled_protocols = (
+        [0.0, 1.0, 2.0, 3.0, 4.0],
+        [False, True, 2, 3, 4],
+        [0, 1.0, 2, 3, 4],
+    )
+    for respelled in respelled_protocols:
+        hostile = copy.deepcopy(payload)
+        hostile["development_seed_protocol"] = respelled
+        with pytest.raises(ValueError, match="frozen seed set"):
+            validate_activation_feature_result(hostile)
+
+
+def test_receipt_refuses_negative_zero_metric_and_timing_leaves() -> None:
+    x, y = _data()
+    payload = activation_feature_result_payload(
+        run_activation_feature_arm(x, y, arm="aid", seed=1, config=SMALL),
+        outcome="inconclusive",
+    )
+    zeroed = copy.deepcopy(payload)
+    for name in zeroed["metrics"]:
+        zeroed["metrics"][name] = 0.0
+    zeroed["resources"]["timing_seconds"] = 0.0
+    assert validate_activation_feature_result(zeroed) == zeroed
+    for name in payload["metrics"]:
+        hostile = copy.deepcopy(payload)
+        hostile["metrics"][name] = -0.0
+        with pytest.raises(ValueError, match="negative zero"):
+            validate_activation_feature_result(hostile)
+    hostile_timing = copy.deepcopy(payload)
+    hostile_timing["resources"]["timing_seconds"] = -0.0
+    with pytest.raises(ValueError, match="timing_seconds"):
+        validate_activation_feature_result(hostile_timing)
