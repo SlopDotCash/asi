@@ -39,8 +39,22 @@ def require_bounded_container_tree(
         raise ValueError("name must be a non-empty exact string")
     if type(kind) is not str or not kind:
         raise ValueError("kind must be a non-empty exact string")
+    if not callable(children):
+        raise ValueError("children must be callable")
 
-    root_children = children(root)
+    def checked_children(node: object) -> Iterable[object] | None:
+        result = children(node)
+        if result is None:
+            return None
+        # Only materialized containers: str/bytes/dict/set would be read by
+        # chars/ints/keys, and a lazy iterable could defeat the node bound.
+        if type(result) not in (list, tuple, type({}.values())):
+            raise ValueError(
+                "children must return None or an exact list/tuple/dict_values"
+            )
+        return result
+
+    root_children = checked_children(root)
     if root_children is None:
         return
     nodes_seen = 1
@@ -62,7 +76,7 @@ def require_bounded_container_tree(
         nodes_seen += 1
         if max_nodes is not None and nodes_seen > max_nodes:
             raise ValueError(f"{name} exceeds the {kind} value resource limit")
-        child_children = children(child)
+        child_children = checked_children(child)
         if child_children is None:
             continue
         child_id = id(child)
