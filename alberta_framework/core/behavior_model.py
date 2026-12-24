@@ -259,7 +259,7 @@ def _saturating_int32_increment(value: Array) -> Array:
 
 
 def _reduction_safe_l2_norm(*values: Array) -> Array:
-    """Preserve an ordinary L2 norm when only its square reduction overflows."""
+    """Preserve an ordinary L2 norm when its square reduction over/underflows."""
 
     direct_sum = jnp.asarray(0.0, dtype=jnp.float32)
     scale = jnp.asarray(0.0, dtype=jnp.float32)
@@ -276,8 +276,8 @@ def _reduction_safe_l2_norm(*values: Array) -> Array:
         scaled = jnp.ldexp(value, -exponent)
         scaled_sum = scaled_sum + jnp.sum(jnp.square(scaled))
     stable = jnp.ldexp(jnp.sqrt(scaled_sum), exponent)
-    reduction_only_overflow = ~jnp.isfinite(direct) & all_finite
-    return jnp.where(reduction_only_overflow, stable, direct)
+    reduction_lost = (~jnp.isfinite(direct) | ((direct == 0.0) & (scale > 0.0))) & all_finite
+    return jnp.where(reduction_lost, stable, direct)
 
 
 def _integer_action_ids(
@@ -1027,10 +1027,15 @@ class BehaviorModel:
 
         if cfg.max_gradient_norm is not None:
             grad_norm = _reduction_safe_l2_norm(weight_gradient, bias_gradient)
-            grad_scale = jnp.minimum(
-                1.0,
-                jnp.asarray(cfg.max_gradient_norm, dtype=jnp.float32)
-                / jnp.maximum(grad_norm, 1e-12),
+            # No absolute denominator floor: a configured clip far below
+            # 1e-12 must still clip to that clip, not to max_norm / 1e-12.
+            grad_scale = jnp.where(
+                grad_norm > 0.0,
+                jnp.minimum(
+                    1.0,
+                    jnp.asarray(cfg.max_gradient_norm, dtype=jnp.float32) / grad_norm,
+                ),
+                jnp.asarray(1.0, dtype=jnp.float32),
             )
             weight_gradient = grad_scale * weight_gradient
             bias_gradient = grad_scale * bias_gradient
