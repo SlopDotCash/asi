@@ -891,3 +891,31 @@ def test_terminal_reward_credits_episode_actor_trace() -> None:
         np.zeros((2, 2)),
         atol=1e-7,
     )
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["gamma", "actor_step_size", "critic_step_size", "actor_lamda", "critic_lamda", "temperature"],
+)
+@pytest.mark.parametrize("value", [1e-40, 1e-50])
+def test_actor_critic_config_rejects_subnormal_scalars(field: str, value: float) -> None:
+    with pytest.raises(ValueError, match="normal float32|positive"):
+        ActorCriticConfig(n_actions=2, **{field: value})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["gamma", "actor_step_size", "critic_step_size", "actor_lamda", "critic_lamda"],
+)
+def test_continuous_actor_critic_config_rejects_subnormal_scalars(field: str) -> None:
+    with pytest.raises(ValueError, match="normal float32|positive"):
+        ContinuousActorCriticConfig(action_dim=1, **{field: 1e-40})  # type: ignore[arg-type]
+
+
+def test_actor_critic_config_accepts_zero_and_smallest_normal() -> None:
+    tiny = float(np.finfo(np.float32).tiny)
+    config = ActorCriticConfig(
+        n_actions=2, gamma=0.0, actor_step_size=0.0, actor_lamda=tiny, temperature=tiny
+    )
+    assert config.gamma == 0.0
+    assert config.temperature == tiny
