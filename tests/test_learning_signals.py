@@ -638,6 +638,31 @@ def test_learning_signal_cross_scalar_order_holds_before_and_after_narrowing() -
         )
 
 
+def test_learning_signal_decays_reject_values_that_narrow_to_float32_zero() -> None:
+    tiny = 2.0**-150
+    for kwargs in (
+        {"fast_loss_decay": tiny},
+        {"fast_loss_decay": 0.0, "slow_loss_decay": tiny},
+        {"change_decay": tiny},
+        {"change_decay": Fraction(1, 2**151)},
+    ):
+        field_name = next(iter(kwargs)) if "change_decay" in kwargs else (
+            "slow_loss_decay" if "slow_loss_decay" in kwargs else "fast_loss_decay"
+        )
+        with pytest.raises(ValueError, match=field_name):
+            LearningSignalEstimatorConfig(ensemble_size=2, target_dim=1, **kwargs)
+    exact_zero = LearningSignalEstimatorConfig(
+        ensemble_size=2, target_dim=1, fast_loss_decay=0.0, change_decay=0.0
+    )
+    assert exact_zero.fast_loss_decay == 0.0
+    assert exact_zero.change_decay == 0.0
+    smallest_subnormal = 2.0**-149
+    config = LearningSignalEstimatorConfig(
+        ensemble_size=2, target_dim=1, change_decay=smallest_subnormal
+    )
+    assert config.change_decay == smallest_subnormal
+
+
 def test_learning_signal_bounds_cover_actual_worst_case_operations() -> None:
     with pytest.raises(ValueError, match="four times max_input_magnitude"):
         LearningSignalEstimatorConfig(
