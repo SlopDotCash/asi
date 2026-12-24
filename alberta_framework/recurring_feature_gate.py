@@ -1112,7 +1112,9 @@ def run_recurring_feature_gate(
     Passing fewer than thirty seeds is allowed for exploration, but the default
     acceptance criteria fail closed on insufficient evidence.
     """
-    chosen_protocol = protocol or RecurringFeatureProtocol()
+    if protocol is not None and not isinstance(protocol, RecurringFeatureProtocol):
+        raise TypeError("protocol must be a RecurringFeatureProtocol")
+    chosen_protocol = protocol if protocol is not None else RecurringFeatureProtocol()
     chosen_protocol.validate()
     chosen_seeds = require_unique_jax_seeds(tuple(seeds))
 
