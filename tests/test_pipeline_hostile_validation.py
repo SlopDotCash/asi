@@ -14,6 +14,8 @@ import pytest
 from alberta_framework.pipeline import (
     AlbertaPipeline,
     AlbertaPipelineConfig,
+    HordeActorCriticPipelineConfig,
+    Step2AssociativePipelineConfig,
     Step2FeatureConfig,
     Step2UPGDConfig,
     _require_bool,
@@ -265,3 +267,27 @@ def test_pipeline_config_schema_and_record_types_are_exact() -> None:
     payload["extra"] = 1
     with pytest.raises(ValueError, match="schema"):
         Step2FeatureConfig.from_dict(payload)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda v: Step2FeatureConfig(ema_decay=v),
+        lambda v: Step2UPGDConfig(step_size=v),
+        lambda v: Step2UPGDConfig(sparsity=v),
+        lambda v: Step2AssociativePipelineConfig(retention=v),
+        lambda v: Step2AssociativePipelineConfig(utility_lr=v),
+        lambda v: Step2AssociativePipelineConfig(utility_decay=v),
+        lambda v: Step2AssociativePipelineConfig(scope_lr=v),
+        lambda v: Step2AssociativePipelineConfig(budget_lr=v),
+        lambda v: HordeActorCriticPipelineConfig(actor_step_size=v),
+        lambda v: HordeActorCriticPipelineConfig(actor_lamda=v),
+    ],
+)
+def test_pipeline_configs_reject_scalars_that_flush_to_float32_zero(make: Any) -> None:
+    for tiny in (1e-50, 2.0**-150):
+        with pytest.raises(ValueError, match="remain nonzero once narrowed to float32"):
+            make(tiny)
+    # Exact zero and the smallest float32 subnormal stay legal.
+    make(0.0)
+    make(2.0**-149)
