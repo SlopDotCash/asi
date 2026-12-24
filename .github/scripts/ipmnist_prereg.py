@@ -1452,6 +1452,14 @@ def _seal_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _plain_int(value: str) -> int:
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1464,8 +1472,8 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--workflow-blob-sha1", required=True)
         command.add_argument("--driver-blob-sha1", required=True)
         command.add_argument("--ref-name", required=True)
-        command.add_argument("--run-id", type=int, required=True)
-        command.add_argument("--run-attempt", type=int, required=True)
+        command.add_argument("--run-id", type=_plain_int, required=True)
+        command.add_argument("--run-attempt", type=_plain_int, required=True)
         command.add_argument("--output", type=Path, required=True)
 
     authorize = subparsers.add_parser("authorize")
