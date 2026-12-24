@@ -91,7 +91,7 @@ from alberta_framework.core._float32_scalars import (
     validated_float32_scalar_with_ratio,
 )
 from alberta_framework.core.baseline_optimizers import AdamParamState
-from alberta_framework.core.initializers import sparse_init
+from alberta_framework.core.initializers import _canonical_threefry_key, sparse_init
 from alberta_framework.core.multi_head_learner import (
     MULTI_HEAD_MLP_STATE_SCHEMA,
     AnyOptimizer,
@@ -385,6 +385,16 @@ def init_cbp_state(
         Initial :class:`ContinualBackpropState` with zero utilities
         and ages.
     """
+    if type(mlp_state) is not MultiHeadMLPState:
+        raise ValueError("mlp_state must be an exact MultiHeadMLPState")
+    if type(hidden_sizes) is not tuple or any(
+        type(width) is not int and type(width) not in _NUMPY_INTEGER_SCALAR_TYPES
+        or int(width) < 1
+        for width in hidden_sizes
+    ):
+        raise ValueError("hidden_sizes must be an exact tuple of positive integers")
+    hidden_sizes = tuple(int(width) for width in hidden_sizes)
+    key = _canonical_threefry_key(key)
     n_layers = len(hidden_sizes)
     if n_layers != len(mlp_state.trunk_params.weights):
         msg = (
