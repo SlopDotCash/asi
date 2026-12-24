@@ -284,6 +284,8 @@ def _preflight_projected_statistic(
     dirs = _asarray_float32(directions, name="directions")
     if z.ndim < 2:
         raise ValueError("embeddings must have shape (..., latent_dim)")
+    if z.shape[-1] < 1:
+        raise ValueError("embeddings must have a positive latent dimension")
     if dirs.ndim != 2 or dirs.shape[0] < 1 or dirs.shape[1] != z.shape[-1]:
         raise ValueError("directions must have shape (n_projections, latent_dim)")
     sample_count = math.prod(z.shape[:-1])
