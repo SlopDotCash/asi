@@ -864,3 +864,71 @@ class TestTraceDecaysWithPriorTransitionDiscount:
             state = result.state
         np.testing.assert_allclose(state.weights, np.full(n_states, alpha), rtol=1e-6)
         np.testing.assert_allclose(float(state.bias), alpha * n_states, rtol=1e-6)
+
+
+def test_three_factor_product_recovers_ordering_overflow() -> None:
+    """(a*b)*c ordering must not lose a representable product."""
+    from alberta_framework.core.optimizers import _finite_three_factor_product
+
+    f32 = lambda v: jnp.array(v, dtype=jnp.float32)
+    chex.assert_trees_all_close(
+        _finite_three_factor_product(f32(1e30), f32(1e30), f32(1e-30)), f32(1e30)
+    )
+    chex.assert_trees_all_close(
+        _finite_three_factor_product(f32(1e-30), f32(1e-30), f32(1e30)), f32(1e-30)
+    )
+    # A zero factor yields exact zero, not NaN from an overflowed partial.
+    chex.assert_trees_all_close(
+        _finite_three_factor_product(f32(1e38), f32(1e38), f32(0.0)), f32(0.0)
+    )
+    # A zero beside a non-finite factor keeps IEEE propagation: the zero
+    # shortcut must not mask a genuinely invalid update.
+    assert bool(jnp.isnan(_finite_three_factor_product(f32(0.0), f32(jnp.inf), f32(1.0))))
+    assert bool(jnp.isnan(_finite_three_factor_product(f32(0.0), f32(jnp.nan), f32(1.0))))
+    # Ordinary products are bit-identical; genuine overflow stays inf.
+    chex.assert_trees_all_close(
+        _finite_three_factor_product(f32(2.0), f32(3.0), f32(4.0)), f32(24.0)
+    )
+    assert not bool(jnp.isfinite(_finite_three_factor_product(f32(1e30), f32(1e30), f32(1e30))))
+
+
+def test_effective_step_log_normalization_recovers_cancelling_sum() -> None:
+    """Cancelling M terms must not collapse log step sizes to the floor."""
+    from alberta_framework.core.optimizers import _effective_step_log_normalization
+
+    f32 = lambda v: jnp.array(v, dtype=jnp.float32)
+    log_steps = jnp.zeros(4, dtype=jnp.float32)
+    feature_diff = jnp.array([-3e38, -3e38, 3e38, 3e38], dtype=jnp.float32)
+    traces = jnp.ones(4, dtype=jnp.float32)
+    result = _effective_step_log_normalization(
+        log_steps, feature_diff, traces, f32(0.0), f32(0.0), f32(0.0)
+    )
+    # True M = 0, so no normalization: log(max(M, 1)) == 0.
+    chex.assert_trees_all_close(result, f32(0.0))
+
+
+def test_scaled_square_zero_and_tau_folding() -> None:
+    """Zero beside inf stays NaN; the tau quotient recovers past the square."""
+    from alberta_framework.core.optimizers import (
+        _finite_scaled_square,
+        _finite_scaled_square_over,
+    )
+
+    f32 = lambda v: jnp.array(v, dtype=jnp.float32)
+    chex.assert_trees_all_close(_finite_scaled_square(f32(0.0), f32(1e30)), f32(0.0))
+    assert bool(jnp.isnan(_finite_scaled_square(f32(0.0), f32(jnp.inf))))
+    assert bool(jnp.isnan(_finite_scaled_square(f32(1.0), f32(jnp.nan))))
+    # 1 * (1e30)^2 / 1e30 == 1e30: squaring first overflows to inf and
+    # inf * 1e-30 stays inf, so the divisor must fold into the rescale.
+    chex.assert_trees_all_close(
+        _finite_scaled_square_over(f32(1.0), f32(1e30), f32(1e30)), f32(1e30)
+    )
+    # Ordinary quotients keep the direct value; a huge scale with a tiny
+    # value and divisor still recovers (1e38 * 1e-40 / 1e30 == 1e-32).
+    chex.assert_trees_all_close(
+        _finite_scaled_square_over(f32(2.0), f32(3.0), f32(2.0)), f32(9.0)
+    )
+    chex.assert_trees_all_close(
+        _finite_scaled_square_over(f32(1e38), f32(1e-20), f32(1e30)), f32(1e-32)
+    )
+    assert bool(jnp.isnan(_finite_scaled_square_over(f32(0.0), f32(jnp.inf), f32(1e30))))
