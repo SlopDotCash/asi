@@ -57,9 +57,10 @@ def _require_float32_in_unit(name: str, value: object) -> float:
 def _require_init_type(value: object) -> str:
     if type(value) is not str:
         raise ValueError("init_type must be 'uniform' or 'normal'")
-    if value not in ("uniform", "normal"):
+    normalized = value.lower()
+    if normalized not in ("uniform", "normal"):
         raise ValueError("init_type must be 'uniform' or 'normal'")
-    return value
+    return normalized
 
 
 def _canonical_threefry_key(value: object) -> Array:
