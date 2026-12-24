@@ -429,3 +429,19 @@ def test_evidence_status_entrypoint_is_packaged() -> None:
         scripts["alberta-evidence-status"]
         == "alberta_framework.evaluation.evidence_manifest_cli:main"
     )
+
+
+def test_cli_reports_manifest_build_failure_as_usage_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def broken(root: Path) -> dict[str, object]:
+        raise OSError("evidence root is unreadable")
+
+    monkeypatch.setattr(evidence_manifest_cli, "build_evidence_manifest", broken)
+
+    assert evidence_manifest_cli.main(["--root", str(tmp_path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "error: evidence root is unreadable" in captured.err
