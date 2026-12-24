@@ -27,8 +27,13 @@ def _sha256(path: Path) -> str:
 
 
 def score(path: Path) -> dict[str, Any]:
+    # Check the given path before resolving: resolve() follows the link,
+    # so testing the resolved path for is_symlink() could never fire and
+    # a symlinked archive was scored despite the non-symlink contract.
+    if path.is_symlink():
+        raise ValueError("reward archive must be a regular non-symlink file")
     resolved = path.resolve(strict=True)
-    if not resolved.is_file() or resolved.is_symlink():
+    if not resolved.is_file():
         raise ValueError("reward archive must be a regular non-symlink file")
     with np.load(resolved, allow_pickle=False) as archive:
         if "rewards" not in archive.files:
