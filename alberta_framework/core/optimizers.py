@@ -357,10 +357,12 @@ def _unitwise_norm(x: Array) -> Array:
         axes = tuple(range(1, x.ndim))
         direct = jnp.sqrt(jnp.sum(x * x, axis=axes, keepdims=True))
         stable, _, _ = _unitwise_power_of_two_norm_parts(x, axes)
-        reduction_only_overflow = ~jnp.isfinite(direct) & jnp.all(
-            jnp.isfinite(x), axis=axes, keepdims=True
-        )
-        return jnp.where(reduction_only_overflow, stable, direct)
+        all_finite = jnp.all(jnp.isfinite(x), axis=axes, keepdims=True)
+        reduction_only_overflow = ~jnp.isfinite(direct) & all_finite
+        # A row whose squared sum is subnormal (norm below 2**-63) collapses
+        # to 0.0 in the direct reduction; the rescaled norm stays exact.
+        reduction_underflow = all_finite & (stable > 0.0) & (direct < 2.0**-63)
+        return jnp.where(reduction_only_overflow | reduction_underflow, stable, direct)
     return jnp.abs(x)
 
 
