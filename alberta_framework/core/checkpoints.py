@@ -366,6 +366,41 @@ def _preflight_on_disk_state(path: Path) -> None:
             ) from error
 
 
+def _require_exact_metadata_keys(metadata: dict[str, Any]) -> None:
+    """Reject nested object keys that JSON serialization would coerce.
+
+    ``json.dumps`` silently stringifies int/bool/None/float keys, so
+    ``{"metrics": {1: "a", "1": "b"}}`` serializes with duplicate ``"1"``
+    keys: the checkpoint saves, then the strict load preflight rejects its
+    own metadata as a duplicate-key payload. A lone coerced key likewise
+    reloads with a different type than it was saved with. Top-level keys
+    are already exact-checked by ``_copy_mapping``; nested objects (also
+    inside lists/tuples, which serialize as JSON arrays) need the same
+    gate at every depth.
+    """
+
+    pending: list[object] = [metadata]
+    seen: set[int] = set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            if id(value) in seen:
+                continue
+            seen.add(id(value))
+            for key, item in dict.items(value):
+                if type(key) is not str:
+                    raise ValueError(
+                        "checkpoint metadata keys must be exact strings "
+                        "at every depth"
+                    )
+                pending.append(item)
+        elif isinstance(value, (list, tuple)):
+            if id(value) in seen:
+                continue
+            seen.add(id(value))
+            pending.extend(value)
+
+
 def _require_json_safe_metadata(metadata: dict[str, Any]) -> None:
     """Reject metadata that cannot round-trip as finite JSON."""
     try:
@@ -381,6 +416,7 @@ def _require_json_safe_metadata(metadata: dict[str, Any]) -> None:
         if "maximum JSON nesting depth" not in str(exc):
             raise
         raise ValueError("checkpoint metadata exceeds the JSON nesting limit") from exc
+    _require_exact_metadata_keys(metadata)
     try:
         serialized = json.dumps(metadata, allow_nan=False)
     except RecursionError as exc:

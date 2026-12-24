@@ -159,3 +159,34 @@ def test_checkpoint_exists_true_after_save(tmp_path: Path) -> None:
     assert not checkpoint_exists(p)
     save_checkpoint(state, p)
     assert checkpoint_exists(p)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        # json.dumps coerces the int key to "1", producing duplicate JSON
+        # keys that the strict load preflight then rejects: the checkpoint
+        # would save successfully but never load again.
+        {"metrics": {1: "a", "1": "b"}},
+        {"metrics": {True: "a", "true": "b"}},
+        {"metrics": [{None: "a"}]},
+        {"metrics": ({1.5: "a"},)},
+        {"metrics": {_StringSubclass("loss"): 0.5}},
+    ],
+)
+def test_save_rejects_nested_non_string_metadata_keys_without_writing(
+    tmp_path: Path, metadata: dict[str, Any]
+) -> None:
+    state = _learner_state()
+    path = tmp_path / "nested_keys"
+    with pytest.raises(ValueError, match="exact strings"):
+        save_checkpoint(state, path, metadata=metadata)
+    assert not path.exists()
+
+
+def test_save_roundtrips_nested_string_metadata_keys(tmp_path: Path) -> None:
+    state = _learner_state()
+    metadata = {"metrics": {"loss": 0.5, "per_head": [{"mae": 0.25}]}}
+    save_checkpoint(state, tmp_path / "nested_ok", metadata=metadata)
+    _, loaded = load_checkpoint(state, tmp_path / "nested_ok")
+    assert loaded == metadata
