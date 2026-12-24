@@ -3633,6 +3633,8 @@ def stomp_state_to_checkpoint_payload(state: STOMPState) -> dict[str, Any]:
     Returns:
         Nested plain-dict payload suitable for generic checkpointers.
     """
+    if type(state) is not STOMPState:
+        raise TypeError("state must be an exact STOMPState")
     payload: dict[str, Any] = {
         field.name: getattr(state, field.name)
         for field in dataclasses.fields(STOMPState)  # type: ignore[arg-type]
@@ -3697,6 +3699,8 @@ def load_stomp_state_with_migration(payload: dict[str, Any]) -> STOMPState:
         ValueError: If any non-expansion field is missing or the payload
             contains keys that are not ``STOMPState`` fields.
     """
+    if type(payload) is not dict:
+        raise ValueError("payload must be an exact dict")
     data = dict(payload)
     state_field_names = {
         field.name
