@@ -30,6 +30,7 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
+from alberta_framework._strict_json import _exact_json_equal
 from alberta_framework.core.experiential_memory import (
     ExperientialMemory,
     ExperientialMemoryEntry,
@@ -236,7 +237,7 @@ class ExperientialMemoryPolicy:
         memory_values = _copy_mapping(memory_payload, name="experiential memory config")
         memory = ExperientialMemory.from_config(memory_values)
         result = cls(memory)
-        if result.to_config() != dict(config):
+        if not _exact_json_equal(result.to_config(), dict(config)):
             raise ValueError("experiential-memory policy config is noncanonical")
         return result
 

@@ -4028,7 +4028,7 @@ def load_interaction_feature_checkpoint(
         key=jr.key(0, impl="threefry2x32"),
     )
     restored, restored_metadata = load_checkpoint(template, path)
-    if restored_metadata != metadata:
+    if not _exact_json_equal(restored_metadata, metadata):
         raise ValueError("interaction-feature checkpoint metadata changed between reads")
     learner._require_state_contract(restored, feature_dim=feature_dim)
     if not bool(_lifetime_counter_valid(restored.step_words, restored.step_count)):

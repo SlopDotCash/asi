@@ -2153,7 +2153,7 @@ def load_world_model_ensemble_checkpoint(
     if type(digest) is not str or digest != _ensemble_config_digest(config):
         raise ValueError("ensemble checkpoint config digest does not match")
     ensemble = WorldModelEnsemble.from_config(config)
-    if ensemble.to_config() != config:
+    if not _exact_json_equal(ensemble.to_config(), config):
         raise ValueError("ensemble checkpoint config is not canonical")
     key = jr.key(0) if template_key is None else template_key
     template = ensemble.init(key)
@@ -2171,7 +2171,7 @@ def load_world_model_ensemble_checkpoint(
     if set(metadata) != {"schema", "ensemble_config", "config_sha256", "resource_budget"}:
         raise ValueError("ensemble checkpoint metadata fields do not match the schema")
     restored, restored_metadata = load_checkpoint(restore_template, path)
-    if restored_metadata != metadata:
+    if not _exact_json_equal(restored_metadata, metadata):
         raise ValueError("ensemble checkpoint metadata changed between reads")
     if schema == _WORLD_MODEL_ENSEMBLE_CHECKPOINT_SCHEMA_V1:
         state = _migrate_v1_state(cast(_WorldModelEnsembleStateV1, restored))
@@ -2181,7 +2181,9 @@ def load_world_model_ensemble_checkpoint(
         raise ValueError("restored WorldModelEnsemble state is invalid")
     if (
         schema == WORLD_MODEL_ENSEMBLE_CHECKPOINT_SCHEMA
-        and ensemble.resource_budget(state).to_config() != expected_budget
+        and not _exact_json_equal(
+            ensemble.resource_budget(state).to_config(), expected_budget
+        )
     ):
         raise ValueError("restored WorldModelEnsemble state resource budget is invalid")
     return ensemble, state
