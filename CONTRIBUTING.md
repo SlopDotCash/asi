@@ -26,9 +26,11 @@ answers. Include commands, results and limitations. Keep the mechanism, its test
 evidence for one hypothesis together. A well-supported negative result is welcome.
 
 The hard limit is **50 open PRs per author in this repository**, counting drafts and all
-manual and automated submissions. At 50, stop opening PRs. Maintainers, team members and
-regular contributors are exempt. You qualify as a regular contributor once at least 10 PRs
-you authored have merged in this repository. Follow any stricter limits for the work.
+manual and automated submissions. It applies to regular contributors regardless of past
+merges. Only maintainers and team members are exempt. At 50, stop opening PRs. When 50
+earlier PRs are still open, the repository closes the new submission and leaves those
+earlier PRs alone. Consolidate related work or ask a maintainer to reconsider on the
+closed PR. Follow any stricter limits for the work.
 
 Everyone should extend an existing PR wherever possible. A hundred related changes to one
 experiment belong in one PR. Respond to feedback and update the PR or withdraw it if you
