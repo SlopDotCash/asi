@@ -83,6 +83,47 @@ def test_largest_metadata_still_roundtrips(tmp_path: Path) -> None:
     assert meta["big"] == payload
 
 
+@pytest.mark.parametrize(
+    ("metadata", "message"),
+    [
+        ({"note": "\ud800"}, "valid Unicode"),
+        ({"metrics": {1: "a", "1": "b"}}, "duplicate JSON object key"),
+    ],
+    ids=["lone-surrogate", "stringified-key-collision"],
+)
+def test_save_rejects_metadata_its_own_load_rejects(
+    tmp_path: Path,
+    metadata: dict[str, object],
+    message: str,
+) -> None:
+    learner = LinearLearner()
+    state = learner.init(3)
+    path = tmp_path / "unloadable"
+    with pytest.raises(ValueError, match=message):
+        save_checkpoint(state, path, metadata=metadata)  # type: ignore[arg-type]
+    assert not path.exists()
+
+
+def test_save_rejects_tuple_nesting_beyond_json_depth(tmp_path: Path) -> None:
+    value: object = 1
+    for _ in range(_JSON_MAX_DEPTH + 8):
+        value = (value,)
+    learner = LinearLearner()
+    state = learner.init(3)
+    path = tmp_path / "tuple-nest"
+    with pytest.raises(ValueError, match="nesting limit"):
+        save_checkpoint(state, path, metadata={"x": value})
+    assert not path.exists()
+
+
+def test_shallow_tuple_metadata_still_roundtrips(tmp_path: Path) -> None:
+    learner = LinearLearner()
+    state = learner.init(3)
+    path = tmp_path / "tuple-ok"
+    save_checkpoint(state, path, metadata={"shape": (3, 4)})
+    assert load_checkpoint_metadata(path)["shape"] == [3, 4]
+
+
 def test_last_fit_on_disk_nest_still_loads(tmp_path: Path) -> None:
     learner = LinearLearner()
     state = learner.init(3)
