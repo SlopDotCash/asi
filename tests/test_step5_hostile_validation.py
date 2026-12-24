@@ -294,3 +294,27 @@ def test_smoke_result_requires_closed_json_learner_config_without_hooks() -> Non
 
     with pytest.raises(ValueError, match="floats must be finite"):
         Step5SmokeResult(**payload, learner_config={"bad": float("nan")})
+
+
+def test_smoke_result_rejects_shared_learner_config_containers() -> None:
+    payload = {
+        "config": Step5AverageRewardTDConfig(),
+        "steps": 1,
+        "seed": 0,
+        "predictions_shape": (1,),
+        "td_errors_shape": (1,),
+        "average_rewards_shape": (1,),
+        "finite": True,
+    }
+    # 25 distinct containers, but an ancestry-only walk visits the shared
+    # subtree 2**24 times.  The tree validator must reject the second
+    # occurrence of a container identity instead of re-walking the DAG.
+    shared: list[object] = [1]
+    for _ in range(24):
+        shared = [shared, shared]
+    with pytest.raises(ValueError, match="acyclic JSON object"):
+        Step5SmokeResult(**payload, learner_config={"dag": shared})
+
+    # Distinct but equal containers are still an ordinary JSON tree.
+    result = Step5SmokeResult(**payload, learner_config={"a": [1], "b": [1]})
+    assert result.learner_config == {"a": [1], "b": [1]}
