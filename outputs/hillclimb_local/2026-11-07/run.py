@@ -90,10 +90,13 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--data", type=Path)
     args = parser.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
     if args.lane.startswith("ipmnist"):
         if args.data is None:
             parser.error("--data is required for IPMNIST")
+    elif args.data is not None:
+        parser.error("--data is only valid for IPMNIST lanes")
+    args.out.mkdir(parents=True, exist_ok=True)
+    if args.lane.startswith("ipmnist"):
         run_ip(args.lane, args.arm, args.seed, args.data, args.out)
     else:
         run_reference(args.lane, args.arm, args.seed, args.out)
