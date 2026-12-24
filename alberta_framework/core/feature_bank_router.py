@@ -155,6 +155,8 @@ class FeatureBankRouterConfig:
             raise ValueError("feature-bank router config could not be read") from None
         if any(type(key) is not str for key, _ in raw_items):
             raise ValueError("feature-bank router config keys must be exact strings")
+        if len(raw_items) != len({key for key, _ in raw_items}):
+            raise ValueError("feature-bank router config keys must not repeat")
         payload = dict(raw_items)
         expected_keys = {
             "type",
