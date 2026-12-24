@@ -760,6 +760,8 @@ class BehaviorModel:
 
     def __init__(self, config: BehaviorModelConfig):
         """Initialize the model."""
+        if not isinstance(config, BehaviorModelConfig):
+            raise TypeError("config must be a BehaviorModelConfig")
         self._config = config
 
     @property

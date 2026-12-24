@@ -1491,3 +1491,12 @@ def test_clipped_importance_ratios_rejects_mismatched_leading_shapes() -> None:
             jnp.array([[0.4, 0.6], [0.5, 0.5]], dtype=jnp.float32),
             jnp.array(0, dtype=jnp.int32),
         )
+
+
+def test_behavior_model_rejects_wrong_type_config() -> None:
+    """A wrong-type config must fail at construction, not later in to_config."""
+    for bad in (False, 0, "", "x", {}, None):
+        with pytest.raises(TypeError, match="config must be a BehaviorModelConfig"):
+            BehaviorModel(bad)  # type: ignore[arg-type]
+    config = BehaviorModelConfig(n_actions=2)
+    assert BehaviorModel(config).config is config
