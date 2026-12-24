@@ -8,6 +8,7 @@ import jax.random as jr
 from alberta_framework.streams.synthetic import (
     AbruptChangeStream,
     CyclicStream,
+    DynamicScaleShiftStream,
     PeriodicChangeStream,
 )
 
@@ -83,3 +84,39 @@ def test_periodic_change_wrap_would_flip_the_oscillation_phase() -> None:
     phase_wrap = jnp.sin(2.0 * jnp.pi * t_wrap / jnp.float32(8.0))
     assert float(phase_sat) != float(phase_wrap)
     assert float(phase_sat) == -float(phase_wrap)
+
+
+def test_dynamic_scale_shift_schedules_survive_counter_saturation() -> None:
+    """Both change schedules keep their cadence past int32 exhaustion.
+
+    With a saturated lifetime counter, ``step_count % interval`` is pinned:
+    interval 2 divides neither schedule step correctly (int32 max is odd,
+    so scales would never change again), and the weight schedule would
+    likewise freeze. The persisted bounded phases must advance instead.
+    """
+
+    stream = DynamicScaleShiftStream(
+        feature_dim=3,
+        scale_change_interval=2,
+        weight_change_interval=3,
+        noise_std=0.0,
+    )
+    planted = stream.init(jr.key(3)).replace(
+        step_count=jnp.asarray(_INT32_MAX, dtype=jnp.int32),
+        scale_phase=jnp.asarray(1, dtype=jnp.int32),
+        weight_phase=jnp.asarray(2, dtype=jnp.int32),
+    )
+    # Neither phase is at its change point yet: scales and weights hold.
+    _, advanced = stream.step(planted, jnp.asarray(0, dtype=jnp.int32))
+    assert int(advanced.step_count) == _INT32_MAX
+    assert bool(jnp.all(advanced.current_scales == planted.current_scales))
+    assert bool(jnp.all(advanced.true_weights == planted.true_weights))
+    assert int(advanced.scale_phase) == 0
+    assert int(advanced.weight_phase) == 0
+    # Next step both phases reach their change points together.
+    _, changed = stream.step(advanced, jnp.asarray(0, dtype=jnp.int32))
+    assert int(changed.step_count) == _INT32_MAX
+    assert not bool(jnp.all(changed.current_scales == advanced.current_scales))
+    assert not bool(jnp.all(changed.true_weights == advanced.true_weights))
+    assert int(changed.scale_phase) == 1
+    assert int(changed.weight_phase) == 1
