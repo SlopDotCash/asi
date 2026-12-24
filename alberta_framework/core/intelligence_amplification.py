@@ -297,6 +297,8 @@ class ExoCerebellumAgent:
     """
 
     def __init__(self, config: ExoCerebellumConfig) -> None:
+        if not isinstance(config, ExoCerebellumConfig):
+            raise TypeError("config must be an ExoCerebellumConfig")
         self._config = config
         self._cumulant_indices = jnp.arange(config.n_demons, dtype=jnp.int32) % config.obs_dim
 
@@ -491,6 +493,8 @@ class ExoCortexAgent:
     """
 
     def __init__(self, config: ExoCortexConfig) -> None:
+        if not isinstance(config, ExoCortexConfig):
+            raise TypeError("config must be an ExoCortexConfig")
         self._oak = OaKAgent(config)
 
     @property
@@ -1122,6 +1126,8 @@ class IAAgent:
     """
 
     def __init__(self, config: IAConfig) -> None:
+        if not isinstance(config, IAConfig):
+            raise TypeError("config must be an IAConfig")
         self._config = config
         self._cerebellum = ExoCerebellumAgent(config.cerebellum)
         self._cortex = ExoCortexAgent(config.cortex)
