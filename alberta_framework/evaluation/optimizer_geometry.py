@@ -181,6 +181,11 @@ def spectral_matrix_sign_transaction(matrix: Array, *, steps: int = 5) -> tuple[
     exactly power-of-two rescaled copy by its own norm so the divisor stays
     representable at every input magnitude.
     A matrix whose entries the backend has flushed entirely is invalid.
+    Narrow dtypes are widened to float32 before ``frexp``/``ldexp``: backends
+    may flush subnormal float16 entries inside those ops (``frexp`` then
+    reports exponent zero and the rescaled copy is all zeros), which would
+    certify a zero sign for a nonzero matrix. The widened copy is exact for
+    float16/bfloat16 entries, and the result is cast back to the input dtype.
     """
     value = _trusted_array(matrix, name="matrix")
     if (
@@ -192,9 +197,10 @@ def spectral_matrix_sign_transaction(matrix: Array, *, steps: int = 5) -> tuple[
         or steps > 32
     ):
         raise ValueError("matrix must be non-empty and steps a positive integer")
-    norm = jnp.linalg.norm(value)
+    work = value.astype(jnp.float32) if value.dtype.itemsize < 4 else value
+    norm = jnp.linalg.norm(work)
     # A divisor can only recover a direction the backend still holds. Subnormal
-    # float32 operands are flushed, so `jnp.max(jnp.abs(value))` is exactly zero
+    # float32 operands are flushed, so `jnp.max(jnp.abs(work))` is exactly zero
     # for a full-rank matrix whose entries are all subnormal, and every later step
     # then agrees it is the zero matrix: the function would certify a rank-0
     # answer for a rank-2 input. Comparing that against the bitwise witness is
@@ -202,8 +208,11 @@ def spectral_matrix_sign_transaction(matrix: Array, *, steps: int = 5) -> tuple[
     # and `x > 0.0` are both False for such an entry. Overflow at the other end of
     # the range is already reported invalid rather than laundered, and a magnitude
     # the arithmetic has entirely lost gets the same disposition. Entries that are
-    # merely small keep a nonzero maximum and are untouched here.
-    destroyed = _nonzero_magnitude_bits(value) & (jnp.max(jnp.abs(value)) == 0.0)
+    # merely small keep a nonzero maximum and are untouched here. The witness runs
+    # on the widened copy, not the input dtype: the gate must see the same
+    # magnitudes the rescaling below sees, so a narrow-dtype matrix the widening
+    # rescues is not condemned by a flushing reduction over the original dtype.
+    destroyed = _nonzero_magnitude_bits(value) & (jnp.max(jnp.abs(work)) == 0.0)
     valid = (
         jnp.all(jnp.isfinite(value)) & jnp.isfinite(norm) & jnp.logical_not(destroyed)
     )
@@ -214,8 +223,8 @@ def spectral_matrix_sign_transaction(matrix: Array, *, steps: int = 5) -> tuple[
     # a nonzero matrix into a numerically zero sign. Rescaling by an exact power
     # of two keeps the divisor representable without changing any quotient that
     # was already correct, and an exact zero is preserved by the zero test.
-    _, exponent = jnp.frexp(jnp.max(jnp.abs(value)))
-    rescaled = jnp.ldexp(value, -exponent)
+    _, exponent = jnp.frexp(jnp.max(jnp.abs(work)))
+    rescaled = jnp.ldexp(work, -exponent)
     rescaled_norm = jnp.linalg.norm(rescaled)
     positive = rescaled_norm > 0
     x = jnp.where(
@@ -234,6 +243,7 @@ def spectral_matrix_sign_transaction(matrix: Array, *, steps: int = 5) -> tuple[
         valid = valid & jnp.all(jnp.isfinite(a)) & jnp.all(jnp.isfinite(next_x))
         x = next_x
     candidate = x.T if transposed else x
+    candidate = candidate.astype(value.dtype)
     valid = valid & jnp.all(jnp.isfinite(candidate))
     safe = jnp.where(valid, candidate, jnp.zeros_like(candidate))
     return safe, valid
