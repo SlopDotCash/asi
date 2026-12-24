@@ -1095,3 +1095,24 @@ def test_hedge_regret_bound_avoids_intermediate_overflow_and_underflow() -> None
         learning_rate=rate,
         loss_bound=math.ldexp(1.0, -1048),
     ) == expected
+
+
+def test_discount_below_one_narrow_to_float32_one_rejected() -> None:
+    bad = 1.0 - 2**-30
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        LearnedResourceManager(n_actions=2, discount=bad)
+    with pytest.raises(ValueError, match="narrow to float32 one"):
+        GeneratorMetaResourceManager(
+            policy_names=("a", "b"),
+            op_ids=(0, 1),
+            parent_modes=(0, 0),
+            replacement_multipliers=(1.0, 1.0),
+            promotion_margin_multipliers=(1.0, 1.0),
+            candidate_min_age_multipliers=(1.0, 1.0),
+            imprint_scales=(1.0, 1.0),
+            discount=bad,
+        )
+    for legal in (1.0, 1.0 - 2**-24):
+        assert LearnedResourceManager(n_actions=2, discount=legal).to_config()[
+            "discount"
+        ] == legal

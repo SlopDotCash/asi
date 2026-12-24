@@ -76,6 +76,7 @@ def _validated_float32(
     upper: float | None = None,
     upper_inclusive: bool = True,
     preserve_nonzero: bool = False,
+    reject_narrow_to_one: bool = False,
 ) -> float:
     """Validate one trusted concrete scalar in both host and float32 domains."""
     if type(value) not in _ACTUAL_REAL_TYPES:
@@ -91,6 +92,12 @@ def _validated_float32(
     narrowed = float(np.float32(numerator / denominator))
     if preserve_nonzero and numerator != 0 and narrowed == 0.0:
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        reject_narrow_to_one
+        and numerator < denominator
+        and numerator * 2**25 >= denominator * (2**25 - 1)
+    ):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     return stored
 
 
@@ -438,7 +445,12 @@ class LearnedResourceManager:
             "learning_rate", learning_rate, lower=0.0, preserve_nonzero=True
         )
         discount = _validated_float32(
-            "discount", discount, lower=0.0, upper=1.0, preserve_nonzero=True
+            "discount",
+            discount,
+            lower=0.0,
+            upper=1.0,
+            preserve_nonzero=True,
+            reject_narrow_to_one=True,
         )
         exploration = _validated_float32(
             "exploration",
@@ -875,7 +887,12 @@ class GeneratorMetaResourceManager:
             "learning_rate", learning_rate, lower=0.0, preserve_nonzero=True
         )
         discount = _validated_float32(
-            "discount", discount, lower=0.0, upper=1.0, preserve_nonzero=True
+            "discount",
+            discount,
+            lower=0.0,
+            upper=1.0,
+            preserve_nonzero=True,
+            reject_narrow_to_one=True,
         )
         exploration = _validated_float32(
             "exploration",
