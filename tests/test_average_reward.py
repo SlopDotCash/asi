@@ -1264,6 +1264,37 @@ def test_differential_configs_reject_nonzero_float32_underflow(
         config_type(**{field: 5e-324})
 
 
+@pytest.mark.parametrize(
+    "field",
+    ["q_step_size", "average_reward_step_size", "trace_decay", "epsilon_start", "epsilon_end"],
+)
+def test_differential_sarsa_config_rejects_nonzero_float32_underflow(field: str) -> None:
+    kwargs: dict[str, float] = {field: 2.0**-150}
+    if field == "epsilon_start":
+        kwargs["epsilon_end"] = 0.0
+    with pytest.raises(ValueError, match=f"{field} must remain nonzero"):
+        DifferentialSARSAConfig(n_actions=2, **kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "field", ["critic_step_size", "average_reward_step_size", "epsilon"]
+)
+def test_average_reward_actor_critic_rejects_nonzero_float32_underflow(field: str) -> None:
+    with pytest.raises(ValueError, match=f"{field} must remain nonzero"):
+        AverageRewardHordeActorCriticConfig(n_actions=2, **{field: 5e-324})  # type: ignore[arg-type]
+
+
+def test_differential_sarsa_init_rejects_underflowing_average_reward() -> None:
+    agent = DifferentialSARSAAgent(DifferentialSARSAConfig(n_actions=2))
+    with pytest.raises(ValueError, match="average_reward must remain nonzero"):
+        agent.init(2, jr.key(0), average_reward=-(2.0**-150))
+    # Exact zero and the smallest float32 subnormal stay supported, matching
+    # the differential TD/GTD initializers in this module.
+    assert float(agent.init(2, jr.key(0)).average_reward) == 0.0
+    state = agent.init(2, jr.key(0), average_reward=2.0**-149)
+    assert float(state.average_reward) == 2.0**-149
+
+
 def test_nonnegative_average_reward_float32_sinks_preserve_zero_and_minsubnormal() -> None:
     smallest_float32 = 2.0**-149
     td = DifferentialTDConfig(
