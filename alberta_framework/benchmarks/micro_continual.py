@@ -1431,6 +1431,7 @@ def merge_micro_shards(
             than one stream config or environment, drift within an arm, or
             cover different seed sets across arms.
     """
+    bayes_samples = _require_positive_int32(bayes_samples, name="bayes_samples")
     shards = [load_micro_shard(path) for path in paths]
     config, reference_environment = _micro_shard_batch_contract(shards)
     quarter = max(1, config.n_regimes // 4)
@@ -1955,6 +1956,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     # ladder
+    _require_positive_int32(args.bayes_samples, name="--bayes-samples")
     seeds = require_unique_jax_seeds(args.seeds, name="seeds")
     paths: list[Path] = []
     for arm_name in args.arms:
