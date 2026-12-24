@@ -440,7 +440,11 @@ class RecurringTwoAgentWorld:
                 type(value) is not int and type(value) is not float
             ):
                 raise ValueError(f"{name} must be a finite real number")
-            if not math.isfinite(float(value)):
+            try:
+                finite = math.isfinite(float(value))
+            except OverflowError:
+                finite = False
+            if not finite:
                 raise ValueError(f"{name} must be finite")
         if nuisance_scale < 0.0:
             raise ValueError("nuisance_scale must be non-negative")
