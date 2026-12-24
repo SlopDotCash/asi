@@ -254,7 +254,13 @@ def effective_rank(features: Array, *, epsilon: float = 1e-12) -> Array:
     if matrix.ndim != 2:
         raise ValueError("features must be rank two")
     _finite_scalar("epsilon", epsilon, minimum=np.nextafter(0.0, 1.0))
-    singular = jnp.linalg.svd(matrix, compute_uv=False)
+    # Effective rank depends only on singular-value ratios. Rescale by an
+    # exact power of two first (as in l2er_effective_rank): at large finite
+    # float32 scales the unscaled singular sum overflows to inf, every
+    # probability becomes zero, and the rank silently collapses to 1.
+    scale = jnp.max(jnp.abs(matrix))
+    _, exponent = jnp.frexp(scale)
+    singular = jnp.linalg.svd(jnp.ldexp(matrix, -exponent), compute_uv=False)
     total = jnp.sum(singular)
     probabilities = jnp.where(total > 0, singular / total, 0.0)
     safe_probabilities = jnp.where(probabilities > epsilon, probabilities, 1.0)
