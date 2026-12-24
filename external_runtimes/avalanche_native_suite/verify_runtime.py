@@ -182,7 +182,22 @@ def _exact_keys(
 
 
 def _load_plan() -> dict[str, JsonValue]:
-    raw = (QUALIFICATION_ROOT / "qualification-plan.json").read_bytes()
+    # Read at most one byte past the limit from a regular file: reading
+    # the whole path first loaded an arbitrarily large plan into memory
+    # before the byte limit could refuse it, and a FIFO at the plan path
+    # blocked the verifier instead of failing it.
+    descriptor = os.open(
+        QUALIFICATION_ROOT / "qualification-plan.json",
+        os.O_RDONLY | getattr(os, "O_NONBLOCK", 0),
+    )
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError("qualification plan must be a regular file")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with os.fdopen(descriptor, "rb") as handle:
+        raw = handle.read(MAX_PLAN_BYTES + 1)
     if len(raw) > MAX_PLAN_BYTES:
         raise ValueError("qualification plan exceeds its byte limit")
     try:
