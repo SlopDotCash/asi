@@ -2323,3 +2323,56 @@ def test_delight_masked_mean_retains_mask_and_poison_behavior(disable_jit: bool)
         assert float(mean(values, jnp.array([False, False, False]))) == 0.0
         assert bool(jnp.isinf(mean(values, jnp.array([True, True, True]))))
         assert bool(jnp.isnan(mean(jnp.array([jnp.nan]), jnp.array([True]))))
+
+
+def test_delight_entry_points_reject_falsy_non_none_configs() -> None:
+    """Falsy non-None configs must not silently become the defaults."""
+    import dataclasses
+
+    @dataclasses.dataclass(frozen=True)
+    class FalsyJoyConfig(GradientJoyConfig):
+        def __bool__(self) -> bool:
+            return False
+
+    @dataclasses.dataclass(frozen=True)
+    class FalsyDelightConfig(DelightfulPolicyGradientConfig):
+        def __bool__(self) -> bool:
+            return False
+
+    # Falsy subclass instances are kept: "update" semantics accepts the
+    # candidate below, whereas the default "gradient" semantics rejects it.
+    joy = FalsyJoyConfig(
+        candidate_semantics="update",
+        max_update_norm=2.0,
+        alignment_temperature=0.5,
+        norm_temperature=0.5,
+    )
+    result = assess_gradient_joy(
+        {"weights": jnp.array([-1.0, 0.0], dtype=jnp.float32)},
+        _gradient_joy_evidence(),
+        joy,
+    )
+    assert bool(result.accepted)
+
+    # Ordinary-PG mode gives unit sample weights; the delightful default
+    # would sigmoid-gate them below 1.
+    delight = discrete_delightful_policy_gradient(
+        jnp.array([-0.5, -1.0], dtype=jnp.float32),
+        jnp.array([1.0, -1.0], dtype=jnp.float32),
+        FalsyDelightConfig(mode="ordinary_pg"),
+    )
+    chex.assert_trees_all_close(
+        delight.sample_weights, jnp.ones(2, dtype=jnp.float32)
+    )
+
+    for bad in (False, 0, "", {}):
+        with pytest.raises(TypeError, match="config must be a GradientJoyConfig"):
+            assess_gradient_joy({}, _gradient_joy_evidence(), bad)  # type: ignore[arg-type]
+        with pytest.raises(
+            TypeError, match="config must be a DelightfulPolicyGradientConfig"
+        ):
+            discrete_delightful_policy_gradient(
+                jnp.array([-0.5], dtype=jnp.float32),
+                jnp.array([1.0], dtype=jnp.float32),
+                bad,  # type: ignore[arg-type]
+            )
