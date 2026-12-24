@@ -539,3 +539,15 @@ def test_prototype_array_runner_rejects_non_float32_inputs(dtype: object) -> Non
             np.zeros((2, 2), dtype=np.float32),
             np.zeros((2, 2), dtype=dtype),
         )
+
+
+def test_novelty_threshold_rejects_values_that_narrow_to_float32_zero() -> None:
+    with pytest.raises(ValueError, match="novelty_threshold must remain nonzero"):
+        PrototypeMemoryConfig(
+            feature_dim=2, n_classes=2, novelty_threshold=2.0**-150
+        )
+    for value in (0.0, 2.0**-149):
+        cfg = PrototypeMemoryConfig(
+            feature_dim=2, n_classes=2, novelty_threshold=value
+        )
+        assert cfg.novelty_threshold == value

@@ -29,7 +29,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite,
     neutralize_array,
@@ -55,7 +58,14 @@ def _require_half_open_unit_interval(name: str, value: object) -> float:
 
 
 def _require_nonnegative_real(name: str, value: object) -> float:
-    return validated_float32_scalar(name, value, lower=0.0)
+    # Preserve nonzero: a positive value <= 2**-150 narrows to float32 zero
+    # at the update sink, silently turning a positive threshold into 0.
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, lower=0.0
+    )
+    if 0 < numerator and numerator * 2**150 <= denominator:
+        raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _require_positive_normal_real(name: str, value: object) -> float:
