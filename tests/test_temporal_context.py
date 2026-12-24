@@ -638,3 +638,15 @@ def test_temporal_context_zeros_corrupt_ema_delta_and_validates_scan_boundaries(
 
     with pytest.raises(ValueError, match="config must be a TemporalContextConfig"):
         TemporalContextFeaturizer(object())  # type: ignore[arg-type]
+
+
+def test_temporal_context_rejects_positive_ema_decay_that_narrows_to_float32_zero() -> None:
+    """A positive decay below float32 resolution must not silently act as 0."""
+    with pytest.raises(ValueError, match="ema_decay must be"):
+        TemporalContextConfig(input_dim=2, ema_decay=1e-50, periods=())
+    # An explicit zero and the smallest positive float32 subnormal stay valid.
+    assert TemporalContextConfig(input_dim=2, ema_decay=0.0, periods=()).ema_decay == 0.0
+    smallest = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+    assert TemporalContextConfig(
+        input_dim=2, ema_decay=smallest, periods=()
+    ).ema_decay == pytest.approx(smallest)

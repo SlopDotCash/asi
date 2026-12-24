@@ -115,6 +115,7 @@ def _require_half_open_zero_one_interval(name: str, value: object) -> float:
         or numerator >= denominator
         or narrowed < 0.0
         or not narrowed < 1.0
+        or (numerator > 0 and narrowed == 0.0)
     ):
         raise ValueError(f"{name} must be in [0, 1)")
     return canonical_float32_storage(real, narrowed)
