@@ -673,6 +673,34 @@ def test_continuous_actor_critic_rejects_invalid_float32_config(
         ContinuousActorCriticAgent(config)
 
 
+@pytest.mark.parametrize("log_sigma_init", [10.0, -6.0, 2.5])
+def test_continuous_actor_critic_rejects_log_sigma_init_outside_clamp(
+    log_sigma_init: float,
+) -> None:
+    """An out-of-range init would run with sigma outside the configured clamp."""
+    with pytest.raises(ValueError, match="log_sigma_init must lie within"):
+        ContinuousActorCriticConfig(
+            action_dim=2,
+            log_sigma_init=log_sigma_init,
+            log_sigma_min=-5.0,
+            log_sigma_max=2.0,
+        )
+
+
+@pytest.mark.parametrize("log_sigma_init", [-5.0, 2.0])
+def test_continuous_actor_critic_accepts_log_sigma_init_at_clamp_boundary(
+    log_sigma_init: float,
+) -> None:
+    """Boundary values lie within the clamp and must be accepted."""
+    config = ContinuousActorCriticConfig(
+        action_dim=2,
+        log_sigma_init=log_sigma_init,
+        log_sigma_min=-5.0,
+        log_sigma_max=2.0,
+    )
+    assert config.log_sigma_init == log_sigma_init
+
+
 def test_continuous_actor_critic_mapping_config_and_resource_boundary() -> None:
     config = ContinuousActorCriticConfig(
         action_dim=np.uint16(2), action_low=np.float32(-1), action_high=np.float64(1)
