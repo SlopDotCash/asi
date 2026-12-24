@@ -534,7 +534,12 @@ def run_bimu_shard(
 
 
 def _finite_nonnegative_float(value: object, label: str) -> float:
-    if type(value) is not float or not math.isfinite(value) or value < 0.0:
+    if (
+        type(value) is not float
+        or not math.isfinite(value)
+        or value < 0.0
+        or (value == 0.0 and math.copysign(1.0, value) < 0.0)
+    ):
         _fail(f"{label} must be one finite nonnegative float")
     return value
 
