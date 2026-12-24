@@ -107,8 +107,18 @@ def _float(value: object, *, context: str, nonnegative: bool = False) -> float:
 
 
 def _strings(value: object, *, context: str) -> tuple[str, ...]:
+    if type(context) is str:
+        try:
+            context.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError("context must be valid UTF-8") from error
     if type(value) is not list or any(type(item) is not str or not item for item in value):
         raise ValueError(f"{context} must be a list of non-empty strings")
+    for item in value:
+        try:
+            item.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError(f"{context} must contain only valid UTF-8 strings") from error
     result = tuple(value)
     if len(set(result)) != len(result):
         raise ValueError(f"{context} must not contain duplicates")
