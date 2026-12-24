@@ -350,7 +350,11 @@ class GauntletConfig:
                 type(value) is not int and type(value) is not float
             ):
                 raise ValueError(f"{name} must be a finite real number")
-            if not math.isfinite(float(value)):
+            try:
+                finite = math.isfinite(float(value))
+            except OverflowError:
+                finite = False
+            if not finite:
                 raise ValueError(f"{name} must be finite")
             validated_float32_scalar(
                 name,
