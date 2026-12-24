@@ -671,6 +671,23 @@ class SwiftTD:
         td_error_scalar = jnp.squeeze(td_error)
         delta = td_error_scalar + v_delta
         delta_w = delta * z_ext - z_delta * v_delta
+        # delta' itself can overflow float32 (td_error and v_delta near the
+        # same-sign extreme) even when the weight update is representable:
+        # delta_w = td_error * z_ext + v_delta * (z_ext - z_delta) cancels
+        # v_delta before the wide sum is formed. Preserve the ordinary
+        # expression bit-for-bit and reassociate only non-finite entries
+        # whose inputs are all finite; a genuinely unrepresentable update
+        # stays non-finite and the transaction still rolls back.
+        reassociated_delta_w = td_error_scalar * z_ext + v_delta * (z_ext - z_delta)
+        delta_w = jnp.where(
+            jnp.isfinite(delta_w)
+            | ~jnp.isfinite(td_error_scalar)
+            | ~jnp.isfinite(v_delta)
+            | ~jnp.isfinite(z_ext)
+            | ~jnp.isfinite(z_delta),
+            delta_w,
+            reassociated_delta_w,
+        )
 
         # Meta-update: beta_i += (theta / alpha_i) * (delta' - v_delta) * p_i,
         # clipped to [ln(eta_min), ln(eta)].
@@ -692,6 +709,24 @@ class SwiftTD:
         # h-trace generation shift.
         new_h_old = h_ext
         new_h = h_temp_ext + delta * z_bar_ext - z_delta * v_delta
+        # Same reassociation as delta_w: an overflowing delta' must not
+        # poison the h trace (inf * 0 = NaN when z_bar_ext is zero) when
+        # the exact trace update is representable.
+        reassociated_new_h = (
+            h_temp_ext
+            + td_error_scalar * z_bar_ext
+            + v_delta * (z_bar_ext - z_delta)
+        )
+        new_h = jnp.where(
+            jnp.isfinite(new_h)
+            | ~jnp.isfinite(h_temp_ext)
+            | ~jnp.isfinite(td_error_scalar)
+            | ~jnp.isfinite(v_delta)
+            | ~jnp.isfinite(z_bar_ext)
+            | ~jnp.isfinite(z_delta),
+            new_h,
+            reassociated_new_h,
+        )
         new_h_temp = new_h
 
         # Decay eligibility-side traces for the next transition.
