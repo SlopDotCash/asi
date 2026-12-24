@@ -168,6 +168,26 @@ def adalin_tanh_transaction(x: object, alpha: object) -> tuple[Array, Array]:
     )
 
 
+def _require_learning_rate(value: object) -> float:
+    """Require a learning rate the float32 SGD update can actually apply.
+
+    The update multiplies float32 parameters/gradients by this scalar, so a
+    positive binary64 rate below the normal float32 range narrows to a
+    subnormal or exact zero (a silently frozen learner whose update counter
+    still advances), and one past the float32 range narrows to infinity
+    (every candidate update non-finite). Both are refused up front instead.
+    """
+    if type(value) is not float or not math.isfinite(value) or value <= 0.0:
+        raise ValueError("learning_rate must be a finite positive float")
+    with np.errstate(over="ignore"):
+        narrowed = float(np.float32(value))
+    if not math.isfinite(narrowed) or narrowed < float(np.finfo(np.float32).tiny):
+        raise ValueError(
+            "learning_rate must lie in the normal float32 range the SGD update applies"
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class AdaLinConfig:
     """One PMNIST schedule; defaults reproduce the paper's declared axes."""
@@ -208,12 +228,7 @@ class AdaLinConfig:
             )
         ):
             raise ValueError("hidden_widths must contain exactly two positive bounded integers")
-        if (
-            type(self.learning_rate) is not float
-            or not math.isfinite(self.learning_rate)
-            or self.learning_rate <= 0.0
-        ):
-            raise ValueError("learning_rate must be a finite positive float")
+        _require_learning_rate(self.learning_rate)
         total_updates = self.tasks * (self.examples_per_task // self.batch_size)
         if total_updates > _INT32_MAX:
             raise ValueError("configuration exceeds the int32 update horizon")
@@ -447,8 +462,7 @@ def adalin_sgd_step_transaction(
     """Return a finite candidate and a caller-visible update-validity bit."""
     if type(state) is not AdaLinState:
         raise ValueError("state must be an exact AdaLinState")
-    if type(learning_rate) is not float or not math.isfinite(learning_rate) or learning_rate <= 0:
-        raise ValueError("learning_rate must be a finite positive float")
+    learning_rate = _require_learning_rate(learning_rate)
     gradients = adalin_gradients(
         state.parameters, inputs, labels, mechanism_enabled=mechanism_enabled
     )
