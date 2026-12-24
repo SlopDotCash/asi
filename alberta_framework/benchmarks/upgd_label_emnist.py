@@ -126,7 +126,10 @@ from alberta_framework.benchmarks.upgd_ipmnist import (
     task_index_for_step,
     validated_ipmnist_data,
 )
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 
 _INT32_MAX = 2**31 - 1
 
@@ -259,10 +262,16 @@ def _validated_hyperparameter(name: object, value: object) -> float:
     if host_name in {"step_size", "eps", "norm_epsilon"}:
         return validated_float32_scalar(label, value, positive=True)
     if name in {"utility_decay", "beta1", "beta2", "norm_decay"}:
-        return validated_float32_scalar(
+        stored, numerator, denominator = validated_float32_scalar_with_ratio(
             label, value, lower=0.0, upper=1.0, upper_inclusive=False
         )
-    return validated_float32_scalar(label, value, lower=0.0)
+    else:
+        stored, numerator, denominator = validated_float32_scalar_with_ratio(
+            label, value, lower=0.0
+        )
+    if numerator != 0 and numerator * (1 << 150) <= denominator:
+        raise ValueError(f"{label} must remain nonzero once narrowed to float32")
+    return stored
 
 
 def _wrapped_v1_factory(
