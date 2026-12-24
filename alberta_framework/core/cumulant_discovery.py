@@ -68,6 +68,7 @@ from jaxtyping import Float, Int, PRNGKeyArray
 from alberta_framework.core._float32_scalars import validated_float32_scalar_with_ratio
 
 _INT32_MAX = 2**31 - 1
+_FLOAT32_MAX = float.fromhex("0x1.fffffep+127")
 _MAX_PERSISTENT_STATE_BYTES = 256 * 1024 * 1024
 _ACTUAL_INT_TYPES = frozenset(
     {int, *(np.dtype(code).type for code in ("b", "B", "h", "H", "i", "I", "l", "L", "q", "Q"))}
@@ -444,7 +445,17 @@ class CumulantDiscovery:
             reassociated_surprise,
             direct_surprise,
         )
-        proposed_utility = decay * state.utility + weighted_surprise
+        # A finite TD error can make the exact utility EMA exceed float32
+        # even after the reassociation above (e.g. decay 0.5 and td 2**70
+        # give 2**139). Saturate at float32 max -- the candidate simply
+        # ranks as maximally surprising -- instead of letting the inf
+        # utility fail the finite check below and freeze the whole step
+        # (weights, biases, and ages) forever. NaN still propagates
+        # through minimum, so a NaN surprise remains fail-closed.
+        proposed_utility = jnp.minimum(
+            decay * state.utility + weighted_surprise,
+            jnp.asarray(_FLOAT32_MAX, dtype=jnp.float32),
+        )
         proposed_state = CumulantDiscoveryState(  # type: ignore[call-arg]
             projections=state.projections,
             weights=proposed_weights,
