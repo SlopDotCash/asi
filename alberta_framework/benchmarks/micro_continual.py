@@ -750,7 +750,21 @@ def bayes_predict(component_means: Array, dim_sigma: Array, x: Array) -> Array:
     eligible = at_best & (counts == best_count)
     stable = jnp.argmax(eligible.astype(jnp.int32), axis=1)
     overflow = ~jnp.any(jnp.isfinite(scores), axis=1)
-    return jnp.where(overflow, stable, ordinary).astype(jnp.int32)
+    # Underflow counterpart of the overflow branch: when every squared
+    # distance is subnormal or zero, ``exp(-0.5 * d2)`` rounds to exactly
+    # one for every component, so the direct scores tie at ``log(k)`` and
+    # argmax silently returns class 0 regardless of which class is nearer.
+    # In that regime the score ordering is the ordering of the summed
+    # squared distances (the next term is O(d2**2) <= 2**-252 relative),
+    # and ``log_d2`` still separates distances the direct sum flushed.
+    underflow = jnp.all(d2 < jnp.finfo(jnp.float32).tiny, axis=(1, 2))
+    log_total_distance = jax.scipy.special.logsumexp(log_d2, axis=2)
+    underflow_winner = jnp.argmin(log_total_distance, axis=1)
+    return jnp.where(
+        overflow,
+        stable,
+        jnp.where(underflow, underflow_winner, ordinary),
+    ).astype(jnp.int32)
 
 
 def two_class_bayes_accuracy(mu0: Array, mu1: Array, dim_sigma: Array) -> float:
