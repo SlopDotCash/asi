@@ -643,6 +643,25 @@ def mix_representation_gradients(
     rejects the entire output.
     """
 
+    if not isinstance(config, RepresentationGradientMixerConfig):
+        raise TypeError("config must be a RepresentationGradientMixerConfig")
+    # Re-run the config contract on the stored fields: a frozen dataclass can
+    # still be torn after construction (e.g. via ``object.__setattr__``), and
+    # an unknown mode or non-finite weight must fail here by name instead of
+    # silently disabling both sources or poisoning the mix.  The rebuilt
+    # config is also the canonicalized one the arithmetic below consumes.
+    config = RepresentationGradientMixerConfig(
+        representation_dim=config.representation_dim,
+        mode=config.mode,
+        behavior_weight=config.behavior_weight,
+        grounded_world_weight=config.grounded_world_weight,
+        behavior_normalization=config.behavior_normalization,
+        grounded_world_normalization=config.grounded_world_normalization,
+        normalization_epsilon=config.normalization_epsilon,
+        behavior_clip_norm=config.behavior_clip_norm,
+        grounded_world_clip_norm=config.grounded_world_clip_norm,
+        final_clip_norm=config.final_clip_norm,
+    )
     behavior = _gradient_array(
         behavior_gradient,
         dimension=config.representation_dim,
