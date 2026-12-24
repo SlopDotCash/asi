@@ -199,6 +199,17 @@ def test_v5_raw_schema_and_independent_aggregate_validation_are_strict() -> None
     with pytest.raises(ValueError, match="independently recomputed"):
         validate_v5_raw(raw)
 
+    # A forgery inside the old 1e-12 tolerance is still not the recompute.
+    raw = _v5_raw()
+    raw["aggregates"][0]["accuracy_all_mean"] += 5e-13
+    with pytest.raises(ValueError, match="independently recomputed"):
+        validate_v5_raw(raw)
+
+    raw = _v5_raw()
+    raw["aggregates"][0]["accuracy_relevant_var0.01_min"] += 5e-13
+    with pytest.raises(ValueError, match="independently recomputed"):
+        validate_v5_raw(raw)
+
 
 def test_v6_raw_schema_and_independent_gap_validation_are_strict() -> None:
     raw = _v6_raw()
@@ -209,6 +220,12 @@ def test_v6_raw_schema_and_independent_gap_validation_are_strict() -> None:
     raw = _v6_raw()
     raw["runs"].append(copy.deepcopy(raw["runs"][0]))
     with pytest.raises(ValueError, match="duplicate"):
+        validate_v6_raw(raw)
+
+    # A forgery inside the old 1e-12 tolerance is still not the recompute.
+    raw = _v6_raw()
+    raw["paired_gaps"][0]["mean_gap"] += 5e-13
+    with pytest.raises(ValueError, match="independently recomputed"):
         validate_v6_raw(raw)
 
 
@@ -277,6 +294,19 @@ def test_v6_amendment_recomputes_matched_headroom() -> None:
     amendment = _v6_amendment()
     amendment["outcome"]["descriptive_bayes_minus_best_m4"] = 0.245
     with pytest.raises(ValueError, match="descriptive headroom"):
+        validate_v6_amendment(ROOT, _v6_raw(), amendment)
+
+    # A forgery inside the old 1e-12 tolerance is still not the recompute.
+    amendment = _v6_amendment()
+    amendment["outcome"]["descriptive_bayes_minus_best_m4"] += 5e-13
+    with pytest.raises(ValueError, match="descriptive headroom"):
+        validate_v6_amendment(ROOT, _v6_raw(), amendment)
+
+    # A SEM inside the old 5e-9 tolerance but off the producer's 8-decimal
+    # grid is still not the retained value.
+    amendment = _v6_amendment()
+    amendment["controls"]["bayes"]["per_seed_mc_sem"][0] -= 4e-9
+    with pytest.raises(ValueError, match="SEM"):
         validate_v6_amendment(ROOT, _v6_raw(), amendment)
 
 
