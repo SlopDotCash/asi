@@ -213,6 +213,10 @@ def score_archives(
     seeds: list[int],
     horizon: int,
 ) -> dict[str, Any]:
+    if type(seeds) is not list or any(
+        type(seed) is not int or seed < 0 for seed in seeds
+    ):
+        raise ValueError("seeds must be exact non-negative integers")
     root = payload_root.resolve(strict=True)
     relative_root = _relative(result_root)
     records: list[dict[str, Any]] = []
@@ -268,3 +272,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
