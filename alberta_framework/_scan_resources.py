@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 import jax
 
+_INT32_MAX = 2**31 - 1
+
 
 @dataclass(frozen=True, slots=True)
 class ScanBudget:
@@ -28,8 +30,11 @@ class ScanBudget:
             ("maximum_steps", self.maximum_steps),
             ("maximum_parallel", self.maximum_parallel),
         ):
-            if type(value) is not int or value < 1:
-                raise ValueError(f"{name} must be a positive exact integer")
+            if type(value) is not int or value < 1 or value > _INT32_MAX:
+                raise ValueError(
+                    f"{name} must be a positive exact integer no larger than "
+                    f"signed int32 max ({_INT32_MAX})"
+                )
         units = self.maximum_step_units
         if units is not None and (type(units) is not int or units < 1):
             raise ValueError("maximum_step_units must be a positive exact integer")
