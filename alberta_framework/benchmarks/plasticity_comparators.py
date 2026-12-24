@@ -641,7 +641,16 @@ def ntk_threshold_rank(jacobian: Array, *, threshold: float = 0.99) -> Array:
     target = _probability("threshold", threshold)
     if target == 0.0:
         raise ValueError("threshold must lie in (0, 1]")
-    gram = jacobian @ jacobian.T
+    # The rank is scale invariant, but the Gram matrix is not: entries near
+    # 1e-25 square below the float32 range (total 0, rank 0 for a nonzero
+    # Jacobian) and entries near 1e20 square to inf (rejected below).
+    # Normalize by the largest magnitude first; a zero or non-finite scale
+    # keeps the previous behavior (zero Jacobian ranks 0, and a non-finite
+    # tracer still produces a non-finite Gram for the validity check).
+    scale = jnp.max(jnp.abs(jacobian))
+    safe_scale = jnp.where(jnp.isfinite(scale) & (scale > 0), scale, jnp.ones_like(scale))
+    scaled = jacobian / safe_scale
+    gram = scaled @ scaled.T
     gram_valid = jnp.all(jnp.isfinite(gram))
     safe_gram = jnp.where(gram_valid, gram, jnp.zeros_like(gram))
     if not isinstance(gram_valid, core.Tracer) and not bool(gram_valid):
