@@ -339,8 +339,18 @@ class RLSRewardModel:
     @functools.partial(jax.jit, static_argnums=(0,))
     def predict(self, state: RLSRewardModelState, features: Array) -> Array:
         """Predict reward from one feature vector."""
+        if type(state) is not RLSRewardModelState:
+            raise TypeError("state must be an exact RLSRewardModelState")
+        weights = jnp.asarray(state.weights)
+        if weights.shape != (self._config.feature_dim,):
+            raise ValueError(
+                f"state.weights must have shape ({self._config.feature_dim},), "
+                f"got {weights.shape}"
+            )
+        if weights.dtype != jnp.float32:
+            raise TypeError("state.weights must have dtype float32")
         x = _validated_feature_vector(features, feature_dim=self._config.feature_dim)
-        return _finite_cancelling_dot(state.weights, x)
+        return _finite_cancelling_dot(weights, x)
 
     @functools.partial(jax.jit, static_argnums=(0,))
     def update(
