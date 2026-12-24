@@ -618,6 +618,18 @@ def run_action_conditioned_latent_lane(
     )
 
 
+
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the bounded frozen development lane and emit a validated receipt."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -625,7 +637,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--phase-length", type=int, default=32)
     parser.add_argument("--warmup-steps", type=int, default=16)
     parser.add_argument("--exploration-period", type=int, default=4)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     result = run_action_conditioned_latent_lane(
         ActionLatentProtocol(
             steps=args.steps,

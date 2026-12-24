@@ -840,11 +840,23 @@ def _publish_report(
         os.close(published_fd)
 
 
+
+def _require_argv(
+    parser: argparse.ArgumentParser, argv: Sequence[str] | None
+) -> list[str] | None:
+    """Reject hostile argv containers before argparse reads keys/chars/ints."""
+    if argv is None:
+        return None
+    if type(argv) not in (list, tuple) or any(type(item) is not str for item in argv):
+        parser.error("argv must be None or an exact list/tuple of exact strings")
+    return list(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute once and publish only to the explicit append-only development path."""
     parser = argparse.ArgumentParser(description="Run the frozen L2-ER development screen")
     parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_require_argv(parser, argv))
     # Parsing never executes anything; every execution path is gated below it.
     _require_execution_authorized()
     directory_fd, temporary_fd, temporary_name = _open_output_transaction()
