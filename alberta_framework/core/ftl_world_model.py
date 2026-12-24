@@ -48,7 +48,10 @@ from jax import Array
 from jaxtyping import Bool, Float, Int
 
 from alberta_framework._float32 import round_real_to_float32
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.update_safety import neutralize_array, select_transaction
 
 _FLOAT32_TINY = 2.0**-126
@@ -304,13 +307,19 @@ class SparseFTLWorldModelConfig:
             "prediction_clip",
             self.prediction_clip,
         )
-        error_decay = validated_float32_scalar(
+        # Preserve nonzero: a positive value <= 2**-150 narrows to float32
+        # zero at the EMA sink, silently turning decay into replacement.
+        error_decay, numerator, denominator = validated_float32_scalar_with_ratio(
             "error_decay",
             self.error_decay,
             lower=0.0,
             upper=1.0,
             upper_inclusive=False,
         )
+        if 0 < numerator and numerator * 2**150 <= denominator:
+            raise ValueError(
+                "error_decay must remain nonzero once narrowed to float32"
+            )
         object.__setattr__(self, "ridge", ridge)
         object.__setattr__(self, "statistics_decay", statistics_decay)
         object.__setattr__(self, "prediction_clip", prediction_clip)
