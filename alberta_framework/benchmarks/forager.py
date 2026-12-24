@@ -3819,7 +3819,11 @@ def bootstrap_mean_interval(
     array = np.asarray(values, dtype=np.float64)
     if array.ndim != 1 or array.size == 0:
         raise ValueError("values must be a non-empty one-dimensional sequence")
-    if not math.isfinite(confidence) or not 0.0 < confidence < 1.0:
+    try:
+        confidence_value = float(confidence)
+    except (OverflowError, TypeError, ValueError):
+        confidence_value = math.nan
+    if not math.isfinite(confidence_value) or not 0.0 < confidence_value < 1.0:
         raise ValueError("confidence must lie in (0, 1)")
     _require_builtin_int(resamples, name="resamples", minimum=1)
     bootstrap_seed = _validated_seed(seed, name="bootstrap seed")
@@ -3831,7 +3835,7 @@ def bootstrap_mean_interval(
     rng = np.random.default_rng(bootstrap_seed)
     indices = rng.integers(0, array.size, size=(resamples, array.size))
     means = np.mean(array[indices], axis=1)
-    tail = (1.0 - confidence) / 2.0
+    tail = (1.0 - confidence_value) / 2.0
     low, high = np.quantile(means, [tail, 1.0 - tail])
     return mean, float(low), float(high)
 
