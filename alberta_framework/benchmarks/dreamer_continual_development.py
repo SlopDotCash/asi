@@ -125,6 +125,15 @@ class ArmResult:
             for value in self.task_returns + self.final_action_values
         ):
             raise ValueError("metrics must be finite exact floats")
+        if self.arm_id != "guarded_imagination" and any(
+            value != 0.0 for value in self.final_action_values
+        ):
+            # Only guarded imagination updates the action values; the
+            # other arms keep the exact zero initialisation, so a
+            # nonzero pair cannot come from this lane.
+            raise ValueError(
+                "only guarded_imagination may report nonzero final action values"
+            )
         expected = self.arm_id != "privileged_task_control"
         if type(self.candidate_eligible) is not bool or self.candidate_eligible != expected:
             raise ValueError("privileged control must be excluded")
