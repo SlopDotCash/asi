@@ -107,13 +107,13 @@ def _shape_size(shape: tuple[int, ...]) -> int:
     return prod(shape, start=1)
 
 
-def _validated_idbd_step_size(
+def _validated_optimizer_scalar(
     name: str,
     value: object,
     *,
     positive: bool = False,
 ) -> float:
-    """Validate an IDBD rate without silently erasing a positive host value."""
+    """Validate an optimizer scalar without silently erasing a positive host value."""
     stored, numerator, _ = validated_float32_scalar_with_ratio(
         name,
         value,
@@ -477,10 +477,8 @@ class AGCBounding(Bounder):
     """
 
     def __init__(self, clip_factor: float = 0.01, eps: float = 1e-3):
-        self._clip_factor = validated_float32_scalar(
-            "clip_factor", clip_factor, lower=0.0
-        )
-        self._eps = validated_float32_scalar("eps", eps, lower=0.0)
+        self._clip_factor = _validated_optimizer_scalar("clip_factor", clip_factor)
+        self._eps = _validated_optimizer_scalar("eps", eps)
 
     def to_config(self) -> dict[str, Any]:
         """Serialize configuration to dict."""
@@ -789,9 +787,7 @@ class LMS(Optimizer[LMSState]):
         Raises:
             ValueError: If ``step_size`` is not a finite non-bool nonnegative real.
         """
-        self._step_size = validated_float32_scalar(
-            "step_size", step_size, lower=0.0
-        )
+        self._step_size = _validated_optimizer_scalar("step_size", step_size)
 
     def to_config(self) -> dict[str, Any]:
         """Serialize configuration to dict."""
@@ -952,10 +948,12 @@ class IDBD(Optimizer[IDBDState]):
                 f"Invalid h_decay_mode: '{host_mode}'. "
                 "Must be 'prediction_grads' or 'loss_grads'."
             )
-        self._initial_step_size = _validated_idbd_step_size(
+        self._initial_step_size = _validated_optimizer_scalar(
             "initial_step_size", initial_step_size, positive=True
         )
-        self._meta_step_size = _validated_idbd_step_size("meta_step_size", meta_step_size)
+        self._meta_step_size = _validated_optimizer_scalar(
+            "meta_step_size", meta_step_size
+        )
         self._h_decay_mode = host_mode
 
     def to_config(self) -> dict[str, Any]:
@@ -1321,8 +1319,8 @@ class Autostep(Optimizer[AutostepState]):
         self._initial_step_size = validated_float32_scalar(
             "initial_step_size", initial_step_size, positive=True
         )
-        self._meta_step_size = validated_float32_scalar(
-            "meta_step_size", meta_step_size, lower=0.0
+        self._meta_step_size = _validated_optimizer_scalar(
+            "meta_step_size", meta_step_size
         )
         self._tau = validated_float32_scalar("tau", tau, positive=True)
 
