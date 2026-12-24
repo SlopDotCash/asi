@@ -213,3 +213,10 @@ def test_lifetime_gauntlet_from_config_rejects_invalid_scale_period_type() -> No
         LifetimeGauntletStream.from_config({**valid, "scale_cycle_period": True})
     with pytest.raises(ValueError, match="scale_cycle_period must be an exact integer"):
         LifetimeGauntletStream.from_config({**valid, "scale_cycle_period": 3.0})
+
+
+def test_gauntlet_config_refuses_huge_int_scalars_as_value_error() -> None:
+    for name in ("noise_std", "feature_std", "scale_factor", "drift_rate", "context_noise_std"):
+        with pytest.raises(ValueError, match="must be finite"):
+            GauntletConfig(**{name: 10**400})  # type: ignore[arg-type]
+    assert GauntletConfig(noise_std=0).noise_std == 0
