@@ -596,6 +596,181 @@ def test_execution_plan_rejects_non_integer_horizon(
         )
 
 
+def test_receipt_index_rejects_respelled_horizon(tmp_path: Path) -> None:
+    completed, _ = _completed_campaign(tmp_path)
+    receipt = seal._decode_canonical(
+        completed.execution_receipt_index.canonical_bytes,
+        "test receipt index",
+    )
+    seal._validate_receipt_index(
+        receipt,
+        completed.protocol,
+        completed.score_evidence,
+        expected_plan_sha256=completed.plan.plan_sha256,
+        expected_live_runtime_identity_sha256=completed.live_runtime.identity_sha256,
+    )
+
+    respelled = dict(receipt)
+    respelled["horizon"] = float(receipt["horizon"])
+    unsigned = dict(respelled)
+    del unsigned["payload_sha256"]
+    respelled["payload_sha256"] = seal._canonical_sha256(unsigned)
+    with pytest.raises(seal.ForagerMatchedSealError, match="receipt index closure"):
+        seal._validate_receipt_index(
+            respelled,
+            completed.protocol,
+            completed.score_evidence,
+            expected_plan_sha256=completed.plan.plan_sha256,
+            expected_live_runtime_identity_sha256=(
+                completed.live_runtime.identity_sha256
+            ),
+        )
+
+
+def test_receipt_index_rejects_respelled_seed_artifact(tmp_path: Path) -> None:
+    completed, _ = _completed_campaign(tmp_path)
+    receipt = seal._decode_canonical(
+        completed.execution_receipt_index.canonical_bytes,
+        "test receipt index",
+    )
+    first = dict(receipt["execution_receipts"][0])
+    payload = dict(first["receipt_payload"])
+    seed_artifacts = [dict(item) for item in payload["seed_artifacts"]]
+    seed_artifacts[0]["seed"] = float(seed_artifacts[0]["seed"])
+    payload["seed_artifacts"] = seed_artifacts
+    first["receipt_payload"] = payload
+    first["execution_receipt_sha256"] = seal._canonical_sha256(payload)
+    receipts = [first, *receipt["execution_receipts"][1:]]
+    respelled = {**receipt, "execution_receipts": receipts}
+    unsigned = dict(respelled)
+    del unsigned["payload_sha256"]
+    respelled["payload_sha256"] = seal._canonical_sha256(unsigned)
+
+    score_payload = completed.score_evidence.to_dict()
+    score_rows = [dict(item) for item in score_payload["candidate_scores"]]
+    score_rows[0]["execution_receipt_sha256"] = first["execution_receipt_sha256"]
+    score_payload["candidate_scores"] = score_rows
+    unsigned_score = dict(score_payload)
+    del unsigned_score["payload_sha256"]
+    score_payload["payload_sha256"] = _canonical_sha(unsigned_score)
+    changed_scores = evidence.parse_matched_score_evidence(score_payload)
+
+    with pytest.raises(seal.ForagerMatchedSealError, match="preimage differs"):
+        seal._validate_receipt_index(
+            respelled,
+            completed.protocol,
+            changed_scores,
+            expected_plan_sha256=completed.plan.plan_sha256,
+            expected_live_runtime_identity_sha256=(
+                completed.live_runtime.identity_sha256
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    "field", ["candidate_count", "seed_count", "completed_cell_count"]
+)
+def test_completion_summary_rejects_respelled_counts(
+    tmp_path: Path,
+    field: str,
+) -> None:
+    completed, _ = _completed_campaign(tmp_path)
+    receipt_index = seal._decode_canonical(
+        completed.execution_receipt_index.canonical_bytes,
+        "test receipt index",
+    )
+    seal._validate_completion_summary(
+        dict(completed.completion_summary),
+        receipt_index,
+        completed.score_evidence,
+        completed.verification_request,
+    )
+
+    respelled = dict(completed.completion_summary)
+    respelled[field] = float(respelled[field])
+    with pytest.raises(
+        seal.ForagerMatchedSealError,
+        match=f"completion summary closure drifted: {field}",
+    ):
+        seal._validate_completion_summary(
+            respelled,
+            receipt_index,
+            completed.score_evidence,
+            completed.verification_request,
+        )
+
+
+@requires_renameat2
+def test_seal_manifest_rejects_respelled_numeric_and_boolean_leaves(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    completed, bindings = _completed_campaign(tmp_path)
+    _install_completed_loader(monkeypatch, completed)
+    qualification_root, campaign_root, output_root = _roots(tmp_path)
+    seal.create_forager_matched_seal_bundle(
+        qualification_root,
+        campaign_root,
+        output_root,
+        resolver=lambda _request: bindings,
+        expected_trust_anchor_identity=bindings.trust_anchor_identity,
+    )
+
+    manifest_path = output_root / "seal.json"
+    genuine_raw = manifest_path.read_bytes()
+    genuine = seal._decode_canonical(genuine_raw, "test seal manifest")
+    seal._validate_manifest_shape(genuine)
+
+    def publish_respelled(manifest: dict[str, Any]) -> None:
+        unsigned = dict(manifest)
+        del unsigned["payload_sha256"]
+        manifest["payload_sha256"] = seal._canonical_sha256(unsigned)
+        raw = seal.canonical_json_bytes(manifest)
+        manifest_path.chmod(0o600)
+        manifest_path.write_bytes(raw)
+        sidecar = output_root / "seal.json.sha256"
+        sidecar.chmod(0o600)
+        sidecar.write_text(hashlib.sha256(raw).hexdigest() + "\n")
+
+    authority_respelled = seal._decode_canonical(genuine_raw, "test seal manifest")
+    authority_respelled["authority_boundary"] = {
+        **authority_respelled["authority_boundary"],
+        "persisted_bindings_are_cache_only": 1,
+    }
+    unsigned = dict(authority_respelled)
+    del unsigned["payload_sha256"]
+    authority_respelled["payload_sha256"] = seal._canonical_sha256(unsigned)
+    with pytest.raises(seal.ForagerMatchedSealError, match="authority boundary"):
+        seal._validate_manifest_shape(authority_respelled)
+
+    seeds_respelled = seal._decode_canonical(genuine_raw, "test seal manifest")
+    open_campaign = dict(seeds_respelled["open_campaign"])
+    open_campaign["active_seeds"] = [
+        float(open_campaign["active_seeds"][0]),
+        *open_campaign["active_seeds"][1:],
+    ]
+    seeds_respelled["open_campaign"] = open_campaign
+    publish_respelled(seeds_respelled)
+    with pytest.raises(
+        seal.ForagerMatchedSealError,
+        match="seal manifest differs from replayed content",
+    ):
+        seal.load_forager_matched_seal_bundle_content(output_root)
+
+    count_respelled = seal._decode_canonical(genuine_raw, "test seal manifest")
+    open_campaign = dict(count_respelled["open_campaign"])
+    open_campaign["completed_cell_count"] = float(
+        open_campaign["completed_cell_count"]
+    )
+    count_respelled["open_campaign"] = open_campaign
+    publish_respelled(count_respelled)
+    with pytest.raises(
+        seal.ForagerMatchedSealError,
+        match="seal manifest differs from replayed content",
+    ):
+        seal.load_forager_matched_seal_bundle_content(output_root)
+
+
 @requires_renameat2
 def test_literal_v1_qualification_carriers_and_seal_manifest_are_rejected(
     tmp_path: Path,
