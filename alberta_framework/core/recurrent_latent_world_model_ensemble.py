@@ -1906,6 +1906,10 @@ def save_recurrent_latent_world_model_ensemble_checkpoint(
     path: str | Path,
 ) -> None:
     """Persist the exact construction, resource record, RNG, and state."""
+    if type(model) is not RecurrentLatentWorldModelEnsemble:
+        raise TypeError("model must be an exact RecurrentLatentWorldModelEnsemble")
+    if type(state) is not RecurrentLatentWorldModelEnsembleState:
+        raise TypeError("state must be an exact RecurrentLatentWorldModelEnsembleState")
     if not bool(jax.device_get(model.state_valid(state))):
         raise ValueError("cannot save an invalid recurrent latent ensemble state")
     config = model.to_config()
