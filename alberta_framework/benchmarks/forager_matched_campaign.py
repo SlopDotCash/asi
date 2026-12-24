@@ -119,6 +119,10 @@ class CampaignStatus:
             raise ForagerMatchedCampaignError("output_root must be a Path")
         if type(self.state) is not str or not self.state:
             raise ForagerMatchedCampaignError("state must be a non-empty string")
+        try:
+            self.state.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ForagerMatchedCampaignError("state must be valid UTF-8") from error
         if type(self.completed_cells) is not int or self.completed_cells < 0:
             raise ForagerMatchedCampaignError("completed_cells must be a non-negative int")
         if type(self.total_cells) is not int or self.total_cells < 0:
@@ -131,6 +135,13 @@ class CampaignStatus:
             raise ForagerMatchedCampaignError(
                 "next_candidate_id must be a non-empty string or None"
             )
+        if self.next_candidate_id is not None:
+            try:
+                self.next_candidate_id.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ForagerMatchedCampaignError(
+                    "next_candidate_id must be valid UTF-8"
+                ) from error
         if self.next_seed is not None and (
             type(self.next_seed) is not int or self.next_seed < 0
         ):
