@@ -141,6 +141,16 @@ def _strict_float32(
 def _canonical_json_bytes(payload: object) -> bytes:
     """Return the canonical encoding used by checkpoint digests."""
 
+    try:
+        json.dumps(
+            payload,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("partner policy fusion payload must be valid UTF-8") from exc
     return json.dumps(
         payload,
         allow_nan=False,
