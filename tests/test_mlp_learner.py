@@ -1988,3 +1988,17 @@ class TestBaselineOptimizerLearning:
                 key=jr.key(23),
                 normalizer_tracking=NormalizerTrackingConfig(interval=2),
             )
+
+
+def test_mlp_learner_sparsity_rejects_sparse_init_subnormal() -> None:
+    # sparse_init rejects positive sparsity up to and including the smallest
+    # float32 subnormal, so accepting it here would serialize a config whose
+    # init() crashes. Reject at construction instead.
+    for sparsity in (2.0**-149, 1e-50):
+        with pytest.raises(ValueError, match="sparsity must remain nonzero"):
+            MLPLearner(hidden_sizes=(4,), sparsity=sparsity)
+    # Exact zero (dense) and the next subnormal up stay supported end to end.
+    for sparsity in (0.0, 2.0**-148):
+        learner = MLPLearner(hidden_sizes=(4,), sparsity=sparsity)
+        assert learner.to_config()["sparsity"] == sparsity
+        learner.init(3, jr.key(0))
