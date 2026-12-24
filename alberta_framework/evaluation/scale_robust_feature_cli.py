@@ -41,7 +41,16 @@ from alberta_framework.evaluation.scale_robust_feature_artifact import (
     validate_evidence_artifact,
 )
 
-DEFAULT_OUTPUT = Path("outputs/scale_robust_feature/evidence.v2.json")
+# Anchor the pinned path to the repository root, not to the caller's
+# working directory: a relative DEFAULT_OUTPUT resolved against the cwd,
+# so from any other directory the real pinned artifact was not
+# recognised as pinned (only the generic existing-file refusal caught
+# it, and only while it existed), while a brand-new file at that
+# relative path under the cwd was refused as if it were the promoted
+# artifact.
+DEFAULT_OUTPUT = (
+    Path(__file__).resolve().parents[2] / "outputs/scale_robust_feature/evidence.v2.json"
+)
 
 
 def _resolved_new_output(path: Path) -> Path:
