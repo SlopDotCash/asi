@@ -79,6 +79,21 @@ def test_registry_rejects_noncanonical_or_oversized_scalars(value: object) -> No
         provenance.registry_sha256(value)
 
 
+def test_registry_sha256_canonicalizes_negative_zero() -> None:
+    # -0.0 == 0.0 numerically, so equal registries must share one identity
+    # hash; a computed -0.0 (e.g. -1.0 * 0.0) must not fork the identity.
+    assert provenance.registry_sha256({"threshold": -0.0}) == (
+        provenance.registry_sha256({"threshold": 0.0})
+    )
+    assert provenance.registry_sha256([1, [-0.0]]) == provenance.registry_sha256(
+        [1, [0.0]]
+    )
+    assert provenance.registry_sha256(-1.0 * 0.0) == provenance.registry_sha256(0.0)
+    assert provenance.registry_sha256({"threshold": 0.5}) != (
+        provenance.registry_sha256({"threshold": 0.0})
+    )
+
+
 def test_collect_development_identity_hashes_bounded_registries() -> None:
     workload = (("arm_ids", ("a", "b")), ("max_steps", 16))
     papers = {"paper": "arXiv:0000.00000"}
