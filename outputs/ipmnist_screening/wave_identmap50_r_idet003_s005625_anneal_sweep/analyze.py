@@ -1,5 +1,7 @@
 """Anneal sweep analysis. Run from outputs/ipmnist_screening/."""
-import json, math
+import json, math, sys
+if len(sys.argv) != 1:
+    print('usage: analyze.py (no arguments; run from outputs/ipmnist_screening/)', file=sys.stderr); sys.exit(2)
 W='wave_identmap50_r_idet003_s005625_anneal_sweep/shards/'; R='wave_identmap50_r_idet003_s005625_anneal/shards/'
 B='rls_head_resid_identmap50_r_idet003_s005625_anneal_'
 S=range(10); T95,TB=2.2621571627409915,2.685011
