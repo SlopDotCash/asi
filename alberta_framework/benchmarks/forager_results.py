@@ -2332,9 +2332,15 @@ class ForagerPairedComparison:
             raise ValueError("seeds must be unique")
         for name in ("mean_difference", "ci_low", "ci_high"):
             val = getattr(self, name)
-            if type(val) not in (int, float) or not math.isfinite(val):
+            if type(val) not in (int, float):
                 raise ValueError(f"{name} must be a finite float")
-            object.__setattr__(self, name, float(val))
+            try:
+                converted = float(val)
+            except OverflowError as exc:
+                raise ValueError(f"{name} must be a finite float") from exc
+            if not math.isfinite(converted):
+                raise ValueError(f"{name} must be a finite float")
+            object.__setattr__(self, name, converted)
         if self.ci_low > self.ci_high:
             raise ValueError("ci_low must not exceed ci_high")
         if type(self.confidence) not in (int, float) or not 0.0 < self.confidence < 1.0:
