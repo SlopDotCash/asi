@@ -132,7 +132,7 @@ def _require_decay_rates(value: object) -> tuple[float, ...]:
         raise ValueError(
             f"decay_rates must contain at most {_MAX_HISTORY_DECAY_RATES} rates"
         )
-    return tuple(
+    canonical = tuple(
         validated_float32_scalar(
             f"decay_rates[{index}]",
             rate,
@@ -142,6 +142,13 @@ def _require_decay_rates(value: object) -> tuple[float, ...]:
         )
         for index, rate in enumerate(rates)
     )
+    # Uniqueness is judged on the float32 rates the EMA sink actually uses:
+    # distinct host floats (e.g. 0.5 and 0.5 + 1e-9) can collapse to the
+    # same float32 rate and would build identical trace rows.
+    narrowed = tuple(float(np.float32(rate)) for rate in canonical)
+    if len(set(narrowed)) != len(narrowed):
+        raise ValueError("decay_rates must be unique")
+    return canonical
 
 
 def _require_channels(value: object, raw_dim: int) -> tuple[int, ...] | None:
@@ -154,7 +161,7 @@ def _require_channels(value: object, raw_dim: int) -> tuple[int, ...] | None:
         raise ValueError(
             f"channels must contain at most {_MAX_HISTORY_CHANNELS} indices"
         )
-    return tuple(
+    canonical = tuple(
         _require_int32(
             f"channels[{index}]",
             channel,
@@ -163,6 +170,9 @@ def _require_channels(value: object, raw_dim: int) -> tuple[int, ...] | None:
         )
         for index, channel in enumerate(channels)
     )
+    if len(set(canonical)) != len(canonical):
+        raise ValueError("channels must be unique")
+    return canonical
 
 
 class HistoryFeatureExtractor:
