@@ -116,11 +116,19 @@ def run_arm_per_step(
     return per_step, per_w, per_task, time.monotonic() - started
 
 
+def _plain_int(value):
+    """Parse only a plain signed decimal integer spelling."""
+    digits = value[1:] if value.startswith("-") else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        raise argparse.ArgumentTypeError(f"invalid plain integer value: {value!r}")
+    return int(value)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--arm", required=True)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--n-tasks", type=int, default=60)
+    parser.add_argument("--seed", type=_plain_int, default=0)
+    parser.add_argument("--n-tasks", type=_plain_int, default=60)
     args = parser.parse_args()
 
     per_step, per_w, per_task, wall = run_arm_per_step(
