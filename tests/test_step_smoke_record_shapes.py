@@ -15,7 +15,11 @@ from alberta_framework.steps.step2 import (
     Step2SmokeResult,
 )
 from alberta_framework.steps.step4 import Step4SARSAConfig, Step4SmokeResult
-from alberta_framework.steps.step5 import Step5AverageRewardTDConfig, Step5SmokeResult
+from alberta_framework.steps.step5 import (
+    Step5AverageRewardTDConfig,
+    Step5SmokeResult,
+    make_step5_td_learner,
+)
 from alberta_framework.steps.step6 import Step6DifferentialSARSAConfig, Step6SmokeResult
 from alberta_framework.steps.step7 import Step7DynaConfig, Step7SmokeResult
 from alberta_framework.steps.step8 import Step8SmokeResult, Step8WorldModelConfig
@@ -50,7 +54,14 @@ def _records_and_shape_fields() -> tuple[tuple[object, tuple[str, ...]], ...]:
         ),
         (
             Step5SmokeResult(
-                Step5AverageRewardTDConfig(), 8, 0, (8,), (8,), (8,), True, {}
+                Step5AverageRewardTDConfig(),
+                8,
+                0,
+                (8,),
+                (8,),
+                (8,),
+                True,
+                make_step5_td_learner(Step5AverageRewardTDConfig()).to_config(),
             ),
             ("predictions_shape", "td_errors_shape", "average_rewards_shape"),
         ),

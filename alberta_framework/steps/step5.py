@@ -24,7 +24,9 @@ References:
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from types import MappingProxyType
 from numbers import Integral
 from typing import Any, cast
 
@@ -53,6 +55,7 @@ _STEP5_CONFIG_KEYS_ERROR = (
     "['average_reward_step_size', 'step_size', 'trace_decay']"
 )
 _INT32_MAX = 2**31 - 1
+_MAX_SMOKE_CONFIG_NODES = 4096
 _ACTUAL_INT_TYPES = (int, *(np.dtype(code).type for code in "bBhHiIlLqQpP"))
 _NUMPY_INTEGER_TYPES = _ACTUAL_INT_TYPES
 
@@ -198,7 +201,7 @@ class Step5SmokeResult:
     td_errors_shape: tuple[int, ...]
     average_rewards_shape: tuple[int, ...]
     finite: bool
-    learner_config: dict[str, Any]
+    learner_config: Mapping[str, Any]
 
     def __post_init__(self) -> None:
         if type(self) is not Step5SmokeResult:
@@ -223,16 +226,24 @@ class Step5SmokeResult:
         for name in ("predictions_shape", "td_errors_shape", "average_rewards_shape"):
             if getattr(self, name) != (self.steps,):
                 raise ValueError(f"{name} must be exactly (steps,)")
-        _require_closed_json_object("learner_config", self.learner_config)
+        object.__setattr__(
+            self,
+            "learner_config",
+            _validated_learner_config(self.config, self.learner_config),
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation."""
-        payload = asdict(self)
-        payload["config"] = self.config.to_dict()
-        payload["predictions_shape"] = list(self.predictions_shape)
-        payload["td_errors_shape"] = list(self.td_errors_shape)
-        payload["average_rewards_shape"] = list(self.average_rewards_shape)
-        return payload
+        return {
+            "config": self.config.to_dict(),
+            "steps": self.steps,
+            "seed": self.seed,
+            "predictions_shape": list(self.predictions_shape),
+            "td_errors_shape": list(self.td_errors_shape),
+            "average_rewards_shape": list(self.average_rewards_shape),
+            "finite": self.finite,
+            "learner_config": _thaw_json(self.learner_config),
+        }
 
 
 def _trusted_array(
@@ -287,11 +298,15 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
         raise ValueError(f"{name} must be an actual dict")
     active_containers: set[int] = set()
     stack: list[tuple[bool, object]] = [(True, value)]
+    nodes = 0
     while stack:
         entering, item = stack.pop()
         if not entering:
             active_containers.remove(id(item))
             continue
+        nodes += 1
+        if nodes > _MAX_SMOKE_CONFIG_NODES:
+            raise ValueError(f"{name} exceeds the smoke config node limit")
         if type(item) is dict:
             identity = id(item)
             if identity in active_containers:
@@ -317,6 +332,79 @@ def _require_closed_json_object(name: str, value: object) -> dict[str, Any]:
         else:
             raise ValueError(f"{name} must contain only exact JSON identities")
     return cast(dict[str, Any], value)
+
+
+def _exact_json_matches(actual: object, expected: object) -> bool:
+    """Compare exact JSON identities without bool/int or signed-zero aliases."""
+    stack: list[tuple[object, object]] = [(actual, expected)]
+    while stack:
+        left, right = stack.pop()
+        if type(left) is not type(right):
+            return False
+        if type(left) is dict:
+            left_mapping = cast(dict[str, object], left)
+            right_mapping = cast(dict[str, object], right)
+            if set(left_mapping) != set(right_mapping):
+                return False
+            stack.extend(
+                (left_mapping[key], right_mapping[key]) for key in right_mapping
+            )
+        elif type(left) is list:
+            left_list = cast(list[object], left)
+            right_list = cast(list[object], right)
+            if len(left_list) != len(right_list):
+                return False
+            stack.extend(zip(left_list, right_list, strict=True))
+        elif type(left) is float:
+            left_float = cast(float, left)
+            right_float = cast(float, right)
+            if left_float != right_float or math.copysign(1.0, left_float) != math.copysign(
+                1.0, right_float
+            ):
+                return False
+        elif left != right:
+            return False
+    return True
+
+
+def _freeze_json(value: Any) -> Any:
+    """Deep-freeze a closed JSON tree: dicts become mapping proxies, lists tuples."""
+    if type(value) is dict:
+        return MappingProxyType({key: _freeze_json(child) for key, child in value.items()})
+    if type(value) is list:
+        return tuple(_freeze_json(child) for child in value)
+    return value
+
+
+def _thaw_json(value: Any) -> Any:
+    """Inverse of :func:`_freeze_json`, for JSON-serializable output."""
+    if isinstance(value, Mapping):
+        return {key: _thaw_json(child) for key, child in value.items()}
+    if type(value) is tuple:
+        return [_thaw_json(child) for child in value]
+    return value
+
+
+def _validated_learner_config(
+    config: Step5AverageRewardTDConfig,
+    value: object,
+) -> Mapping[str, Any]:
+    """Bind the recorded learner identity to the record's own config.
+
+    The closed-JSON walk runs first so hostile leaves never reach an
+    equality hook; its node budget also stops a shared-subtree payload
+    from expanding exponentially before the projection comparison.  The
+    fresh projection is stored deep-frozen (mapping proxies / tuples), so
+    neither mutation of the caller's dict nor mutation through the record
+    itself can rewrite the frozen record.
+    """
+    _require_closed_json_object("learner_config", value)
+    expected = make_step5_td_learner(config).to_config()
+    if not _exact_json_matches(value, expected):
+        raise ValueError(
+            "learner_config must match the exact Step5AverageRewardTDConfig projection"
+        )
+    return _freeze_json(expected)
 
 
 def _state_feature_dim(state: DifferentialTDState) -> int:
