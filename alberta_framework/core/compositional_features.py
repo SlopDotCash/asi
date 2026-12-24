@@ -73,6 +73,12 @@ _ACTUAL_REAL_TYPES = frozenset(
 )
 
 
+def _require_exact_identity(name: str, value: object, cls: type) -> None:
+    """Fail closed on wrong-object learner/agent/state identities."""
+    if type(value) is not cls:
+        raise TypeError(f"{name} must be an exact {cls.__name__}")
+
+
 def _require_int32(name: str, value: object, *, minimum: int, maximum: int = _INT32_MAX) -> int:
     if type(value) not in _ACTUAL_INT_TYPES:
         raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
@@ -4949,6 +4955,8 @@ def run_compositional_arrays(
         ValueError: If ``num_steps`` is not an exact integer in
             ``[1, 10_000]``.
     """
+    _require_exact_identity("learner", learner, CompositionalFeatureLearner)
+    _require_exact_identity("state", state, CompositionalFeatureState)
     num_steps = _require_compositional_array_steps(observations, targets)
     host_ops = np.asarray(jax.device_get(state.ops))
     host_parent_a = np.asarray(jax.device_get(state.parent_a))
@@ -4999,6 +5007,9 @@ def run_compositional_loop(
         ValueError: If ``num_steps`` exceeds the documented protocol ceiling
             (``10_000``).
     """
+    _require_exact_identity("learner", learner, CompositionalFeatureLearner)
+    if learner_state is not None:
+        _require_exact_identity("learner_state", learner_state, CompositionalFeatureState)
     num_steps = _require_compositional_loop_steps("num_steps", num_steps)
     stream_key, learner_key = jr.split(key)
     stream_state = stream.init(stream_key)
