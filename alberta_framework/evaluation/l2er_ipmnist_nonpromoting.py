@@ -102,18 +102,19 @@ def _float(value: object, *, context: str, nonnegative: bool = False) -> float:
 
 
 def _strings(value: object, *, context: str) -> tuple[str, ...]:
-    if (
-        type(value) is not list
-        or len(value) > _MAX_STRINGS
-        or any(
-            type(item) is not str
-            or not item
-            or "\x00" in item
-            or len(item.encode("utf-8")) > _MAX_STRING_BYTES
-            for item in value
-        )
-    ):
+    if type(value) is not list or len(value) > _MAX_STRINGS:
         raise ValueError(f"{context} must be a list of non-empty strings")
+    for item in value:
+        if type(item) is not str or not item or "\x00" in item:
+            raise ValueError(f"{context} must be a list of non-empty strings")
+        try:
+            encoded = item.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError(
+                f"{context} must be a list of non-empty strings"
+            ) from exc
+        if len(encoded) > _MAX_STRING_BYTES:
+            raise ValueError(f"{context} must be a list of non-empty strings")
     resolved = tuple(value)
     if len(set(resolved)) != len(resolved):
         raise ValueError(f"{context} must not contain duplicates")
