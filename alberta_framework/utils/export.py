@@ -803,7 +803,7 @@ def _get_md_significance_marker(
         result.p_value,
         result.alpha,
     )
-    return " " + "*" * stars
+    return " " + r"\*" * stars
 
 
 def generate_significance_table(
