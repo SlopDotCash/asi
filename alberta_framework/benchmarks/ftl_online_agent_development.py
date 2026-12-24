@@ -120,6 +120,12 @@ class ArmResult:
         values = self.task_returns + self.prequential_squared_errors
         if any(type(x) is not float or not math.isfinite(x) for x in values):
             raise ValueError("metrics must be finite exact floats")
+        if any(value > 0.0 for value in self.task_returns):
+            # Every executed step adds -||next_observation - goal||^2, so a
+            # task return is a sum of non-positive terms and cannot be > 0.
+            raise ValueError("task returns must be non-positive")
+        if any(value < 0.0 for value in self.prequential_squared_errors):
+            raise ValueError("prequential squared errors must be non-negative")
         expected_eligible = self.arm_id != "privileged_dynamics_mpc"
         if (
             type(self.candidate_eligible) is not bool

@@ -216,3 +216,22 @@ def test_deeper_planning_never_degrades_the_privileged_dynamics_control() -> Non
         arm = next(x for x in result.arms if x.arm_id == "privileged_dynamics_mpc")
         privileged_returns.append(sum(arm.task_returns))
     assert privileged_returns == pytest.approx([_OPTIMAL_DEFAULT_RETURN] * 3)
+
+
+def test_arm_result_rejects_impossible_metric_signs() -> None:
+    result = run_development_lane(seed=FROZEN_SEEDS[0], steps_per_task=1, planning_horizon=1)
+    arm = result.arms[0]
+    with pytest.raises(ValueError, match="task returns must be non-positive"):
+        dataclasses.replace(
+            arm, task_returns=(1.0, *arm.task_returns[1:])
+        )
+    with pytest.raises(
+        ValueError, match="prequential squared errors must be non-negative"
+    ):
+        dataclasses.replace(
+            arm,
+            prequential_squared_errors=(
+                -1.0,
+                *arm.prequential_squared_errors[1:],
+            ),
+        )
