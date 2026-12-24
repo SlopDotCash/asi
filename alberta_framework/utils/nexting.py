@@ -287,6 +287,17 @@ def _validate_rmse_inputs(
             raise ValueError(f"{name} must not be boolean")
         if jnp.issubdtype(arr.dtype, jnp.complexfloating):
             raise ValueError(f"{name} must be real-valued")
+    if jnp.issubdtype(pred_arr.dtype, jnp.integer) and jnp.issubdtype(
+        ret_arr.dtype, jnp.integer
+    ):
+        # Promoting each operand to float32 first rounds integers above
+        # 2**24 onto their neighbours, so a one-unit error between large
+        # integer predictions and returns would read as exactly zero.
+        # Difference the integers exactly (see _integer_errors) and hand the
+        # RMSE machinery the errors against a zero return instead; the
+        # resulting RMSE and its tangents are unchanged.
+        errors = _integer_errors(pred_arr, ret_arr)
+        return errors, jnp.zeros_like(errors), pred_arr.shape[0]
     compute_dtype = jnp.result_type(pred_arr.dtype, ret_arr.dtype)
     if not jnp.issubdtype(compute_dtype, jnp.floating):
         compute_dtype = jnp.float32
@@ -295,6 +306,33 @@ def _validate_rmse_inputs(
         ret_arr.astype(compute_dtype),
         pred_arr.shape[0],
     )
+
+
+def _integer_errors(predictions: Array, forward_returns: Array) -> Array:
+    """Exact integer prediction errors as floats, without operand rounding.
+
+    Each operand is split into high/low halves (16-bit halves into float32,
+    32-bit halves into float64) that are exactly representable, so
+    ``(p_hi - r_hi) * 2**half + (p_lo - r_lo)`` keeps small differences
+    between large integers exact; only differences too large for the float
+    mantissa round, with the usual relative error. The arithmetic shift
+    keeps the identity ``value == hi * 2**half + lo`` for negative signed
+    values as well as unsigned ones.
+    """
+    if max(predictions.dtype.itemsize, forward_returns.dtype.itemsize) <= 4:
+        half_bits, compute_dtype = 16, jnp.float32
+    else:
+        half_bits, compute_dtype = 32, jnp.float64
+    low_mask = (1 << half_bits) - 1
+
+    def halves(values: Array) -> tuple[Array, Array]:
+        high = (values >> half_bits).astype(compute_dtype)
+        low = (values & low_mask).astype(compute_dtype)
+        return high, low
+
+    pred_high, pred_low = halves(predictions)
+    ret_high, ret_low = halves(forward_returns)
+    return (pred_high - ret_high) * float(1 << half_bits) + (pred_low - ret_low)
 
 
 def _scaled_rmse_terms(
