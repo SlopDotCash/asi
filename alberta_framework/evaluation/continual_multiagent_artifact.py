@@ -1648,6 +1648,12 @@ def validate_evidence_artifact(
 ) -> ArtifactValidation:
     """Validate schema, required content, digest integrity, and acceptance."""
 
+    if type(artifact) is not dict:
+        return ArtifactValidation(
+            valid=False,
+            accepted=False,
+            errors=("artifact must be an exact dictionary",),
+        )
     errors: list[str] = []
     if set(artifact) != {
         "schema_version",

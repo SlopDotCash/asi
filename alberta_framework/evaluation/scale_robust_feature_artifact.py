@@ -2227,6 +2227,12 @@ def validate_evidence_artifact(
 ) -> ArtifactValidation:
     """Strictly validate structure, digest, internal bindings, and gate."""
 
+    if type(artifact) is not dict:
+        return ArtifactValidation(
+            valid=False,
+            accepted=False,
+            errors=("artifact must be an exact dictionary",),
+        )
     errors: list[str] = []
     _exact_keys(
         artifact,

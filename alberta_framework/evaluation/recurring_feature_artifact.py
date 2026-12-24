@@ -1805,6 +1805,12 @@ def validate_recurring_feature_artifact(
 ) -> ArtifactValidation:
     """Validate schema, provenance, raw evidence, aggregates, checks, and digest."""
 
+    if type(artifact) is not dict:
+        return ArtifactValidation(
+            valid=False,
+            accepted=False,
+            errors=("artifact must be an exact dictionary",),
+        )
     errors: list[str] = []
     expected_top_level = {
         "schema_version",
