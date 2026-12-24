@@ -241,7 +241,7 @@ class NonlinearFeatureDiscoveryStream:
             n_contexts: Number of recurring relevance contexts.
             context_length: Number of steps before switching context.
             active_latents_per_context: Expected number of useful latent
-                features per task/context.
+                features per task/context; must not exceed ``n_latents``.
             feature_std: Standard deviation of raw observations.
             latent_scale: Scale of oracle latent weights.
             linear_scale: Scale of the direct linear target component.
@@ -260,6 +260,10 @@ class NonlinearFeatureDiscoveryStream:
             minimum=1,
             maximum=_INT32_MAX,
         )
+        if active_latents_per_context_val > n_latents_val:
+            raise ValueError(
+                "active_latents_per_context must not exceed n_latents"
+            )
         feature_std_val = _require_positive_real("feature_std", feature_std)
         latent_scale_val = _require_positive_real("latent_scale", latent_scale)
         linear_scale_val = _require_nonnegative_real("linear_scale", linear_scale)
@@ -371,7 +375,7 @@ class NonlinearFeatureDiscoveryStream:
             (self._n_contexts, self._n_tasks, self._n_latents),
             dtype=jnp.float32,
         )
-        keep_prob = min(1.0, self._active_latents_per_context / self._n_latents)
+        keep_prob = self._active_latents_per_context / self._n_latents
         mask = jr.bernoulli(
             k_mask,
             keep_prob,
