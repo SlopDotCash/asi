@@ -840,6 +840,31 @@ def _parse_condition(
     elif np.any(accepted):
         errors.append(f"{location} non-recommendation arm cannot accept recommendations")
 
+    # The producer steps the two-state MDP with the executed action, so the
+    # latent state at step t >= 1 is actions[t - 1] and the payoff phase is
+    # (t // phase_length) % 2: phase A pays 1.0 exactly for toggling the
+    # action, phase B exactly for repeating it.  Reward 0 depends on the
+    # unrecorded initial latent state and stays free in {0.0, 1.0}.  Every
+    # reward is therefore exactly +0.0 or 1.0 (negative zero included in the
+    # refusal: the producer cannot emit it, and it would mint a second
+    # digest for identical evidence).
+    if not bool(np.all((rewards == 0.0) | (rewards == 1.0))) or bool(
+        np.any(np.signbit(rewards))
+    ):
+        errors.append(
+            f"{location}.primitive_records.rewards must contain only the "
+            "two-state payoff values 0.0 and 1.0"
+        )
+    if config.num_steps > 1:
+        segments = np.arange(1, config.num_steps) // config.phase_length
+        toggled = actions[1:] != actions[:-1]
+        expected_rewards = np.where(segments % 2 == 0, toggled, ~toggled)
+        if not np.array_equal(rewards[1:] == 1.0, expected_rewards):
+            errors.append(
+                f"{location} rewards are inconsistent with executed actions "
+                "under the two-state payoff schedule"
+            )
+
     changed = accepted & (recommendations != proposals)
     nominal_decisions = _integer(
         summary.get("nominal_recommendation_decisions"),
