@@ -241,3 +241,22 @@ def test_hyperparameter_heatmap_scales_mean_for_large_finite_cells() -> None:
         assert colors == ["black", "black", "black", "white"]
     finally:
         plt.close(fig)
+
+
+@pytest.mark.parametrize("missing_from", ["metric_arrays", "summary", "both"])
+def test_final_performance_bars_rejects_missing_metric_as_value_error(
+    missing_from: str,
+) -> None:
+    agg = _make_aggregated("only", np.ones((2, 4), dtype=np.float64))
+    if missing_from in {"metric_arrays", "both"}:
+        agg = agg._replace(metric_arrays={})
+    if missing_from in {"summary", "both"}:
+        agg = agg._replace(summary={})
+
+    before = tuple(plt.get_fignums())
+    with pytest.raises(
+        ValueError,
+        match="requires metric 'squared_error' in result 'only'",
+    ):
+        visualization.plot_final_performance_bars({"only": agg})
+    assert tuple(plt.get_fignums()) == before

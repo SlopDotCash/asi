@@ -300,6 +300,11 @@ def plot_final_performance_bars(
     names = list(results.keys())
     if not names:
         raise ValueError("plot_final_performance_bars requires at least one result")
+    for name in names:
+        if metric not in results[name].metric_arrays or metric not in results[name].summary:
+            raise ValueError(
+                f"plot_final_performance_bars requires metric '{metric}' in result '{name}'"
+            )
     from alberta_framework.utils.statistics import common_final_window
 
     common_final_window(
