@@ -165,7 +165,7 @@ def bounded_elastic_resource_expectations(
     persistent_bytes = parameter_bytes + (
         cbp_state_bytes if arm == "bounded_fixed_cbp" else structural_state_bytes
     )
-    return {
+    expectations = {
         "persistent_bytes": persistent_bytes,
         "peak_persistent_bytes_budget": persistent_budget,
         "peak_parameter_bytes": parameter_bytes,
@@ -178,6 +178,13 @@ def bounded_elastic_resource_expectations(
         "units_grown": grown,
         "units_pruned": pruned,
     }
+    # Receipt resources are validated through ``_int``, whose domain ends at
+    # signed int32.  Individually admissible dimensions can multiply past
+    # that domain; refuse here instead of emitting an expectation record
+    # that no receipt built from it could ever validate against.
+    if any(value > _INT32_MAX for value in expectations.values()):
+        raise ValueError("derived resource counter exceeds signed int32")
+    return expectations
 
 
 def validate_bounded_elastic_development_result(payload: object) -> dict[str, object]:
