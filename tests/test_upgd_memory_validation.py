@@ -640,3 +640,20 @@ def test_upgd_memory_finite_operation_overflow_rolls_back_atomically() -> None:
             state,
         )
     )
+
+
+def test_upgd_memory_loaders_reject_unsupported_fields_as_value_error() -> None:
+    learner = UPGDMemoryLearner(_base_cfg())
+    with pytest.raises(ValueError, match="unsupported fields"):
+        UPGDMemoryLearner.from_config({**learner.to_config(), "extra_field": 123})
+    with pytest.raises(ValueError, match="serialized UPGDMemoryConfig is invalid"):
+        UPGDMemoryConfig.from_config(
+            {**learner.config.to_config(), "extra_field": 123}
+        )
+    # Historical marker leniency and partial configs remain compatible.
+    assert UPGDMemoryLearner.from_config(
+        {"type": "historical", "config": learner.config.to_config()}
+    ).config == learner.config
+    assert UPGDMemoryConfig.from_config(
+        {"type": "historical", "feature_dim": 4, "n_heads": 2}
+    ).hidden_sizes == (64,)
