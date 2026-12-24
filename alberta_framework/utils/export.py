@@ -572,12 +572,11 @@ def _render_latex_table(
     lines.append(r"Method & " + metric_label + r" & Seeds \\")
     lines.append(r"\midrule")
 
-    # Find best result
+    # Find best result; every method tied at the best mean is best.
     summaries = _finite_table_summaries(results, metric)
-    if lower_is_better:
-        best_name = min(summaries.keys(), key=lambda k: summaries[k].mean)
-    else:
-        best_name = max(summaries.keys(), key=lambda k: summaries[k].mean)
+    best_mean = (min if lower_is_better else max)(s.mean for s in summaries.values())
+    best_names = {name for name, s in summaries.items() if s.mean == best_mean}
+    best_name = next(name for name in results if name in best_names)
 
     for name in results:
         summary = summaries[name]
@@ -585,13 +584,13 @@ def _render_latex_table(
         std_str = f"{summary.std:.4f}"
 
         # Bold if best
-        if name == best_name:
+        if name in best_names:
             value_str = rf"\textbf{{{mean_str}}} $\pm$ {std_str}"
         else:
             value_str = rf"{mean_str} $\pm$ {std_str}"
 
         # Add significance marker if provided
-        if significance_results:
+        if significance_results and name not in best_names:
             sig_marker = _get_significance_marker(name, best_name, significance_results)
             value_str += sig_marker
 
@@ -744,12 +743,11 @@ def generate_markdown_table(
     lines.append(f"| Method | {metric_label} (mean ± std) | Seeds |")
     lines.append("|--------|-------------------------|-------|")
 
-    # Find best result
+    # Find best result; every method tied at the best mean is best.
     summaries = _finite_table_summaries(results, metric)
-    if lower_is_better:
-        best_name = min(summaries.keys(), key=lambda k: summaries[k].mean)
-    else:
-        best_name = max(summaries.keys(), key=lambda k: summaries[k].mean)
+    best_mean = (min if lower_is_better else max)(s.mean for s in summaries.values())
+    best_names = {name for name, s in summaries.items() if s.mean == best_mean}
+    best_name = next(name for name in results if name in best_names)
 
     for name in results:
         summary = summaries[name]
@@ -757,13 +755,13 @@ def generate_markdown_table(
         std_str = f"{summary.std:.4f}"
 
         # Bold if best
-        if name == best_name:
+        if name in best_names:
             value_str = f"**{mean_str}** ± {std_str}"
         else:
             value_str = f"{mean_str} ± {std_str}"
 
         # Add significance marker if provided
-        if significance_results:
+        if significance_results and name not in best_names:
             sig_marker = _get_md_significance_marker(name, best_name, significance_results)
             value_str += sig_marker
 
