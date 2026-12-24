@@ -592,3 +592,36 @@ def test_from_config_validates_mapping_contract_and_supported_fields() -> None:
     )
     assert minimal.raw_dim == 3
     assert minimal.channels == (0, 1, 2)
+
+
+def test_subnormal_decay_rate_is_rejected_instead_of_flushing_to_zero() -> None:
+    # A float32-subnormal decay reads as exact zero in the step arithmetic,
+    # so the carried term beta * trace was silently dropped even when it is
+    # normal-sized: beta ~2.9e-39 carrying a 3e38 trace at zero observation
+    # returned 0.0 instead of ~0.88, while the smallest-normal decay
+    # correctly carries ~3.526483.
+    subnormal = float(np.float32(2.938736e-39))
+    assert 0.0 < subnormal < float(np.finfo(np.float32).tiny)
+    for rate in (subnormal, np.float32(subnormal), Fraction(1, 10**39)):
+        with pytest.raises(ValueError, match=r"decay_rates\[0\].*subnormal"):
+            HistoryFeatureExtractor(raw_dim=1, decay_rates=(rate,))  # type: ignore[arg-type]
+
+    # Exact zero and the smallest normal stay legal, and a rate below the
+    # float32 sink canonicalizes to the exact-zero reduction it executes.
+    smallest_normal = float(np.finfo(np.float32).tiny)
+    extractor = HistoryFeatureExtractor(
+        raw_dim=1, decay_rates=(0.0, smallest_normal, 1e-46), include_raw=False
+    )
+    assert extractor.decay_rates == (0.0, smallest_normal, 0.0)
+    state = HistoryFeatureState(
+        traces=jnp.asarray([[0.0], [3e38], [3e38]], dtype=jnp.float32)
+    )
+    augmented, updated = extractor.step(state, jnp.zeros(1, dtype=jnp.float32))
+    np.testing.assert_allclose(
+        np.asarray(updated.traces).reshape(-1),
+        np.asarray([0.0, 3.526483, 0.0], dtype=np.float32),
+        rtol=1e-6,
+    )
+    np.testing.assert_array_equal(
+        np.asarray(augmented), np.asarray(updated.traces).reshape(-1)
+    )
