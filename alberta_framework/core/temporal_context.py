@@ -452,6 +452,18 @@ def _validate_config(config: TemporalContextConfig) -> None:
         raise ValueError(
             "periods must be an actual tuple"
         )
+    # Bound the declared working set from the period count alone before
+    # canonicalizing every period: a hostile config can carry an arbitrarily
+    # long periods tuple, and per-period exact-ratio validation must not run
+    # ahead of the resource gate that rejects it.
+    _preflight_temporal_context_update_working_set(
+        input_dim,
+        include_raw=config.include_raw,
+        include_ema=config.include_ema,
+        include_delta=config.include_delta,
+        include_phase_products=config.include_phase_products,
+        n_periods=len(config.periods),
+    )
     canonical_periods = tuple(
         _require_positive_real("period", p) for p in config.periods
     )
@@ -464,14 +476,6 @@ def _validate_config(config: TemporalContextConfig) -> None:
     )
     object.__setattr__(config, "ema_decay", ema_decay)
     object.__setattr__(config, "periods", canonical_periods)
-    _preflight_temporal_context_update_working_set(
-        input_dim,
-        include_raw=config.include_raw,
-        include_ema=config.include_ema,
-        include_delta=config.include_delta,
-        include_phase_products=config.include_phase_products,
-        n_periods=len(canonical_periods),
-    )
 
 
 class TemporalContextFeaturizer:
