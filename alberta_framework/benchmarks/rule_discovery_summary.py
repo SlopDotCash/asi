@@ -93,6 +93,16 @@ def _arm(
         accuracy = np.asarray(payload["per_task_accuracy"], dtype=np.float64)
         values.append(float(np.mean(accuracy)))
     ipmnist_screening_module._validate_screening_arm_contract(name, per_seed)
+    registry = {
+        **ipmnist_screening_module.SCREENING_REGISTRY,
+        **ipmnist_screening_module._ARCHIVED_RLS_HEAD_REGISTRY,
+    }
+    ipmnist_screening_module._require_registered_base_learner(
+        name, per_seed, registry
+    )
+    ipmnist_screening_module._require_registered_hyperparameters(
+        name, per_seed, registry
+    )
     return {"per_seed": values, "mean": float(np.mean(values))}, reference_config
 
 
