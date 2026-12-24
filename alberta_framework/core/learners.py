@@ -258,6 +258,45 @@ def _reduction_safe_row_l2_norm(values: Array) -> Array:
     return jnp.where(reduction_only_overflow, stable, direct)
 
 
+def _finite_trace_dot(traces: Array, observation: Array, bias_trace: Array) -> Array:
+    """Return ``dot(traces, observation) + bias_trace`` without a spurious overflow.
+
+    The direct dot can overflow float32 inside its own accumulation
+    (two same-signed products near the float32 ceiling sum past it)
+    even when the bias trace, added afterwards, cancels the total back
+    to a representable value; the infinite ``trace_dot`` then poisons
+    the Dutch-trace scale and the finite-state gate drops an update
+    whose exact traces are representable. The recovered form sums the
+    per-feature products from their power-of-two decompositions at a
+    common exponent, with the bias trace included at that exponent, so
+    cancellation against it (or between products) survives. The direct
+    formation is kept bit-for-bit wherever it is finite, and a
+    genuinely unrepresentable dot still comes out infinite.
+    """
+    direct = jnp.dot(traces, observation) + bias_trace
+    trace_mantissa, trace_exponent = jnp.frexp(traces)
+    obs_mantissa, obs_exponent = jnp.frexp(observation)
+    product_mantissa = trace_mantissa * obs_mantissa
+    product_exponent = trace_exponent + obs_exponent
+    bias_mantissa, bias_exponent = jnp.frexp(bias_trace)
+    # frexp(0) carries exponent 0; push zero terms below every real term
+    # so they cannot set the common exponent.
+    product_exponent = jnp.where(product_mantissa == 0.0, -1000000, product_exponent)
+    bias_exponent = jnp.where(bias_mantissa == 0.0, -1000000, bias_exponent)
+    top = jnp.maximum(jnp.max(product_exponent), bias_exponent)
+    scaled = jnp.sum(jnp.ldexp(product_mantissa, product_exponent - top)) + jnp.ldexp(
+        bias_mantissa, bias_exponent - top
+    )
+    recovered = jnp.ldexp(scaled, top)
+    recover = (
+        ~jnp.isfinite(direct)
+        & jnp.all(jnp.isfinite(traces))
+        & jnp.all(jnp.isfinite(observation))
+        & jnp.isfinite(bias_trace)
+    )
+    return jnp.where(recover, recovered, direct)
+
+
 # Type variable for TD stream state
 StateT = TypeVar("StateT")
 
@@ -2380,8 +2419,9 @@ class TrueOnlineTDLearner:
         recovered_td = reward_scalar + (bootstrap - value)
         td_error = jnp.where(jnp.isfinite(direct_partial), direct_td, recovered_td)
 
-        trace_dot = jnp.dot(state.eligibility_traces, observation)
-        trace_dot = trace_dot + state.bias_eligibility_trace
+        trace_dot = _finite_trace_dot(
+            state.eligibility_traces, observation, state.bias_eligibility_trace
+        )
         # The Dutch trace decays by the PRIOR call's discount
         # (state.previous_gamma = gamma_t, the discount into S_t); only the
         # TD-error bootstrap above uses this call's gamma_{t+1}.

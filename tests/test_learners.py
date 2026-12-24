@@ -1177,3 +1177,46 @@ def test_linear_update_preserves_finite_normalizer_variance_means() -> None:
     assert bool(result.update_applied)
     assert np.all(np.isfinite(variances))
     assert float(result.metrics[3]) == pytest.approx(float(np.mean(variances)), rel=2e-6)
+
+
+def test_true_online_recovers_trace_dot_when_dot_accumulation_overflows() -> None:
+    # dot([3e38, 3e38], [1, 1]) = 6e38 overflows float32 inside the dot
+    # itself, so the direct trace_dot is inf even though the bias trace
+    # cancels the exact total to 3e38. The infinite dot poisons the
+    # Dutch-trace scale (-inf traces) and the finite-state gate drops
+    # the update, although the exact traces [2.565e38, 2.565e38] and
+    # bias trace -2.835e38 are representable. With a zero bias trace the
+    # same dot is genuinely unrepresentable and must still be rejected.
+    learner = TrueOnlineTDLearner(step_size=0.05, trace_decay=0.9)
+    observation = jnp.ones(2, dtype=jnp.float32)
+    state = learner.init(2).replace(
+        eligibility_traces=jnp.array([3e38, 3e38], dtype=jnp.float32),
+        bias_eligibility_trace=jnp.asarray(-3e38, dtype=jnp.float32),
+    )
+    result = learner.update(
+        state,
+        observation,
+        jnp.asarray(1.0, dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    assert bool(result.update_applied)
+    chex.assert_trees_all_close(
+        result.state.eligibility_traces,
+        jnp.array([2.565e38, 2.565e38], dtype=jnp.float32),
+        rtol=1e-5,
+    )
+    chex.assert_trees_all_close(
+        result.state.bias_eligibility_trace,
+        jnp.asarray(-2.835e38, dtype=jnp.float32),
+        rtol=1e-5,
+    )
+
+    genuine = learner.update(
+        state.replace(bias_eligibility_trace=jnp.asarray(0.0, dtype=jnp.float32)),
+        observation,
+        jnp.asarray(1.0, dtype=jnp.float32),
+        jnp.zeros(2, dtype=jnp.float32),
+        jnp.asarray(1.0, dtype=jnp.float32),
+    )
+    assert not bool(genuine.update_applied)
