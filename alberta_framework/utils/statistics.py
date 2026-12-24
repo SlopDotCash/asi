@@ -1149,6 +1149,21 @@ def _rank_exact_differences[ExactDiffT: (int, Fraction)](
     ])
 
 
+def _require_p_values(p_values: object) -> list[float]:
+    """Validate the p-value container before iterating it.
+
+    Iterating an arbitrary object reads a dict as its keys (silently
+    discarding the caller's values) and leaks a bare ``TypeError`` for
+    non-iterables; neither names the expected sequence.
+    """
+    if type(p_values) not in (list, tuple):
+        raise ValueError("p_values must be a list or tuple of p-values")
+    return [
+        _require_p_value(p_value, name=f"p_values[{index}]")
+        for index, p_value in enumerate(cast("list[float] | tuple[float, ...]", p_values))
+    ]
+
+
 def bonferroni_correction(
     p_values: list[float],
     alpha: float = 0.05,
@@ -1167,10 +1182,7 @@ def bonferroni_correction(
             p-value is not finite and inside [0, 1].
     """
     alpha_value = _require_alpha(alpha)
-    validated_p_values = [
-        _require_p_value(p_value, name=f"p_values[{index}]")
-        for index, p_value in enumerate(p_values)
-    ]
+    validated_p_values = _require_p_values(p_values)
     n_tests = len(validated_p_values)
     if n_tests == 0:
         return [], alpha_value
@@ -1199,10 +1211,7 @@ def holm_correction(
             p-value is not finite and inside [0, 1].
     """
     alpha_value = _require_alpha(alpha)
-    validated_p_values = [
-        _require_p_value(p_value, name=f"p_values[{index}]")
-        for index, p_value in enumerate(p_values)
-    ]
+    validated_p_values = _require_p_values(p_values)
     significant, _ = _holm_decisions(validated_p_values, alpha_value)
     return significant
 
@@ -1246,6 +1255,14 @@ def common_final_window(step_counts: Mapping[str, int], window: int, metric: str
             integer, or the per-method ``min(window, n_steps)`` values disagree.
     """
     window = _require_positive_int("window", window)
+    _require_exact_str("metric", metric)
+    if type(step_counts) is not dict or any(
+        type(name) is not str for name in step_counts
+    ):
+        raise ValueError(
+            "step_counts must be an exact dictionary mapping method names "
+            "to step counts"
+        )
     if not step_counts:
         raise ValueError("at least one method is required to derive a final window")
     final_windows = {
@@ -1256,7 +1273,6 @@ def common_final_window(step_counts: Mapping[str, int], window: int, metric: str
         described = ", ".join(
             f"{name}: {n_steps} steps" for name, n_steps in sorted(step_counts.items())
         )
-        _require_exact_str("metric", metric)
         raise ValueError(
             f"window={window} exceeds the shortest '{metric}' trace and the traces differ "
             f"in length ({described}); every method must average the same number of "
@@ -1303,10 +1319,18 @@ def pairwise_comparisons(
         raise ValueError("test is invalid")
     if test not in ("ttest", "mann_whitney", "wilcoxon"):
         raise ValueError(f"Unknown test: {test}")
-    if type(correction) is not str or correction not in ("bonferroni", "holm"):
+    if type(correction) is not str:
+        raise ValueError("correction is invalid")
+    if correction not in ("bonferroni", "holm"):
         raise ValueError(f"Unknown correction: {correction}")
     alpha_value = _require_alpha(alpha)
     window = _require_positive_int("window", window)
+    _require_exact_str("metric", metric)
+    if type(results) is not dict:
+        raise ValueError(
+            "results must be an exact dictionary mapping method names "
+            "to AggregatedResults"
+        )
 
     names = list(results.keys())
     n = len(names)
@@ -1317,8 +1341,12 @@ def pairwise_comparisons(
     for name, agg in results.items():
         if not isinstance(agg, AggregatedResults):
             raise TypeError(f"Expected AggregatedResults, got {type(agg)}")
-        arr = agg.metric_arrays[metric]
         _require_exact_str("name", name)
+        if type(agg.metric_arrays) is not dict or metric not in agg.metric_arrays:
+            raise ValueError(
+                f"AggregatedResults '{name}' has no metric '{metric}'"
+            )
+        arr = agg.metric_arrays[metric]
         if len(set(agg.seeds)) != len(agg.seeds):
             raise ValueError(f"AggregatedResults '{name}' contains duplicate seeds")
         _require_exact_str("name", name)
