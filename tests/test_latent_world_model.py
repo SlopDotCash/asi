@@ -1415,3 +1415,13 @@ def test_latent_world_model_update_traced_under_outer_jit_and_vmap() -> None:
     chex.assert_trees_all_equal(
         batched.state.step_count, jnp.array([1, 0, 0], dtype=jnp.int32)
     )
+
+
+def test_unit_scalars_below_one_narrow_to_float32_one_rejected() -> None:
+    for name in ("gamma", "leaky_relu_slope", "encoder_collapse_gate_threshold"):
+        with pytest.raises(ValueError, match="narrow to float32 one"):
+            LatentWorldModelConfig(
+                observation_dim=2, n_actions=2, **{name: 1.0 - 2**-30}
+            )
+        for legal in (1.0, 1.0 - 2**-24):
+            LatentWorldModelConfig(observation_dim=2, n_actions=2, **{name: legal})
