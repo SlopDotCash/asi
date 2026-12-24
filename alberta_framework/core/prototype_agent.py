@@ -1265,6 +1265,8 @@ class PrototypeAgentConfig:
             raise ValueError(
                 "PrototypeAgentConfig payload type must be 'PrototypeAgentConfig'"
             )
+        if "oak" not in data:
+            raise ValueError("PrototypeAgentConfig payload must contain an oak section")
         oak = OaKConfig.from_config(cast(dict[str, Any], data.pop("oak")))
 
         option_search_raw = data.pop("option_search_control", None)
