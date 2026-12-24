@@ -56,6 +56,26 @@ class TestConfig:
         with pytest.raises(ValueError, match="step_size"):
             _simple_config(step_size=0.0)
 
+    @pytest.mark.parametrize("field", ["gammas", "lamdas"])
+    @pytest.mark.parametrize("value", [0.99999999, 1e-50])
+    def test_discounts_must_not_narrow_to_float32_endpoint(
+        self, field: str, value: float
+    ) -> None:
+        """An interior discount must not execute as exactly 0 or exactly 1.
+
+        ``StackedLinearHorde`` materializes gammas/lamdas as float32, so a
+        host value strictly inside (0, 1) that narrows to an endpoint would
+        silently turn a discounted demon into an undiscounted (or myopic)
+        one while the stored config still reports the interior value.
+        """
+        with pytest.raises(ValueError, match=field):
+            _simple_config(**{field: (value, 0.5)})
+
+    def test_exact_discount_endpoints_stay_legal(self) -> None:
+        cfg = _simple_config(gammas=(0.0, 1.0), lamdas=(1.0, 0.0))
+        assert cfg.gammas == (0.0, 1.0)
+        assert cfg.lamdas == (1.0, 0.0)
+
     @pytest.mark.parametrize("step_size", [math.nan, math.inf, -math.inf])
     def test_step_size_must_be_finite_and_positive(self, step_size: float) -> None:
         with pytest.raises(ValueError, match="step_size"):
