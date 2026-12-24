@@ -8,6 +8,7 @@ evidence.
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -30,6 +31,11 @@ def _arm(directory: Path, name: str) -> dict[str, object]:
 
 
 def main() -> int:
+    # This frozen summary writer takes no arguments; refuse unknown ones
+    # before reading any shard or rewriting real_screen_v1.json.
+    argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False
+    ).parse_args()
     shards = BASE / "shards"
     confirm = BASE / "confirm_full"
     screen = {
