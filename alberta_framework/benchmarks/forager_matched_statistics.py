@@ -54,6 +54,20 @@ EXACT_SIGN_FLIP_MAX_PAIRS = 20
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 _UINT64_MAX = (1 << 64) - 1
+# Resample counts allocate/iterate proportionally in replay; bound them at
+# the protocol's own analysis-plan caps (forager_matched_protocol caps
+# bootstrap_resamples, primary resamples, and monte_carlo_resamples at
+# maximum=10_000_000) so a credited contract cannot crash validation.
+# Exact sign-flip draws need no separate allowance: exact mode requires
+# n_pairs <= EXACT_SIGN_FLIP_MAX_PAIRS (20) and draws == 2**n_pairs, so
+# genuine exact draws never exceed 2**20, far below this cap; the cap
+# binds only Monte Carlo draws (spec.monte_carlo_resamples).  Replay
+# memory stays chunk-bounded (_BOOTSTRAP_CHUNK_ELEMENTS /
+# _SIGN_FLIP_CHUNK_ELEMENTS) regardless of the resample count, so this
+# is a per-comparison replay-cost bound, not a wall-clock guarantee
+# across a whole secondary family.
+_MAX_RESAMPLES = 10_000_000
+_MAX_COUNT = (1 << 63) - 1
 _BOOTSTRAP_CHUNK_ELEMENTS = 2_000_000
 _SIGN_FLIP_CHUNK_ELEMENTS = 1_000_000
 _MAX_CANONICAL_RESULT_BYTES = 1_048_576
@@ -71,12 +85,16 @@ def _require_exact_bool(value: object, name: str) -> bool:
     return value
 
 
-def _require_exact_int(value: object, name: str, *, minimum: int = 0) -> int:
+def _require_exact_int(
+    value: object, name: str, *, minimum: int = 0, maximum: int | None = None
+) -> int:
     if type(value) is not int:
         raise MatchedStatisticsError(f"{name} must be an int")
     result = value
     if result < minimum:
         raise MatchedStatisticsError(f"{name} must be >= {minimum}")
+    if maximum is not None and result > maximum:
+        raise MatchedStatisticsError(f"{name} must be <= {maximum}")
     return result
 
 
@@ -122,7 +140,7 @@ def _require_seed_tuple(value: object, name: str) -> tuple[int, ...]:
     if not seeds:
         raise MatchedStatisticsError(f"{name} must not be empty")
     checked = tuple(
-        _require_exact_int(seed, f"{name}[{index}]") for index, seed in enumerate(seeds)
+        _require_uint64(seed, f"{name}[{index}]") for index, seed in enumerate(seeds)
     )
     if len(set(checked)) != len(checked):
         raise MatchedStatisticsError(f"{name} must contain unique seeds")
@@ -492,7 +510,9 @@ class BootstrapSpec:
     confidence: float
 
     def __post_init__(self) -> None:
-        _require_exact_int(self.resamples, "bootstrap resamples", minimum=1)
+        _require_exact_int(
+            self.resamples, "bootstrap resamples", minimum=1, maximum=_MAX_RESAMPLES
+        )
         _require_uint64(self.seed, "bootstrap seed")
         _require_probability(self.confidence, "bootstrap confidence")
 
@@ -519,6 +539,7 @@ class PermutationSpec:
             self.monte_carlo_resamples,
             "sign-flip Monte Carlo resamples",
             minimum=1,
+            maximum=_MAX_RESAMPLES,
         )
         _require_uint64(self.seed, "sign-flip seed")
         _require_probability(self.familywise_alpha, "familywise_alpha")
@@ -739,14 +760,16 @@ class BootstrapLowerBound:
     distribution_sha256: str
 
     def __post_init__(self) -> None:
-        _require_exact_int(self.n_pairs, "n_pairs", minimum=1)
+        _require_exact_int(self.n_pairs, "n_pairs", minimum=1, maximum=_MAX_COUNT)
         _require_finite_float(self.estimate, "bootstrap estimate")
         _require_finite_float(self.lower_bound, "bootstrap lower_bound")
         _require_probability(self.alpha, "bootstrap alpha")
         _require_probability(self.confidence, "bootstrap confidence")
         if self.alpha != 1.0 - self.confidence:
             raise MatchedStatisticsError("bootstrap alpha must equal one minus confidence")
-        _require_exact_int(self.resamples, "bootstrap resamples", minimum=1)
+        _require_exact_int(
+            self.resamples, "bootstrap resamples", minimum=1, maximum=_MAX_RESAMPLES
+        )
         _require_uint64(self.seed, "bootstrap seed")
         _require_sha256(self.distribution_sha256, "bootstrap distribution_sha256")
 
@@ -790,22 +813,28 @@ class SignFlipResult:
     plus_one_correction: bool
 
     def __post_init__(self) -> None:
-        n_pairs = _require_exact_int(self.n_pairs, "n_pairs", minimum=1)
-        nonzero_pairs = _require_exact_int(self.nonzero_pairs, "nonzero_pairs")
+        n_pairs = _require_exact_int(self.n_pairs, "n_pairs", minimum=1, maximum=_MAX_COUNT)
+        nonzero_pairs = _require_exact_int(
+            self.nonzero_pairs, "nonzero_pairs", maximum=_MAX_COUNT
+        )
         if nonzero_pairs > n_pairs:
             raise MatchedStatisticsError("nonzero_pairs cannot exceed n_pairs")
         _require_finite_float(self.observed_mean, "observed_mean")
         if type(self.mode) is not str or self.mode not in ("exact", "monte_carlo"):
             raise MatchedStatisticsError("invalid sign-flip mode")
-        extreme = _require_exact_int(self.extreme_count, "extreme_count")
-        numerator = _require_exact_int(self.p_numerator, "p_numerator", minimum=1)
-        denominator = _require_exact_int(self.p_denominator, "p_denominator", minimum=1)
+        extreme = _require_exact_int(self.extreme_count, "extreme_count", maximum=_MAX_COUNT)
+        numerator = _require_exact_int(
+            self.p_numerator, "p_numerator", minimum=1, maximum=_MAX_COUNT
+        )
+        denominator = _require_exact_int(
+            self.p_denominator, "p_denominator", minimum=1, maximum=_MAX_COUNT
+        )
         if numerator > denominator:
             raise MatchedStatisticsError("p-value numerator cannot exceed its denominator")
         p_value = _require_probability_or_one(self.p_value, "p_value")
         if p_value != float(Fraction(numerator, denominator)):
             raise MatchedStatisticsError("p_value does not match its exact rational value")
-        draws = _require_exact_int(self.draws, "draws", minimum=1)
+        draws = _require_exact_int(self.draws, "draws", minimum=1, maximum=_MAX_RESAMPLES)
         _require_uint64(self.seed, "sign-flip seed")
         plus_one = _require_exact_bool(self.plus_one_correction, "plus_one_correction")
         if self.mode == "exact":
@@ -867,12 +896,20 @@ class HolmDecision:
 
     def __post_init__(self) -> None:
         _require_identifier(self.hypothesis_id, "hypothesis_id")
-        _require_exact_int(self.original_index, "original_index")
-        _require_exact_int(self.rank, "rank", minimum=1)
-        raw_num = _require_exact_int(self.raw_numerator, "raw_numerator", minimum=1)
-        raw_den = _require_exact_int(self.raw_denominator, "raw_denominator", minimum=1)
-        adj_num = _require_exact_int(self.adjusted_numerator, "adjusted_numerator", minimum=1)
-        adj_den = _require_exact_int(self.adjusted_denominator, "adjusted_denominator", minimum=1)
+        _require_exact_int(self.original_index, "original_index", maximum=_MAX_COUNT)
+        _require_exact_int(self.rank, "rank", minimum=1, maximum=_MAX_COUNT)
+        raw_num = _require_exact_int(
+            self.raw_numerator, "raw_numerator", minimum=1, maximum=_MAX_COUNT
+        )
+        raw_den = _require_exact_int(
+            self.raw_denominator, "raw_denominator", minimum=1, maximum=_MAX_COUNT
+        )
+        adj_num = _require_exact_int(
+            self.adjusted_numerator, "adjusted_numerator", minimum=1, maximum=_MAX_COUNT
+        )
+        adj_den = _require_exact_int(
+            self.adjusted_denominator, "adjusted_denominator", minimum=1, maximum=_MAX_COUNT
+        )
         if raw_num > raw_den or adj_num > adj_den:
             raise MatchedStatisticsError("Holm p-values must be <= 1")
         adjusted = _require_probability_or_one(self.adjusted_p_value, "adjusted_p_value")
@@ -1423,8 +1460,12 @@ def holm_adjust(
     for index, item in enumerate(p_objects):
         if type(item) is not tuple or len(item) != 2:
             raise MatchedStatisticsError(f"p_values[{index}] must be a numerator/denominator tuple")
-        numerator = _require_exact_int(item[0], f"p_values[{index}][0]", minimum=1)
-        denominator = _require_exact_int(item[1], f"p_values[{index}][1]", minimum=1)
+        numerator = _require_exact_int(
+            item[0], f"p_values[{index}][0]", minimum=1, maximum=_MAX_COUNT
+        )
+        denominator = _require_exact_int(
+            item[1], f"p_values[{index}][1]", minimum=1, maximum=_MAX_COUNT
+        )
         if numerator > denominator:
             raise MatchedStatisticsError(f"p_values[{index}] must be <= 1")
         raw_counts.append((numerator, denominator))
