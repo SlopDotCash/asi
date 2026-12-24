@@ -146,6 +146,8 @@ def trace_decay_from_half_life(half_life: float | Array) -> Float[Array, ""]:
     half-life ``1`` (decay ``0.5``) and non-finite values cannot become
     ``nan``/``1.0`` decays. JAX arrays and tracers keep the device formula.
     """
+    if jnp.shape(half_life):
+        raise ValueError("half_life must be a scalar")
     if not isinstance(half_life, Array):
         half_life = validated_float32_scalar("half_life", half_life, lower=0.0)
     half_life_arr = jnp.asarray(half_life, dtype=jnp.float32)
@@ -153,10 +155,14 @@ def trace_decay_from_half_life(half_life: float | Array) -> Float[Array, ""]:
     max_decay = jnp.nextafter(
         jnp.array(1.0, dtype=jnp.float32), jnp.array(0.0, dtype=jnp.float32)
     )
+    # A device-side infinite half-life must not become a decay of exactly
+    # 1.0: finite half-lives are capped below 1 above, host infinities are
+    # rejected, and canonical decays live in [0, 1). Keep it visible as NaN,
+    # matching _require_ema_decay_operand's invalid-device-value handling.
     bounded_decay = jnp.where(
         jnp.isfinite(half_life_arr),
         jnp.minimum(raw_decay, max_decay),
-        raw_decay,
+        jnp.nan,
     )
     return jnp.where(
         half_life_arr <= 0.0,
