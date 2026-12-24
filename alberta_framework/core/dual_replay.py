@@ -668,6 +668,16 @@ def _tree_nbytes(tree: object) -> int:
 
 
 def _canonical_json(payload: object) -> str:
+    try:
+        json.dumps(
+            payload,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("checkpoint payload must be valid UTF-8") from exc
     return json.dumps(payload, allow_nan=False, separators=(",", ":"), sort_keys=True)
 
 
