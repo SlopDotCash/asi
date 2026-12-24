@@ -125,6 +125,41 @@ def test_refusal_happens_before_threshold_and_seed_validation(
     assert "existing output path" in emitted["errors"][0]
 
 
+def test_output_under_non_directory_ancestor_is_refused_before_benchmark(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    blocker = tmp_path / "blocker"
+    sentinel = b"existing file must survive"
+    blocker.write_bytes(sentinel)
+    monkeypatch.setattr(
+        continual_multiagent_cli,
+        "run_continual_multiagent_benchmark",
+        _forbidden_run,
+    )
+
+    status = continual_multiagent_cli.main(
+        ["--output", str(blocker / "nested" / "evidence.json")]
+    )
+    emitted = json.loads(capsys.readouterr().out)
+
+    assert status == 2
+    assert emitted["valid"] is False
+    assert emitted["accepted"] is False
+    assert "non-directory ancestor" in emitted["errors"][0]
+    assert "pass --output with a new path" in emitted["errors"][0]
+    assert blocker.read_bytes() == sentinel
+
+
+def test_output_under_missing_directories_is_still_accepted(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "new" / "nested" / "evidence.json"
+
+    assert continual_multiagent_cli._resolved_new_output(path) == path.resolve()
+
+
 @pytest.mark.parametrize(
     ("validation", "expected_status"),
     (
