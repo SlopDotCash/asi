@@ -355,6 +355,15 @@ class FeatureBankRouterResourceBudget:
         for name, required in expected.items():
             if getattr(self, name) != required:
                 raise ValueError(f"{name} does not match the derived resource contract")
+        # Every consumer scalar occupies at least one byte (bool/int8 are the
+        # narrowest leaves), and a zero-scalar consumer tree occupies none.
+        # The byte total itself stays host-unbounded for mixed dtypes.
+        if self.consumer_state_nbytes < self.consumer_total_scalars or (
+            self.consumer_total_scalars == 0 and self.consumer_state_nbytes != 0
+        ):
+            raise ValueError(
+                "consumer_state_nbytes must cover at least one byte per consumer scalar"
+            )
 
     def to_dict(self) -> dict[str, int]:
         """Return a JSON-compatible exact accounting record."""
