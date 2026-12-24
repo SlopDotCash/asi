@@ -223,6 +223,12 @@ class BoundedPolicyArchive:
                 if entry.score <= self.entries[nearest].score:
                     return self
                 candidates = self.entries[:nearest] + (entry,) + self.entries[nearest + 1 :]
+                if sum(item.persistent_bytes for item in candidates) > self.byte_budget:
+                    # The replacement is an optional improvement over the
+                    # incumbent, not a new retained slot: keeping the
+                    # incumbent preserves the byte ceiling without aborting
+                    # the reducer over a candidate it never retains.
+                    return self
             else:
                 if len(self.entries) >= _MAX_ARCHIVE_ENTRIES:
                     raise ValueError("candidate would exceed archive entry limit")

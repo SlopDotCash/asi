@@ -194,3 +194,16 @@ def test_archive_exact_distance_breaks_multiscale_ties_and_add_overflows() -> No
     with pytest.raises(ValueError, match="query latent"):
         empty.retrieve_nearest((0.0,) * 65_537)
 
+
+
+def test_nearby_replacement_that_would_exceed_byte_budget_keeps_incumbent() -> None:
+    first = _entry("a", (0.0,), 1.0)
+    second = _entry("b", (10.0,), 1.0)
+    archive = BoundedPolicyArchive(
+        byte_budget=first.persistent_bytes + second.persistent_bytes,
+        min_latent_distance=0.5,
+        entries=(first, second),
+    )
+    larger = _entry("c", (0.1,), 2.0, size=20)
+    assert larger.persistent_bytes <= archive.byte_budget
+    assert archive.add(larger) == archive
