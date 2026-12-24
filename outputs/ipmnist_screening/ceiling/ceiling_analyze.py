@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import glob
 import json
 from pathlib import Path
@@ -30,6 +31,11 @@ def smooth(x: np.ndarray, w: int) -> np.ndarray:
 
 
 def main() -> None:
+    # No arguments are defined; refuse them before reading any runs or
+    # rewriting analysis_summary.json, instead of silently dropping a
+    # mistyped flag (including --help) and rewriting it anyway.
+    argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False).parse_args()
     report: dict = {}
 
     # ---- (1a) stationary oracle --------------------------------------------
