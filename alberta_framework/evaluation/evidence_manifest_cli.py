@@ -40,11 +40,14 @@ def _emit_error(error: OSError) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
+    # allow_abbrev=False: --ro/--out must not be silently accepted as
+    # --root/--output, or a typo'd flag validates/writes the wrong path.
     parser = argparse.ArgumentParser(
         description=(
             "Validate every registered evidence claim and distinguish accepted, "
             "valid-rejection, not-run, invalid, and nonpromoting evidence."
-        )
+        ),
+        allow_abbrev=False,
     )
     parser.add_argument("--root", type=Path, default=REPO_ROOT)
     parser.add_argument(
