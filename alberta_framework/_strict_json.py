@@ -35,6 +35,14 @@ def _parse_finite_float(value: str) -> float:
     parsed = float(value)
     if not math.isfinite(parsed):
         raise ValueError("non-finite JSON number is forbidden")
+    if parsed == 0.0:
+        # Overflow fails closed above; underflow must too. A nonzero token
+        # such as 1e-400 otherwise loads as exactly 0.0, silently rewriting
+        # a configured value into a different identity. Only the mantissa
+        # decides whether the token is a true zero (0.00e-400 stays legal).
+        mantissa = value.lower().split("e", 1)[0]
+        if any(character in "123456789" for character in mantissa):
+            raise ValueError("JSON number underflows to zero and is forbidden")
     return parsed
 
 
