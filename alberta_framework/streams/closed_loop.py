@@ -234,6 +234,11 @@ def _normalized_positive_float32_probability(
         )
     except Exception as error:
         raise ValueError(message) from error
+    # A probability strictly below one within half a float32 ulp of it
+    # narrows to exactly 1.0 at the sink; the largest float32 below one
+    # stays legal.
+    if numerator < denominator and numerator * 2**25 >= denominator * (2**25 - 1):
+        raise ValueError(f"{name} below one must not narrow to float32 one")
     tiny_numerator, tiny_denominator = _FLOAT32_TINY_RATIO
     if numerator * tiny_denominator < tiny_numerator * denominator:
         raise ValueError(message)
