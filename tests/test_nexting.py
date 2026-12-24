@@ -921,3 +921,22 @@ def test_rmse_and_running_rmse_promote_integer_dtypes_and_reject_bool_complex() 
         with pytest.raises(ValueError):
             per_horizon_running_rmse(bad, jnp.zeros((2, 1), dtype=jnp.float32), window_size=1)
 
+
+def test_rmse_and_running_rmse_preserve_representable_float16_difference() -> None:
+    # The 80000 difference overflows float16 (max 65504), but the RMSE
+    # 80000 / sqrt(2) ~= 56568.5 is representable.  The pre-subtraction
+    # halving guard must trigger at half the dtype maximum, not at a
+    # fixed float32-scale threshold that float16 can never reach.
+    predictions = jnp.asarray([[40000.0], [0.0]], dtype=jnp.float16)
+    returns = jnp.asarray([[-40000.0], [0.0]], dtype=jnp.float16)
+    expected_rmse = float(np.float64(80000.0) / np.sqrt(2.0))
+
+    with jax.debug_infs(True):
+        rmse = per_horizon_rmse(predictions, returns)
+        running = per_horizon_running_rmse(predictions, returns, window_size=2)
+
+    assert bool(jnp.isfinite(rmse[0]))
+    assert float(rmse[0]) == pytest.approx(expected_rmse, rel=1e-3)
+    assert bool(jnp.isfinite(running[1, 0]))
+    assert float(running[1, 0]) == pytest.approx(expected_rmse, rel=1e-3)
+
