@@ -8,6 +8,8 @@ CELLS=[(B+'004_anneal_f1t1000_wd0',0.004),(B+'0075_anneal_f1t1000_wd0',0.0075),(
 def acc(sub,c,s):
     v=json.load(open(f'{D}{sub}/{c}_seed{s}.json'))['per_task_accuracy']; assert len(v)==60, (c,s,len(v)); return v
 def gain(sub,c,s,k=0,n=60): return st.mean(x-y for x,y in zip(acc(sub,c,s)[k:k+n],acc(sub,INC,s)[k:k+n]))
+if len(sys.argv)!=2 or sys.argv[1] not in ('tune','screen'):
+    print('usage: analyze.py tune|screen',file=sys.stderr); sys.exit(2)
 if sys.argv[1]=='tune':
     g=[(gain('tune',c,101),c,f) for c,f in CELLS]
     for x,c,f in g:
