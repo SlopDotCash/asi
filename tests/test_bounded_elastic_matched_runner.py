@@ -896,3 +896,14 @@ def test_reserve_output_refuses_without_linux_descriptor_support(tmp_path: Path)
         OSError, match="immutable output publication requires Linux descriptor support"
     ):
         runner._reserve_output(destination, _capability=runner._TEST_EXECUTION_CAPABILITY)
+
+
+def test_catalog_cli_rejects_a_data_home_instead_of_ignoring_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        runner.main(["--catalog", "--data-home", "/nonexistent-home"])
+    assert excinfo.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "--catalog and --data-home are mutually exclusive" in captured.err
