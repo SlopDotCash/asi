@@ -55,6 +55,7 @@ from alberta_framework.core.ftl_world_model import (
 )
 from alberta_framework.evaluation._measurement_validation import (
     finite_real,
+    nonnegative_finite_real,
     validate_interval_bounds,
 )
 
@@ -372,10 +373,18 @@ class PredictedRollouts:
                 raise ValueError("predicted rollout arrays exceed the bounded record budget")
         if self.next_observations.ndim != 4 or self.next_observations.shape[-1:] != (1,):
             raise ValueError("next_observations must have shape (probes, menu, horizon, 1)")
+        probe_count, menu_count, horizon, _ = self.next_observations.shape
+        if probe_count < 1 or menu_count < 1 or horizon < 1:
+            raise ValueError("predicted rollouts must contain a non-empty probe/menu schedule")
         if self.rewards.shape != self.next_observations.shape[:-1]:
             raise ValueError("rewards must match the predicted rollout schedule")
         if self.returns.shape != self.rewards.shape[:2]:
             raise ValueError("returns must match the predicted probe/menu schedule")
+        for name, value in arrays:
+            if not bool(np.all(np.isfinite(value))):
+                raise ValueError(f"{name} must contain only finite values")
+        if not np.array_equal(self.returns, self.rewards.sum(axis=2)):
+            raise ValueError("returns must exactly equal the summed rewards")
 
 
 @dataclass(frozen=True)
@@ -399,11 +408,19 @@ class DecisionMetrics:
             "domain_a_normalized_regret",
             "domain_b_normalized_regret",
             "oracle_pick_rate",
+        ):
+            value = finite_real(name, getattr(self, name))
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"{name} must lie in [0, 1]")
+            object.__setattr__(self, name, value)
+        for name in (
             "reward_mae",
             "return_mae",
             "normalized_return_mae",
         ):
-            object.__setattr__(self, name, finite_real(name, getattr(self, name)))
+            object.__setattr__(
+                self, name, nonnegative_finite_real(name, getattr(self, name))
+            )
 
 
 @dataclass(frozen=True)
@@ -490,7 +507,7 @@ class ConditionAggregate:
             "normalized_return_mae",
         ):
             val = getattr(self, name)
-            if not isinstance(val, BootstrapEstimate):
+            if type(val) is not BootstrapEstimate:
                 raise ValueError(f"{name} must be a BootstrapEstimate")
 
 
@@ -507,7 +524,7 @@ class PairedComparison:
             raise ValueError("name must be a non-empty string")
         if type(self.definition) is not str or not self.definition:
             raise ValueError("definition must be a non-empty string")
-        if not isinstance(self.estimate, BootstrapEstimate):
+        if type(self.estimate) is not BootstrapEstimate:
             raise ValueError("estimate must be a BootstrapEstimate")
 
 
@@ -800,7 +817,7 @@ def predict_sparse_probe_rollouts(
 ) -> PredictedRollouts:
     """Branch every menu choice from one read-only sparse-model snapshot."""
 
-    next_observations, rewards, returns = _sparse_rollout_arrays(
+    next_observations, rewards, _jax_returns = _sparse_rollout_arrays(
         model,
         state,
         jnp.asarray(probes.initial_observations),
@@ -808,10 +825,13 @@ def predict_sparse_probe_rollouts(
         jnp.asarray(probes.action_sequences),
         config,
     )
+    rewards_f64 = np.asarray(rewards, dtype=np.float64)
+    # The JAX reduction is float32-rounded; the recorded returns are the
+    # exact float64 sum of the recorded rewards, as in DecisionProbeSet.
     return PredictedRollouts(
         next_observations=np.asarray(next_observations, dtype=np.float64),
-        rewards=np.asarray(rewards, dtype=np.float64),
-        returns=np.asarray(returns, dtype=np.float64),
+        rewards=rewards_f64,
+        returns=rewards_f64.sum(axis=2),
     )
 
 
@@ -911,6 +931,12 @@ def _decision_metrics(
     probes: DecisionProbeSet,
     predicted: PredictedRollouts,
 ) -> DecisionMetrics:
+    if (
+        predicted.next_observations.shape != probes.true_next_observations.shape
+        or predicted.rewards.shape != probes.true_rewards.shape
+        or predicted.returns.shape != probes.true_returns.shape
+    ):
+        raise ValueError(f"{condition} predicted rollouts do not match the probe schedule")
     if not (
         np.all(np.isfinite(predicted.next_observations))
         and np.all(np.isfinite(predicted.rewards))
@@ -1208,6 +1234,7 @@ def run_ftl_decision_fidelity_evaluation(
             goals,
             action_sequences,
         )
+        sparse_rewards = np.asarray(sparse_arrays[1], dtype=np.float64)
         seed_metrics.append(
             _decision_metrics(
                 "sparse_untrained",
@@ -1217,8 +1244,8 @@ def run_ftl_decision_fidelity_evaluation(
                         sparse_arrays[0],
                         dtype=np.float64,
                     ),
-                    rewards=np.asarray(sparse_arrays[1], dtype=np.float64),
-                    returns=np.asarray(sparse_arrays[2], dtype=np.float64),
+                    rewards=sparse_rewards,
+                    returns=sparse_rewards.sum(axis=2),
                 ),
             )
         )
@@ -1248,10 +1275,11 @@ def run_ftl_decision_fidelity_evaluation(
                     goals,
                     action_sequences,
                 )
+                rollout_rewards = np.asarray(arrays[1], dtype=np.float64)
                 predicted = PredictedRollouts(
                     next_observations=np.asarray(arrays[0], dtype=np.float64),
-                    rewards=np.asarray(arrays[1], dtype=np.float64),
-                    returns=np.asarray(arrays[2], dtype=np.float64),
+                    rewards=rollout_rewards,
+                    returns=rollout_rewards.sum(axis=2),
                 )
                 seed_metrics.append(
                     _decision_metrics(
