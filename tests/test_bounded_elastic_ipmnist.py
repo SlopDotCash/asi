@@ -267,3 +267,66 @@ def test_protocol_fails_closed_on_missing_official_code_and_records_adaptation()
     assert any("exactly one least-active unit" in difference for difference in differences)
     assert BOUNDED_ELASTIC_PROTOCOL["development_only"] is True
     assert BOUNDED_ELASTIC_PROTOCOL["scientific_promotion_allowed"] is False
+
+
+def test_receipt_refuses_respelled_identity_fields_and_object_keys() -> None:
+    payload = bounded_elastic_development_result_payload(
+        _result("bounded_elastic"), outcome="rejected"
+    )
+
+    class HostileStr(str):
+        pass
+
+    class AlwaysEq:
+        def __eq__(self, other: object) -> bool:
+            return True
+
+        def __hash__(self) -> int:
+            return 0
+
+    validated = validate_bounded_elastic_development_result(deepcopy(payload))
+    for field in ("schema", "comparison_id", "paper_revision", "paper_source_sha256"):
+        assert type(validated[field]) is str
+
+    for field in ("schema", "comparison_id", "paper_revision", "paper_source_sha256"):
+        hostile = deepcopy(payload)
+        hostile[field] = HostileStr(str(payload[field]))
+        with pytest.raises(ValueError, match="does not match the registered protocol"):
+            validate_bounded_elastic_development_result(hostile)
+
+    spoofed = deepcopy(payload)
+    spoofed["schema"] = AlwaysEq()  # type: ignore[assignment]
+    with pytest.raises(ValueError, match="does not match the registered protocol"):
+        validate_bounded_elastic_development_result(spoofed)
+
+    hostile_keys = {HostileStr(key): value for key, value in payload.items()}
+    with pytest.raises(ValueError, match="result keys"):
+        validate_bounded_elastic_development_result(hostile_keys)
+
+    hostile_hp = deepcopy(payload)
+    hp = hostile_hp["hyperparameters"]
+    assert isinstance(hp, dict)
+    hostile_hp["hyperparameters"] = {HostileStr(key): value for key, value in hp.items()}
+    with pytest.raises(ValueError, match="hyperparameters keys"):
+        validate_bounded_elastic_development_result(hostile_hp)
+
+
+def test_matched_panel_refuses_respelled_comparison_axis() -> None:
+    arms = (
+        "bounded_structure_off",
+        "bounded_growth",
+        "bounded_elastic",
+        "bounded_fixed_cbp",
+    )
+    payloads = [
+        bounded_elastic_development_result_payload(_result(arm), outcome="inconclusive")
+        for arm in arms
+    ]
+
+    class HostileStr(str):
+        pass
+
+    for payload in payloads:
+        payload["comparison_id"] = HostileStr(str(payload["comparison_id"]))
+    with pytest.raises(ValueError, match="does not match the registered protocol"):
+        validate_matched_bounded_elastic_results(payloads)

@@ -386,3 +386,82 @@ def test_prol_sequential_updates_match_differentiated_loss(compiled: bool) -> No
             )
         assert int(result.update_count) == index
         state = result
+
+
+def test_receipt_refuses_respelled_identity_fields_and_object_keys() -> None:
+    x, y = _data()
+    receipt = replay_frozen_development_result_payload(
+        run_screening_config(
+            x, y, screening_spec("replay_context_full"), 8, _config()
+        ),
+        outcome="rejected",
+    )
+
+    class HostileStr(str):
+        pass
+
+    class AlwaysEq:
+        def __eq__(self, other: object) -> bool:
+            return True
+
+        def __hash__(self) -> int:
+            return 0
+
+    validated = validate_replay_frozen_result(copy.deepcopy(receipt))
+    assert type(validated["schema"]) is str
+    assert type(validated["comparison_id"]) is str
+    assert type(validated["family"]) is str
+
+    for field in ("schema", "comparison_id"):
+        hostile = copy.deepcopy(receipt)
+        hostile[field] = HostileStr(str(receipt[field]))
+        with pytest.raises(ValueError, match="result identity"):
+            validate_replay_frozen_result(hostile)
+
+    hostile_family = copy.deepcopy(receipt)
+    hostile_family["family"] = HostileStr(str(receipt["family"]))
+    with pytest.raises(ValueError, match="family"):
+        validate_replay_frozen_result(hostile_family)
+
+    spoofed = copy.deepcopy(receipt)
+    spoofed["schema"] = AlwaysEq()  # type: ignore[assignment]
+    with pytest.raises(ValueError, match="result identity"):
+        validate_replay_frozen_result(spoofed)
+
+    hostile_keys = {HostileStr(key): value for key, value in receipt.items()}
+    with pytest.raises(ValueError, match="must contain exactly"):
+        validate_replay_frozen_result(hostile_keys)
+
+    hostile_hp = copy.deepcopy(receipt)
+    hp = hostile_hp["hyperparameters"]
+    assert isinstance(hp, dict)
+    hostile_hp["hyperparameters"] = {HostileStr(key): value for key, value in hp.items()}
+    with pytest.raises(ValueError, match="must contain exactly"):
+        validate_replay_frozen_result(hostile_hp)
+
+    # The validated receipt must not alias the payload's information lists.
+    aliasing = copy.deepcopy(receipt)
+    frozen = validate_replay_frozen_result(aliasing)
+    task_information = aliasing["allowed_task_information"]
+    assert isinstance(task_information, list)
+    task_information.append("task_identity")
+    assert frozen["allowed_task_information"] == ["current_example_label"]
+
+
+def test_matched_panel_refuses_respelled_schema() -> None:
+    x, y = _data()
+    payloads = [
+        replay_frozen_development_result_payload(
+            run_screening_config(x, y, screening_spec(name), 9, _config()),
+            outcome="inconclusive",
+        )
+        for name in _ARMS
+    ]
+
+    class HostileStr(str):
+        pass
+
+    for payload in payloads:
+        payload["schema"] = HostileStr(str(payload["schema"]))
+    with pytest.raises(ValueError, match="result identity"):
+        validate_matched_replay_frozen_results(payloads)

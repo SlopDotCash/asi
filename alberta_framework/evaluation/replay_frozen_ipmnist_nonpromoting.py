@@ -84,7 +84,11 @@ _PARAMETER_LEAVES = 6
 
 
 def _object(value: object, keys: frozenset[str], context: str) -> Mapping[str, Any]:
-    if type(value) is not dict or frozenset(value) != keys:
+    if (
+        type(value) is not dict
+        or any(type(key) is not str for key in value)
+        or frozenset(value) != keys
+    ):
         raise ValueError(f"{context} must contain exactly {sorted(keys)}")
     return cast(Mapping[str, Any], value)
 
@@ -235,7 +239,12 @@ _RESOURCE_KEYS = frozenset(
 def validate_replay_frozen_result(payload: object) -> dict[str, object]:
     """Validate and normalize one permanently nonpromoting result."""
     outer = _object(payload, _OUTER_KEYS, "result")
-    if outer["schema"] != RESULT_SCHEMA or outer["comparison_id"] != COMPARISON_ID:
+    if (
+        type(outer["schema"]) is not str
+        or outer["schema"] != RESULT_SCHEMA
+        or type(outer["comparison_id"]) is not str
+        or outer["comparison_id"] != COMPARISON_ID
+    ):
         raise ValueError("result identity does not match the frozen protocol")
     revisions = _strings(outer["paper_revisions"], "paper_revisions")
     if revisions != cast(tuple[str, ...], PROTOCOL["papers"]):
@@ -250,7 +259,7 @@ def validate_replay_frozen_result(payload: object) -> dict[str, object]:
     if type(arm) is not str or arm not in _ARMS:
         raise ValueError("unknown replay/frozen arm")
     family, expected_hp = _ARMS[arm]
-    if outer["family"] != family:
+    if type(outer["family"]) is not str or outer["family"] != family:
         raise ValueError("arm family drift")
     seed = _int(outer["seed"], "seed")
     n_tasks = _int(outer["n_tasks"], "n_tasks", 1)
@@ -262,11 +271,13 @@ def validate_replay_frozen_result(payload: object) -> dict[str, object]:
     observations = _int(outer["observations"], "observations", 1)
     if n_tasks > _INT32_MAX // task_length or observations != n_tasks * task_length:
         raise ValueError("observation axes drift")
-    if _strings(outer["allowed_boundary_information"], "boundary information"):
+    boundary_information = _strings(
+        outer["allowed_boundary_information"], "boundary information"
+    )
+    if boundary_information:
         raise ValueError("task boundaries are forbidden")
-    if _strings(outer["allowed_task_information"], "task information") != (
-        "current_example_label",
-    ):
+    task_information = _strings(outer["allowed_task_information"], "task information")
+    if task_information != ("current_example_label",):
         raise ValueError("task information drift")
     hp_object = _object(outer["hyperparameters"], frozenset(expected_hp), "hyperparameters")
     hp = {name: _float(hp_object[name], f"hyperparameters.{name}") for name in expected_hp}
@@ -306,6 +317,11 @@ def validate_replay_frozen_result(payload: object) -> dict[str, object]:
         raise ValueError("the protocol must remain permanently nonpromoting")
     return {
         **dict(outer),
+        "schema": RESULT_SCHEMA,
+        "comparison_id": COMPARISON_ID,
+        "family": family,
+        "allowed_boundary_information": list(boundary_information),
+        "allowed_task_information": list(task_information),
         "paper_revisions": list(revisions),
         "official_commits": list(commits),
         "protocol_gaps": list(gaps),
