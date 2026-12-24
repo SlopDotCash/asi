@@ -2127,9 +2127,17 @@ def discrete_delightful_policy_gradient(
     negative = flat_advantages < 0.0
     n_samples = jnp.asarray(flat_weights.size, dtype=jnp.float32)
     epsilon = jnp.asarray(cfg.diagnostics_epsilon, dtype=jnp.float32)
-    weight_sum = jnp.sum(flat_weights)
-    effective_sample_size = weight_sum**2 / jnp.maximum(
-        jnp.sum(flat_weights**2),
+    # Effective sample size is scale invariant, but equal tiny gate weights
+    # (for example sigmoid(-69) ~= 1e-30) square below the float32 subnormal
+    # range and under the epsilon denominator floor, collapsing the reported
+    # ESS to zero. Normalize by the largest weight first; an all-zero gate
+    # keeps the established zero ESS through the epsilon floor.
+    max_weight = jnp.max(flat_weights)
+    safe_max_weight = jnp.where(max_weight > 0.0, max_weight, jnp.ones_like(max_weight))
+    ess_weights = flat_weights / safe_max_weight
+    ess_weight_sum = jnp.sum(ess_weights)
+    effective_sample_size = ess_weight_sum**2 / jnp.maximum(
+        jnp.sum(ess_weights**2),
         epsilon,
     )
     diagnostics = DelightfulPolicyGradientDiagnostics(
