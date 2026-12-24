@@ -29,7 +29,10 @@ import numpy as np
 from jax import Array
 from jaxtyping import Bool, Float, Int
 
-from alberta_framework.core._float32_scalars import validated_float32_scalar
+from alberta_framework.core._float32_scalars import (
+    validated_float32_scalar,
+    validated_float32_scalar_with_ratio,
+)
 from alberta_framework.core.update_safety import (
     floating_tree_is_finite,
     neutralize_array,
@@ -46,12 +49,21 @@ def _require_unit_interval(name: str, value: object) -> float:
 
 
 def _require_half_open_unit_interval(name: str, value: object) -> float:
-    return validated_float32_scalar(
+    """Validate a ``(0, 1]`` float32 sink without collapsing below-one to one.
+
+    A value strictly below one within half a float32 ulp of it narrows to
+    exactly ``1.0``, silently turning a partial EMA update into a full
+    replacement; reject it instead. Exact ``1.0`` stays legal.
+    """
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
         name,
         value,
         positive=True,
         upper=1.0,
     )
+    if numerator < denominator and (denominator - numerator) * (1 << 25) <= denominator:
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
+    return stored
 
 
 def _require_nonnegative_real(name: str, value: object) -> float:
