@@ -150,9 +150,9 @@ class DevelopmentIdentity:
                     type(item) is not tuple
                     or len(item) != 2
                     or type(item[0]) is not str
-                    or not item[0]
+                    or not item[0].strip()
                     or type(item[1]) is not str
-                    or not item[1]
+                    or not item[1].strip()
                 ):
                     raise ValueError(f"{name} entries must be exact nonempty string pairs")
                 keys.append(item[0])
