@@ -200,6 +200,14 @@ def _freeze_micro_hyperparameters(value: object, *, context: str) -> Mapping[str
 def _require_nonempty_string(value: object, *, context: str) -> str:
     if type(value) is not str or not value:
         raise ValueError(f"{context} must be a non-empty string")
+    try:
+        context.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("context must be valid UTF-8") from error
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{context} must be valid UTF-8") from error
     return value
 
 
