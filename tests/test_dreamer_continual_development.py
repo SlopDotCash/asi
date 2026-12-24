@@ -9,6 +9,8 @@ from alberta_framework.benchmarks.dreamer_continual_development import (
     ARM_IDS,
     DREAMERV3_CODE,
     FROZEN_SEEDS,
+    ArmResult,
+    ResourceReceipt,
     run_development_lane,
     validate_result,
 )
@@ -145,3 +147,45 @@ def test_replay_never_exceeds_the_reported_capacity(capacity: int) -> None:
     assert max(peaks) == min(capacity, 3)
     for arm in result.arms[:2]:
         assert arm.receipt.peak_replay_bytes == max(peaks) * 8
+
+
+def _valid_receipt() -> ResourceReceipt:
+    return ResourceReceipt(
+        environment_steps=3,
+        world_model_updates=3,
+        world_model_queries=3,
+        replay_inserts=3,
+        replay_samples=0,
+        imagination_proposals=0,
+        imagination_accepts=0,
+        imagined_value_updates=0,
+        logical_compute_units=12,
+        persistent_bytes=64,
+        peak_replay_bytes=24,
+        elapsed_ns=0,
+    )
+
+
+@pytest.mark.parametrize("receipt", [None, object(), "receipt"])
+def test_arm_result_rejects_non_receipt_at_construction(receipt: object) -> None:
+    with pytest.raises(ValueError, match="exact ResourceReceipt"):
+        ArmResult(
+            arm_id=ARM_IDS[1],
+            task_returns=(0.0, 0.0, 0.0),
+            final_action_values=(0.0, 0.0),
+            receipt=receipt,  # type: ignore[arg-type]
+            candidate_eligible=True,
+        )
+
+
+def test_arm_result_revalidates_tampered_receipt_at_construction() -> None:
+    receipt = _valid_receipt()
+    object.__setattr__(receipt, "environment_steps", 0)
+    with pytest.raises(ValueError, match="steps and persistent bytes must be positive"):
+        ArmResult(
+            arm_id=ARM_IDS[1],
+            task_returns=(0.0, 0.0, 0.0),
+            final_action_values=(0.0, 0.0),
+            receipt=receipt,
+            candidate_eligible=True,
+        )
