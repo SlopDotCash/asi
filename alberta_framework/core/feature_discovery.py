@@ -84,10 +84,24 @@ def _saturating_int32_increment(value: Array) -> Array:
 
 
 def validated_float32_scalar(name: str, value: object, **domain: Any) -> float:
-    """Validate a float32 sink and reject exact nonzero values that collapse to zero."""
-    stored, numerator, _ = validated_float32_scalar_with_ratio(name, value, **domain)
+    """Validate a float32 sink and reject values that collapse to an endpoint."""
+    stored, numerator, denominator = validated_float32_scalar_with_ratio(
+        name, value, **domain
+    )
     if numerator != 0 and float(np.float32(stored)) == 0.0:
         raise ValueError(f"{name} must remain nonzero once narrowed to float32")
+    if (
+        domain.get("upper") == 1.0
+        and domain.get("upper_inclusive", True)
+        and numerator < denominator
+        and (denominator - numerator) * (1 << 25) <= denominator
+    ):
+        # A unit-interval scalar strictly below one but within half a
+        # float32 ulp of it narrows to exactly 1.0 at its float32 sink,
+        # silently turning a partial blend/mix/discount into a full one.
+        # Exact 1.0 stays legal; half-open fields already reject this via
+        # the exclusive upper bound.
+        raise ValueError(f"{name} must remain below one once narrowed to float32")
     return stored
 
 
