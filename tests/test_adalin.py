@@ -131,7 +131,7 @@ def test_tiny_adalin_runner_is_strict_and_nonpromoting() -> None:
 
 @pytest.mark.parametrize(
     ("input_dim", "test_rows", "widths", "forward_calls"),
-    [(784, 10_000, (2, 2), 9), (2, 1000, (1001, 2), 3), (2, 1000, (2, 1001), 3)],
+    [(784, 10_000, (2, 2), 10), (2, 1000, (1001, 2), 4), (2, 1000, (2, 1001), 4)],
 )
 def test_evaluation_batches_preserve_accuracy_and_resource_counts(
     input_dim: int, test_rows: int, widths: tuple[int, int], forward_calls: int
@@ -153,7 +153,9 @@ def test_evaluation_batches_preserve_accuracy_and_resource_counts(
     expected_accuracy = (test_rows - 1) / test_rows
     assert result["metrics"]["task_postupdate_test_accuracy"] == [expected_accuracy]
     assert result["resources"]["model_forward_calls"] == forward_calls
-    assert result["resources"]["model_queries"] == test_rows + 2
+    # Pre-update logits plus the SGD gradient forward query each training
+    # example twice; test examples are queried once.
+    assert result["resources"]["model_queries"] == test_rows + 4
     assert result["resources"]["optimizer_updates"] == 1
     assert result["policy"]["scientific_promotion_allowed"] is False
     validate_adalin_result(result)

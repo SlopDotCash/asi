@@ -582,6 +582,10 @@ def run_adalin_development(
                 learning_rate=config.learning_rate,
                 mechanism_enabled=mechanism_enabled,
             )
+            # The SGD step's gradient evaluates the model on the same batch
+            # again (jax.grad of the cross-entropy), so it is a second
+            # forward call / second set of model queries per batch.
+            model_forward_calls += 1
         task_online.append(task_correct / config.examples_per_task)
         test_correct = 0
         test_total = 0
@@ -655,7 +659,7 @@ def run_adalin_development(
             "observations": observations,
             "label_queries": observations,
             "optimizer_updates": optimizer_updates,
-            "model_queries": observations + test_queries,
+            "model_queries": 2 * observations + test_queries,
             "model_forward_calls": model_forward_calls,
             "wall_clock_seconds_telemetry": wall_clock,
             "timing_qualified": False,
@@ -879,8 +883,8 @@ def validate_adalin_result(value: object) -> None:
         "observations": observations,
         "label_queries": observations,
         "optimizer_updates": updates,
-        "model_queries": observations + config.tasks * cast(int, dataset["test_examples"]),
-        "model_forward_calls": updates
+        "model_queries": 2 * observations + config.tasks * cast(int, dataset["test_examples"]),
+        "model_forward_calls": 2 * updates
         + config.tasks
         * math.ceil(cast(int, dataset["test_examples"]) / evaluation_batch_size),
         "timing_qualified": False,
