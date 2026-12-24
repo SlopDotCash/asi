@@ -965,3 +965,20 @@ def test_one_step_loss_reduction_avoids_feature_square_overflow_and_zero_times_i
     np.testing.assert_array_equal(
         zero_step_result.reductions, np.zeros((1, 1), dtype=np.float32)
     )
+
+
+def test_one_step_recovers_representable_reduction_from_intermediate_overflow() -> None:
+    # step_size * error overflows float32, but delta_w = 1e38 * 1e38 * 1e-38
+    # and the reduction (~1e38) are representable.
+    result = one_step_output_loss_reduction_with_diagnostics(
+        errors=jnp.array([1.0e38], dtype=jnp.float32),
+        feature_values=jnp.array([1.0e-38], dtype=jnp.float32),
+        active_mask=jnp.array([True]),
+        step_size_output=1.0e38,
+        active_count=1.0,
+    )
+    assert bool(result.update_applied)
+    chex.assert_tree_all_finite(result.reductions)
+    np.testing.assert_allclose(
+        result.reductions, np.array([[1.0e38]], dtype=np.float32), rtol=1e-5, atol=0.0
+    )
