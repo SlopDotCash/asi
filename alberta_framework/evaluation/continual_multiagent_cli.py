@@ -304,7 +304,17 @@ def main(
         )
         return 2
 
-    thresholds = _thresholds(args)
+    try:
+        thresholds = _thresholds(args)
+    except (OSError, RuntimeError, ValueError) as error:
+        _emit(
+            {
+                "accepted": False,
+                "errors": [str(error)],
+                "valid": False,
+            }
+        )
+        return 2
     weakened = _weakened_thresholds(thresholds)
     if weakened:
         _emit(
@@ -315,19 +325,34 @@ def main(
             }
         )
         return 2
-    seeds = tuple(range(args.seed_start, args.seed_start + args.seed_count))
     if report is None:
-        config = ContinualMultiAgentConfig(
-            bootstrap_resamples=args.bootstrap_resamples,
-            bootstrap_seed=args.bootstrap_seed,
-        )
-        evidence_report = run_continual_multiagent_benchmark(
-            seeds=seeds,
-            config=config,
-            thresholds=thresholds,
-        )
+        # Pass the lazy range through: the benchmark checks its length and
+        # resource limit before materializing seeds, so an oversized
+        # --seed-count is rejected instead of exhausting memory here.
+        seeds = range(args.seed_start, args.seed_start + args.seed_count)
+        try:
+            config = ContinualMultiAgentConfig(
+                bootstrap_resamples=args.bootstrap_resamples,
+                bootstrap_seed=args.bootstrap_seed,
+            )
+            evidence_report = run_continual_multiagent_benchmark(
+                seeds=seeds,
+                config=config,
+                thresholds=thresholds,
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            _emit(
+                {
+                    "accepted": False,
+                    "errors": [str(error)],
+                    "valid": False,
+                }
+            )
+            return 2
     else:
-        if report.aggregate.seeds != seeds:
+        if len(report.aggregate.seeds) != args.seed_count or report.aggregate.seeds != tuple(
+            range(args.seed_start, args.seed_start + args.seed_count)
+        ):
             _emit(
                 {
                     "accepted": False,
@@ -339,15 +364,35 @@ def main(
                 }
             )
             return 2
-        acceptance = evaluate_acceptance(report.aggregate, thresholds)
+        try:
+            acceptance = evaluate_acceptance(report.aggregate, thresholds)
+        except (OSError, RuntimeError, ValueError) as error:
+            _emit(
+                {
+                    "accepted": False,
+                    "errors": [str(error)],
+                    "valid": False,
+                }
+            )
+            return 2
         evidence_report = replace(
             report,
             thresholds=thresholds,
             acceptance=acceptance,
         )
 
-    artifact = build_evidence_artifact(evidence_report)
-    validation = validate_evidence_artifact(artifact)
+    try:
+        artifact = build_evidence_artifact(evidence_report)
+        validation = validate_evidence_artifact(artifact)
+    except (OSError, RuntimeError, ValueError) as error:
+        _emit(
+            {
+                "accepted": False,
+                "errors": [str(error)],
+                "valid": False,
+            }
+        )
+        return 2
     # Rejected runs are still useful parseable diagnostics.  Only the exit
     # status and validator decide promotion; writing never upgrades a failure.
     try:
