@@ -1406,6 +1406,32 @@ def test_public_decision_retains_finite_raw_member_mean(
         assert np.all(np.isfinite(np.asarray(decision.prediction.mean_raw_output)))
 
 
+@pytest.mark.parametrize("disable_jit", [True, False])
+def test_public_decision_mean_raw_finite_at_float32_max_with_25_members(
+    disable_jit: bool,
+) -> None:
+    # float32(max / 25) rounds up, so a scaled-sum recovery of the raw
+    # mean overflows even though every member logit is finite.
+    magnitude = float(np.finfo(np.float32).max)
+    model = RecurrentLatentWorldModelEnsemble(_config(
+        ensemble_size=25,
+        max_parameter_magnitude=magnitude,
+    ))
+    state = model.init(jr.key(0))
+    members = tuple(dataclasses.replace(
+        member, mean_kernel=jnp.zeros_like(member.mean_kernel),
+        mean_bias=jnp.zeros_like(member.mean_bias).at[-1].set(magnitude),
+    ) for member in state.member_parameters)
+    state = dataclasses.replace(state, member_parameters=members)
+    with jax.disable_jit(disable_jit):
+        decision = _decision(model, state)
+        assert bool(decision.valid)
+        raw = np.asarray(decision.prediction.member_raw_outputs)
+        np.testing.assert_array_equal(
+            raw[:, 3], np.full(25, magnitude, dtype=np.float32)
+        )
+        assert float(decision.prediction.mean_raw_output[3]) == magnitude
+        assert np.all(np.isfinite(np.asarray(decision.prediction.mean_raw_output)))
 
 
 def test_recurrent_ensemble_config_rejects_huge_int_scalar_with_value_error() -> None:
