@@ -576,6 +576,39 @@ def test_unequal_near_tiny_inputs_preserve_normal_ema_under_ftz(
     np.testing.assert_array_equal(np.asarray(augmented), expected.reshape(-1))
 
 
+@pytest.mark.parametrize(
+    ("trace_units", "obs_units", "expected_units"),
+    [(5.0, -3.0, 1.0), (9.0, -3.0, 3.0), (-5.0, 3.0, -1.0)],
+)
+@pytest.mark.parametrize("compiled", [False, True])
+def test_cancelling_near_tiny_inputs_preserve_subnormal_ema_residual(
+    trace_units: float,
+    obs_units: float,
+    expected_units: float,
+    compiled: bool,
+) -> None:
+    # With decay=0.5 the exact EMA is a few units of u, the smallest
+    # subnormal. Rounding each product onto the subnormal grid before
+    # the cancellation erases or shrinks that residual.
+    tiny = float(np.finfo(np.float32).tiny)
+    unit = float(np.nextafter(np.float32(0.0), np.float32(1.0)))
+    extractor = HistoryFeatureExtractor(raw_dim=1, decay_rates=(0.5,), include_raw=False)
+    state = HistoryFeatureState(
+        traces=jnp.asarray(
+            [[np.sign(trace_units) * tiny + trace_units * unit]], dtype=jnp.float32
+        )
+    )
+    observation = jnp.asarray(
+        [np.sign(obs_units) * tiny + obs_units * unit], dtype=jnp.float32
+    )
+    with jax.disable_jit(not compiled):
+        augmented, updated = extractor.step(state, observation)
+
+    expected = np.asarray([[expected_units * unit]], dtype=np.float32)
+    np.testing.assert_array_equal(np.asarray(updated.traces), expected)
+    np.testing.assert_array_equal(np.asarray(augmented), expected.reshape(-1))
+
+
 def test_from_config_validates_mapping_contract_and_supported_fields() -> None:
     base = HistoryFeatureExtractor(raw_dim=2).to_config()
     with pytest.raises(ValueError, match="config must be a mapping"):
