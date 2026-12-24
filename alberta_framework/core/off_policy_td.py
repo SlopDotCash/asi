@@ -208,6 +208,26 @@ def _stable_rms(values: Array) -> Array:
     return scale * jnp.sqrt(jnp.mean(jnp.square(normalized)))
 
 
+def _mean_absolute(values: Array) -> Array:
+    """Mean of absolute values without reduction-only overflow.
+
+    The direct mean is preserved bit-for-bit whenever it is finite.  When
+    every entry is finite but their sum overflows float32 (for example two
+    traces at ``FLT_MAX``, whose mean is exactly ``FLT_MAX``), rescale by a
+    power of two first so the diagnostic stays finite instead of vetoing an
+    otherwise valid update.  Genuinely non-finite entries still produce a
+    non-finite result.
+    """
+    absolute = jnp.abs(values)
+    direct = jnp.mean(absolute)
+    scale = jnp.max(absolute, initial=0.0)
+    _, exponent = jnp.frexp(scale)
+    scaled_mean = jnp.mean(jnp.ldexp(absolute, -exponent))
+    recovered = jnp.ldexp(scaled_mean, exponent)
+    reduction_only_overflow = jnp.isinf(direct) & jnp.isfinite(scale)
+    return jnp.where(reduction_only_overflow, recovered, direct)
+
+
 def _require_scan_resources(num_steps: int, feature_dim: int) -> None:
     # Five inputs plus five outputs (four scalar vectors and six-column metrics),
     # with observation-width inputs and the complete three-vector carry/work set.
@@ -660,7 +680,7 @@ class OffPolicyTDLinearLearner:
             bias_eligibility_trace=_zero_if_unused(decay, state.bias_eligibility_trace),
         )
         squared_td = td_error**2
-        mean_e = jnp.mean(jnp.abs(proposed_state.eligibility_traces))
+        mean_e = _mean_absolute(proposed_state.eligibility_traces)
         candidate_metrics = jnp.array(
             [squared_td, td_error, rho_clipped, alpha, mean_e], dtype=jnp.float32
         )
@@ -913,7 +933,7 @@ class ETDLinearLearner:
             previous_rho=_zero_if_unused(prev_gamma, state.previous_rho),
         )
         squared_td = td_error**2
-        mean_e = jnp.mean(jnp.abs(proposed_state.eligibility_traces))
+        mean_e = _mean_absolute(proposed_state.eligibility_traces)
         candidate_metrics = jnp.array(
             [squared_td, td_error, rho_s, alpha, mean_e, follow_on, emphasis],
             dtype=jnp.float32,
@@ -1155,7 +1175,7 @@ class GradientTDLinearLearner:
                 rho_clipped,
                 _stable_rms(proposed_state.weights),
                 _stable_rms(proposed_state.secondary_weights),
-                jnp.mean(jnp.abs(proposed_state.eligibility_traces)),
+                _mean_absolute(proposed_state.eligibility_traces),
             ],
             dtype=jnp.float32,
         )
