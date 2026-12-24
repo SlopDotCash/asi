@@ -3825,14 +3825,21 @@ def bootstrap_mean_interval(
     bootstrap_seed = _validated_seed(seed, name="bootstrap seed")
     if not np.all(np.isfinite(array)):
         raise ValueError("values must all be finite")
-    mean = float(np.mean(array))
+    # Rescale by an exact power of two before averaging: finite values near
+    # the float64 ceiling (e.g. [1e308, 1e308]) overflow np.mean to inf even
+    # though every resampled mean is representable. Power-of-two scaling is
+    # exact, so ordinary-scale results are unchanged bit for bit.
+    peak = float(np.max(np.abs(array)))
+    exponent = int(np.frexp(peak)[1]) if peak else 0
+    scaled = np.ldexp(array, -exponent)
+    mean = float(np.ldexp(np.mean(scaled), exponent))
     if array.size == 1:
         return mean, mean, mean
     rng = np.random.default_rng(bootstrap_seed)
     indices = rng.integers(0, array.size, size=(resamples, array.size))
-    means = np.mean(array[indices], axis=1)
+    means = np.mean(scaled[indices], axis=1)
     tail = (1.0 - confidence) / 2.0
-    low, high = np.quantile(means, [tail, 1.0 - tail])
+    low, high = np.ldexp(np.quantile(means, [tail, 1.0 - tail]), exponent)
     return mean, float(low), float(high)
 
 
