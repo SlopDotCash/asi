@@ -196,3 +196,18 @@ def test_sparse_init_rejects_exact_sparsity_above_one(sparsity):
     """Out-of-range host values must not round into the valid float32 interval."""
     with pytest.raises(ValueError, match="sparsity"):
         sparse_init(jr.key(0), (2, 3), sparsity=sparsity)
+
+
+def test_masked_weights_are_canonical_positive_zero():
+    """Masked-out connections must be +0.0, not a sign-leaking -0.0.
+
+    ``weights * masks`` turns every masked negative weight into -0.0, so
+    the zero entries of a sparsified matrix carry the sign of weights that
+    were supposed to be removed.  Selecting the zero explicitly keeps the
+    exact per-row zero count and makes every masked entry canonical.
+    """
+    weights = sparse_init(jr.key(42), (128, 100), sparsity=0.9)
+
+    zeros_per_row = jnp.sum(weights == 0, axis=1)
+    chex.assert_trees_all_close(zeros_per_row, jnp.full(128, 90))
+    assert not bool(jnp.any(jnp.signbit(weights) & (weights == 0)))
