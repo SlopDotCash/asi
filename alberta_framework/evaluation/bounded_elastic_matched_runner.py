@@ -1258,10 +1258,24 @@ def _run_and_publish_bounded_elastic_matched_authorized(
             _retain_consumed_output(reservation)
 
 
+
+class _SingleValueAction(argparse.Action):
+    """Store an option, rejecting a repeated occurrence instead of last-wins."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # type: ignore[override]
+        seen = getattr(namespace, "_single_value_options_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._single_value_options_seen = seen
+        if self.dest in seen:
+            parser.error(f"argument {option_string}: may only be given once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", action="store_true")
-    parser.add_argument("--data-home", type=Path, default=default_openml_data_home())
+    parser.add_argument("--data-home", type=Path, default=default_openml_data_home(), action=_SingleValueAction)
     args = parser.parse_args(argv)
     if args.catalog:
         print(json.dumps(frozen_plan(), sort_keys=True))

@@ -896,3 +896,8 @@ def test_reserve_output_refuses_without_linux_descriptor_support(tmp_path: Path)
         OSError, match="immutable output publication requires Linux descriptor support"
     ):
         runner._reserve_output(destination, _capability=runner._TEST_EXECUTION_CAPABILITY)
+
+def test_duplicate_scalar_option_is_rejected() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        runner.main(["--data-home", "a", "--data-home", "b"])
+    assert excinfo.value.code == 2
