@@ -202,3 +202,9 @@ def test_permuted_encoder_control_is_not_a_latent_relabeling() -> None:
             jnp.sort(jnp.asarray(transfer.encoder_bias)),  # type: ignore[attr-defined]
         )
     )
+
+def test_duplicate_scalar_option_is_rejected() -> None:
+    from alberta_framework.benchmarks.jepa_transfer_feasibility import main
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--steps", "8", "--steps", "16"])
+    assert excinfo.value.code == 2
