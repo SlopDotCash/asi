@@ -125,6 +125,8 @@ class ArmResult:
             for value in self.task_returns + self.final_action_values
         ):
             raise ValueError("metrics must be finite exact floats")
+        if type(self.receipt) is not ResourceReceipt:
+            raise ValueError("receipt must be an exact ResourceReceipt")
         expected = self.arm_id != "privileged_task_control"
         if type(self.candidate_eligible) is not bool or self.candidate_eligible != expected:
             raise ValueError("privileged control must be excluded")
@@ -145,7 +147,12 @@ class DevelopmentResult:
     dreamer_parity_claimed: bool = False
 
     def __post_init__(self) -> None:
-        if self.schema != SCHEMA or self.seed not in FROZEN_SEEDS:
+        if (
+            type(self.schema) is not str
+            or self.schema != SCHEMA
+            or type(self.seed) is not int
+            or self.seed not in FROZEN_SEEDS
+        ):
             raise ValueError("schema or frozen seed mismatch")
         _exact_int(self.steps_per_task, "steps_per_task", 1, MAX_STEPS_PER_TASK)
         _exact_int(self.replay_capacity, "replay_capacity", 1, 64)
@@ -161,13 +168,12 @@ class DevelopmentResult:
             raise ValueError("arms differ from the frozen roster")
         if type(self.identity) is not DevelopmentIdentity:
             raise ValueError("identity must be exact")
-        flags = (
-            self.development_only,
-            not self.scientific_promotion_allowed,
-            self.negative_results_must_be_retained,
-            not self.dreamer_parity_claimed,
-        )
-        if any(type(flag) is not bool or not flag for flag in flags):
+        if (
+            self.development_only is not True
+            or self.scientific_promotion_allowed is not False
+            or self.negative_results_must_be_retained is not True
+            or self.dreamer_parity_claimed is not False
+        ):
             raise ValueError("result must remain retained, nonpromoting, and non-parity")
 
 
