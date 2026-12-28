@@ -44,6 +44,8 @@ _EXPECTED_EVALUATION_CANDIDATES: Final = 6
 _EXPECTED_EVALUATION_SEEDS: Final = 30
 _EXPECTED_EVALUATION_CELLS: Final = 180
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}\Z")
+_MAX_SCHEDULE_DEPTH: Final = 16
+_MAX_SCHEDULE_NODES: Final = 16_384
 
 
 class ForagerMatchedEvaluationCampaignError(ValueError):
@@ -56,24 +58,54 @@ class _ValidatedTransition:
     transition: protocol.SealedProtocolValidation
 
 
-def _plain_json(value: Any) -> Any:
-    if isinstance(value, Mapping):
+def _plain_json(
+    value: Any,
+    *,
+    _depth: int = 0,
+    _budget: list[int] | None = None,
+) -> Any:
+    if _budget is None:
+        _budget = [0]
+    _budget[0] += 1
+    if _depth > _MAX_SCHEDULE_DEPTH:
+        raise ForagerMatchedEvaluationCampaignError(
+            "canonical content exceeds nesting depth limit"
+        )
+    if _budget[0] > _MAX_SCHEDULE_NODES:
+        raise ForagerMatchedEvaluationCampaignError(
+            "canonical content exceeds node limit"
+        )
+    value_type = type(value)
+    if value_type in {dict, MappingProxyType}:
+        mapping = cast(Mapping[Any, Any], value)
+        if len(mapping) > _MAX_SCHEDULE_NODES - _budget[0]:
+            raise ForagerMatchedEvaluationCampaignError(
+                "canonical content exceeds node limit"
+            )
         result: dict[str, Any] = {}
-        for key, item in value.items():
+        for key, item in mapping.items():
             if type(key) is not str:
                 raise ForagerMatchedEvaluationCampaignError(
                     "canonical mappings require string keys"
                 )
-            result[key] = _plain_json(item)
+            result[key] = _plain_json(item, _depth=_depth + 1, _budget=_budget)
         return result
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        return [_plain_json(item) for item in value]
-    if value is None or type(value) in {str, bool, int}:
+    if value_type in {list, tuple}:
+        sequence = cast(Sequence[Any], value)
+        if len(sequence) > _MAX_SCHEDULE_NODES - _budget[0]:
+            raise ForagerMatchedEvaluationCampaignError(
+                "canonical content exceeds node limit"
+            )
+        return [
+            _plain_json(item, _depth=_depth + 1, _budget=_budget)
+            for item in sequence
+        ]
+    if value is None or value_type in {str, bool, int}:
         return value
-    if type(value) is float and math.isfinite(value):
+    if value_type is float and math.isfinite(value):
         return value
     raise ForagerMatchedEvaluationCampaignError(
-        f"canonical content contains unsupported {type(value).__name__}"
+        f"canonical content contains unsupported {value_type.__name__}"
     )
 
 
@@ -374,7 +406,7 @@ def _decode_schedule(
                 "schedule is not valid UTF-8 JSON"
             ) from exc
         encoded = value
-    elif isinstance(value, Mapping):
+    elif type(value) in {dict, MappingProxyType}:
         plain = _plain_json(value)
         if type(plain) is not dict:
             raise ForagerMatchedEvaluationCampaignError(

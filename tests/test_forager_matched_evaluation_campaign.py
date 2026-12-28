@@ -273,3 +273,41 @@ def test_builder_rejects_wrong_stage_and_wrong_typed_transition(
         match="selection_result_sha256",
     ):
         evaluation.build_sealed_transition_descriptor(sealed, wrong_result)
+
+
+def test_parser_rejects_cyclic_deeply_nested_and_non_exact_containers(
+    sealed_context: tuple[
+        protocol.ForagerMatchedProtocol,
+        protocol.ForagerMatchedProtocol,
+        protocol.SealedProtocolValidation,
+    ],
+) -> None:
+    _, sealed, transition = sealed_context
+    cyclic: dict[str, Any] = {}
+    cyclic["self"] = cyclic
+    with pytest.raises(
+        evaluation.ForagerMatchedEvaluationCampaignError,
+        match="nesting depth limit",
+    ):
+        evaluation.parse_sealed_evaluation_schedule(
+            cyclic, sealed_protocol=sealed, transition=transition
+        )
+
+    deep: Any = "leaf"
+    for _ in range(32):
+        deep = [deep]
+    with pytest.raises(
+        evaluation.ForagerMatchedEvaluationCampaignError,
+        match="nesting depth limit",
+    ):
+        evaluation.parse_sealed_evaluation_schedule(
+            {"nested": deep}, sealed_protocol=sealed, transition=transition
+        )
+
+    with pytest.raises(
+        evaluation.ForagerMatchedEvaluationCampaignError,
+        match="unsupported range",
+    ):
+        evaluation.parse_sealed_evaluation_schedule(
+            {"cells": range(10**9)}, sealed_protocol=sealed, transition=transition
+        )
