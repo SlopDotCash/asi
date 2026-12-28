@@ -177,7 +177,15 @@ class COOMCatalogEntry:
             or self.license != "MIT"
         ):
             raise ValueError("COOM source identity differs from the audited pin")
-        if self.core_sequence_tasks != {"CD8": CD8_TASKS, "CO8": CO8_TASKS}:
+        if (
+            type(self.core_sequence_tasks) is not dict
+            or any(type(key) is not str for key in self.core_sequence_tasks)
+            or any(
+                type(tasks) is not tuple or any(type(task) is not str for task in tasks)
+                for tasks in self.core_sequence_tasks.values()
+            )
+            or self.core_sequence_tasks != {"CD8": CD8_TASKS, "CO8": CO8_TASKS}
+        ):
             raise ValueError("core task sequences differ from the audited order")
         if self.metrics != COOM_METRICS:
             raise ValueError("COOM metrics differ from the audited roster")
@@ -573,12 +581,18 @@ def validate_coom_smoke_payload(payload: object) -> COOMSmokeResult:
     if type(payload) is not dict:
         raise ValueError("payload must be an exact dict")
     root = cast(dict[str, Any], payload)
-    if set(root) != {field.name for field in dataclasses.fields(COOMSmokeResult)}:
+    if any(type(key) is not str for key in root) or set(root) != {
+        field.name for field in dataclasses.fields(COOMSmokeResult)
+    }:
         raise ValueError("payload fields differ from the schema")
 
     def exact_nested(name: str, cls: type[Any]) -> dict[str, Any]:
         raw = root[name]
-        if type(raw) is not dict or set(raw) != {field.name for field in dataclasses.fields(cls)}:
+        if (
+            type(raw) is not dict
+            or any(type(key) is not str for key in raw)
+            or set(raw) != {field.name for field in dataclasses.fields(cls)}
+        ):
             raise ValueError(f"serialized {name} differs from the schema")
         return cast(dict[str, Any], raw)
 
@@ -595,11 +609,18 @@ def validate_coom_smoke_payload(payload: object) -> COOMSmokeResult:
             raise ValueError(f"serialized catalog {name} must be an exact list")
         catalog_raw[name] = tuple(catalog_raw[name])
     core = catalog_raw["core_sequence_tasks"]
-    if type(core) is not dict or set(core) != {"CD8", "CO8"}:
+    if (
+        type(core) is not dict
+        or any(type(key) is not str for key in core)
+        or set(core) != {"CD8", "CO8"}
+    ):
         raise ValueError("serialized core task sequences differ from the schema")
-    catalog_raw["core_sequence_tasks"] = {
-        name: tuple(values) for name, values in cast(dict[str, list[str]], core).items()
-    }
+    converted_core: dict[str, tuple[str, ...]] = {}
+    for name, values in core.items():
+        if type(values) is not list:
+            raise ValueError(f"serialized core task sequence {name} must be an exact list")
+        converted_core[name] = tuple(values)
+    catalog_raw["core_sequence_tasks"] = converted_core
     catalog = COOMCatalogEntry(**catalog_raw)
     protocol_raw = exact_nested("protocol", COOMSmokeProtocol)
     protocol_raw = dict(protocol_raw)
@@ -619,11 +640,19 @@ def validate_coom_smoke_payload(payload: object) -> COOMSmokeResult:
     resource_fields = {field.name for field in dataclasses.fields(COOMResourceReceipt)}
     arms: list[COOMArmReceipt] = []
     for raw in arms_raw:
-        if type(raw) is not dict or set(raw) != arm_fields:
+        if (
+            type(raw) is not dict
+            or any(type(key) is not str for key in raw)
+            or set(raw) != arm_fields
+        ):
             raise ValueError("serialized arm differs from the schema")
         values = dict(cast(dict[str, Any], raw))
         resources = values["resources"]
-        if type(resources) is not dict or set(resources) != resource_fields:
+        if (
+            type(resources) is not dict
+            or any(type(key) is not str for key in resources)
+            or set(resources) != resource_fields
+        ):
             raise ValueError("serialized resources differ from the schema")
         values["resources"] = COOMResourceReceipt(**resources)
         arms.append(COOMArmReceipt(**values))

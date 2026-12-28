@@ -168,3 +168,31 @@ def test_protocol_rejects_hostile_unbounded_or_changed_axes(
 ) -> None:
     with pytest.raises(ValueError):
         COOMSmokeProtocol(**changes)  # type: ignore[arg-type]
+class _KeyAlias(str):
+    pass
+
+
+def test_validate_coom_smoke_payload_rejects_nonlist_core_sequences_and_key_aliases(
+    result: COOMSmokeResult,
+) -> None:
+    for bad_cd8 in (123, None, dict.fromkeys(CD8_TASKS), tuple(CD8_TASKS)):
+        tampered = copy.deepcopy(result.to_payload())
+        tampered["catalog"]["core_sequence_tasks"]["CD8"] = bad_cd8  # type: ignore[index]
+        with pytest.raises(ValueError, match="exact list"):
+            validate_coom_smoke_payload(tampered)
+
+    aliased_core = copy.deepcopy(result.to_payload())
+    aliased_core["catalog"]["core_sequence_tasks"] = {  # type: ignore[index]
+        _KeyAlias("CD8"): list(CD8_TASKS),
+        "CO8": list(CO8_TASKS),
+    }
+    with pytest.raises(ValueError, match="core task sequences"):
+        validate_coom_smoke_payload(aliased_core)
+
+    with pytest.raises(ValueError, match="core task sequences"):
+        COOMCatalogEntry(
+            core_sequence_tasks={
+                "CD8": tuple(_KeyAlias(task) for task in CD8_TASKS),
+                "CO8": CO8_TASKS,
+            }
+        )
