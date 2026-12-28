@@ -145,3 +145,20 @@ def test_replay_never_exceeds_the_reported_capacity(capacity: int) -> None:
     assert max(peaks) == min(capacity, 3)
     for arm in result.arms[:2]:
         assert arm.receipt.peak_replay_bytes == max(peaks) * 8
+class _SchemaAlias(str):
+    pass
+
+
+def test_development_result_rejects_falsy_nonbool_flags_and_type_aliased_header() -> None:
+    result = run_development_lane(seed=FROZEN_SEEDS[0], steps_per_task=1)
+    for bad_false in (0, None, "", []):
+        with pytest.raises(ValueError, match="nonpromoting"):
+            dataclasses.replace(result, scientific_promotion_allowed=bad_false)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="nonpromoting"):
+            dataclasses.replace(result, dreamer_parity_claimed=bad_false)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="schema or frozen seed"):
+        dataclasses.replace(result, seed=float(FROZEN_SEEDS[0]))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="schema or frozen seed"):
+        dataclasses.replace(result, schema=_SchemaAlias(result.schema))
+    with pytest.raises(ValueError, match="exact ResourceReceipt"):
+        dataclasses.replace(result.arms[0], receipt="not-a-receipt")  # type: ignore[arg-type]
