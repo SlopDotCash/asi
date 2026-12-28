@@ -9,11 +9,15 @@ import pytest
 
 from alberta_framework.benchmarks.forager_matched_open_protocol import (
     _CANDIDATE_SPECS,
+    MATCHED_CURRENT_EXECUTOR_QUALIFICATION_RECEIPT_SHA256,
     MATCHED_CURRENT_HORIZON,
+    MATCHED_CURRENT_REQUIRED_IMAGE_SHA256,
+    MATCHED_CURRENT_RUNTIME_PROFILE_SHA256,
     ForagerMatchedOpenProtocolBuildError,
     MatchedCurrentCandidateQualification,
     MatchedCurrentRuntimeQualification,
     _CandidateSpec,
+    build_forager_matched_open_protocol,
 )
 
 
@@ -171,3 +175,32 @@ def test_candidate_spec_rejects_cross_field_and_provenance_drift(
 ) -> None:
     with pytest.raises(ForagerMatchedOpenProtocolBuildError):
         replace(_legal_spec(), **updates)
+class _KeySubclass(str):
+    pass
+
+
+@pytest.mark.parametrize(
+    "bad_qualifications",
+    [
+        {123: object()},
+        {None: object()},
+        {"unknown_candidate": object(), 1: object()},
+        {_KeySubclass("exact_ppo"): object()},
+    ],
+)
+def test_build_open_protocol_rejects_non_exact_str_qualification_keys(
+    bad_qualifications: dict[object, object],
+) -> None:
+    runtime = MatchedCurrentRuntimeQualification(
+        image_sha256=MATCHED_CURRENT_REQUIRED_IMAGE_SHA256,
+        runtime_profile_sha256=MATCHED_CURRENT_RUNTIME_PROFILE_SHA256,
+        executor_qualification_receipt_sha256=(
+            MATCHED_CURRENT_EXECUTOR_QUALIFICATION_RECEIPT_SHA256
+        ),
+        qualification_trust_anchor_identity="anchor_id",
+    )
+    with pytest.raises(ForagerMatchedOpenProtocolBuildError, match="exact strings"):
+        build_forager_matched_open_protocol(
+            runtime=runtime,
+            candidate_qualifications=bad_qualifications,  # type: ignore[arg-type]
+        )
