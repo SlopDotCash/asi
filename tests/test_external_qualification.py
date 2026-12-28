@@ -214,3 +214,23 @@ def test_plan_revalidates_forged_nested_revision() -> None:
     object.__setattr__(revision, "commit", "invalid-\ud800")
     with pytest.raises(ValueError, match="valid Unicode"):
         ExternalQualificationPlan(1, "lane", ("paper",), (revision,), ("gate",))
+
+
+@pytest.mark.parametrize(
+    "repository",
+    [
+        "https://github.com/user:secret@evil.com/repo.git",
+        "https://github.com/owner/repo?token=secret&.git",
+        "https://github.com/owner/repo#frag.git",
+        "https://github.com/.git",
+        "https://github.com/only-owner.git",
+        "https://github.com/owner/../other/repo.git",
+        "https://github.com/owner/..git",
+        "https://github.com/owner/...git",
+        "https://github.com/owner/repo\n.git",
+        "https://github.com/-badowner/repo.git",
+    ],
+)
+def test_code_revision_rejects_malformed_github_clone_urls(repository: str) -> None:
+    with pytest.raises(ValueError, match="credential-free"):
+        ExternalCodeRevision(repository, "a" * 40)
