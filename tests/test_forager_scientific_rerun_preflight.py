@@ -202,3 +202,19 @@ def test_cli_emits_machine_readable_blocker_and_never_authorizes(
     assert payload["launch_authorized"] is False
     assert payload["plan"]["cell_count"] == 210
     assert payload["registry_reference"] is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [b"[" * 2000 + b"]" * 2000, b"1" * 5000],
+)
+def test_local_inspection_rejects_deeply_nested_and_oversized_int_json(
+    monkeypatch: pytest.MonkeyPatch,
+    payload: bytes,
+) -> None:
+    monkeypatch.setattr(
+        "alberta_framework.benchmarks.forager_scientific_rerun_preflight.shutil.which",
+        lambda _runtime: "/usr/bin/docker",
+    )
+    with pytest.raises(preflight.ForagerScientificRerunPreflightError, match="invalid JSON"):
+        preflight.inspect_local_image(runner=_runner(0, payload))
