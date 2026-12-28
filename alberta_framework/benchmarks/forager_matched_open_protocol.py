@@ -1372,7 +1372,12 @@ def build_forager_matched_open_protocol(
         raise ForagerMatchedOpenProtocolBuildError(
             "candidate_qualifications must be a mapping"
         )
-    actual_ids = set(candidate_qualifications)
+    actual_keys = tuple(candidate_qualifications)
+    if any(type(key) is not str for key in actual_keys):
+        raise ForagerMatchedOpenProtocolBuildError(
+            "candidate_qualifications keys must be exact strings"
+        )
+    actual_ids = set(actual_keys)
     expected_ids = set(MATCHED_CURRENT_CANDIDATE_IDS)
     missing = sorted(expected_ids - actual_ids)
     extra = sorted(actual_ids - expected_ids)
