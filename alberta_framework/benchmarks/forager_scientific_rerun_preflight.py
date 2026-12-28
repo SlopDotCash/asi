@@ -449,7 +449,7 @@ def inspect_local_image(
         )
     try:
         observed = json.loads(result.stdout)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
         raise ForagerScientificRerunPreflightError("OCI inspection returned invalid JSON") from exc
     if type(observed) is not str or _SHA256_RE.fullmatch(observed) is None:
         raise ForagerScientificRerunPreflightError("OCI inspection returned an invalid image ID")
