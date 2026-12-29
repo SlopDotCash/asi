@@ -31,6 +31,15 @@ _MAX_JSON_BYTES: Final = 2 * 1024 * 1024
 _MAX_INT32: Final = 2**31 - 1
 _MAX_JAX_SEED: Final = 2**32 - 1
 _OPEN_DEVELOPMENT_SEEDS: Final = (2_000_001, 2_000_002)
+_VALID_SCREEN_IDS: Final = frozenset(
+    {
+        "dqn_common_control_v3",
+        "stateful_corrected_v4",
+        "horde_fov_tuning_v2",
+        "rtu_schema23_screening_v1",
+    }
+)
+_VALID_ANALYSIS_ROLES: Final = frozenset({"inferential", "descriptive_only"})
 
 ScreenId = Literal[
     "dqn_common_control_v3",
@@ -143,6 +152,16 @@ class ScreeningArtifactBinding:
     candidate_count: int
 
     def __post_init__(self) -> None:
+        if type(self.screen_id) is not str or self.screen_id not in _VALID_SCREEN_IDS:
+            raise ForagerMatchedCandidateUniverseError("screen_id must be a known ScreenId")
+        _require_exact_str(self.family, "family")
+        _require_exact_str(self.protocol_path, "protocol_path")
+        _require_sha256(self.protocol_sha256, "protocol_sha256")
+        _require_exact_str(self.screen_plan_path, "screen_plan_path")
+        _require_sha256(self.screen_plan_sha256, "screen_plan_sha256")
+        _require_exact_str(self.aggregate_path, "aggregate_path")
+        _require_sha256(self.aggregate_sha256, "aggregate_sha256")
+        _require_exact_str(self.protocol_schema_version, "protocol_schema_version")
         object.__setattr__(
             self,
             "horizon_per_seed",
@@ -225,6 +244,9 @@ class LocalCandidateGenerationBinding:
     artifacts: tuple[BoundJsonArtifact, ...]
 
     def __post_init__(self) -> None:
+        if type(self.screen_id) is not str or self.screen_id not in _VALID_SCREEN_IDS:
+            raise ForagerMatchedCandidateUniverseError("screen_id must be a known ScreenId")
+        _require_exact_str(self.family, "family")
         object.__setattr__(
             self,
             "seeds",
@@ -250,11 +272,17 @@ class LocalCandidateGenerationBinding:
                 maximum=_MAX_INT32,
             ),
         )
-        if type(self.artifacts) is not tuple or not all(
-            isinstance(a, BoundJsonArtifact) for a in self.artifacts
+        _require_sha256(self.normalized_matrix_sha256, "normalized_matrix_sha256")
+        _require_sha256(self.source_tree_sha256, "source_tree_sha256")
+        _require_sha256(self.source_archive_sha256, "source_archive_sha256")
+        _require_sha256(self.source_inventory_sha256, "source_inventory_sha256")
+        if (
+            type(self.artifacts) is not tuple
+            or not self.artifacts
+            or not all(type(a) is BoundJsonArtifact for a in self.artifacts)
         ):
             raise ForagerMatchedCandidateUniverseError(
-                "artifacts must be a tuple of BoundJsonArtifact instances"
+                "artifacts must be a non-empty tuple of exact BoundJsonArtifact instances"
             )
 
     def to_dict(self) -> dict[str, Any]:
@@ -348,11 +376,30 @@ class RegisteredCandidateDecision:
     rationale: str
 
     def __post_init__(self) -> None:
+        _require_exact_str(self.candidate_id, "candidate_id")
+        _require_exact_str(self.selection_group, "selection_group")
+        if type(self.analysis_role) is not str or self.analysis_role not in _VALID_ANALYSIS_ROLES:
+            raise ForagerMatchedCandidateUniverseError(
+                "analysis_role must be 'inferential' or 'descriptive_only'"
+            )
         object.__setattr__(
             self,
             "pairing_eligible",
             _require_exact_bool(self.pairing_eligible, "pairing_eligible"),
         )
+        if self.source_screen_id is not None and (
+            type(self.source_screen_id) is not str
+            or self.source_screen_id not in _VALID_SCREEN_IDS
+        ):
+            raise ForagerMatchedCandidateUniverseError(
+                "source_screen_id must be None or a known ScreenId"
+            )
+        if self.source_configuration is not None:
+            _require_exact_str(self.source_configuration, "source_configuration")
+        _require_exact_str(self.implementation_relationship, "implementation_relationship")
+        _require_exact_str(self.rng_relationship, "rng_relationship")
+        _require_exact_str(self.observation_access, "observation_access")
+        _require_exact_str(self.rationale, "rationale")
 
     def to_dict(self) -> dict[str, Any]:
         return {
