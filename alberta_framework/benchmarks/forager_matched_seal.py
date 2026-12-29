@@ -157,16 +157,28 @@ class _OpenDirectory:
             )
 
 
-def _plain(value: Any) -> Any:
+def _plain(
+    value: Any,
+    *,
+    _depth: int = 0,
+    _budget: list[int] | None = None,
+) -> Any:
+    if _budget is None:
+        _budget = [0]
+    _budget[0] += 1
+    if _budget[0] > _MAX_JSON_NODES:
+        raise ForagerMatchedSealError("canonical content exceeds the JSON node bound")
+    if _depth > _MAX_JSON_DEPTH:
+        raise ForagerMatchedSealError("canonical content exceeds the JSON depth bound")
     if type(value) is dict or type(value) is MappingProxyType:
         result: dict[str, Any] = {}
         for key, item in value.items():
             if type(key) is not str:
                 raise ForagerMatchedSealError("canonical mappings require string keys")
-            result[key] = _plain(item)
+            result[key] = _plain(item, _depth=_depth + 1, _budget=_budget)
         return result
     if type(value) is list or type(value) is tuple:
-        return [_plain(item) for item in value]
+        return [_plain(item, _depth=_depth + 1, _budget=_budget) for item in value]
     if type(value) is float:
         if not math.isfinite(value):
             raise ForagerMatchedSealError(
