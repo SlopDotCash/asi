@@ -1300,3 +1300,37 @@ def test_expected_candidate_ids_fail_closed_on_malformed_values(
             authenticated_bindings=sealed_bindings,
             expected_candidate_ids=candidate_ids,
         )
+class _HostileStageString(str):
+    def __hash__(self) -> int:
+        raise AssertionError("hostile string __hash__ must not run")
+
+    def __eq__(self, other: object) -> bool:
+        raise AssertionError("hostile string __eq__ must not run")
+
+
+def test_evidence_records_reject_hostile_str_subclasses_and_mapping_dags() -> None:
+    hostile_stage = _HostileStageString("open_tuning")
+    with pytest.raises(evidence.ForagerMatchedEvidenceError, match="stage"):
+        evidence.AuthenticatedEvidenceBindings(
+            stage=hostile_stage,  # type: ignore[arg-type]
+            protocol_sha256="1" * 64,
+            score_evidence_sha256="2" * 64,
+            source_manifest_sha256="3" * 64,
+            executor_manifest_sha256="4" * 64,
+            qualification_manifest_sha256="5" * 64,
+            execution_closure_sha256="6" * 64,
+            trust_anchor_identity="anchor",
+            verification_subject_sha256="7" * 64,
+            verification_receipt_sha256="8" * 64,
+        )
+
+    dag: list[object] = [1]
+    for _ in range(25):
+        dag = [dag, dag]
+    with pytest.raises(evidence.ForagerMatchedEvidenceError, match="node bound"):
+        evidence.parse_matched_score_evidence({"dag": dag})
+
+    cyclic: dict[str, object] = {}
+    cyclic["self"] = cyclic
+    with pytest.raises(evidence.ForagerMatchedEvidenceError, match="nesting bound"):
+        evidence.parse_matched_score_evidence(cyclic)

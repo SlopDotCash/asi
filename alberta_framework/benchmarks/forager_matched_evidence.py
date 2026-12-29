@@ -209,9 +209,9 @@ def _validate_json_complexity(value: Any) -> None:
             raise ForagerMatchedEvidenceError("score evidence exceeds the JSON node bound")
         if depth > _MAX_JSON_DEPTH:
             raise ForagerMatchedEvidenceError("score evidence exceeds the JSON nesting bound")
-        if isinstance(current, dict):
+        if isinstance(current, Mapping):
             stack.extend((item, depth + 1) for item in current.values())
-        elif isinstance(current, list):
+        elif isinstance(current, (list, tuple)):
             stack.extend((item, depth + 1) for item in current)
 
 
@@ -564,9 +564,12 @@ class MatchedScoreEvidence:
     payload_sha256: str
 
     def __post_init__(self) -> None:
-        if self.schema_version != MATCHED_SCORE_EVIDENCE_SCHEMA_VERSION:
+        if (
+            type(self.schema_version) is not str
+            or self.schema_version != MATCHED_SCORE_EVIDENCE_SCHEMA_VERSION
+        ):
             raise ForagerMatchedEvidenceError("score evidence schema_version is unsupported")
-        if self.stage not in {"open_tuning", "sealed_evaluation"}:
+        if type(self.stage) is not str or self.stage not in {"open_tuning", "sealed_evaluation"}:
             raise ForagerMatchedEvidenceError("score evidence stage is unsupported")
         _sha256(self.protocol_sha256, "score evidence protocol_sha256")
         if type(self.active_seeds) is not tuple or not 1 <= len(self.active_seeds) <= _MAX_SEEDS:
@@ -722,7 +725,7 @@ class AuthenticatedEvidenceBindings:
     verification_receipt_sha256: str
 
     def __post_init__(self) -> None:
-        if self.stage not in {"open_tuning", "sealed_evaluation"}:
+        if type(self.stage) is not str or self.stage not in {"open_tuning", "sealed_evaluation"}:
             raise ForagerMatchedEvidenceError("authenticated evidence stage is unsupported")
         for name, value in (
             ("protocol_sha256", self.protocol_sha256),
@@ -1183,6 +1186,7 @@ def parse_matched_score_evidence(
         input_bytes = raw if type(raw) is bytes else cast(str, raw).encode("utf-8")
         canonical_input = True
     elif isinstance(value, Mapping):
+        _validate_json_complexity(value)
         decoded = decode_strict_json(_canonical_json_bytes(dict(value)))
         canonical_input = False
         input_bytes = b""
