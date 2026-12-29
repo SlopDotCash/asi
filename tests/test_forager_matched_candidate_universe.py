@@ -894,3 +894,55 @@ def test_candidate_universe_records_reject_hostile_and_aliased_numbers() -> None
             registered_candidate_ids=("a",),
             rationale="r",
         )
+def test_candidate_universe_records_validate_identities_digests_and_roles() -> None:
+    with pytest.raises(universe.ForagerMatchedCandidateUniverseError, match="screen_id"):
+        _legal_screening_binding(screen_id="unknown_screen")
+    with pytest.raises(universe.ForagerMatchedCandidateUniverseError, match="protocol_sha256"):
+        _legal_screening_binding(protocol_sha256="not-a-sha")
+    with pytest.raises(universe.ForagerMatchedCandidateUniverseError, match="family"):
+        _legal_screening_binding(family="")
+
+    with pytest.raises(
+        universe.ForagerMatchedCandidateUniverseError,
+        match="normalized_matrix_sha256",
+    ):
+        universe.LocalCandidateGenerationBinding(
+            screen_id="horde_fov_tuning_v2",
+            family="alberta_horde_actor_critic",
+            seeds=(1,),
+            horizon_per_seed=10,
+            candidate_count=1,
+            normalized_matrix_sha256="invalid",
+            source_tree_sha256="a" * 64,
+            source_archive_sha256="a" * 64,
+            source_inventory_sha256="a" * 64,
+            artifacts=(universe.BoundJsonArtifact("role", "p.json", "a" * 64),),
+        )
+
+    with pytest.raises(universe.ForagerMatchedCandidateUniverseError, match="artifacts"):
+        universe.LocalCandidateGenerationBinding(
+            screen_id="horde_fov_tuning_v2",
+            family="alberta_horde_actor_critic",
+            seeds=(1,),
+            horizon_per_seed=10,
+            candidate_count=1,
+            normalized_matrix_sha256="a" * 64,
+            source_tree_sha256="a" * 64,
+            source_archive_sha256="a" * 64,
+            source_inventory_sha256="a" * 64,
+            artifacts=(),
+        )
+
+    with pytest.raises(universe.ForagerMatchedCandidateUniverseError, match="analysis_role"):
+        universe.RegisteredCandidateDecision(
+            candidate_id="c",
+            selection_group="alberta",
+            analysis_role="invalid_role",  # type: ignore[arg-type]
+            pairing_eligible=True,
+            source_screen_id=None,
+            source_configuration=None,
+            implementation_relationship="independent",
+            rng_relationship="isolated",
+            observation_access="partial",
+            rationale="r",
+        )
