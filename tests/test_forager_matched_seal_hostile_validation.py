@@ -69,3 +69,27 @@ def test_open_directory_validation() -> None:
             descriptor=3,
             inode_identity=(1, True, 3),
         )
+def test_plain_and_canonical_json_bytes_bound_depth_cycles_and_dags() -> None:
+    from alberta_framework.benchmarks.forager_matched_seal import (
+        _plain,
+        canonical_json_bytes,
+    )
+
+    cyclic: dict[str, object] = {}
+    cyclic["self"] = cyclic
+    with pytest.raises(ForagerMatchedSealError, match="depth bound"):
+        _plain(cyclic)
+    with pytest.raises(ForagerMatchedSealError, match="depth bound"):
+        canonical_json_bytes(cyclic)
+
+    deep: object = "leaf"
+    for _ in range(70):
+        deep = {"next": deep}
+    with pytest.raises(ForagerMatchedSealError, match="depth bound"):
+        _plain(deep)
+
+    dag: list[object] = [1]
+    for _ in range(25):
+        dag = [dag, dag]
+    with pytest.raises(ForagerMatchedSealError, match="node bound"):
+        _plain({"dag": dag})
